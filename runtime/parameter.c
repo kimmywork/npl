@@ -165,6 +165,10 @@ NplVal npl_parameterization_p(NplVal value)
  * parameterization stays isolated.  No cells are copied. */
 NplVal npl_parameterization_capture(void)
 {
+    /* SRFI 226 parameterization snapshots: the mapping is shared so cells
+     * created later through the same mapping are visible here.  A parameter
+     * with no binding yet gets its default cell when first observed, either
+     * through this snapshot or through the surrounding mapping. */
     NplVal current = npl_parameterization_current();
     NplVal thread_cells =
         parameter_thread_cell_entries(CTX->thread_local_cells);
@@ -229,12 +233,15 @@ NplVal npl_parameterization_enter(NplVal value)
     CTX->parameter_cells = (NplVal)__atomic_load_n(
         &parameterization->cells, __ATOMIC_ACQUIRE);
     if (!npl_is_nil(old_thread_cells)) {
+        /* Keep the caller's mapping identity: the activation record carries
+         * only the thread-cell restoration data. */
         NplVal activation = npl_parameterization_make(
             old_bindings, old_cells, npl_nil(), 0);
         npl_gc_root(&activation);
         NplParameterization *record =
             (NplParameterization *)npl_header(activation);
         record->thread_cells = old_thread_cells;
+        record->previous = old;
         __atomic_store_n(&record->root, old_root, __ATOMIC_RELEASE);
         npl_gc_write_barrier(record, old_thread_cells);
         npl_gc_unroot(&activation);

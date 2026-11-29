@@ -247,6 +247,14 @@ NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value)
     return token;
 }
 
+/* Boundary token: the evaluator restores the mark scope of the enclosing
+ * continuation boundary (lambda body, top-level form) instead of running a
+ * cleanup for every tail-mark iteration. */
+NplVal npl_mark_scope_save(void)
+{
+    return npl_cons(CTX->current_segment, CTX->marks);
+}
+
 NplVal npl_mark_scope_end(NplVal saved)
 {
     if (npl_is_ptr(saved) && npl_header(saved)->tag == BOX_PAIR) {

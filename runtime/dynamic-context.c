@@ -376,6 +376,22 @@ static void install_frame_environment(NplWindTransition *transition,
         extent_install(entry, 1);
         return;
     }
+    /* Same-owner call-with-parameterization re-entry: reinstall the
+     * snapshot's thread-parameter cells even without an extent key. */
+    if (npl_is_nil(key) &&
+        npl_is_ptr(frame->parameterization) &&
+        npl_header(frame->parameterization)->tag == BOX_PARAMETERIZATION) {
+        NplParameterization *parameterization =
+            (NplParameterization *)npl_header(frame->parameterization);
+        if (parameterization->owner == npl_binding_owner()) {
+            for (NplVal rest = parameterization->thread_cells;
+                 !npl_is_nil(rest); rest = npl_cdr(rest)) {
+                NplVal cell_entry = npl_car(rest);
+                (void)npl_thread_cell_install(npl_car(cell_entry),
+                                              npl_cdr(cell_entry));
+            }
+        }
+    }
 
     NplVal baseline;
     /* Reuse the transfer's (src . copy) cache: a binding shared with the

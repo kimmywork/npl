@@ -970,6 +970,7 @@ NplVal npl_segment_id(NplVal value);
  * extent of an evaluated body.  begin returns the previous segment. */
 NplVal npl_mark_scope_begin(NplVal key, NplVal value);
 NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value);
+NplVal npl_mark_scope_save(void);
 NplVal npl_mark_scope_end(NplVal saved);
 /* Effective frame for mark queries: the evaluator scope frame when one is
  * installed, else the compiler-emitted current segment. */

@@ -250,9 +250,9 @@
 (define (eval-run-forms forms environment)
   (cond
     ((null? forms) EVAL-UNSPECIFIED)
-    ((null? (cdr forms)) ((eval-compile (car forms) '() environment) #f))
+    ((null? (cdr forms)) ((eval-compile (car forms) '() environment #t) #f))
     (else
-     ((eval-compile (car forms) '() environment) #f)
+     ((eval-compile (car forms) '() environment #t) #f)
      (eval-run-forms (cdr forms) environment))))
 
 (define (eval-expanded forms environment)

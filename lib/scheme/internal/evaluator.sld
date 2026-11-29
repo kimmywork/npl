@@ -11,6 +11,6 @@
                 npl_freeze_literal npl_closure_set_name string->keyword
                 npl_keyword_parse npl_keyword_missing
                 npl_mark_scope_begin npl_mark_scope_begin_frame
-                npl_mark_scope_end)
+                npl_mark_scope_end npl_mark_scope_save)
           (npl internal frontend))
   (include "../ordered-chain.scm" "evaluator-compile.scm" "evaluator-session.scm"))
