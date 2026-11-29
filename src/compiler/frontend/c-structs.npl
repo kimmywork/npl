@@ -22,15 +22,13 @@
       #f))
 
 (define (c-struct-c-identifier-char? code)
-  (if (if (> 64 code) (< code 91) #f) #t
-      (if (if (> 96 code) (< code 123) #f) #t
-          (if (if (> 47 code) (< code 58) #f) #t
+  (if (if (> code 64) (< code 91) #f) #t
+      (if (if (> code 96) (< code 123) #f) #t
+          (if (if (> code 47) (< code 58) #f) #t
               (= code 95)))))
 
-; string-ref returns a tagged character; char->integer returns a tagged
-; code, so divide by four before comparing with ASCII constants.
 (define (c-struct-byte-at text index)
-  (npl_number_quotient (char->integer (string-ref text index)) 4))
+  (char->integer (string-ref text index)))
 
 (define (c-struct-c-identifier? text start index)
   (if (= index (string-length text))
@@ -48,9 +46,9 @@
 
 ; C type text is a typedef or "struct tag": letters, digits, '_' and spaces.
 (define (c-struct-c-type-char? code)
-  (if (if (> 64 code) (< code 91) #f) #t
-      (if (if (> 96 code) (< code 123) #f) #t
-          (if (if (> 47 code) (< code 58) #f) #t
+  (if (if (> code 64) (< code 91) #f) #t
+      (if (if (> code 96) (< code 123) #f) #t
+          (if (if (> code 47) (< code 58) #f) #t
               (if (= code 95) #t (= code 32))))))
 
 (define (c-struct-c-type? text index)

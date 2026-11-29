@@ -315,26 +315,33 @@
     ; an arbitrary foreign pointer can never reach readdir/closedir (R23),
     ; and the handle's memory is not reachable through pointer-ref-*.
     (define-record-type directory-object
-      (make-directory-object handle)
+      (make-directory-object handle dot-files?)
       directory-object?
-      (handle directory-object-handle))
+      (handle directory-object-handle)
+      (dot-files? directory-object-dot-files?))
 
     (define (require-directory-object name value)
       (if (directory-object? value)
-          (directory-object-handle value)
+          value
           (error (string-append name ": expected a directory object") value)))
 
     (define (open-directory directory . rest)
-      (make-directory-object (npl_unix_open_directory directory)))
+      (make-directory-object
+        (npl_unix_open_directory directory)
+        (if (null? rest) #f (if (car rest) #t #f))))
 
     (define (read-directory directory . rest)
-      (npl_unix_read_directory
-        (require-directory-object "read-directory" directory)
-        (if (null? rest) #f (car rest))))
+      (let ((obj (require-directory-object "read-directory" directory)))
+        (npl_unix_read_directory
+          (directory-object-handle obj)
+          (if (null? rest)
+              (directory-object-dot-files? obj)
+              (car rest)))))
 
     (define (close-directory directory)
       (npl_unix_close_directory
-        (require-directory-object "close-directory" directory)))
+        (directory-object-handle
+          (require-directory-object "close-directory" directory))))
 
     (define (make-directory-files-generator directory . rest)
       (list->generator

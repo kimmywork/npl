@@ -250,18 +250,27 @@
           (cons (bitvector-ref/int (car bvecs) index)
                 (elements-at (cdr bvecs) index))))
 
+    (define (shortest-length bvecs)
+      (let loop ((rest (cdr bvecs)) (best (bitvector-length (car bvecs))))
+        (if (null? rest)
+            best
+            (let ((n (bitvector-length (car rest))))
+              (loop (cdr rest) (if (< n best) n best))))))
+
     (define (bitvector-fold/int kons knil bvec . rest)
-      (let ((bvecs (cons bvec rest)))
+      (let* ((bvecs (cons bvec rest))
+             (len (shortest-length bvecs)))
         (let loop ((index 0) (state knil))
-          (if (>= index (bitvector-length bvec))
+          (if (>= index len)
               state
               (loop (+ index 1)
                     (apply kons state (elements-at bvecs index)))))))
 
     (define (bitvector-fold/bool kons knil bvec . rest)
-      (let ((bvecs (cons bvec rest)))
+      (let* ((bvecs (cons bvec rest))
+             (len (shortest-length bvecs)))
         (let loop ((index 0) (state knil))
-          (if (>= index (bitvector-length bvec))
+          (if (>= index len)
               state
               (loop (+ index 1)
                     (apply kons state
@@ -269,16 +278,18 @@
                                 (elements-at bvecs index))))))))
 
     (define (bitvector-fold-right/int kons knil bvec . rest)
-      (let ((bvecs (cons bvec rest)))
-        (let loop ((index (- (bitvector-length bvec) 1)) (state knil))
+      (let* ((bvecs (cons bvec rest))
+             (len (shortest-length bvecs)))
+        (let loop ((index (- len 1)) (state knil))
           (if (< index 0)
               state
               (loop (- index 1)
                     (apply kons state (elements-at bvecs index)))))))
 
     (define (bitvector-fold-right/bool kons knil bvec . rest)
-      (let ((bvecs (cons bvec rest)))
-        (let loop ((index (- (bitvector-length bvec) 1)) (state knil))
+      (let* ((bvecs (cons bvec rest))
+             (len (shortest-length bvecs)))
+        (let loop ((index (- len 1)) (state knil))
           (if (< index 0)
               state
               (loop (- index 1)
@@ -288,9 +299,10 @@
 
     (define (bitvector-map/int mapper bvec . rest)
       (let* ((bvecs (cons bvec rest))
-             (result (allocate (bitvector-length bvec))))
+             (len (shortest-length bvecs))
+             (result (allocate len)))
         (let loop ((index 0))
-          (if (< index (bitvector-length bvec))
+          (if (< index len)
               (begin
                 (bitvector-set! result index
                   (check-bit "bitvector-map/int"
@@ -300,9 +312,10 @@
 
     (define (bitvector-map/bool mapper bvec . rest)
       (let* ((bvecs (cons bvec rest))
-             (result (allocate (bitvector-length bvec))))
+             (len (shortest-length bvecs))
+             (result (allocate len)))
         (let loop ((index 0))
-          (if (< index (bitvector-length bvec))
+          (if (< index len)
               (begin
                 (bitvector-set! result index
                   (check-bit "bitvector-map/bool"
@@ -313,9 +326,10 @@
         result))
 
     (define (bitvector-map!/int mapper bvec . rest)
-      (let ((bvecs (cons bvec rest)))
+      (let* ((bvecs (cons bvec rest))
+             (len (shortest-length bvecs)))
         (let loop ((index 0))
-          (if (< index (bitvector-length bvec))
+          (if (< index len)
               (begin
                 (bitvector-set! bvec index
                   (check-bit "bitvector-map!/int"
@@ -323,9 +337,10 @@
                 (loop (+ index 1)))))))
 
     (define (bitvector-map!/bool mapper bvec . rest)
-      (let ((bvecs (cons bvec rest)))
+      (let* ((bvecs (cons bvec rest))
+             (len (shortest-length bvecs)))
         (let loop ((index 0))
-          (if (< index (bitvector-length bvec))
+          (if (< index len)
               (begin
                 (bitvector-set! bvec index
                   (check-bit "bitvector-map!/bool"
@@ -335,17 +350,19 @@
                 (loop (+ index 1)))))))
 
     (define (bitvector-map->list/int mapper bvec . rest)
-      (let ((bvecs (cons bvec rest)))
+      (let* ((bvecs (cons bvec rest))
+             (len (shortest-length bvecs)))
         (let loop ((index 0) (result '()))
-          (if (>= index (bitvector-length bvec))
+          (if (>= index len)
               (reverse result)
               (loop (+ index 1)
                     (cons (apply mapper (elements-at bvecs index)) result))))))
 
     (define (bitvector-map->list/bool mapper bvec . rest)
-      (let ((bvecs (cons bvec rest)))
+      (let* ((bvecs (cons bvec rest))
+             (len (shortest-length bvecs)))
         (let loop ((index 0) (result '()))
-          (if (>= index (bitvector-length bvec))
+          (if (>= index len)
               (reverse result)
               (loop (+ index 1)
                     (cons (apply mapper
@@ -354,16 +371,18 @@
                           result))))))
 
     (define (bitvector-for-each/int proc bvec . rest)
-      (let ((bvecs (cons bvec rest)))
+      (let* ((bvecs (cons bvec rest))
+             (len (shortest-length bvecs)))
         (let loop ((index 0))
-          (if (< index (bitvector-length bvec))
+          (if (< index len)
               (begin (apply proc (elements-at bvecs index))
                      (loop (+ index 1)))))))
 
     (define (bitvector-for-each/bool proc bvec . rest)
-      (let ((bvecs (cons bvec rest)))
+      (let* ((bvecs (cons bvec rest))
+             (len (shortest-length bvecs)))
         (let loop ((index 0))
-          (if (< index (bitvector-length bvec))
+          (if (< index len)
               (begin (apply proc
                             (map (lambda (value) (= value 1))
                                  (elements-at bvecs index)))
@@ -404,12 +423,12 @@
           (= (bitvector-suffix-length suffix bvec) (bitvector-length suffix))))
 
     (define (bitvector-pad bit bvec length)
-      (let ((bit (check-bit "bitvector-pad" bit)))
-        (if (<= length (bitvector-length bvec))
-            (bitvector-copy bvec 0 length)
+      (let ((bit (check-bit "bitvector-pad" bit))
+            (len (bitvector-length bvec)))
+        (if (<= length len)
+            (bitvector-copy bvec (- len length) len)
             (let ((result (make-bitvector length bit)))
-              (copy-into! result (- length (bitvector-length bvec)) bvec 0
-                          (bitvector-length bvec))
+              (copy-into! result (- length len) bvec 0 len)
               result))))
 
     (define (bitvector-pad-right bit bvec length)
@@ -626,24 +645,24 @@
         result))
 
     (define (make-bitvector/int-generator bvec)
-      (let ((index 0))
-        (make-coroutine-generator
-         (lambda (yield)
-           (let loop ()
-             (if (< index (bitvector-length bvec))
-                 (begin (yield (bitvector-ref/int bvec index))
-                        (set! index (+ index 1))
-                        (loop))))))))
+      (let ((index 0)
+            (len (bitvector-length bvec)))
+        (lambda ()
+          (if (< index len)
+              (let ((v (bitvector-ref/int bvec index)))
+                (set! index (+ index 1))
+                v)
+              (eof-object)))))
 
     (define (make-bitvector/bool-generator bvec)
-      (let ((index 0))
-        (make-coroutine-generator
-         (lambda (yield)
-           (let loop ()
-             (if (< index (bitvector-length bvec))
-                 (begin (yield (bitvector-ref/bool bvec index))
-                        (set! index (+ index 1))
-                        (loop))))))))
+      (let ((index 0)
+            (len (bitvector-length bvec)))
+        (lambda ()
+          (if (< index len)
+              (let ((v (bitvector-ref/bool bvec index)))
+                (set! index (+ index 1))
+                v)
+              (eof-object)))))
 
     (define (make-bitvector-accumulator)
       (let ((bits '()))

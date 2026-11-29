@@ -31,8 +31,10 @@
 
 (define (declarative-clause? clause)
   (if (pair? clause)
-      (if (pair? (cdr clause))
-          (raw-form? (car (cdr clause)) "syntax")
+      (if (if (pair? (car clause)) (datum-symbol? (car (car clause))) #f)
+          (if (if (pair? (cdr clause)) (null? (cdr (cdr clause))) #f)
+              (raw-form? (car (cdr clause)) "syntax")
+              #f)
           #f)
       #f))
 
@@ -43,17 +45,31 @@
           (declarative-clauses? (cdr clauses))
           #f)))
 
-; A syntax-case whose every clause is (pattern (syntax template)) is lowered
-; to syntax-rules. Anything else in a lambda transformer is procedural and
-; evaluated by frontend/syntax-eval.npl.
+; A syntax-case whose every clause is (pattern (syntax template)) and whose
+; subject is the lambda's sole parameter is lowered to syntax-rules. Anything
+; else in a lambda transformer is procedural and evaluated by syntax-eval.npl.
 (define (declarative-syntax-case? specification)
   (if (raw-form? specification "lambda")
-      (let ((body (cdr (cdr specification))))
-        (if (pair? body)
-            (let ((form (car body)))
-              (if (raw-form? form "syntax-case")
-                  (declarative-clauses? (cdr (cdr (cdr form))))
-                  #f))
+      (let ((formals (car (cdr specification)))
+            (body (cdr (cdr specification))))
+        (if (if (pair? formals)
+                (if (null? (cdr formals)) (datum-symbol? (car formals)) #f)
+                #f)
+            (if (if (pair? body) (null? (cdr body)) #f)
+                (let ((form (car body)))
+                  (if (raw-form? form "syntax-case")
+                      (if (if (pair? (cdr form))
+                              (if (pair? (cdr (cdr form)))
+                                  (if (datum-symbol? (car (cdr form)))
+                                      (string=? (datum-symbol-name (car (cdr form)))
+                                                (datum-symbol-name (car formals)))
+                                      #f)
+                                  #f)
+                              #f)
+                          (declarative-clauses? (cdr (cdr (cdr form))))
+                          #f)
+                      #f))
+                #f)
             #f))
       #f))
 

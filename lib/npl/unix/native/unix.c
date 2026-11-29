@@ -439,7 +439,8 @@ NplVal npl_unix_file_space_port(NplVal port)
         npl_primitive_error("file-space", "expected a file port", port);
     if (fstatvfs((int)npl_fixnum_value(fd), &info) != 0)
         unix_raise("file-space", errno, port);
-    return npl_fixnum((int64_t)info.f_bavail * (int64_t)info.f_frsize);
+    return npl_ffi_from_uint64((uint64_t)info.f_bavail *
+                               (uint64_t)info.f_frsize);
 }
 
 NplVal npl_unix_file_space(NplVal path_value)
@@ -450,7 +451,8 @@ NplVal npl_unix_file_space(NplVal path_value)
     int code = errno;
     free(path);
     if (status != 0) unix_raise("file-space", code, path_value);
-    return npl_fixnum((int64_t)info.f_bavail * (int64_t)info.f_frsize);
+    return npl_ffi_from_uint64((uint64_t)info.f_bavail *
+                               (uint64_t)info.f_frsize);
 }
 
 NplVal npl_unix_create_temp_file(NplVal prefix_value)
@@ -569,17 +571,19 @@ NplVal npl_unix_user_info(NplVal key)
         free(name);
     }
     if (!entry) return npl_false();
+    for (int i = 0; i < 6; i++) {
+        fields[i] = npl_false();
+        npl_gc_root(&fields[i]);
+    }
     fields[0] = unix_string_or_empty(entry->pw_name);
     fields[1] = npl_fixnum((int64_t)entry->pw_uid);
     fields[2] = npl_fixnum((int64_t)entry->pw_gid);
     fields[3] = unix_string_or_empty(entry->pw_dir);
     fields[4] = unix_string_or_empty(entry->pw_shell);
-#if defined(__APPLE__)
     fields[5] = unix_string_or_empty(entry->pw_gecos);
-#else
-    fields[5] = unix_string_or_empty(entry->pw_gecos);
-#endif
-    return npl_make_vector(6, fields);
+    NplVal result = npl_make_vector(6, fields);
+    for (int i = 5; i >= 0; i--) npl_gc_unroot(&fields[i]);
+    return result;
 }
 
 NplVal npl_unix_group_info(NplVal key)
@@ -594,9 +598,15 @@ NplVal npl_unix_group_info(NplVal key)
         free(name);
     }
     if (!entry) return npl_false();
+    for (int i = 0; i < 2; i++) {
+        fields[i] = npl_false();
+        npl_gc_root(&fields[i]);
+    }
     fields[0] = unix_string_or_empty(entry->gr_name);
     fields[1] = npl_fixnum((int64_t)entry->gr_gid);
-    return npl_make_vector(2, fields);
+    NplVal result = npl_make_vector(2, fields);
+    for (int i = 1; i >= 0; i--) npl_gc_unroot(&fields[i]);
+    return result;
 }
 
 NplVal npl_unix_time(NplVal kind)
@@ -722,6 +732,8 @@ NplVal npl_unix_fd_port(NplVal fd_value, NplVal kind_value)
     } else {
         npl_primitive_error("fd->port", "invalid port type", kind_value);
     }
+    if (!npl_is_fixnum(fd_value))
+        npl_primitive_error("fd->port", "expected a file descriptor", fd_value);
     return npl_port_from_fd((int)npl_fixnum_value(fd_value), input, output,
                             textual);
 }

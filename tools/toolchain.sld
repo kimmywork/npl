@@ -272,30 +272,35 @@
               (expected (string-append work "/expected"))
               (actual (string-append work "/actual"))
               (error (string-append work "/error")))
-          (run-process* (list numeric) #f table-out table-err)
-          (display (read-text-file table-out))
-          (let ((input-status
-                  (run-process* (list "guile" "--r7rs" "-q"
-                                         "--no-auto-compile" "-s" reference
-                                         "input")
-                                   #f input error))
-                (expected-status
-                  (run-process* (list "guile" "--r7rs" "-q"
-                                         "--no-auto-compile" "-s" reference
-                                         "expected")
-                                   #f expected error)))
-            (if (not (if (= input-status 0) (= expected-status 0) #f))
-                (begin (display "numeric reference generation failed")
-                       (newline) #f)
-                (let ((oracle-status
-                        (run-process* (list numeric "--oracle")
-                                         input actual error)))
-                  (if (not (= oracle-status 0))
-                      (begin (display (read-text-file error)) #f)
-                      (if (not (file-equal? expected actual))
-                          (begin (display "numeric oracle mismatch") (newline) #f)
-                          (let loop ((operations '("quotient" "remainder"
-                                                   "divide" "rational"))
+          (let ((table-status
+                  (run-process* (list numeric) #f table-out table-err)))
+            (display (read-text-file table-out))
+            (if (not (= table-status 0))
+                (begin
+                  (display (read-text-file table-err) (current-error-port))
+                  #f)
+                (let ((input-status
+                        (run-process* (list "guile" "--r7rs" "-q"
+                                            "--no-auto-compile" "-s" reference
+                                            "input")
+                                      #f input error))
+                      (expected-status
+                        (run-process* (list "guile" "--r7rs" "-q"
+                                            "--no-auto-compile" "-s" reference
+                                            "expected")
+                                      #f expected error)))
+                  (if (not (if (= input-status 0) (= expected-status 0) #f))
+                      (begin (display "numeric reference generation failed")
+                             (newline) #f)
+                      (let ((oracle-status
+                              (run-process* (list numeric "--oracle")
+                                            input actual error)))
+                        (if (not (= oracle-status 0))
+                            (begin (display (read-text-file error)) #f)
+                            (if (not (file-equal? expected actual))
+                                (begin (display "numeric oracle mismatch") (newline) #f)
+                                (let loop ((operations '("quotient" "remainder"
+                                                         "divide" "rational"))
                                      (ok #t))
                             (if (null? operations)
                                 (if ok
@@ -332,7 +337,7 @@
                                         (display "numeric zero-divisor failure: ")
                                         (display operation)
                                         (newline)
-                                        (loop (cdr operations) #f))))))))))))))
+                                        (loop (cdr operations) #f))))))))))))))))
 
     (define (split-tab line)
       (let loop ((index 0))

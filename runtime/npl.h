@@ -699,8 +699,11 @@ void npl_gc_visit_children_internal(NplHeader *header, NplChildVisitor visit);
  * any further allocation, need none. */
 static inline void npl_gc_write_barrier(void *object, NplVal value) {
     NplHeader *holder = (NplHeader *)object;
-    if ((holder->flags & (NPL_FLAG_OLD | NPL_FLAG_REMEMBERED)) == NPL_FLAG_OLD &&
-        npl_is_ptr(value) && !(npl_header(value)->flags & NPL_FLAG_OLD))
+    uint32_t hflags = __atomic_load_n(&holder->flags, __ATOMIC_RELAXED);
+    if ((hflags & (NPL_FLAG_OLD | NPL_FLAG_REMEMBERED)) == NPL_FLAG_OLD &&
+        npl_is_ptr(value) &&
+        !(__atomic_load_n(&npl_header(value)->flags, __ATOMIC_RELAXED) &
+          NPL_FLAG_OLD))
         npl_gc_remember_internal(holder);
 }
 
@@ -1276,6 +1279,7 @@ char *npl_fixnum_to_string(int64_t v);
 /* Internal module interfaces. */
 void *npl_alloc_object(size_t size);
 void npl_gc_collect_minor_internal(void);
+int npl_gc_minor_due_internal(void);
 void npl_runtime_oom_internal(void);
 void npl_gc_mark_candidate_internal(NplVal value);
 uintptr_t npl_gc_swap_stack_bottom(uintptr_t stack_bottom);

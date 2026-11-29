@@ -169,7 +169,10 @@ NplVal npl_ffi_foreign_free(NplVal value)
 
 NplVal npl_ffi_foreign_size(NplVal value)
 {
+    NPL_SHARED_GUARD();
     NplPointer *pointer = ffi_pointer_object(value, "foreign-size");
+    if (pointer->sized && !ffi_block_live(pointer))
+        return npl_fixnum(0);
     return npl_ffi_from_uint64((uint64_t)pointer->size);
 }
 

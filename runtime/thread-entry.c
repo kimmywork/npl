@@ -152,8 +152,16 @@ void *npl_thread_entry(void *argument)
 
     /* Unified termination: normal return, uncaught raise (longjmp), or
      * cooperative cancellation (longjmp). A longjmp may have skipped frames
-     * holding the shared-object lock. */
+     * holding the shared-object lock or a blocked-GC region, and
+     * npl_thread_finish_current / npl_thread_terminate excluded this thread
+     * before jumping. Re-include before allocating terminated_exception so
+     * the heap allocation participates normally in STW coordination. */
     npl_shared_release_all();
+    if (context->blocked || context->blocked_depth > 0) {
+        context->blocked_depth = 1;
+        npl_gc_block_end();
+    }
+    npl_gc_include();
     /* A termination request can arrive after this thread's last poll. The
      * terminator sets cancel_requested under npl_sched_lock and waits for
      * TERMINATED, so resolve the pending request under that same lock BEFORE

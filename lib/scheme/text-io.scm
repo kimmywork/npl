@@ -16,6 +16,11 @@
           ((eof-object? c)
            (if (null? characters) c (list->string (reverse characters))))
           ((char=? c #\newline) (list->string (reverse characters)))
+          ((char=? c #\return)
+           (let ((next (peek-char in)))
+             (if (and (char? next) (char=? next #\newline))
+                 (read-char in)))
+           (list->string (reverse characters)))
           (else (loop (cons c characters))))))))
 
 (define (read-string k . port)
@@ -49,13 +54,14 @@
 (define (char-ready? . port) (npl_port_ready_p (input-port-argument port)))
 (define (u8-ready? . port) (npl_byte_ready_p (input-port-argument port)))
 
-; The feature identifiers cond-expand accepts (frontend/library.npl).
-; NPL is a POSIX-only implementation at this stage; add platform-specific
-; identifiers when a platform primitive exists.
+; The feature identifiers cond-expand accepts (frontend/platform.npl).
 (define (features)
-  (append
-    (list 'r7rs 'npl 'full-unicode 'ratios 'exact-closed 'exact-complex
-          'ieee-float 'posix 'unix 'srfi-18 'srfi-46 'srfi-48 'srfi-88
-          'srfi-89 'srfi-105 'srfi-149 'srfi-149-compatible
-          'srfi-230 'virtual-threads)
-    (npl_platform_features)))
+  (let ((plat (npl_platform_features)))
+    (append
+      (list 'r7rs 'npl 'full-unicode 'ratios 'exact-closed 'exact-complex
+            'ieee-float)
+      (if (memq 'windows plat) '() (list 'posix 'unix))
+      (list 'srfi-18 'srfi-46 'srfi-48 'srfi-88
+            'srfi-89 'srfi-105 'srfi-149 'srfi-149-compatible
+            'srfi-230 'virtual-threads)
+      plat)))

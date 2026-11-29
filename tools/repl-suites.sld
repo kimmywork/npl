@@ -522,7 +522,7 @@
                                            "(#t #t)")
                                  #f)))))
         (remove-tree work)
-        (if (null? FAILURES)
+        (if (and ok (null? FAILURES))
             (begin
               (display "npli REPL and script mode: PASS")
               (newline)

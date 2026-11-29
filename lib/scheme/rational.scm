@@ -89,14 +89,20 @@
   (if (raw-less exponent 0)
       (rational-divide 1 (power-loop base (raw-subtract 0 exponent) 1))
       (power-loop base exponent 1)))
-; Non-integer exponents (exp/log based) remain outside this bounded policy.
 (define (expt base exponent)
   (if (if (number? base) (number? exponent) #f)
       (if (integer? exponent)
           (if (npl_inexact_p exponent)
               (inexact (integer-power (inexact base) (npl_inexact_op 5 exponent)))
               (integer-power base exponent))
-          (argument-error "expt" "expected an integer exponent" exponent))
+          (if (zero? base)
+              (if (raw-less 0 (npl_complex_real exponent))
+                  (if (if (exact? base) (exact? exponent) #f) 0 0.0)
+                  (if (zero? exponent) 1.0
+                      (argument-error "expt" "zero raised to non-positive power"
+                                      exponent)))
+              (npl_inexact_op 13
+                (raw-multiply exponent (npl_inexact_op 14 base)))))
       (argument-error "expt" "expected a number"
                       (if (number? base) exponent base))))
 (define (square value) (if (number? value) (raw-multiply value value)

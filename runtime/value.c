@@ -146,6 +146,9 @@ NplVal npl_record_length(NplVal value)
  * with the named fields replaced. */
 NplVal npl_record_update(int64_t argc, NplVal *argv)
 {
+    if (argc < 3)
+        npl_primitive_error("record-update", "wrong number of arguments",
+                            npl_fixnum(argc));
     NplVal type = argv[0];
     NplVector *record = require_record(argv[1], type, "record-update");
     if (!npl_record_type_p_internal(type))
@@ -154,12 +157,17 @@ NplVal npl_record_update(int64_t argc, NplVal *argv)
     NplVector *target = (NplVector *)npl_header(copy);
     NplVal names = argv[2];
     for (int64_t i = 3; i < argc; i++, names = npl_pair_ptr(names)->cdr) {
+        if (!npl_is_ptr(names) || npl_header(names)->tag != BOX_PAIR)
+            npl_primitive_error("record-update", "expected a field list",
+                                names);
         NplVal name = npl_pair_ptr(names)->car;
         uint32_t slot = 1;
         NplVal fields = ((NplVector *)npl_header(type))->data[2];
-        for (; !npl_is_nil(fields); slot++, fields = npl_pair_ptr(fields)->cdr)
+        for (; npl_is_ptr(fields) && npl_header(fields)->tag == BOX_PAIR;
+             slot++, fields = npl_pair_ptr(fields)->cdr)
             if (npl_pair_ptr(fields)->car == name) break;
-        if (npl_is_nil(fields))
+        if (!npl_is_ptr(fields) || npl_header(fields)->tag != BOX_PAIR ||
+            slot >= target->length)
             npl_primitive_error("record-update", "unknown field", name);
         target->data[slot] = argv[i];
         npl_gc_write_barrier(target, argv[i]);
@@ -448,6 +456,8 @@ NplVal npl_closure_set_name(NplVal value, NplVal name)
     if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE)
         return value;
     NplClosure *closure = (NplClosure *)npl_header(value);
+    if (closure->header.flags & NPL_FLAG_LITERAL)
+        return value;
     closure->captures[closure->capture_count] = name;
     npl_gc_write_barrier(closure, name);
     return value;
@@ -567,9 +577,9 @@ NplVal npl_freeze_literal(NplVal value)
 }
 
 void npl_set_car(NplVal pair, NplVal val) {
-    if (!npl_is_ptr(pair)) return;
+    if (!npl_is_ptr(pair) || npl_pair_ptr(pair)->header.tag != BOX_PAIR)
+        npl_primitive_error("set-car!", "expected a pair", pair);
     NplPair *p = npl_pair_ptr(pair);
-    if (p->header.tag != BOX_PAIR) return;
     if (p->header.flags & NPL_FLAG_LITERAL)
         npl_primitive_error("set-car!", "cannot mutate a literal", pair);
     p->car = val;
@@ -577,9 +587,9 @@ void npl_set_car(NplVal pair, NplVal val) {
 }
 
 void npl_set_cdr(NplVal pair, NplVal val) {
-    if (!npl_is_ptr(pair)) return;
+    if (!npl_is_ptr(pair) || npl_pair_ptr(pair)->header.tag != BOX_PAIR)
+        npl_primitive_error("set-cdr!", "expected a pair", pair);
     NplPair *p = npl_pair_ptr(pair);
-    if (p->header.tag != BOX_PAIR) return;
     if (p->header.flags & NPL_FLAG_LITERAL)
         npl_primitive_error("set-cdr!", "cannot mutate a literal", pair);
     p->cdr = val;

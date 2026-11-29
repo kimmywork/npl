@@ -70,6 +70,7 @@ typedef struct NplEscapeFrame {
     uint64_t id;
     NplVal value;
     NplTailContext *saved_tail_context;
+    NplTailBuffer *saved_tail_buffers;
     uintptr_t saved_stack_limit;
 } NplEscapeFrame;
 
@@ -172,6 +173,7 @@ typedef struct NplThreadContext {
      * blocking call publishes its snapshot first and stays parked. */
     int gc_excluded;
     int blocked;
+    int blocked_depth;
     /* Only blocked contexts that are still counted in g_active_mutators
      * contribute to g_blocked_mutators; an excluded mutator must not reduce
      * the stop-world expectation twice. */
@@ -229,5 +231,17 @@ NplThreadContext *npl_thread_attach_exact(uintptr_t stack_bottom);
 /* coordinator.c hooks, called by thread.c on attach/detach. */
 void npl_coordinator_attach_internal(NplThreadContext *context);
 void npl_coordinator_detach_internal(NplThreadContext *context);
+
+/* Capture registers and stack marker in the caller's live frame so a
+ * concurrent GC never scans a popped npl_gc_block_begin() frame. */
+void npl_gc_block_begin_at(uintptr_t marker);
+#define npl_gc_block_begin()                                                  \
+    do {                                                                      \
+        NplThreadContext *npl_gb_ctx_ = npl_ctx();                            \
+        uintptr_t npl_gb_marker_ = (uintptr_t)(void *)&npl_gb_ctx_;           \
+        if (npl_gb_ctx_->blocked_depth == 0)                                  \
+            (void)setjmp(npl_gb_ctx_->registers);                             \
+        npl_gc_block_begin_at(npl_gb_marker_);                                \
+    } while (0)
 
 #endif /* NPL_THREAD_H */

@@ -230,8 +230,14 @@
     (cons "set-car!" (lambda (pair value) (set-car! pair value)))
     (cons "set-cdr!" (lambda (pair value) (set-cdr! pair value)))
     (cons "null?" (lambda (value) (syntax-eval-boolean (null? value))))
-    (cons "pair?" (lambda (value) (syntax-eval-boolean (pair? value))))
-    (cons "list?" (lambda (value) (syntax-eval-boolean (syntax-list? value))))
+    (cons "pair?"
+          (lambda (value)
+            (syntax-eval-boolean
+              (if (pair? value) (not (syntax-atomic? value)) #f))))
+    (cons "list?"
+          (lambda (value)
+            (syntax-eval-boolean
+              (if (syntax-atomic? value) #f (syntax-list? value)))))
     (cons "list"
           (lambda arguments arguments))
     (cons "length" (lambda (values) (syntax-length values)))
@@ -319,7 +325,9 @@
     (cons "integer?"
           (lambda (value) (syntax-eval-boolean (npl_integer_p value))))
     (cons "exact?"
-          (lambda (value) (syntax-eval-boolean (npl_integer_p value))))
+          (lambda (value)
+            (syntax-eval-boolean
+              (if (number? value) (not (npl_inexact_p value)) #f))))
     (cons "inexact?"
           (lambda (value) (syntax-eval-boolean (npl_inexact_p value))))
     (cons "+" (lambda arguments (syntax-eval-sum arguments 0)))

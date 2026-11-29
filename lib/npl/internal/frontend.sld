@@ -116,6 +116,12 @@
       (vector-set! session 17 (cell-get LIBRARY-NEXT-ID))
       (vector-set! session 18 (cell-get TRANSCRIPTION-ALIASES))
       (vector-set! session 19 (cell-get TRANSCRIPTION-MACRO-ALIASES))
+      (vector-set! session 20 (cell-get PHASE-VALUE-ENV))
+      (vector-set! session 21 (cell-get PHASE-MACRO-ENV))
+      (vector-set! session 22 (cell-get SYNTAX-EVAL-LOCAL-MACROS))
+      (vector-set! session 23 (cell-get SYNTAX-SOURCE-MARKS))
+      (vector-set! session 24 (cell-get TOP-DEFINITION-PREFIX))
+      (vector-set! session 25 (cell-get TOP-VALUE-ENVIRONMENT))
       session)
 
     (define (frontend-activate-state! session)
@@ -136,13 +142,22 @@
       (cell-set! LIBRARY-NEXT-ID (vector-ref session 17))
       (cell-set! TRANSCRIPTION-ALIASES (vector-ref session 18))
       (cell-set! TRANSCRIPTION-MACRO-ALIASES (vector-ref session 19))
+      (cell-set! PHASE-VALUE-ENV (vector-ref session 20))
+      (cell-set! PHASE-MACRO-ENV (vector-ref session 21))
+      (cell-set! SYNTAX-EVAL-LOCAL-MACROS (vector-ref session 22))
+      (cell-set! SYNTAX-SOURCE-MARKS (vector-ref session 23))
+      (cell-set! TOP-DEFINITION-PREFIX (vector-ref session 24))
+      (cell-set! TOP-VALUE-ENVIRONMENT (vector-ref session 25))
       session)
 
+    (define (frontend-blank-session)
+      (vector FRONTEND-SESSION-TAG () ()
+              () () 0 () 0 () 1000000000 0 0
+              "" () () () () 0 () ()
+              () () () () "" ()))
+
     (define (frontend-current-state)
-      (frontend-capture-state!
-        (vector FRONTEND-SESSION-TAG () ()
-                () () 0 () 0 () 1000000000 0 0
-                "" () () () () 0 () ())))
+      (frontend-capture-state! (frontend-blank-session)))
 
     (define (frontend-set-standard-root! root)
       (library-set-standard-root! root))
@@ -156,10 +171,7 @@
 
     (define (make-frontend-session)
       (let ((previous (frontend-current-state))
-            (session
-              (vector FRONTEND-SESSION-TAG () ()
-                      () () 0 () 0 () 1000000000 0 0
-                      "" () () () () 0 () ())))
+            (session (frontend-blank-session)))
         (cell-set! EXPAND-REQUIRE-BOUND 0)
         (cell-set! TRANSCRIPTION-ALIASES ())
         (cell-set! TRANSCRIPTION-MACRO-ALIASES ())
@@ -274,44 +286,121 @@
     (define (frontend-bytevector-items->runtime items)
       (frontend-runtime-bytevector items))
 
-    (define (frontend-datum->runtime datum)
+    (define (frontend-seen-lookup datum seen)
       (cond
-        ((number? datum) datum)
-        ((null? datum) ())
-        ((datum-symbol? datum)
-         (frontend-runtime-symbol (datum-symbol-name datum)))
-        ((datum-keyword? datum)
-         (string->keyword (datum-keyword-name datum)))
-        ; A copy: the evaluator marks constants immutable
-        ; (evaluator-compile.scm eval-literal), and the datum's text belongs
-        ; to the frontend.
-        ((datum-string? datum)
-         (let ((text (datum-string-text datum)))
-           (substring text 0 (string-length text))))
-        ((datum-char? datum) (integer->char (datum-char-code datum)))
-        ((datum-vector? datum)
-         (list->vector
-           (frontend-runtime-list (datum-vector-items datum))))
-        ((datum-bytevector? datum)
-         (frontend-runtime-bytevector (datum-bytevector-items datum)))
-        ((datum-true? datum) #t)
-        ((datum-false? datum) #f)
-        ((pair? datum)
-         (cons (frontend-datum->runtime (car datum))
-               (frontend-datum->runtime (cdr datum))))
-        (else (fatal "cannot convert frontend datum"))))
+        ((null? seen) #f)
+        ((eq? (car (car seen)) datum) (car seen))
+        (else (frontend-seen-lookup datum (cdr seen)))))
+
+    (define (frontend-false-list n acc)
+      (if (= n 0) acc (frontend-false-list (- n 1) (cons #f acc))))
+
+    (define (frontend-datum->runtime-seen datum seen-cell)
+      (let ((existing (frontend-seen-lookup datum (cell-get seen-cell))))
+        (if existing
+            (cdr existing)
+            (cond
+              ((number? datum) datum)
+              ((null? datum) ())
+              ((datum-symbol? datum)
+               (frontend-runtime-symbol (datum-symbol-name datum)))
+              ((datum-keyword? datum)
+               (string->keyword (datum-keyword-name datum)))
+              ; A copy: the evaluator marks constants immutable
+              ; (evaluator-compile.scm eval-literal), and the datum's text belongs
+              ; to the frontend.
+              ((datum-string? datum)
+               (let ((text (datum-string-text datum)))
+                 (substring text 0 (string-length text))))
+              ((datum-char? datum) (integer->char (datum-char-code datum)))
+              ((datum-vector? datum)
+               (let* ((items (datum-vector-items datum))
+                      (count (raw-list-count items 0))
+                      (vec (list->vector (frontend-false-list count ()))))
+                 (cell-set! seen-cell (cons (cons datum vec) (cell-get seen-cell)))
+                 (let loop ((rest items) (i 0))
+                   (if (null? rest)
+                       vec
+                       (begin
+                         (vector-set! vec i
+                                      (frontend-datum->runtime-seen (car rest) seen-cell))
+                         (loop (cdr rest) (+ i 1)))))))
+              ((datum-bytevector? datum)
+               (frontend-runtime-bytevector (datum-bytevector-items datum)))
+              ((datum-true? datum) #t)
+              ((datum-false? datum) #f)
+              ((pair? datum)
+               (let ((cell-pair (cons #f #f)))
+                 (cell-set! seen-cell (cons (cons datum cell-pair) (cell-get seen-cell)))
+                 (set-car! cell-pair (frontend-datum->runtime-seen (car datum) seen-cell))
+                 (set-cdr! cell-pair (frontend-datum->runtime-seen (cdr datum) seen-cell))
+                 cell-pair))
+              (else (fatal "cannot convert frontend datum"))))))
+
+    (define (frontend-datum->runtime datum)
+      (frontend-datum->runtime-seen datum (cell ())))
+
+    (define (frontend-bytevector->list bv index len)
+      (if (= index len)
+          ()
+          (cons (bytevector-u8-ref bv index)
+                (frontend-bytevector->list bv (+ index 1) len))))
+
+    (define (frontend-vector->datum-list vec index len seen-cell)
+      (if (= index len)
+          ()
+          (cons (frontend-runtime->datum-seen (vector-ref vec index) seen-cell)
+                (frontend-vector->datum-list vec (+ index 1) len seen-cell))))
+
+    ; Direct in-memory conversion from runtime Scheme datum to frontend datum,
+    ; preserving shared/cyclic structure without write+reparse overhead.
+    (define (frontend-runtime->datum-seen value seen-cell)
+      (let ((existing (frontend-seen-lookup value (cell-get seen-cell))))
+        (if existing
+            (cdr existing)
+            (cond
+              ((null? value) ())
+              ((eq? value #t) (datum-true))
+              ((eq? value #f) (datum-false))
+              ((number? value) value)
+              ((symbol? value) (datum-symbol (symbol->string value)))
+              ((keyword? value) (datum-keyword (keyword->string value)))
+              ((string? value) (datum-string value))
+              ((char? value) (datum-char (char->integer value)))
+              ((bytevector? value)
+               (datum-bytevector
+                 (frontend-bytevector->list value 0 (bytevector-length value))))
+              ((vector? value)
+               (let ((box (datum-vector ())))
+                 (cell-set! seen-cell (cons (cons value box) (cell-get seen-cell)))
+                 (set-cdr! box
+                   (frontend-vector->datum-list
+                     value 0 (vector-length value) seen-cell))
+                 box))
+              ((pair? value)
+               (let ((cell-pair (cons #f #f)))
+                 (cell-set! seen-cell (cons (cons value cell-pair) (cell-get seen-cell)))
+                 (set-car! cell-pair
+                   (frontend-runtime->datum-seen (car value) seen-cell))
+                 (set-cdr! cell-pair
+                   (frontend-runtime->datum-seen (cdr value) seen-cell))
+                 cell-pair))
+              (else (fatal "cannot evaluate non-datum value"))))))
+
+    (define (frontend-runtime->datum value)
+      (frontend-runtime->datum-seen value (cell ())))
 
     (define (frontend-expand-datum session datum)
       (let ((previous (frontend-current-state)))
-        (frontend-activate-state! session)
-        (let ((result
-                (with-frontend-errors
-                  (lambda ()
-                    (let ((forms
-                            (parse-source-text (frontend-datum-source datum))))
-                      (if (not (= (raw-list-count forms 0) 1))
-                          (fatal "interaction must contain one datum"))
-                      (frontend-expand-form session (car forms)))))))
-          (frontend-capture-state! session)
-          (frontend-activate-state! previous)
-          result)))))
+        (dynamic-wind
+          (lambda () (frontend-activate-state! session))
+          (lambda ()
+            (let ((result
+                    (with-frontend-errors
+                      (lambda ()
+                        (frontend-expand-form
+                          session (frontend-runtime->datum datum))))))
+              (if (not (frontend-error? result))
+                  (frontend-capture-state! session))
+              result))
+          (lambda () (frontend-activate-state! previous)))))))

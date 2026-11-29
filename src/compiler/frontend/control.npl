@@ -290,6 +290,12 @@
               (cons (cons (cons value (cons argument ())) ()) ())))))
       value))
 
+(define (control-thunk-value value)
+  (if (if (sym-atom? value) (control-primitive-name? (cdr value)) #f)
+      (control-transform-lambda
+        (cons 212 (cons () (cons (cons (cons value ()) ()) ()))))
+      value))
+
 ; A call of a closure value with a literal continuation is marked for the
 ; backend's direct-entry fast path (direct-calls.npl
 ; control-closure-call-site?).
@@ -342,7 +348,7 @@
         (core-single-let
           (cons (control-symbol segment-name)
                 (control-segment continuation))
-          (cons (car procedures)
+          (cons (control-thunk-value (car procedures))
             (cons
               (control-segment
                 (control-values-collector
@@ -391,9 +397,9 @@
   (control-evaluate-list
     (cdr application) ()
     (lambda (procedures)
-      (let ((before (car procedures)))
-        (let ((thunk (car (cdr procedures))))
-          (let ((after (car (cdr (cdr procedures)))))
+      (let ((before (control-thunk-value (car procedures))))
+        (let ((thunk (control-thunk-value (car (cdr procedures)))))
+          (let ((after (control-thunk-value (car (cdr (cdr procedures))))))
             (let ((frame-name (control-fresh-name "_npl_wind_frame_")))
               (let ((before-name (control-fresh-name "_npl_before_value_")))
                 (let ((body-name (control-fresh-name "_npl_body_values_")))
@@ -490,15 +496,23 @@
                                                     continuation)))))))))))))))))))
 
 (define (control-cps-if-branches test expression continuation)
-  (cons 213
-    (cons test
-      (cons
-        (control-cps-expression
-          (car (cdr (cdr expression))) continuation)
-        (cons
-          (control-cps-expression
-            (car (cdr (cdr (cdr expression)))) continuation)
-          ())))))
+  (if (sym-atom? continuation)
+      (cons 213
+        (cons test
+          (cons
+            (control-cps-expression
+              (car (cdr (cdr expression))) continuation)
+            (cons
+              (control-cps-expression
+                (car (cdr (cdr (cdr expression)))) continuation)
+              ()))))
+      (let ((name (control-fresh-name "_npl_if_k_")))
+        (cons 214
+          (cons (cons (cons (control-symbol name) continuation) ())
+                (cons (cons (control-cps-if-branches
+                              test expression (control-symbol name))
+                            ())
+                      ()))))))
 
 (define (control-cps-if expression continuation)
   (let ((test (car (cdr expression))))

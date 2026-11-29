@@ -68,7 +68,7 @@ static int g_all_count;
 static int g_all_capacity;
 static VThreadQueue *g_queues;
 static int g_queues_count;      /* fixed once the first item is enqueued */
-static int g_next_carrier;      /* round-robin for newly started threads */
+static unsigned int g_next_carrier; /* round-robin for newly started threads */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
 static int g_shutdown;
@@ -634,10 +634,6 @@ void npl_virtual_thread_shutdown(void)
         g_helper_count = 0;
         g_helper_capacity = 0;
     }
-    free(g_all);
-    g_all = NULL;
-    g_all_count = 0;
-    g_all_capacity = 0;
     if (g_carrier_handles) {
         /* pthread_join is an unwrapped C wait with no poll site. */
         npl_gc_exclude();
@@ -647,6 +643,10 @@ void npl_virtual_thread_shutdown(void)
         free(g_carrier_handles);
         g_carrier_handles = NULL;
     }
+    free(g_all);
+    g_all = NULL;
+    g_all_count = 0;
+    g_all_capacity = 0;
     free(g_queues);
     g_queues = NULL;
     g_queues_count = 0;

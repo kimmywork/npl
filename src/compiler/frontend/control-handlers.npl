@@ -10,8 +10,8 @@
   (control-evaluate-list
     (cdr application) ()
     (lambda (procedures)
-      (let ((handler (car procedures)))
-        (let ((thunk (car (cdr procedures))))
+      (let ((handler (control-procedure-value (car procedures))))
+        (let ((thunk (control-thunk-value (car (cdr procedures)))))
           (let ((frame-name (control-fresh-name "_npl_handler_frame_")))
             (let ((body-name (control-fresh-name "_npl_handler_values_")))
               (let ((body-continuation

@@ -385,6 +385,47 @@ int npl_win32_rmdir(const char *path)
     return rc;
 }
 
+FILE *npl_win32_fopen(const char *path, const char *mode)
+{
+    wchar_t *wpath = utf8_to_wide(path);
+    wchar_t *wmode = utf8_to_wide(mode);
+    if (!wpath || !wmode) {
+        free(wpath);
+        free(wmode);
+        errno = EINVAL;
+        return NULL;
+    }
+    FILE *fp = _wfopen(wpath, wmode);
+    int saved = errno;
+    free(wpath);
+    free(wmode);
+    errno = saved;
+    return fp;
+}
+
+int npl_win32_file_exists(const char *path)
+{
+    wchar_t *wpath = utf8_to_wide(path);
+    if (!wpath) return 0;
+    int exists = _waccess(wpath, 0) == 0;
+    free(wpath);
+    return exists;
+}
+
+int npl_win32_unlink(const char *path)
+{
+    wchar_t *wpath = utf8_to_wide(path);
+    if (!wpath) {
+        errno = EINVAL;
+        return -1;
+    }
+    int rc = _wunlink(wpath);
+    int saved = errno;
+    free(wpath);
+    errno = saved;
+    return rc;
+}
+
 char *npl_win32_executable_path(void)
 {
     DWORD cap = MAX_PATH;

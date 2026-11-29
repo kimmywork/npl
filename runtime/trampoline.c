@@ -106,6 +106,9 @@ void npl_apply_tail(int64_t argc, NplVal *argv)
     for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest)) {
         if (!npl_is_ptr(rest) || npl_header(rest)->tag != BOX_PAIR)
             npl_primitive_error("apply", "expected a proper list", list);
+        if ((spread & 1023) == 1023) npl_safepoint_poll();
+        if (spread >= (int64_t)UINT32_MAX - fixed - 1)
+            npl_primitive_error("apply", "argument list too long", list);
         spread++;
     }
     int64_t count = fixed + spread + 1;
@@ -275,13 +278,16 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
     context.stack_limit = NPL_STACK_LIMIT_GET();
     context.saved_segment = CTX->current_segment;
 
+    int saved_shared = npl_shared_depth();
+    int saved_cleanup = npl_cleanup_depth();
     NplVal result = npl_nil();
     argv = context.arguments;
     if (setjmp(context.unwind) != 0) {
         /* A primitive error unwound to here: its handler call is pending.
-         * Any shared-object lock held by the discarded frames must be
-         * released before the handler can run (shared-lock.c). */
-        npl_shared_release_all();
+         * Release only locks and cleanup buffers acquired inside this
+         * trampoline so outer C callers keep their own frames intact. */
+        npl_cleanup_release_to(saved_cleanup);
+        npl_shared_release_to(saved_shared);
         NPL_STACK_LIMIT_SET(context.stack_limit);
         CTX->current_segment = context.saved_segment;
         function = context.function;
@@ -395,6 +401,8 @@ static NplVal escape_continuation(NplVal environment, int64_t argc,
     exit(1);
 }
 
+static void tail_buffers_release_to(NplTailBuffer *checkpoint);
+
 /* Retained for the runtime ABI.  The self-hosted compiler lowers call/cc
  * through control conversion, so no emitted program calls this entry point;
  * keep it for C extensions that link the runtime directly. */
@@ -409,7 +417,10 @@ NplVal npl_call_cc(NplVal procedure)
     NplEscapeFrame *frame = &CTX->escape_frames[index];
     frame->id = CTX->next_escape_id++;
     frame->saved_tail_context = CTX->tail_context;
+    frame->saved_tail_buffers = CTX->tail_buffers;
     frame->saved_stack_limit = NPL_STACK_LIMIT_GET();
+    int saved_shared = npl_shared_depth();
+    int saved_cleanup = npl_cleanup_depth();
 
     NplVal result;
     if (setjmp(frame->jump) == 0) {
@@ -418,7 +429,9 @@ NplVal npl_call_cc(NplVal procedure)
         NplVal argv[1] = { continuation };
         result = npl_apply(procedure, 1, argv);
     } else {
-        npl_shared_release_all();
+        tail_buffers_release_to(frame->saved_tail_buffers);
+        npl_cleanup_release_to(saved_cleanup);
+        npl_shared_release_to(saved_shared);
         result = frame->value;
         NPL_STACK_LIMIT_SET(frame->saved_stack_limit);
     }
@@ -519,6 +532,8 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     arguments[argc] = continuation;
     CTX->sync_frame = &frame;
 
+    int saved_shared = npl_shared_depth();
+    int saved_cleanup = npl_cleanup_depth();
     if (setjmp(frame.jump) == 0) {
         NplVal result = npl_trampoline(function, environment, argc + 1,
                                        arguments);
@@ -530,7 +545,8 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
 
     /* npl_raise already made the sentinel's parent the current handler. */
     tail_buffers_release_to(frame.saved_tail_buffers);
-    npl_shared_release_all();
+    npl_cleanup_release_to(saved_cleanup);
+    npl_shared_release_to(saved_shared);
     CTX->sync_frame = frame.previous;
     free(arguments);
     CTX->tail_context = frame.saved_tail_context;

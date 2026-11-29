@@ -82,10 +82,12 @@
 (define (fill-datum-placeholder placeholder datum)
   (if (eq? placeholder UNRESOLVED-DATUM)
       datum
-      (begin
-        (set-car! placeholder (car datum))
-        (set-cdr! placeholder (cdr datum))
-        placeholder)))
+      (if (pair? datum)
+          (begin
+            (set-car! placeholder (car datum))
+            (set-cdr! placeholder (cdr datum))
+            placeholder)
+          datum)))
 
 (define (parse-datum-label cur label)
   (if (not (null? (datum-label-entry (cell-get DATUM-LABELS) label)))

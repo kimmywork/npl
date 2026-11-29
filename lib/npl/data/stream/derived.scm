@@ -359,9 +359,6 @@
     (unfold-stream base)))
 
 (define (stream-unfolds proc seed)
-  (define (value-count)
-    (call-with-values (lambda () (proc seed))
-                      (lambda values (- (length values) 1))))
   (define result-stream
     (stream-lambda (seed)
       (call-with-values
@@ -378,15 +375,17 @@
               ((not result) (output-stream (stream-cdr results) index))
               ((null? result) stream-null)
               (else (error "stream-unfolds: invalid result" result))))))
-  (define (output-streams results)
-    (let loop ((index (value-count)) (outputs '()))
-      (if (zero? index)
-          (apply values outputs)
-          (loop (- index 1)
-                (cons (output-stream results index) outputs)))))
   (if (not (procedure? proc))
       (error "stream-unfolds: non-procedural argument" proc)
-      (output-streams (result-stream seed))))
+      (call-with-values
+       (lambda () (proc seed))
+       (lambda (next . first-results)
+         (let ((results (stream-cons first-results (result-stream next))))
+           (let loop ((index (length first-results)) (outputs '()))
+             (if (zero? index)
+                 (apply values outputs)
+                 (loop (- index 1)
+                       (cons (output-stream results index) outputs)))))))))
 
 (define (stream-zip . streams)
   (cond ((null? streams) (error "stream-zip: no streams"))

@@ -198,7 +198,8 @@
      (if (pair? v)
        (match-one v
                   (p . tmp)
-                  (match-quasiquote tmp rest g+s sk fk)
+                  g+s
+                  (match-quasiquote tmp rest g+s sk fk i)
                   fk
                   i)
        fk))

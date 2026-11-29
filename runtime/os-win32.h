@@ -35,6 +35,11 @@ char *npl_win32_make_temp_dir(char *root_buf, size_t root_cap);
 /* UTF-8 directory removal via _wrmdir (preserves errno on failure). */
 int npl_win32_rmdir(const char *path);
 
+/* UTF-8 file helpers via _wfopen / _waccess / _wunlink. */
+FILE *npl_win32_fopen(const char *path, const char *mode);
+int npl_win32_file_exists(const char *path);
+int npl_win32_unlink(const char *path);
+
 /* Absolute executable path (malloc'd UTF-8 with '/' separators), or NULL. */
 char *npl_win32_executable_path(void);
 

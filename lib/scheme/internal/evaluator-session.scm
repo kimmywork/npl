@@ -243,7 +243,7 @@
 (define (eval-definition-form? expression)
   (if (pair? expression)
       (memq (car expression) '(define define-syntax define-values
-                               define-record-type))
+                               define-record-type import begin-for-syntax))
       #f))
 
 ; Every value of the last form is returned (it runs in tail position).
@@ -286,7 +286,11 @@
           (eval-load-forms port environment)))))
 
 (define (eval-load-file filename environment)
-  (eval-load-forms (open-input-file filename) environment))
+  (let ((port (open-input-file filename)))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda () (eval-load-forms port environment))
+      (lambda () (close-input-port port)))))
 
 ; Text of an uncaught raise, as compiled programs report it
 ; (npl_report_error_object): the message, then ": " and each irritant.

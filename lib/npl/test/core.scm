@@ -103,42 +103,57 @@
   (if name (set! TEST-NAME name))
   #t)
 
+(define (test-skip-pending? name)
+  (if (> TEST-SKIP-NEXT 0)
+      (begin
+        (ensure-runner)
+        (set! TEST-TOTAL (+ TEST-TOTAL 1))
+        (set! TEST-SKIP-NEXT (- TEST-SKIP-NEXT 1))
+        (set! TEST-SKIP (+ TEST-SKIP 1))
+        (display "SKIP ")
+        (display name)
+        (newline)
+        #t)
+      #f))
+
 (define (%test-assert name thunk)
-  (guard (condition
-          (#t (test-record! name #f "raised an exception")))
-    (test-record! name (if (thunk) #t #f) "")))
+  (if (not (test-skip-pending? name))
+      (guard (condition
+              (#t (test-record! name #f "raised an exception")))
+        (test-record! name (if (thunk) #t #f) ""))))
 
 (define (test-value-equal? actual expected)
-  (if (eqv? actual expected)
-      #t
-      (if (if (string? actual) (string? expected) #f)
-          (string=? actual expected)
-          #f)))
+  (equal? actual expected))
 
 (define (%test-equal name thunk expected)
-  (guard (condition
-          (#t (test-record! name #f "raised an exception")))
-    (test-record! name (test-value-equal? (thunk) expected) "values differ")))
+  (if (not (test-skip-pending? name))
+      (guard (condition
+              (#t (test-record! name #f "raised an exception")))
+        (test-record! name (test-value-equal? (thunk) expected) "values differ"))))
 
 (define (%test-eqv name thunk expected)
-  (guard (condition
-          (#t (test-record! name #f "raised an exception")))
-    (test-record! name (eqv? (thunk) expected) "values differ")))
+  (if (not (test-skip-pending? name))
+      (guard (condition
+              (#t (test-record! name #f "raised an exception")))
+        (test-record! name (eqv? (thunk) expected) "values differ"))))
 
 (define (%test-eq name thunk expected)
-  (guard (condition
-          (#t (test-record! name #f "raised an exception")))
-    (test-record! name (eq? (thunk) expected) "values differ")))
+  (if (not (test-skip-pending? name))
+      (guard (condition
+              (#t (test-record! name #f "raised an exception")))
+        (test-record! name (eq? (thunk) expected) "values differ"))))
 
 (define (%test-inexact name thunk expected)
-  (guard (condition
-          (#t (test-record! name #f "raised an exception")))
-    (test-record! name (= (thunk) expected) "values differ")))
+  (if (not (test-skip-pending? name))
+      (guard (condition
+              (#t (test-record! name #f "raised an exception")))
+        (test-record! name (= (thunk) expected) "values differ"))))
 
 (define (%test-error name thunk)
-  (guard (condition (#t (test-record! name #t "")))
-    (thunk)
-    (test-record! name #f "expected an error")))
+  (if (not (test-skip-pending? name))
+      (guard (condition (#t (test-record! name #t "")))
+        (thunk)
+        (test-record! name #f "expected an error"))))
 
 (define (%test-group name thunk)
   (let ((saved-name TEST-NAME)
@@ -204,28 +219,28 @@
     ((_ name expr) (%test-assert name (lambda () expr)))))
 
 (define-syntax test-equal
-  (syntax-rules ()
+  (syntax-rules (lambda)
     ((_ name (lambda formals body ...) expected)
      (%test-equal name (lambda formals body ...) expected))
     ((_ expected expr) (%test-equal 'test-equal (lambda () expr) expected))
     ((_ name expected expr) (%test-equal name (lambda () expr) expected))))
 
 (define-syntax test-eqv
-  (syntax-rules ()
+  (syntax-rules (lambda)
     ((_ name (lambda formals body ...) expected)
      (%test-eqv name (lambda formals body ...) expected))
     ((_ expected expr) (%test-eqv 'test-eqv (lambda () expr) expected))
     ((_ name expected expr) (%test-eqv name (lambda () expr) expected))))
 
 (define-syntax test-eq
-  (syntax-rules ()
+  (syntax-rules (lambda)
     ((_ name (lambda formals body ...) expected)
      (%test-eq name (lambda formals body ...) expected))
     ((_ expected expr) (%test-eq 'test-eq (lambda () expr) expected))
     ((_ name expected expr) (%test-eq name (lambda () expr) expected))))
 
 (define-syntax test-inexact
-  (syntax-rules ()
+  (syntax-rules (lambda)
     ((_ name (lambda formals body ...) expected)
      (%test-inexact name (lambda formals body ...) expected))
     ((_ expected expr)
@@ -257,5 +272,10 @@
 
 (define-syntax test-group-with-cleanup
   (syntax-rules ()
-    ((_ name body ...)
-     (%test-group name (lambda () body ...)))))
+    ((_ name body ... cleanup)
+     (%test-group name
+       (lambda ()
+         (dynamic-wind
+           (lambda () #f)
+           (lambda () body ...)
+           (lambda () cleanup)))))))

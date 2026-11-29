@@ -66,9 +66,21 @@
               (/ (random-integer) (+ 1 (random-below 10)))
               (random-real)))))
 
-    (define (number-generator) (real-generator))
+    (define (complex-generator)
+      (let ((re (real-generator))
+            (im (real-generator)))
+        (banner-generator
+          '(0 1 -1 0+1i 1+1i -1-1i 0.0+1.0i)
+          (lambda () (make-rectangular (re) (im))))))
+
+    (define (number-generator)
+      (let ((re (real-generator))
+            (cx (complex-generator)))
+        (banner-generator
+          '(0 1 -1 1/2 0.0 1.0 0+1i 1+1i)
+          (lambda () (if (= (random-below 2) 0) (re) (cx))))))
+
     (define (rational-generator) (real-generator))
-    (define (complex-generator) (real-generator))
 
     (define (char-generator)
       (banner-generator
@@ -90,9 +102,10 @@
                     (loop (+ index 1)))))))))
 
     (define (symbol-generator)
-      (banner-generator
-        (list (string->symbol ""))
-        (lambda () (string->symbol (string-generator)))))
+      (let ((strings (string-generator)))
+        (banner-generator
+          (list (string->symbol ""))
+          (lambda () (string->symbol (strings))))))
 
     (define (bytevector-generator)
       (banner-generator

@@ -1,6 +1,6 @@
 (define-library (scheme eval)
   (export environment eval)
-  (import (only (scheme base) cons eq? raise)
+  (import (only (scheme base) cons eq? error procedure?)
           (only (scheme internal eval-runtime) make-environment evaluate))
   (begin
     (define environment-key (cons #f #f))
@@ -10,8 +10,10 @@
         (lambda (key)
           (if (eq? key environment-key)
               engine-environment
-              (raise "environment: invalid access")))))
+              (error "environment: invalid access")))))
 
     (define (eval expression environment-specifier)
       (evaluate expression
-                (environment-specifier environment-key)))))
+                (if (procedure? environment-specifier)
+                    (environment-specifier environment-key)
+                    environment-specifier)))))

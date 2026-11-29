@@ -431,12 +431,16 @@
         ((gen count) (list->vector (generator->list gen count)))))
 
     (define (generator->vector! vector at gen)
-      (let loop ((value (gen)) (count 0) (at at))
-        (cond ((eof-object? value) count)
-              ((>= at (vector-length vector)) count)
-              (else
-               (vector-set! vector at value)
-               (loop (gen) (+ count 1) (+ at 1))))))
+      (let ((limit (vector-length vector)))
+        (let loop ((count 0) (at at))
+          (if (>= at limit)
+              count
+              (let ((value (gen)))
+                (if (eof-object? value)
+                    count
+                    (begin
+                      (vector-set! vector at value)
+                      (loop (+ count 1) (+ at 1)))))))))
 
     (define generator->string
       (case-lambda

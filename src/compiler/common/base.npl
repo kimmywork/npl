@@ -143,11 +143,16 @@
 (define (sanitize-hex-digit d)
   (int->string (if (< d 10) (+ d 48) (+ d 87))))
 
-; The seed dialect has no quotient: split a byte into nibbles by counting.
-(define (sanitize-high-nibble c n)
-  (if (< c 16) n (sanitize-high-nibble (- c 16) (+ n 1))))
+(define (sanitize-hex-digits n acc)
+  (if (< n 16)
+      (string-append (sanitize-hex-digit n) acc)
+      (let ((q (npl_number_quotient n 16)))
+        (sanitize-hex-digits q
+          (string-append (sanitize-hex-digit (- n (* q 16))) acc)))))
 
 (define (sanitize-escape c)
-  (let ((high (sanitize-high-nibble c 0)))
-    (string-append "_" (string-append (sanitize-hex-digit high)
-                         (sanitize-hex-digit (- c (* high 16)))))))
+  (if (< c 256)
+      (let ((high (npl_number_quotient c 16)))
+        (string-append "_" (string-append (sanitize-hex-digit high)
+                             (sanitize-hex-digit (- c (* high 16))))))
+      (string-append "_u" (string-append (sanitize-hex-digits c "") "_"))))

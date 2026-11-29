@@ -24,8 +24,7 @@
     eq-comparator eqv-comparator equal-comparator)
   (import (scheme base) (scheme char)
           (only (scheme inexact) finite?)
-          (only (npl hashtable)
-                string-hash string-ci-hash hash hash-by-identity hash-by-eqv))
+          (npl internal hash))
   (begin
     (define-record-type comparator-type
       (make-comparator-record type-test equality ordering hash)
@@ -450,7 +449,7 @@
       (check-comparator comparator)
       (comparator-check-type comparator left)
       (comparator-check-type comparator right)
-      (if (null? (comparator-ordering-predicate comparator))
+      (if (not (comparator-ordering-predicate comparator))
           (error "comparator is not ordered" who)))
 
     (define (=? comparator left right . rest)

@@ -162,7 +162,7 @@ void npl_safepoint_poll(void)
      * g_blocked_mutators for every epoch. It must not also park here: that
      * would satisfy the stop quorum with a thread the collector already
      * excluded, and the poll's epilogue would clear the published snapshot. */
-    if (!g_stop_requested || context->blocked) {
+    if (!g_stop_requested || context->blocked || context->gc_excluded) {
         pthread_mutex_unlock(&g_coord_lock);
         return;
     }
@@ -279,21 +279,34 @@ void npl_gc_include(void)
     pthread_mutex_unlock(&g_coord_lock);
 }
 
-void npl_gc_block_begin(void)
+void npl_gc_block_begin_at(uintptr_t marker)
+{
+    NplThreadContext *context = npl_ctx();
+    pthread_mutex_lock(&g_coord_lock);
+    context->blocked_depth++;
+    if (context->blocked_depth == 1) {
+        context->saved_stack_pointer = marker;
+        __sync_synchronize();
+        context->snapshot_valid = 1;
+        context->blocked = 1;
+        context->parked = 1;
+        context->parked_epoch = 0;
+        if (!context->gc_excluded && !context->blocked_counted) {
+            context->blocked_counted = 1;
+            g_blocked_mutators++;
+        }
+        pthread_cond_broadcast(&g_parked_cond);
+    }
+    pthread_mutex_unlock(&g_coord_lock);
+}
+
+void (npl_gc_block_begin)(void)
 {
     NplThreadContext *context = npl_ctx();
     uintptr_t marker = (uintptr_t)(void *)&context;
-    pthread_mutex_lock(&g_coord_lock);
-    publish_snapshot(context, marker);
-    context->blocked = 1;
-    context->parked = 1;
-    context->parked_epoch = 0;
-    if (!context->gc_excluded) {
-        context->blocked_counted = 1;
-        g_blocked_mutators++;
-    }
-    pthread_cond_broadcast(&g_parked_cond);
-    pthread_mutex_unlock(&g_coord_lock);
+    if (context->blocked_depth == 0)
+        capture_registers(context);
+    npl_gc_block_begin_at(marker);
 }
 
 void npl_gc_block_end(void)
@@ -304,7 +317,9 @@ void npl_gc_block_end(void)
      * managed state.  Its snapshot stays valid until then. */
     while (g_stop_requested)
         pthread_cond_wait(&g_resume_cond, &g_coord_lock);
-    if (context->blocked) {
+    if (context->blocked_depth > 0)
+        context->blocked_depth--;
+    if (context->blocked_depth == 0 && context->blocked) {
         context->blocked = 0;
         context->parked = 0;
         context->snapshot_valid = 0;

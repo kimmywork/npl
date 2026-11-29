@@ -2,6 +2,7 @@
  * Components are real numbers; component arithmetic reuses numeric dispatch. */
 
 #include "npl.h"
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,6 +74,27 @@ NplVal npl_complex_arithmetic(NplVal left, NplVal right, char operation)
         v[T0] = npl_number_mul(v[A], v[D]);
         v[T1] = npl_number_mul(v[B], v[C]);
         v[IMAG] = npl_number_add(v[T0], v[T1]);
+    } else if (npl_is_inexact(v[A]) || npl_is_inexact(v[B]) ||
+               npl_is_inexact(v[C]) || npl_is_inexact(v[D])) {
+        /* Smith's algorithm avoids intermediate overflow/underflow in c^2 + d^2. */
+        double a = npl_real_double(v[A]);
+        double b = npl_real_double(v[B]);
+        double c = npl_real_double(v[C]);
+        double d = npl_real_double(v[D]);
+        double re, im;
+        if (fabs(d) <= fabs(c)) {
+            double r = d / c;
+            double denom = c + d * r;
+            re = (a + b * r) / denom;
+            im = (b - a * r) / denom;
+        } else {
+            double r = c / d;
+            double denom = d + c * r;
+            re = (a * r + b) / denom;
+            im = (b * r - a) / denom;
+        }
+        v[REAL] = npl_float(re);
+        v[IMAG] = npl_float(im);
     } else {
         v[T0] = npl_number_mul(v[C], v[C]);
         v[T1] = npl_number_mul(v[D], v[D]);

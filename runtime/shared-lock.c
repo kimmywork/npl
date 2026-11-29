@@ -34,7 +34,7 @@ void npl_shared_lock(void)
 {
     pthread_once(&g_shared_once, init_shared_lock);
     NplThreadContext *context = npl_ctx();
-    for (;;) {
+    for (int spins = 0; spins < 16; spins++) {
         if (pthread_mutex_trylock(&g_shared_lock) == 0) {
             context->shared_depth++;
             return;
@@ -42,6 +42,12 @@ void npl_shared_lock(void)
         npl_safepoint_poll();
         sched_yield();
     }
+    /* Park for STW GC and sleep in the OS mutex instead of burning 100% CPU
+     * when another thread holds g_shared_lock across blocking I/O. */
+    npl_gc_block_begin();
+    pthread_mutex_lock(&g_shared_lock);
+    context->shared_depth++;
+    npl_gc_block_end();
 }
 
 void npl_shared_unlock(void)
