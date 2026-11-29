@@ -84,11 +84,54 @@
           ((string=? name "letrec") (lower-binding-form form 221))
           ((string=? name "letrec*") (lower-binding-form form 222))
           ((string=? name "set!") (lower-set form))
+          ((string=? name "with-continuation-mark")
+           (require-raw-arity form 3 "with-continuation-mark")
+           (cons 225
+             (cons (lower-expr (car (cdr form)))
+               (cons (lower-expr (car (cdr (cdr form))))
+                 (cons (lower-expr (car (cdr (cdr (cdr form))))) ())))))
+          ((string=? name "with-continuation-marks")
+           (lower-with-continuation-marks form))
           (else (lower-application form))))
       (lower-application form)))
 
 (define (lower-application form)
   (lower-expressions form))
+
+; with-continuation-marks is nested with-continuation-mark forms: the marks
+; all attach to the same frame and the body keeps one definition scope.
+(define (lower-with-continuation-marks form)
+  (if (not (pair-shape? (cdr form)))
+      (fatal "with-continuation-marks needs mark bindings and a body"))
+  (let ((bindings (car (cdr form)))
+        (body (cdr (cdr form))))
+    (if (null? body) (fatal "with-continuation-marks needs a body"))
+    (lower-mark-chain
+      (lower-mark-bindings bindings)
+      (core-body-expression (lower-expressions body)))))
+
+(define (lower-mark-chain bindings body)
+  (if (null? bindings)
+      body
+      (cons 225
+        (cons (car (car bindings))
+          (cons (cdr (car bindings))
+            (cons (lower-mark-chain (cdr bindings) body) ()))))))
+
+(define (lower-mark-bindings bindings)
+  (if (null? bindings)
+      ()
+      (begin
+        (if (not (pair-shape? bindings))
+            (fatal "with-continuation-marks bindings must be proper"))
+        (let ((binding (car bindings)))
+          (if (not (pair-shape? binding))
+              (fatal "malformed continuation mark binding"))
+          (if (not (= (raw-list-count binding 0) 2))
+              (fatal "malformed continuation mark binding"))
+          (cons
+            (cons (lower-expr (car binding)) (lower-expr (car (cdr binding))))
+            (lower-mark-bindings (cdr bindings)))))))
 
 (define (lower-quote form)
   (require-raw-arity form 1 "quote")

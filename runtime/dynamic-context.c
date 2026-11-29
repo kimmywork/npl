@@ -17,6 +17,7 @@
 
 #include "npl.h"
 #include "thread.h"
+#include "parameter-localize.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -36,12 +37,16 @@ static NplVector *require_parameter_vector(NplVal value)
     return (NplVector *)npl_header(value);
 }
 
-/* ---- per-thread extent -> local binding mapping ----
+/* ---- per-thread extent -> localized dynamic state ----
  *
- * One entry is (key . (local . baseline)); the list head holds the most
- * recent entry, so a transfer that re-localizes an extent supersedes the
- * normal entry without mutating existing pairs. The frames vector itself is
- * never written: it is shared by the before/after closures of a captured
+ * One entry is
+ *   (key local baseline parameterization outer thread-changes)
+ * where `local`/`baseline` are the localized legacy binding chain and the
+ * chain outside the extent, `parameterization` is the extent's ordinary
+ * mapping, `outer` the mapping to restore on exit, and `thread-changes` a
+ * list of (parameter old-cell new-cell) for thread parameters.  The list
+ * head holds the most recent entry.  The frames vector itself is never
+ * written: it is shared by the before/after closures of a captured
  * parameterize extent and may still be in use on the source thread. */
 
 static NplVal extent_lookup(NplVal key)
@@ -54,150 +59,66 @@ static NplVal extent_lookup(NplVal key)
     return npl_nil();
 }
 
-static NplVal extent_local(NplVal entry)
+static NplVal extent_field(NplVal entry, int index)
 {
-    return npl_car(npl_cdr(entry));
+    NplVal rest = entry;
+    for (int i = 0; i < index && npl_is_ptr(rest) &&
+                    npl_header(rest)->tag == BOX_PAIR; i++)
+        rest = npl_cdr(rest);
+    return npl_car(rest);
 }
 
-static NplVal extent_baseline(NplVal entry)
+static NplVal extent_local(NplVal entry) { return extent_field(entry, 1); }
+static NplVal extent_baseline(NplVal entry) { return extent_field(entry, 2); }
+static NplVal extent_parameterization(NplVal entry)
 {
-    return npl_cdr(npl_cdr(entry));
+    return extent_field(entry, 3);
+}
+static NplVal extent_outer(NplVal entry) { return extent_field(entry, 4); }
+static NplVal extent_thread_changes(NplVal entry)
+{
+    return extent_field(entry, 5);
 }
 
-static void extent_register(NplVal key, NplVal local, NplVal baseline)
+static void extent_register(NplVal key, NplVal local, NplVal baseline,
+                            NplVal parameterization, NplVal outer,
+                            NplVal thread_changes)
 {
-    NplVal entry = npl_cons(key, npl_cons(local, baseline));
+    NplVal entry = npl_cons(
+        key,
+        npl_cons(
+            local,
+            npl_cons(
+                baseline,
+                npl_cons(
+                    parameterization,
+                    npl_cons(outer, npl_cons(thread_changes, npl_nil()))))));
     CTX->parameter_extents = npl_cons(entry, CTX->parameter_extents);
 }
 
-/* ---- parameter chain localization ---- */
-
-/* Clone a source binding chain into fresh nodes owned by the invoking
- * thread, preserving chain direction (head = innermost binding). A owned
- * chain is reused as-is so in-place parameter-set! mutations remain visible
- * on continuation re-entry. baseline_out receives the chain with the
- * extent's leading binding_count nodes removed. */
-/* Iterative, order-preserving clone: a deeply nested parameterize chain lives
- * on the heap, so a recursive C clone could overflow the native stack. */
-static NplVal clone_parameter_bindings(NplVal source)
+static void thread_changes_install(NplVal changes, int use_new)
 {
-    uint32_t length = 0;
-    for (NplVal rest = source;
-         npl_is_ptr(rest) &&
-         npl_header(rest)->tag == BOX_PARAMETER_BINDING;
-         rest = ((NplParameterBinding *)npl_header(rest))->parent)
-        length++;
-    if (length == 0) return npl_nil();
-    NplVal *nodes = (NplVal *)malloc((size_t)length * sizeof(NplVal));
-    if (!nodes) npl_runtime_oom_internal();
-    /* The loop below allocates (and polls); a cancellation longjmp must not
-     * leak this C buffer. Register it with the cleanup stack. */
-    npl_cleanup_push(free, nodes);
-    uint32_t index = 0;
-    for (NplVal rest = source;
-         npl_is_ptr(rest) &&
-         npl_header(rest)->tag == BOX_PARAMETER_BINDING;
-         rest = ((NplParameterBinding *)npl_header(rest))->parent)
-        nodes[index++] = rest;
-
-    NplVal parent = npl_nil();
-    npl_gc_root(&parent);
-    for (uint32_t i = length; i > 0; i--) {
-        NplParameterBinding *src =
-            (NplParameterBinding *)npl_header(nodes[i - 1]);
-        NplParameterBinding *copy = (NplParameterBinding *)
-            npl_alloc_object(sizeof(NplParameterBinding));
-        copy->header.tag = BOX_PARAMETER_BINDING;
-        copy->header.flags = 0;
-        copy->parent = parent;
-        copy->parameter = src->parameter;
-        copy->value = src->value;
-        copy->owner = npl_binding_owner();
-        parent = boxed(copy);
-    }
-    npl_gc_unroot(&parent);
-    npl_cleanup_pop();
-    free(nodes);
-    return parent;
-}
-
-/* T2b: a new virtual thread inherits its creator's parameter chain under
- * its own (the carrier's) ownership. Unlike the SRFI 18 thread-start clone,
- * this preserves chain direction (head = innermost binding). */
-NplVal npl_clone_parameter_bindings(NplVal chain)
-{
-    return clone_parameter_bindings(chain);
-}
-
-/* A virtual thread keeps the SAME owner identity across carrier migration,
- * so no re-stamping is needed for migration itself; this helper is kept for
- * re-homing a chain to a specific logical thread. */
-uintptr_t npl_binding_owner(void)
-{
-    void *logical = CTX->logical_thread;
-    return logical ? (uintptr_t)logical : (uintptr_t)npl_ctx()->id;
-}
-
-/* The chain is private to the virtual thread (cloned at its first mount),
- * and the per-thread parameter_extents mapping points into this same chain,
- * so a single walk covers both. */
-void npl_relocalize_parameter_bindings(NplVal chain, uintptr_t owner)
-{
-    for (NplVal rest = chain;
-         npl_is_ptr(rest) &&
-         npl_header(rest)->tag == BOX_PARAMETER_BINDING;
-         rest = ((NplParameterBinding *)npl_header(rest))->parent) {
-        NplParameterBinding *binding =
-            (NplParameterBinding *)npl_header(rest);
-        binding->owner = owner;
+    for (NplVal rest = changes; !npl_is_nil(rest); rest = npl_cdr(rest)) {
+        NplVal change = npl_car(rest);
+        NplVal parameter = npl_car(change);
+        NplVal cell = use_new ? npl_car(npl_cdr(npl_cdr(change)))
+                              : npl_car(npl_cdr(change));
+        (void)npl_thread_cell_install(parameter, cell);
     }
 }
 
-static uint32_t binding_chain_length(NplVal source)
+static void extent_install(NplVal entry, int use_new)
 {
-    uint32_t length = 0;
-    for (NplVal rest = source;
-         npl_is_ptr(rest) &&
-         npl_header(rest)->tag == BOX_PARAMETER_BINDING;
-         rest = ((NplParameterBinding *)npl_header(rest))->parent)
-        length++;
-    return length;
+    CTX->current_parameters =
+        use_new ? extent_local(entry) : extent_baseline(entry);
+    NplVal parameterization =
+        use_new ? extent_parameterization(entry) : extent_outer(entry);
+    CTX->current_parameterization = parameterization;
+    CTX->parameter_cells = npl_parameterization_cells(parameterization);
+    thread_changes_install(extent_thread_changes(entry), use_new);
 }
 
-static int binding_chain_owned(NplVal source)
-{
-    uintptr_t owner = npl_binding_owner();
-    for (NplVal rest = source;
-         npl_is_ptr(rest) &&
-         npl_header(rest)->tag == BOX_PARAMETER_BINDING;
-         rest = ((NplParameterBinding *)npl_header(rest))->parent) {
-        if (((NplParameterBinding *)npl_header(rest))->owner != owner)
-            return 0;
-    }
-    return 1;
-}
-
-/* One (src . copy) association. `owner` is the heap object holding *cache
- * when it needs a write barrier, or NULL for a C-stack local. */
-static void cache_put(NplVal *cache, void *owner, NplVal src, NplVal copy)
-{
-    NplVal entry = npl_cons(src, copy);
-    NplVal pair = npl_cons(entry, *cache);
-    *cache = pair;
-    if (owner) npl_gc_write_barrier(owner, pair);
-}
-
-static NplVal cache_find(NplVal cache, NplVal src)
-{
-    for (NplVal rest = cache;
-         npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
-         rest = npl_pair_ptr(rest)->cdr) {
-        NplVal entry = npl_pair_ptr(rest)->car;
-        if (npl_pair_ptr(entry)->car == src)
-            return npl_pair_ptr(entry)->cdr;
-    }
-    return npl_nil();
-}
+/* Legacy chain cloning and localization live in parameter-localize.c. */
 
 /* A continuation may be re-entered on the same destination thread after its
  * localized parameter bindings have been mutated. Seed the next transfer's
@@ -221,8 +142,8 @@ static void seed_extent_cache(NplVal target, NplVal *cache)
                      npl_header(source)->tag == BOX_PARAMETER_BINDING &&
                      npl_is_ptr(local) &&
                      npl_header(local)->tag == BOX_PARAMETER_BINDING; i++) {
-                    if (npl_is_nil(cache_find(*cache, source)))
-                        cache_put(cache, NULL, source, local);
+                    if (npl_is_nil(npl_parameter_cache_find(*cache, source)))
+                        npl_parameter_cache_put(cache, NULL, source, local);
                     source = ((NplParameterBinding *)
                         npl_header(source))->parent;
                     local = ((NplParameterBinding *)
@@ -232,66 +153,6 @@ static void seed_extent_cache(NplVal target, NplVal *cache)
         }
         frame_value = frame->parent;
     }
-}
-
-static NplVal make_local_binding(NplVal src, NplVal parent)
-{
-    NplParameterBinding *s = (NplParameterBinding *)npl_header(src);
-    NplParameterBinding *copy = (NplParameterBinding *)
-        npl_alloc_object(sizeof(NplParameterBinding));
-    copy->header.tag = BOX_PARAMETER_BINDING;
-    copy->header.flags = 0;
-    copy->parent = parent;
-    copy->parameter = s->parameter;
-    copy->value = s->value;
-    copy->owner = npl_binding_owner();
-    return boxed(copy);
-}
-
-/* Localize a binding chain with a per-transfer (src . copy) cache so a
- * binding shared by the destination chain and a wind frame resolves to ONE
- * node. `seed` builds the cache for the destination chain; `owner` is the
- * transition object when the cache lives on the heap (write barrier).
- * Preserves chain direction (head = innermost). */
-static NplVal localize_cached_chain(NplVal source, NplVal *cache,
-                                    void *owner, int seed, int reuse_source,
-                                    uint32_t binding_count,
-                                    NplVal *baseline_out)
-{
-    uint32_t length = binding_chain_length(source);
-    NplVal *nodes = (NplVal *)malloc(
-        (size_t)(length ? length : 1) * sizeof(NplVal));
-    if (!nodes) npl_runtime_oom_internal();
-    npl_cleanup_push(free, nodes);
-    uint32_t index = 0;
-    for (NplVal rest = source;
-         npl_is_ptr(rest) &&
-         npl_header(rest)->tag == BOX_PARAMETER_BINDING;
-         rest = ((NplParameterBinding *)npl_header(rest))->parent)
-        nodes[index++] = rest;
-
-    NplVal parent_copy = npl_nil();
-    NplVal head_copy = npl_nil();
-    for (uint32_t i = length; i > 0; i--) {
-        NplVal src = nodes[i - 1];
-        NplVal copy = seed ? npl_nil() : cache_find(*cache, src);
-        if (npl_is_nil(copy)) {
-            copy = reuse_source ? src : make_local_binding(src, parent_copy);
-            cache_put(cache, owner, src, copy);
-        }
-        parent_copy = copy;
-        head_copy = copy;
-    }
-    npl_cleanup_pop();
-    free(nodes);
-
-    NplVal baseline = head_copy;
-    for (uint32_t i = 0; i < binding_count &&
-         npl_is_ptr(baseline) &&
-         npl_header(baseline)->tag == BOX_PARAMETER_BINDING; i++)
-        baseline = ((NplParameterBinding *)npl_header(baseline))->parent;
-    *baseline_out = baseline;
-    return head_copy;
 }
 
 /* User handler frames are kept by identity: npl_handler_pop validates
@@ -324,11 +185,13 @@ NplVal npl_capture_dynamic_context(void)
     context->wind = CTX->current_wind;
     context->handler = CTX->current_handler;
     context->parameters = CTX->current_parameters;
+    context->parameter_cells = CTX->parameter_cells;
     context->prompts = CTX->current_prompts;
     context->prompt_overrides = CTX->prompt_overrides;
     context->prompt_splices = CTX->prompt_splices;
     context->parameterization = CTX->current_parameterization;
-    context->segment = CTX->current_segment;
+    context->segment = npl_mark_scope_current();
+    context->marks = CTX->marks;
     context->source_initial_handler =
         find_initial_handler(CTX->current_handler);
     return boxed(context);
@@ -355,27 +218,81 @@ NplVal npl_parameters_enter(NplVal parameters_value, NplVal values_value,
     NplVal entry = extent_lookup(frames_value);
     if (!npl_is_nil(entry)) {
         /* Re-entry, or a transfer that already localized this extent: reuse
-         * the thread-owned chain so in-place mutations survive. */
-        CTX->current_parameters = extent_local(entry);
+         * the extent's chain, parameterization and thread cells so in-place
+         * mutations survive. */
+        extent_install(entry, 1);
         return npl_nil();
     }
 
+    NplVal outer = npl_parameterization_current();
+    NplVal cells = npl_parameterization_cells(outer);
     NplVal baseline = CTX->current_parameters;
     NplVal local = baseline;
+    NplVal thread_parameters = npl_nil();
+    NplVal thread_cells = npl_nil();
+    NplVal thread_changes = npl_nil();
+    npl_gc_root(&local);
+    npl_gc_root(&cells);
+    npl_gc_root(&thread_parameters);
+    npl_gc_root(&thread_cells);
+    npl_gc_root(&thread_changes);
     for (uint32_t i = 0; i < parameters->length; i++) {
-        (void)require_parameter(parameters->data[i], "parameterize");
-        NplParameterBinding *binding = (NplParameterBinding *)
-            npl_alloc_object(sizeof(NplParameterBinding));
-        binding->header.tag = BOX_PARAMETER_BINDING;
-        binding->header.flags = 0;
-        binding->parent = local;
-        binding->parameter = parameters->data[i];
-        binding->value = values->data[i];
-        binding->owner = npl_binding_owner();
-        local = boxed(binding);
+        NplParameter *parameter =
+            require_parameter(parameters->data[i], "parameterize");
+        if (parameter->kind == NPL_PARAMETER_ORDINARY) {
+            NplVal cell = npl_parameter_cell_new(values->data[i]);
+            npl_gc_root(&cell);
+            cells = npl_parameter_cells_push(cells, parameters->data[i], cell);
+            npl_gc_unroot(&cell);
+        } else if (parameter->kind == NPL_PARAMETER_THREAD) {
+            NplVal old_cell =
+                npl_thread_cell_ref(parameters->data[i], parameter->value);
+            NplVal new_cell = npl_parameter_cell_new(values->data[i]);
+            npl_gc_root(&old_cell);
+            npl_gc_root(&new_cell);
+            NplVal change = npl_cons(
+                parameters->data[i],
+                npl_cons(old_cell, npl_cons(new_cell, npl_nil())));
+            thread_changes = npl_cons(change, thread_changes);
+            thread_parameters =
+                npl_cons(parameters->data[i], thread_parameters);
+            thread_cells = npl_cons(
+                npl_cons(parameters->data[i], new_cell), thread_cells);
+            npl_gc_unroot(&new_cell);
+            npl_gc_unroot(&old_cell);
+        } else {
+            NplParameterBinding *binding = (NplParameterBinding *)
+                npl_alloc_object(sizeof(NplParameterBinding));
+            binding->header.tag = BOX_PARAMETER_BINDING;
+            binding->header.flags = 0;
+            binding->parent = local;
+            binding->parameter = parameters->data[i];
+            binding->value = values->data[i];
+            binding->owner = npl_binding_owner();
+            local = boxed(binding);
+        }
     }
+    NplVal parameterization =
+        npl_parameterization_make(local, cells, outer, 0);
+    npl_gc_root(&parameterization);
+    NplParameterization *record =
+        (NplParameterization *)npl_header(parameterization);
+    record->thread_parameters = thread_parameters;
+    record->thread_cells = thread_cells;
+    npl_gc_write_barrier(record, thread_parameters);
+    npl_gc_write_barrier(record, thread_cells);
     CTX->current_parameters = local;
-    extent_register(frames_value, local, baseline);
+    CTX->current_parameterization = parameterization;
+    CTX->parameter_cells = cells;
+    thread_changes_install(thread_changes, 1);
+    extent_register(frames_value, local, baseline, parameterization, outer,
+                    thread_changes);
+    npl_gc_unroot(&parameterization);
+    npl_gc_unroot(&thread_changes);
+    npl_gc_unroot(&thread_cells);
+    npl_gc_unroot(&thread_parameters);
+    npl_gc_unroot(&cells);
+    npl_gc_unroot(&local);
     return npl_nil();
 }
 
@@ -383,8 +300,7 @@ NplVal npl_parameters_leave(NplVal frames_value)
 {
     (void)require_parameter_vector(frames_value);
     NplVal entry = extent_lookup(frames_value);
-    if (!npl_is_nil(entry))
-        CTX->current_parameters = extent_baseline(entry);
+    if (!npl_is_nil(entry)) extent_install(entry, 0);
     /* No mapping means the environment was installed by a wind transfer,
      * which already restored the enclosing environment for this step. */
     return npl_nil();
@@ -445,21 +361,60 @@ static void install_frame_environment(NplWindTransition *transition,
     CTX->current_prompts = frame->prompts;
     CTX->prompt_splices = frame->prompt_splices;
     CTX->current_parameterization = frame->parameterization;
+    CTX->parameter_cells = npl_parameterization_cells(frame->parameterization);
     CTX->current_segment = frame->segment;
+    CTX->marks = frame->marks;
     NplVal key = frame->extent_key;
     uint32_t count = 0;
     if (npl_is_ptr(key) && npl_header(key)->tag == BOX_VECTOR)
         count = ((NplVector *)npl_header(key))->length;
+
+    NplVal entry = npl_is_nil(key) ? npl_nil() : extent_lookup(key);
+    if (!npl_is_nil(entry)) {
+        /* Re-entry on this thread: reuse the extent's own localized chain,
+         * parameterization and thread cells so mutations survive. */
+        extent_install(entry, 1);
+        return;
+    }
+
     NplVal baseline;
     /* Reuse the transfer's (src . copy) cache: a binding shared with the
      * destination chain must stay the SAME node, so a parameter-set! in this
      * before/after thunk is visible to the continuation body. */
-    NplVal local = localize_cached_chain(
+    NplVal local = npl_parameter_localize_chain(
         frame->parameters, &transition->cache, transition, 0, 0,
         count, &baseline);
     CTX->current_parameters = local;
-    if (!npl_is_nil(key))
-        extent_register(key, local, baseline);
+    if (npl_is_nil(key)) return;
+
+    /* First entry on this thread for a captured parameterize extent.  The
+     * extent's ordinary cells are shared from the source parameterization,
+     * while thread parameters use this thread's current cell: a foreign
+     * continuation must not replace the invoking logical thread's local
+     * value.  The old and new cell are therefore the same here. */
+    NplVal parameterization = frame->parameterization;
+    NplVal outer = CTX->current_parameterization;
+    NplVal thread_changes = npl_nil();
+    npl_gc_root(&thread_changes);
+    if (npl_is_ptr(parameterization) &&
+        npl_header(parameterization)->tag == BOX_PARAMETERIZATION) {
+        NplParameterization *record =
+            (NplParameterization *)npl_header(parameterization);
+        outer = record->previous;
+        for (NplVal rest = record->thread_parameters; !npl_is_nil(rest);
+             rest = npl_cdr(rest)) {
+            NplVal parameter = npl_car(rest);
+            NplVal cell = npl_thread_cell_ref(
+                parameter, require_parameter(parameter, "parameterize")->value);
+            NplVal change = npl_cons(
+                parameter, npl_cons(cell, npl_cons(cell, npl_nil())));
+            thread_changes = npl_cons(change, thread_changes);
+        }
+    }
+    extent_register(key, local, baseline, parameterization, outer,
+                    thread_changes);
+    npl_gc_unroot(&thread_changes);
+    extent_install(extent_lookup(key), 1);
 }
 
 /* A composable graft carries the invoking continuation's prompt chain.  It is
@@ -514,9 +469,17 @@ static void schedule_wind_transition(NplVal transition_value)
             CTX->current_prompts = transition->target_prompts;
             CTX->prompt_overrides = transition->target_prompt_overrides;
             CTX->current_segment = transition->target_segment;
+            CTX->marks = transition->target_marks;
             CTX->prompt_splices = transition->target_prompt_splices;
             CTX->current_parameterization =
                 transition->target_parameterization;
+            NplVal cells =
+                npl_parameterization_cells(transition->target_parameterization);
+            if (npl_is_nil(cells) && npl_is_ptr(transition->context) &&
+                npl_header(transition->context)->tag == BOX_DYNAMIC_CONTEXT)
+                cells = ((NplDynamicContext *)
+                             npl_header(transition->context))->parameter_cells;
+            CTX->parameter_cells = cells;
         }
         install_graft_splice(transition->value);
         NplVal argument = transition->value;
@@ -524,8 +487,8 @@ static void schedule_wind_transition(NplVal transition_value)
         return;
     }
 
-    NplVal resume = npl_make_closure(
-        wind_transition_resume, transition_value, 1);
+    NplVal resume = npl_segment_ensure(npl_make_closure(
+        wind_transition_resume, transition_value, 1));
     npl_tail_request_closure(thunk, 1, &resume);
 }
 
@@ -549,7 +512,8 @@ static NplVal make_transition(NplVal target, NplVal target_handler,
                               NplVal target_prompt_overrides,
                               NplVal target_prompt_splices,
                               NplVal target_parameterization,
-                              NplVal target_segment, NplVal cache)
+                              NplVal target_segment, NplVal target_marks,
+                              NplVal cache)
 {
     NplVal common = wind_common_ancestor(CTX->current_wind, target);
     uint32_t exit_count = 0;
@@ -582,6 +546,7 @@ static NplVal make_transition(NplVal target, NplVal target_handler,
     transition->target_prompt_splices = target_prompt_splices;
     transition->target_parameterization = target_parameterization;
     transition->target_segment = target_segment;
+    transition->target_marks = target_marks;
     transition->cache = cache;
 
     size_t index = 0;
@@ -613,7 +578,7 @@ static void transfer_legacy(NplVal target, NplVal target_handler,
     schedule_wind_transition(make_transition(
         target, target_handler, continuation, value,
         npl_nil(), npl_nil(), npl_nil(), npl_nil(), npl_nil(), npl_nil(),
-        npl_nil(), npl_nil()));
+        npl_nil(), npl_nil(), npl_nil()));
 }
 
 static void transfer_with_context(NplVal context_value,
@@ -635,8 +600,8 @@ static void transfer_with_context(NplVal context_value,
     NplVal cache = npl_nil();
     seed_extent_cache(target, &cache);
     NplVal ignored_baseline;
-    int reuse_source = binding_chain_owned(context->parameters);
-    NplVal target_parameters = localize_cached_chain(
+    int reuse_source = npl_parameter_chain_owned(context->parameters);
+    NplVal target_parameters = npl_parameter_localize_chain(
         context->parameters, &cache, NULL, 0, reuse_source,
         0, &ignored_baseline);
     NplVal target_handler = localize_handler(context->handler);
@@ -646,6 +611,7 @@ static void transfer_with_context(NplVal context_value,
     NplVal target_prompt_splices = context->prompt_splices;
     NplVal target_parameterization = context->parameterization;
     NplVal target_segment = context->segment;
+    NplVal target_marks = context->marks;
     if (CTX->current_wind == target) {
         CTX->current_handler = target_handler;
         CTX->current_parameters = target_parameters;
@@ -653,7 +619,12 @@ static void transfer_with_context(NplVal context_value,
         CTX->prompt_overrides = target_prompt_overrides;
         CTX->prompt_splices = target_prompt_splices;
         CTX->current_parameterization = target_parameterization;
+        NplVal cells = npl_parameterization_cells(target_parameterization);
+        if (npl_is_nil(cells))
+            cells = context->parameter_cells;
+        CTX->parameter_cells = cells;
         CTX->current_segment = target_segment;
+        CTX->marks = target_marks;
         install_graft_splice(value);
         npl_tail_request_closure(continuation, 1, &value);
         return;
@@ -662,7 +633,7 @@ static void transfer_with_context(NplVal context_value,
         target, target_handler, continuation, value,
         context_value, target_parameters, target_prompts,
         target_prompt_overrides, target_prompt_splices,
-        target_parameterization, target_segment, cache));
+        target_parameterization, target_segment, target_marks, cache));
 }
 
 /* The first argument is a BOX_DYNAMIC_CONTEXT for a compiler emitted after

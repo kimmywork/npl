@@ -204,6 +204,30 @@ NplVal npl_prompt_origin(NplVal value)
     return require_prompt(value, "prompt-origin")->origin;
 }
 
+/* T4-C: is a semantic frame inside the dynamic extent of PROMPT?  Frame
+ * chains are not required to contain the delimiter's origin segment object
+ * (evaluator helpers and copy-on-write mark frames may use a different node
+ * for the same semantic frame), so decide from the frame's origin prompt:
+ * a frame created while PROMPT (or a descendant) was current belongs to the
+ * prompt's extent, and a frame created outside does not.  The root prompt
+ * encloses every frame. */
+NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment)
+{
+    NplPromptFrame *frame = require_prompt(prompt, "prompt-inside?");
+    if (frame->root) return npl_true();
+    if (!npl_is_ptr(segment) ||
+        npl_header(segment)->tag != BOX_CONTINUATION_SEGMENT)
+        return npl_false();
+    NplVal origin =
+        ((NplContinuationSegment *)npl_header(segment))->origin_prompt;
+    while (npl_is_ptr(origin) &&
+           npl_header(origin)->tag == BOX_PROMPT_FRAME) {
+        if (origin == prompt) return npl_true();
+        origin = prompt_next(origin);
+    }
+    return npl_false();
+}
+
 NplVal npl_prompt_set_barrier(NplVal value, NplVal flag)
 {
     NplPromptFrame *frame = require_prompt(value, "prompt-set-barrier!");

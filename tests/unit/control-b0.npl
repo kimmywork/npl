@@ -3,7 +3,8 @@
 ; Native-only: program/thread/virtual-thread root completion and snapshot
 ; cells have no evaluator surface.  The program-level root abort is the last
 ; action so the process exits through the default handler with status 0.
-(import (except (scheme base) call/cc call-with-current-continuation)
+(import (except (scheme base) call/cc call-with-current-continuation
+                make-parameter)
         (scheme write)
         (scheme process-context)
         (npl control)

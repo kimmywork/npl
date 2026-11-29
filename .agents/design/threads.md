@@ -7,15 +7,21 @@ weak-order scalar fast paths/benchmark probe are implemented. A **library-level
 T4 control prototype** is implemented as `(npl control)` (prompts,
 non-composable/composable continuations, barriers, `call-in-continuation`,
 `call-in`, `return-to`, inspection, `reset`/`shift`) with compiler-emitted
-continuation segments and prompt frames; a T4-D subset (shared-cell
-parameterization snapshots and `temporarily`) is in
-`(npl control parameters)`. T4-A has the shared segment/semantic-frame
+continuation segments and prompt frames; T4-D parameter kinds,
+parameterizations, fluids and thread locals are in
+`(npl control parameters)`, `(npl control fluids)` and
+`(npl control thread-locals)`. T4-A has the shared segment/semantic-frame
 representation on the compiled CPS path, shared runtime continuation objects
 across compiled/evaluated libraries, and compiler/evaluator interop fixtures.
-Remaining T4-A/T4-C work is the evaluator's direct-style mark-frame adapter and
-continuation marks; thread parameters/fluids, promises, conditions and the
-thread/interrupt adapters also remain **designs, not implemented features**,
-as do optional pair specialization and the optimization/benchmark milestones.
+T4-C continuation marks are implemented as `(npl control marks)` /
+`(srfi 226 continuation-mark)`, including compiler/evaluator parity for the
+common value-level surface and a native suite for exact frame grouping;
+evaluated non-tail helper activations can still merge mark frames that
+compiled code keeps distinct. T4-D parameter kinds, fluids and thread locals
+are implemented through the shared dynamic-state path. Promises, conditions
+and the thread/interrupt adapters remain **designs, not implemented
+features**, as do optional pair specialization and the
+optimization/benchmark milestones.
 Earlier increment reports are historical; the two PR review sections supersede
 their intermediate implementation details.
 
@@ -1355,18 +1361,24 @@ segment and a barrier flag.
   install a compiler segment, so captures inside those thunks have incomplete
   frame metadata. The interactive REPL uses the process root prompt; a
   per-evaluation REPL boundary belongs with later initial-continuation work.
-- T4-D subset/D0: `(npl control parameters)` and `(srfi 226 parameter)` add
-  `parameter?`, first-class parameterization snapshots (`current-
-  parameterization`, `parameterization?`, `call-with-parameterization`) and
-  `temporarily` over the existing parameter machinery. A parameterization
-  shares the binding chain, so reinstalling the same snapshot preserves
-  in-place cell updates; a set! of a parameter with no binding extends the
-  snapshot's own chain, so the next installation sees it. A cell already
-  shared with an enclosing parameterization is mutated in place and is
-  visible outside the snapshot. D0 replaces this with an explicit
-  parameter-to-cell mapping plus synchronization; cross-thread shared cells,
-  thread parameters and the fluid syntax then follow.
-- Not implemented: continuation marks, thread parameters/fluids, promises,
+- T4-D: the parameter component now distinguishes three kinds. `(scheme
+  base)` parameters keep the SRFI 18/SRFI 39 per-thread copy-on-write binding
+  chain; SRFI 226 ordinary parameters use shared cells in a parameterization
+  mapping; `make-thread-parameter` uses an inheritable per-logical-thread
+  cell. A parameterization records the exact current chain/cell-list heads,
+  shares existing cells, gives a parameter first observed later a default
+  cell in the snapshot, and restores the exact enclosing object on exit.
+  Cell values use acquire/release load/store plus the heap-lock barrier; a
+  new cell list head is published by compare-and-swap without allocating
+  under a lock. Threads created inside an explicit parameterization share
+  its ordinary cells; thread parameter/thread-local cells are cloned at
+  creation time (inheritable only) and follow the logical thread across
+  native/virtual migration. `(npl control fluids)` / `(srfi 226 fluid)` and
+  `(npl control thread-locals)` / `(srfi 226 thread-local)` are implemented
+  through the shared hygienic binding/assignment expansion; `define-fluid`,
+  `define-thread-fluid`, `define-fluidified`, fluid `set!`, `fluid-let`,
+  `fluid-let*` and `fluid-parameter` have no evaluator name lookup.
+- Not implemented: continuation marks, promises,
   exception/condition payloads, thread/interrupt adapters, and the composite
   `(srfi 226)` / `srfi-226` feature. The component aliases are partial
   releases.
@@ -1380,16 +1392,70 @@ segment and a barrier flag.
   root-return ABI, root abort landing pads (including synchronous callbacks)
   and snapshot cells, and the existing call/cc, parameter, wind and exception
   suites.
-- The frontend/backend segment emission changes the compiler's own SSA. The
-  seed was relayed with the codegen-transient mode of
-  `tools/update_current_ssa.sh`; the installed seed is gen2 with
-  gen2 == gen3 (441,853 lines, SHA-256
-  `c3dd9ec55460638dae2d1b8656e658a486f9c1c5b8f97efad2f4a0994dda018d`).
+- The frontend/backend segment, mark and fluid emission changes the compiler's
+  own SSA.  The merged C+D tree was relayed once with the codegen-transient
+  mode of `tools/update_current_ssa.sh`; the installed seed is gen2 with
+  gen2 == gen3 (449,882 lines, SHA-256
+  `44a6a958567866aa3554152e84be399ca54aafe9d2e7ccd6824817530f508daa`).
 
 No changes to permanent `bootstrap/bootstrap.ssa`, stage0, or
 `bootstrap/runtime/`. Frontend changes relay only `bootstrap/current.ssa`
 through `tools/update_current_ssa.sh` and must preserve canonical fixed-point
 SSA. Runtime-only increments still test both static and shared link modes.
+
+### T4-C continuation-mark implementation status (2026-11-29)
+
+The semantic frame is now a mark frame as well as a call boundary.
+
+- `NplContinuationSegment` carries a persistent `(key . value)` list (identity
+  keys, one entry per key, most recent first).  Tail marks copy the current
+  frame with a replaced list and keep the frame id; non-tail continuations get
+  a fresh frame.  Same-key replacement in a long tail loop therefore keeps
+  both the frame chain and the mark list bounded.  Frames are immutable, so
+  `continuation-marks`, multi-shot and composable invocations keep the mark
+  list captured at creation.
+- The compiler lowers `with-continuation-mark`/`with-continuation-marks` to
+  core tag 225 and the CPS conversion binds the body to the marked
+  continuation.  Direct-call analysis treats the form as unsafe so a
+  direct-safe function cannot smuggle a mark across the synchronous entry.
+  `control-handlers.npl` was extracted from `control.npl` when adding the
+  frame lowering, keeping `control.npl` at 754 lines.
+- The evaluator compiles the same core form.  A tail-mark pre-pass (tag 227)
+  distinguishes tail bodies; an effective mark-scope frame in `NplThreadContext`
+  (`marks`), `NplDynamicContext`, `NplWindFrame`, the wind transition and
+  virtual-thread saved state lets queries and captures see evaluator marks
+  across helper activations.  `npl_mark_scope_current` is the effective frame.
+  Evaluated non-tail helper frames are not always distinct mark frames, so
+  `list*`/iterator frame grouping in evaluated code can merge frames that
+  compiled code separates; list/list*/first scalar results and snapshots
+  match.  The compiler suite covers the exact native grouping, and the common
+  fixture covers the evaluated value-level surface.
+- Runtime-created wind before/after thunks, parameter converters and promise
+  force steps install a semantic frame (`npl_segment_ensure`), so captures
+  inside them see marks and prompt boundaries.
+- `(npl control marks)` implements the full mark-set/key inventory with
+  absent-value, nearest-first and delimiter rules.  `(srfi 226
+  continuation-mark)` is the singular component alias; both re-export the
+  prompt condition types, so the violation type is shared.
+- Query delimiting uses each frame's origin prompt (`npl_prompt_inside_p`),
+  not object identity with the delimiter's origin segment: copy-on-write mark
+  frames and evaluator helper chains can name the same semantic frame by a
+  different object.
+- `npl_segment_ensure`, the `marks` fields, GC visits, context capture/
+  transfer, virtual-thread save/restore, wind-frame environments and the
+  `npl_mark_scope_*` hooks are the shared C surfaces added for T4-C.  They are
+  additive: no existing field was renamed or repurposed, and the wind/context
+  transfer engine remains the single implementation.
+
+Acceptance: `src/compiler/tests/control-marks.npl` (28 assertions, including a
+100,000-iteration tail replacement/frame-id check and a GC-stress loop),
+`tests/fixtures/control-marks` (native/evaluated differential surface),
+existing control/parameter suites, and the runtime thread/GC gates.  The tail
+suite is run with a small nursery and barrier verification in the full
+compiler gate.  The compiler seed was relayed with the codegen-transient mode
+after the frontend additions; see the seed status above for the validation
+line count and hash.  The committed seed is the integration baseline and is
+regenerated with the merged tree.
 
 ## Correctness prerequisites and later optimization
 

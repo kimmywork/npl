@@ -24,8 +24,11 @@ void npl_vthread_save_state(NplVirtualThread *vt)
     npl_vthread_set_field(vt, &vt->prompt_overrides, CTX->prompt_overrides);
     npl_vthread_set_field(vt, &vt->prompt_splices, CTX->prompt_splices);
     npl_vthread_set_field(vt, &vt->parameterization, CTX->current_parameterization);
+    npl_vthread_set_field(vt, &vt->parameter_cells, CTX->parameter_cells);
+    npl_vthread_set_field(vt, &vt->thread_cells, CTX->thread_local_cells);
     npl_vthread_set_field(vt, &vt->default_prompt, CTX->default_prompt);
     npl_vthread_set_field(vt, &vt->segment, CTX->current_segment);
+    npl_vthread_set_field(vt, &vt->marks, CTX->marks);
     vt->next_segment_id = CTX->next_segment_id;
     vt->next_wind_id = CTX->next_wind_id;
     vt->carrier_context = (void *)npl_ctx();
@@ -51,8 +54,11 @@ void npl_vthread_restore_state(NplVirtualThread *vt)
     CTX->prompt_overrides = vt->prompt_overrides;
     CTX->prompt_splices = vt->prompt_splices;
     CTX->current_parameterization = vt->parameterization;
+    CTX->parameter_cells = vt->parameter_cells;
+    CTX->thread_local_cells = vt->thread_cells;
     CTX->default_prompt = vt->default_prompt;
     CTX->current_segment = vt->segment;
+    CTX->marks = vt->marks;
     CTX->next_segment_id = vt->next_segment_id;
     CTX->next_wind_id = vt->next_wind_id;
 }
@@ -69,8 +75,11 @@ void npl_vthread_clear_carrier_state(void)
     CTX->prompt_overrides = npl_nil();
     CTX->prompt_splices = npl_nil();
     CTX->current_parameterization = npl_nil();
+    CTX->parameter_cells = npl_nil();
+    CTX->thread_local_cells = npl_nil();
     CTX->default_prompt = npl_nil();
     CTX->current_segment = npl_nil();
+    CTX->marks = npl_nil();
     CTX->next_segment_id = 1;
     CTX->next_wind_id = 1;
     CTX->logical_thread = NULL;
@@ -113,6 +122,9 @@ void npl_vthread_mount_new(NplVirtualThread *vt)
      * the vt identity before cloning (clear_carrier_state reset it). */
     CTX->logical_thread = vt;
     CTX->current_parameters = npl_clone_parameter_bindings(vt->parameters);
+    CTX->current_parameterization = vt->parameterization;
+    CTX->parameter_cells = vt->parameter_cells;
+    CTX->thread_local_cells = vt->thread_cells;
     NplVal handler = npl_make_closure(npl_vthread_uncaught,
                                       npl_boxed_thread(vt), 2);
     npl_gc_root(&handler);

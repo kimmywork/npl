@@ -149,6 +149,8 @@ NplVal npl_thread_make(NplVal thunk, NplVal name, NplVal parameters)
     thread->owned_mutexes = npl_nil();
     thread->thunk = thunk;
     thread->parameters = parameters;
+    thread->parameterization = npl_nil();
+    thread->thread_cells = npl_nil();
     memset(&thread->handle, 0, sizeof(thread->handle));
     memset(&thread->terminate_jump, 0, sizeof(thread->terminate_jump));
     thread->state = NPL_THREAD_NEW;

@@ -1,5 +1,5 @@
 ;; SRFI 226 parameterization/temporarily prototype suite (T4-D subset).
-(import (scheme base)
+(import (except (scheme base) make-parameter)
         (scheme write)
         (scheme process-context)
         (npl control parameters))

@@ -263,7 +263,9 @@
   (if (string=? name "letrec-syntax") #t
   (if (string=? name "let-values") #t
   (if (string=? name "define-values") #t
-  (if (string=? name "syntax-rules") #t #f)))))))))))))))))))
+  (if (string=? name "with-continuation-mark") #t
+  (if (string=? name "with-continuation-marks") #t
+  (if (string=? name "syntax-rules") #t #f)))))))))))))))))))))
 
 (define (library-export-binding spec value-env macro-env)
   (let ((internal

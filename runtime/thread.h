@@ -122,6 +122,11 @@ typedef struct NplThreadContext {
     NplVal parameter_extents;
     NplVal pending_extent_key;
     NplVal initial_handler;
+    /* T4-D: current ordinary SRFI 226 parameter-to-cell mapping (mirrors the
+     * installed parameterization) and this logical thread's inheritable
+     * thread-local cells (thread parameters and (srfi 226 thread-local)). */
+    NplVal parameter_cells;
+    NplVal thread_local_cells;
     /* T4-A: runtime prompt frame chain, same-thread one-shot overrides and
      * the current compiler-emitted continuation segment. */
     NplVal current_prompts;
@@ -132,6 +137,9 @@ typedef struct NplThreadContext {
     NplVal current_parameterization;
     NplVal default_prompt;
     NplVal current_segment;
+    /* T4-C: effective mark-scope frame while an evaluated body carries
+     * marks (nil outside the evaluator adapter). */
+    NplVal marks;
     uint64_t next_segment_id;
     uint64_t next_wind_id;
 

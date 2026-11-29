@@ -36,6 +36,12 @@ void npl_control_init(void)
     CTX->current_wind = npl_nil();
     CTX->current_handler = npl_nil();
     CTX->current_parameters = npl_nil();
+    CTX->parameter_cells = npl_nil();
+    CTX->thread_local_cells = npl_nil();
+    NplVal root = npl_parameterization_root();
+    npl_gc_root(&root);
+    CTX->current_parameterization = root;
+    npl_gc_unroot(&root);
     NplVal handler = npl_make_closure(primordial_uncaught, npl_nil(), 2);
     CTX->initial_handler = npl_handler_push_initial(handler);
 }
@@ -140,251 +146,8 @@ NplVal npl_current_handler(void)
     return CTX->current_handler;
 }
 
-NplParameter *require_parameter(NplVal value, const char *who)
-{
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_PARAMETER)
-        npl_primitive_error(who, "not a parameter", value);
-    return (NplParameter *)npl_header(value);
-}
-
-NplVal npl_make_parameter(NplVal converter, NplVal value)
-{
-    if (!npl_is_nil(converter) &&
-        (!npl_is_ptr(converter) || npl_header(converter)->tag != BOX_CLOSURE))
-        npl_primitive_error("make-parameter", "expected a procedure",
-                            converter);
-    NplParameter *parameter =
-        (NplParameter *)npl_alloc_object(sizeof(NplParameter));
-    parameter->header.tag = BOX_PARAMETER;
-    parameter->header.flags = 0;
-    parameter->converter = converter;
-    parameter->value = value;
-    return (NplVal)(uintptr_t)parameter | TAG_PTR;
-}
-
-NplVal npl_parameter_ref(NplVal parameter_value)
-{
-    (void)require_parameter(parameter_value, "parameter");
-    for (NplVal binding_value = CTX->current_parameters;
-         !npl_is_nil(binding_value);) {
-        if (!npl_is_ptr(binding_value) ||
-            npl_header(binding_value)->tag != BOX_PARAMETER_BINDING) {
-            fprintf(stderr, "parameter: invalid binding chain\n");
-            exit(1);
-        }
-        NplParameterBinding *binding =
-            (NplParameterBinding *)npl_header(binding_value);
-        if (binding->parameter == parameter_value) return binding->value;
-        binding_value = binding->parent;
-    }
-    return require_parameter(parameter_value, "parameter")->value;
-}
-
-/* T1.3 parameter copy-on-write.  A binding created by this thread's
- * parameterize (owner == this context) is mutated in place, preserving the
- * continuation-reentry behavior the frames vector exists for.  A binding
- * owned by another thread (inherited chain or a shared continuation) is
- * shadowed with a fresh thread-owned copy instead of being written, and the
- * parameter object's shared default is never mutated. */
-static NplVal new_parameter_binding(NplVal parameter, NplVal value)
-{
-    NplVal previous_head = CTX->current_parameters;
-    NplParameterBinding *binding = (NplParameterBinding *)
-        npl_alloc_object(sizeof(NplParameterBinding));
-    binding->header.tag = BOX_PARAMETER_BINDING;
-    binding->header.flags = 0;
-    binding->parent = previous_head;
-    binding->parameter = parameter;
-    binding->value = value;
-    /* Owner is the stable monotonic context id, not the context address: a
-     * freed context's address can be reused by a new thread, which would let
-     * it mutate bindings retained by a captured continuation. */
-    binding->owner = npl_binding_owner();
-    NplVal boxed = (NplVal)(uintptr_t)binding | TAG_PTR;
-    CTX->current_parameters = boxed;
-    /* T4-B0: a set! at the top level of an installed parameterization must
-     * extend that snapshot's chain, not just the thread chain, or a fresh
-     * parameter's first binding is lost on the next installation. */
-    NplVal snapshot = CTX->current_parameterization;
-    if (npl_is_ptr(snapshot) &&
-        npl_header(snapshot)->tag == BOX_PARAMETERIZATION &&
-        ((NplParameterization *)npl_header(snapshot))->bindings ==
-            previous_head) {
-        ((NplParameterization *)npl_header(snapshot))->bindings = boxed;
-        npl_gc_write_barrier(npl_header(snapshot), boxed);
-    }
-    return boxed;
-}
-
-NplVal npl_parameter_set(NplVal parameter_value, NplVal value)
-{
-    (void)require_parameter(parameter_value, "parameter");
-    for (NplVal binding_value = CTX->current_parameters;
-         !npl_is_nil(binding_value);) {
-        if (!npl_is_ptr(binding_value) ||
-            npl_header(binding_value)->tag != BOX_PARAMETER_BINDING)
-            npl_primitive_error("parameter", "invalid binding chain",
-                                binding_value);
-        NplParameterBinding *binding =
-            (NplParameterBinding *)npl_header(binding_value);
-        if (binding->parameter == parameter_value) {
-            if (binding->owner == npl_binding_owner()) {
-                binding->value = value;
-                npl_gc_write_barrier(binding, value);
-                return npl_nil();
-            }
-            /* Shared node: copy on write instead of mutating it. */
-            (void)new_parameter_binding(parameter_value, value);
-            return npl_nil();
-        }
-        binding_value = binding->parent;
-    }
-    /* No active binding: shadow the shared default with a thread-owned one. */
-    (void)new_parameter_binding(parameter_value, value);
-    return npl_nil();
-}
-
-NplVal npl_parameter_converter(NplVal parameter_value)
-{
-    NplVal converter = require_parameter(
-        parameter_value, "parameterize")->converter;
-    return npl_is_nil(converter) ? npl_false() : converter;
-}
-
-NplVal npl_parameter_p(NplVal value)
-{
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_PARAMETER
-               ? npl_true()
-               : npl_false();
-}
-
-static NplParameterization *require_parameterization(NplVal value,
-                                                     const char *who)
-{
-    if (!npl_is_ptr(value) ||
-        npl_header(value)->tag != BOX_PARAMETERIZATION)
-        npl_primitive_error(who, "not a parameterization", value);
-    return (NplParameterization *)npl_header(value);
-}
-
-static NplVal make_parameterization(NplVal bindings, NplVal previous)
-{
-    NplParameterization *parameterization = (NplParameterization *)
-        npl_alloc_object(sizeof(NplParameterization));
-    parameterization->header.tag = BOX_PARAMETERIZATION;
-    parameterization->header.flags = 0;
-    parameterization->bindings = bindings;
-    parameterization->previous = previous;
-    return (NplVal)(uintptr_t)parameterization | TAG_PTR;
-}
-
-/* A parameterization maps parameter objects to mutable cells, so capture
- * shares the current binding chain instead of cloning it.  Reinstalling the
- * same snapshot therefore preserves cell identity, and a parameter-set!
- * through that parameterization is visible on the next installation.  The
- * unbound-parameter case extends the snapshot's own head (new_parameter_binding). */
-NplVal npl_parameterization_capture(void)
-{
-    return make_parameterization(CTX->current_parameters, npl_nil());
-}
-
-NplVal npl_parameterization_p(NplVal value)
-{
-    return npl_is_ptr(value) &&
-                   npl_header(value)->tag == BOX_PARAMETERIZATION
-               ? npl_true()
-               : npl_false();
-}
-
-/* Install a snapshot and return the previous parameterization.  The caller
- * restores the previous one on exit (call-with-parameterization). */
-NplVal npl_parameterization_enter(NplVal value)
-{
-    (void)require_parameterization(value, "call-with-parameterization");
-    npl_gc_root(&value);
-    /* Save the exact caller chain, not a clone: continuation re-entry inside
-     * the surrounding wind frame must see mutations made after the call. */
-    NplVal old = make_parameterization(
-        CTX->current_parameters, CTX->current_parameterization);
-    npl_gc_root(&old);
-    NplParameterization *parameterization =
-        (NplParameterization *)npl_header(value);
-    CTX->current_parameters = parameterization->bindings;
-    CTX->current_parameterization = value;
-    npl_gc_unroot(&old);
-    npl_gc_unroot(&value);
-    return old;
-}
-
-NplVal npl_parameterization_leave(NplVal value)
-{
-    NplParameterization *parameterization =
-        require_parameterization(value, "call-with-parameterization");
-    CTX->current_parameters = parameterization->bindings;
-    CTX->current_parameterization = parameterization->previous;
-    return npl_unspecified();
-}
-
-/* npl_parameters_enter / npl_parameters_leave and the wind transfer live in
- * dynamic-context.c, which owns the SRFI 18 dynamic-environment machinery.
- * This file keeps the parameter object, COW set!, and primitive machinery. */
-
-static NplVal parameter_converted(NplVal environment, int64_t argc,
-                                  NplVal *argv)
-{
-    if (argc != 1 || !npl_is_ptr(environment) ||
-        npl_header(environment)->tag != BOX_PARAMETER_CONTEXT) {
-        fprintf(stderr, "parameter: invalid converter callback\n");
-        exit(1);
-    }
-    NplParameterContext *context =
-        (NplParameterContext *)npl_header(environment);
-    if (context->update) (void)npl_parameter_set(context->parameter, argv[0]);
-    NplVal result = context->update ? npl_nil() : argv[0];
-    npl_tail_request_closure(context->continuation, 1, &result);
-    return npl_nil();
-}
-
-static void parameter_convert(NplVal parameter_value, NplVal value,
-                              NplVal continuation, uint32_t update)
-{
-    NplParameter *parameter = require_parameter(parameter_value, "parameter");
-    if (npl_is_nil(parameter->converter)) {
-        if (update) (void)npl_parameter_set(parameter_value, value);
-        NplVal result = update ? npl_nil() : value;
-        npl_tail_request_closure(continuation, 1, &result);
-        return;
-    }
-    NplParameterContext *context =
-        (NplParameterContext *)npl_alloc_object(sizeof(NplParameterContext));
-    context->header.tag = BOX_PARAMETER_CONTEXT;
-    context->header.flags = 0;
-    context->parameter = parameter_value;
-    context->continuation = continuation;
-    context->update = update;
-    context->reserved = 0;
-    NplVal callback = npl_make_closure(
-        parameter_converted,
-        (NplVal)(uintptr_t)context | TAG_PTR, 1);
-    NplVal arguments[2] = { value, callback };
-    npl_tail_request_closure(parameter->converter, 2, arguments);
-}
-
-void npl_parameter_dispatch(NplVal parameter, int64_t argc, NplVal *argv)
-{
-    if (argc == 1) {
-        NplVal result = npl_parameter_ref(parameter);
-        npl_tail_request_closure(argv[0], 1, &result);
-        return;
-    }
-    if (argc == 2) {
-        parameter_convert(parameter, argv[0], argv[1], 1);
-        return;
-    }
-    /* argc counts the trailing continuation. */
-    npl_primitive_error("parameter", "expected zero or one argument",
-                        npl_fixnum(argc - 1));
-}
+/* Parameter objects, parameterizations and SRFI 226 thread-local cells live
+ * in parameter.c; the wind/handler machinery below stays here. */
 
 #define PROMISE_DONE 0u
 #define PROMISE_DELAY 1u
@@ -491,8 +254,8 @@ static void promise_force_step(NplVal context_value, NplVal value)
         }
         context->current = value;
         npl_gc_write_barrier(context, value);
-        NplVal callback = npl_make_closure(
-            promise_force_resume, context_value, 1);
+        NplVal callback = npl_segment_ensure(npl_make_closure(
+            promise_force_resume, context_value, 1));
         npl_tail_request_closure(promise->value, 1, &callback);
         return;
     }
@@ -659,6 +422,7 @@ NplVal npl_wind_push(NplVal before, NplVal after)
     frame->prompt_splices = CTX->prompt_splices;
     frame->parameterization = CTX->current_parameterization;
     frame->segment = CTX->current_segment;
+    frame->marks = CTX->marks;
     frame->extent_key = CTX->pending_extent_key;
     CTX->pending_extent_key = npl_nil();
     frame->id = CTX->next_wind_id++;

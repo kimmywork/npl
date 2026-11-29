@@ -303,7 +303,9 @@
                              scope environment))
 
 (define (eval-compile-body body scope environment)
-  (eval-compile (frontend-core-body-expression body) scope environment))
+  (eval-compile
+    (eval-tail-mark (frontend-core-body-expression body) #t)
+    scope environment))
 
 ; ---------------- applications ----------------
 
@@ -597,6 +599,91 @@
         (eval-compile-body (car (cdr (cdr form))) inner environment)
         sequential))))
 
+; ---------------- continuation marks (T4-C) ----------------
+
+; The CPS compiler knows tail position structurally (expression continuation
+; identity); the evaluator compiles direct-style closures, so mark the core
+; form before compilation.  Tag 227 is a tail with-continuation-mark: it
+; reuses the enclosing semantic frame, while 225 creates a fresh frame for a
+; non-tail body.  This keeps frame counts and list*/iterator grouping aligned
+; with compiled code.
+(define (eval-tail-mark form tail)
+  (cond
+    ((not (pair? form)) form)
+    ((not (number? (car form)))
+     (cons (eval-tail-mark (car form) #f)
+           (eval-tail-mark-list (cdr form) #f)))
+    ((= (car form) 225)
+     ;; The body is always tail relative to the mark's own frame: a non-tail
+     ;; wcm installs a fresh frame first, and nested marks on that body must
+     ;; attach to it instead of creating another frame.
+     (let ((tag (if tail 227 225)))
+       (list tag
+             (eval-tail-mark (car (cdr form)) #f)
+             (eval-tail-mark (car (cdr (cdr form))) #f)
+             (eval-tail-mark (car (cdr (cdr (cdr form)))) #t))))
+    ((= (car form) 213)
+     (list 213
+           (eval-tail-mark (car (cdr form)) #f)
+           (eval-tail-mark (car (cdr (cdr form))) tail)
+           (eval-tail-mark (car (cdr (cdr (cdr form)))) tail)))
+    ((= (car form) 216)
+     (cons 216 (eval-tail-mark-body (cdr form) tail)))
+    ((if (= (car form) 214) #t
+         (if (= (car form) 221) #t (= (car form) 222)))
+     (list (car form)
+           (eval-tail-mark-bindings (car (cdr form)))
+           (eval-tail-mark-body (car (cdr (cdr form))) tail)))
+    ((= (car form) 217)
+     (list 217 (car (cdr form))
+           (eval-tail-mark (car (cdr (cdr form))) #f)))
+    ((= (car form) 200)
+     (list 200 (car (cdr form))
+           (eval-tail-mark (car (cdr (cdr form))) #f)))
+    ((= (car form) 211) form)
+    (else form)))
+
+(define (eval-tail-mark-list forms tail)
+  (if (null? forms)
+      '()
+      (cons (eval-tail-mark (car forms) tail)
+            (eval-tail-mark-list (cdr forms) tail))))
+
+(define (eval-tail-mark-body forms tail)
+  (if (null? forms)
+      '()
+      (if (null? (cdr forms))
+          (cons (eval-tail-mark (car forms) tail) '())
+          (cons (eval-tail-mark (car forms) #f)
+                (eval-tail-mark-body (cdr forms) tail)))))
+
+(define (eval-tail-mark-bindings bindings)
+  (if (null? bindings)
+      '()
+      (cons
+        (cons (car (car bindings))
+              (eval-tail-mark (cdr (car bindings)) #f))
+        (eval-tail-mark-bindings (cdr bindings)))))
+
+; Evaluated bodies are direct-style closures, so the current semantic frame
+; is installed temporarily around the body rather than lexically rebound as
+; in compiled CPS.  The frame copy keeps its id; tail calls inside the body
+; adopt the marked copy (runtime trampoline.c), and the saved frame is
+; restored on normal return.  A non-local exit transfers the target context,
+; which replaces the current segment itself.
+(define (eval-compile-continuation-mark form scope environment tail)
+  (let ((key (eval-compile (car (cdr form)) scope environment))
+        (value (eval-compile (car (cdr (cdr form))) scope environment))
+        (body (eval-compile (car (cdr (cdr (cdr form)))) scope environment)))
+    (lambda (frame)
+      (let ((saved (if tail
+                       (npl_mark_scope_begin (key frame) (value frame))
+                       (npl_mark_scope_begin_frame
+                         (key frame) (value frame)))))
+        (let ((result (body frame)))
+          (npl_mark_scope_end saved)
+          result)))))
+
 ; ---------------- dispatch ----------------
 
 (define (eval-constant value) (lambda (frame) value))
@@ -634,6 +721,10 @@
        scope environment))
     ((= tag 221) (eval-compile-letrec form scope environment #f))
     ((= tag 222) (eval-compile-letrec form scope environment #t))
+    ((= tag 225)
+     (eval-compile-continuation-mark form scope environment #f))
+    ((= tag 227)
+     (eval-compile-continuation-mark form scope environment #t))
     (else (error "unsupported core expression"))))
 
 (define (eval-compile expression scope environment)

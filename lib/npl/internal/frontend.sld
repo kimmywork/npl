@@ -28,6 +28,8 @@
   (include "../../../src/compiler/frontend/syntax-eval-syntax.npl")
   (include "../../../src/compiler/frontend/syntax-primitives.npl")
   (include "../../../src/compiler/frontend/expand.npl")
+  (include "../../../src/compiler/frontend/application.npl")
+  (include "../../../src/compiler/frontend/expand-marks.npl")
   (include "../../../src/compiler/frontend/keyword-args.npl")
   (include "../../../src/compiler/frontend/expand-values.npl")
   (include "../../../src/compiler/frontend/expand-record.npl")

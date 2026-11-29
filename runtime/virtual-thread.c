@@ -304,8 +304,11 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
     vt->prompt_overrides = npl_nil();
     vt->prompt_splices = npl_nil();
     vt->parameterization = npl_nil();
+    vt->parameter_cells = npl_nil();
+    vt->thread_cells = npl_nil();
     vt->default_prompt = npl_nil();
     vt->segment = npl_nil();
+    vt->marks = npl_nil();
     vt->next_segment_id = 1;
     vt->next_wind_id = 1;
     vt->state = NPL_VTHREAD_NEW;
@@ -320,6 +323,21 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
     npl_gc_root(&value);
     NplVal root = npl_make_closure(vthread_done, value, 1);
     npl_vthread_set_field(vt, &vt->root, root);
+    /* T4-D creation-time inheritance.  Ordinary cells are shared when the
+     * creator is inside an explicit parameterization; thread-local cells are
+     * cloned (inheritable entries only). */
+    NplVal parameterization = npl_parameterization_inherit();
+    npl_gc_root(&parameterization);
+    NplVal thread_cells =
+        npl_thread_cells_snapshot(npl_ctx()->thread_local_cells);
+    npl_gc_root(&thread_cells);
+    npl_vthread_set_field(vt, &vt->parameterization, parameterization);
+    npl_vthread_set_field(vt, &vt->parameter_cells,
+                          npl_parameterization_cells(parameterization));
+    npl_vthread_set_field(vt, &vt->thread_cells, thread_cells);
+    npl_gc_unroot(&thread_cells);
+    npl_gc_unroot(&parameterization);
+    npl_gc_unroot(&value);
     npl_gc_write_barrier(vt, parameters);
     npl_gc_write_barrier(vt, vt->name);
     npl_gc_write_barrier(vt, thunk);

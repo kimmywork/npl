@@ -115,6 +115,7 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(frame->prompt_splices);
             visit(frame->parameterization);
             visit(frame->segment);
+            visit(frame->marks);
             visit(frame->extent_key);
             break;
         }
@@ -123,11 +124,13 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(context->wind);
             visit(context->handler);
             visit(context->parameters);
+            visit(context->parameter_cells);
             visit(context->prompts);
             visit(context->prompt_overrides);
             visit(context->prompt_splices);
             visit(context->parameterization);
             visit(context->segment);
+            visit(context->marks);
             visit(context->source_initial_handler);
             break;
         }
@@ -149,6 +152,7 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(segment->closure);
             visit(segment->parent);
             visit(segment->origin_prompt);
+            visit(segment->marks);
             break;
         }
         case BOX_CONTINUATION_GRAFT: {
@@ -175,6 +179,7 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(continuation->tag);
             visit(continuation->prompts);
             visit(continuation->graft);
+            visit(continuation->segment);
             break;
         }
         case BOX_VIRTUAL_THREAD: {
@@ -197,8 +202,11 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(vt->prompt_overrides);
             visit(vt->prompt_splices);
             visit(vt->parameterization);
+            visit(vt->parameter_cells);
+            visit(vt->thread_cells);
             visit(vt->default_prompt);
             visit(vt->segment);
+            visit(vt->marks);
             break;
         }
         case BOX_WIND_TRANSITION: {
@@ -215,6 +223,7 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(transition->target_prompt_splices);
             visit(transition->target_parameterization);
             visit(transition->target_segment);
+            visit(transition->target_marks);
             visit(transition->cache);
             uint32_t count = transition->exit_count + transition->entry_count;
             for (uint32_t i = 0; i < count; i++)
@@ -240,6 +249,16 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(parameter->value);
             break;
         }
+        case BOX_PARAMETER_CELL: {
+            NplParameterCell *cell = (NplParameterCell *)header;
+            visit(cell->value);
+            break;
+        }
+        case BOX_THREAD_LOCAL: {
+            NplThreadLocal *local = (NplThreadLocal *)header;
+            visit(local->value);
+            break;
+        }
         case BOX_PARAMETER_BINDING: {
             NplParameterBinding *binding = (NplParameterBinding *)header;
             visit(binding->parent);
@@ -257,6 +276,9 @@ void npl_gc_visit_children_internal(NplHeader *header,
             NplParameterization *parameterization =
                 (NplParameterization *)header;
             visit(parameterization->bindings);
+            visit(parameterization->cells);
+            visit(parameterization->thread_parameters);
+            visit(parameterization->thread_cells);
             visit(parameterization->previous);
             break;
         }
@@ -298,6 +320,8 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(thread->owned_mutexes);
             visit(thread->thunk);
             visit(thread->parameters);
+            visit(thread->parameterization);
+            visit(thread->thread_cells);
             break;
         }
         case BOX_MUTEX: {

@@ -55,7 +55,12 @@ typedef struct {
     NplVal end_exception;
     NplVal owned_mutexes;      /* list of mutex objects */
     NplVal thunk;              /* procedure run on the new thread */
-    NplVal parameters;         /* inherited dynamic environment */
+    NplVal parameters;         /* inherited legacy parameter binding chain */
+    /* T4-D creation-time inheritance: the ordinary parameterization (shared
+     * unless it was the creator's private root) and a clone of the creator's
+     * inheritable thread-local cells. */
+    NplVal parameterization;
+    NplVal thread_cells;
     /* Native state (not GC-scanned). */
     pthread_t handle;
     jmp_buf terminate_jump;    /* set in thread_entry, longjmp'd on cancel */
@@ -98,8 +103,11 @@ typedef struct NplVirtualThread {
     NplVal prompt_overrides;
     NplVal prompt_splices;
     NplVal parameterization;
+    NplVal parameter_cells;
+    NplVal thread_cells;
     NplVal default_prompt;
     NplVal segment;
+    NplVal marks;
     uint64_t next_segment_id;
     uint64_t next_wind_id;
     /* Native state (not GC-scanned). */
@@ -146,6 +154,8 @@ extern pthread_cond_t npl_sched_cond;
 /* Object constructors and tagging helpers (thread-sched.c). */
 NplVal npl_boxed_thread(void *header);
 NplVal npl_thread_make(NplVal thunk, NplVal name, NplVal parameters);
+/* pthread entry and termination landing pad (thread-entry.c). */
+void *npl_thread_entry(void *argument);
 NplVal npl_mutex_make(NplVal name);
 NplVal npl_condvar_make(NplVal name);
 NplVal npl_thread_time(double seconds);

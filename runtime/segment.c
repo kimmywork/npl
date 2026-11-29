@@ -15,6 +15,7 @@
  */
 #include "npl.h"
 #include "thread.h"
+#include <stdlib.h>
 
 #define CTX npl_ctx()
 
@@ -24,21 +25,41 @@ static int segment_tagged(NplVal value)
            npl_header(value)->tag == BOX_CONTINUATION_SEGMENT;
 }
 
+static NplVal make_segment(NplVal closure, NplVal parent, NplVal prompt,
+                           NplVal marks)
+{
+    NplContinuationSegment *segment = (NplContinuationSegment *)
+        npl_alloc_object(sizeof(NplContinuationSegment));
+    segment->header.tag = BOX_CONTINUATION_SEGMENT;
+    segment->header.flags = 0;
+    segment->closure = closure;
+    segment->parent = parent;
+    segment->origin_prompt = prompt;
+    segment->marks = marks;
+    segment->id = CTX->next_segment_id++;
+    return (NplVal)(uintptr_t)segment | TAG_PTR;
+}
+
 NplVal npl_segment_make(NplVal closure)
 {
     if (!npl_is_ptr(closure) || npl_header(closure)->tag != BOX_CLOSURE)
         return closure;
     if (npl_is_nil(CTX->current_prompts))
         return closure;
-    NplContinuationSegment *segment = (NplContinuationSegment *)
-        npl_alloc_object(sizeof(NplContinuationSegment));
-    segment->header.tag = BOX_CONTINUATION_SEGMENT;
-    segment->header.flags = 0;
-    segment->closure = closure;
-    segment->parent = CTX->current_segment;
-    segment->origin_prompt = CTX->current_prompts;
-    segment->id = CTX->next_segment_id++;
-    return (NplVal)(uintptr_t)segment | TAG_PTR;
+    return make_segment(closure, CTX->current_segment,
+                        CTX->current_prompts, npl_nil());
+}
+
+/* Runtime-created transition continuations (wind before/after, converter and
+ * promise callbacks) are non-tail calls with no compiler-emitted segment.
+ * Give them a frame unconditionally so a capture inside the thunk sees the
+ * same semantic boundary the compiler would have emitted. */
+NplVal npl_segment_ensure(NplVal closure)
+{
+    if (!npl_is_ptr(closure) || npl_header(closure)->tag != BOX_CLOSURE)
+        return closure;
+    return make_segment(closure, CTX->current_segment,
+                        CTX->current_prompts, npl_nil());
 }
 
 NplVal npl_segment_p(NplVal value)
@@ -76,6 +97,166 @@ NplVal npl_segment_depth(NplVal value)
         value = ((NplContinuationSegment *)npl_header(value))->parent;
     }
     return npl_fixnum((int64_t)depth);
+}
+
+/* ---- continuation marks (T4-C) ---- */
+
+/* Keys compare by identity.  Fixnums and characters are immediate tagged
+ * values, so equal printed names with distinct record/string identity stay
+ * distinct; symbols are interned and compare by identity too. */
+static int mark_key_equal(NplVal left, NplVal right)
+{
+    return left == right;
+}
+
+static int marks_contain(NplVal marks, NplVal key)
+{
+    while (npl_is_ptr(marks) && npl_header(marks)->tag == BOX_PAIR) {
+        NplVal entry = npl_car(marks);
+        if (mark_key_equal(npl_car(entry), key)) return 1;
+        marks = npl_cdr(marks);
+    }
+    return 0;
+}
+
+/* Replace the existing entry in place (same list length), or prepend when
+ * the frame has no mark for key.  The tail of the old list is shared. */
+static NplVal mark_replace(NplVal marks, NplVal key, NplVal value)
+{
+    NplVal entry = npl_car(marks);
+    if (mark_key_equal(npl_car(entry), key)) {
+        NplVal replacement = npl_cons(key, value);
+        return npl_cons(replacement, npl_cdr(marks));
+    }
+    NplVal rest = mark_replace(npl_cdr(marks), key, value);
+    return npl_cons(entry, rest);
+}
+
+static NplVal marks_with(NplVal marks, NplVal key, NplVal value)
+{
+    if (marks_contain(marks, key))
+        return mark_replace(marks, key, value);
+    return npl_cons(npl_cons(key, value), marks);
+}
+
+static NplVal segment_copy_marks(NplContinuationSegment *segment, NplVal marks)
+{
+    NplVal copy_value = make_segment(segment->closure, segment->parent,
+                                     segment->origin_prompt, marks);
+    NplContinuationSegment *copy =
+        (NplContinuationSegment *)npl_header(copy_value);
+    copy->id = segment->id;
+    return copy_value;
+}
+
+NplVal npl_segment_mark(NplVal continuation, NplVal key, NplVal value)
+{
+    NplVal marked;
+    if (segment_tagged(continuation)) {
+        NplContinuationSegment *segment =
+            (NplContinuationSegment *)npl_header(continuation);
+        marked = segment_copy_marks(
+            segment, marks_with(segment->marks, key, value));
+    } else {
+        marked = make_segment(continuation, CTX->current_segment,
+                              CTX->current_prompts,
+                              npl_cons(npl_cons(key, value), npl_nil()));
+    }
+    CTX->current_segment = marked;
+    return marked;
+}
+
+NplVal npl_segment_marks(NplVal value)
+{
+    return require_segment(value, "segment-marks")->marks;
+}
+
+NplVal npl_segment_id(NplVal value)
+{
+    return npl_fixnum((int64_t)require_segment(value, "segment-id")->id);
+}
+
+static NplVal scope_identity(NplVal environment, int64_t argc, NplVal *argv)
+{
+    (void)environment;
+    if (argc != 1) {
+        fprintf(stderr, "mark scope: invalid continuation\n");
+        exit(1);
+    }
+    return argv[0];
+}
+
+NplVal npl_mark_scope_current(void)
+{
+    NplVal marks = CTX->marks;
+    if (segment_tagged(marks)) return marks;
+    return CTX->current_segment;
+}
+
+/* The evaluator scope token keeps both the actual segment and the effective
+ * mark frame, so ending a nested scope restores the enclosing adapter state
+ * even when helper calls changed CTX->current_segment meanwhile. */
+static NplVal mark_scope_token(NplVal saved, NplVal saved_marks)
+{
+    return npl_cons(saved, saved_marks);
+}
+
+static NplVal mark_scope_base(void)
+{
+    NplVal marks = CTX->marks;
+    if (segment_tagged(marks)) return marks;
+    return CTX->current_segment;
+}
+
+NplVal npl_mark_scope_begin(NplVal key, NplVal value)
+{
+    NplVal saved = CTX->current_segment;
+    NplVal saved_marks = CTX->marks;
+    NplVal base = mark_scope_base();
+    NplVal marked;
+    if (segment_tagged(base)) {
+        NplContinuationSegment *segment =
+            (NplContinuationSegment *)npl_header(base);
+        marked = segment_copy_marks(
+            segment, marks_with(segment->marks, key, value));
+    } else {
+        NplVal closure = npl_make_closure(scope_identity, npl_nil(), 1);
+        marked = make_segment(closure, saved, CTX->current_prompts,
+                              npl_cons(npl_cons(key, value), npl_nil()));
+    }
+    NplVal token = mark_scope_token(saved, saved_marks);
+    CTX->current_segment = marked;
+    CTX->marks = marked;
+    return token;
+}
+
+/* Non-tail evaluator mark: the body gets its own semantic frame, matching
+ * the compiler's non-tail continuation segment.  A fresh id makes the frame
+ * distinct; the enclosing mark frame is restored on normal return. */
+NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value)
+{
+    NplVal saved = CTX->current_segment;
+    NplVal saved_marks = CTX->marks;
+    NplVal base = mark_scope_base();
+    NplVal closure = npl_make_closure(scope_identity, npl_nil(), 1);
+    NplVal marked = make_segment(closure, base, CTX->current_prompts,
+                                 npl_cons(npl_cons(key, value), npl_nil()));
+    NplVal token = mark_scope_token(saved, saved_marks);
+    CTX->current_segment = marked;
+    CTX->marks = marked;
+    return token;
+}
+
+NplVal npl_mark_scope_end(NplVal saved)
+{
+    if (npl_is_ptr(saved) && npl_header(saved)->tag == BOX_PAIR) {
+        CTX->current_segment = npl_car(saved);
+        CTX->marks = npl_cdr(saved);
+    } else {
+        CTX->current_segment = saved;
+        CTX->marks = npl_nil();
+    }
+    return npl_unspecified();
 }
 
 NplVal npl_graft_make(NplVal procedure, NplVal arguments,
@@ -147,6 +328,7 @@ NplVal npl_continuation_make(NplVal procedure, NplVal kind, NplVal origin,
     continuation->tag = tag;
     continuation->prompts = prompts;
     continuation->graft = graft;
+    continuation->segment = npl_mark_scope_current();
     return (NplVal)(uintptr_t)continuation | TAG_PTR;
 }
 
@@ -187,4 +369,9 @@ NplVal npl_continuation_prompts(NplVal value)
 NplVal npl_continuation_graft(NplVal value)
 {
     return require_continuation(value, "continuation-graft")->graft;
+}
+
+NplVal npl_continuation_segment(NplVal value)
+{
+    return require_continuation(value, "continuation-segment")->segment;
 }
