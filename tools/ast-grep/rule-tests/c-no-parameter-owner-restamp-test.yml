@@ -1,0 +1,6 @@
+id: c-no-parameter-owner-restamp
+valid:
+  - 'void restore(void) { CTX->logical_thread = vt; }'
+  - 'void create(void) { chain = npl_clone_parameter_bindings(source); }'
+invalid:
+  - 'void restore(void) { npl_relocalize_parameter_bindings(vt->parameters, (uintptr_t)vt); }'

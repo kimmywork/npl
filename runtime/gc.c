@@ -195,7 +195,6 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(vt->wind);
             visit(vt->handler);
             visit(vt->parameters);
-            visit(vt->parameter_extents);
             visit(vt->pending_extent_key);
             visit(vt->initial_handler);
             visit(vt->prompts);
@@ -263,7 +262,7 @@ void npl_gc_visit_children_internal(NplHeader *header,
             NplParameterBinding *binding = (NplParameterBinding *)header;
             visit(binding->parent);
             visit(binding->parameter);
-            visit(binding->value);
+            visit(binding->cell);
             break;
         }
         case BOX_PARAMETER_CONTEXT: {
@@ -277,6 +276,7 @@ void npl_gc_visit_children_internal(NplHeader *header,
                 (NplParameterization *)header;
             visit(parameterization->bindings);
             visit(parameterization->cells);
+            visit(parameterization->mapping);
             visit(parameterization->thread_parameters);
             visit(parameterization->thread_cells);
             visit(parameterization->previous);

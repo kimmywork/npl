@@ -96,7 +96,6 @@ typedef struct NplVirtualThread {
     NplVal wind;
     NplVal handler;
     NplVal parameters;
-    NplVal parameter_extents;
     NplVal pending_extent_key;
     NplVal initial_handler;
     NplVal prompts;

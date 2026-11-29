@@ -114,12 +114,8 @@ typedef struct NplThreadContext {
     NplVal current_wind;
     NplVal current_handler;
     NplVal current_parameters;
-    /* SRFI 18 cross-thread continuation support: a per-thread mapping from a
-     * parameterize extent (frames vector) to its thread-owned binding chain
-     * plus the baseline to restore on exit; the frames vector published by
-     * npl_parameters_enter for the following npl_wind_push; and this thread's
-     * initial uncaught handler frame. All three are GC roots (thread.c). */
-    NplVal parameter_extents;
+    /* Frames key published by parameters_enter for the next wind_push,
+     * and the thread's initial uncaught handler; both are GC roots. */
     NplVal pending_extent_key;
     NplVal initial_handler;
     /* T4-D: current ordinary SRFI 226 parameter-to-cell mapping (mirrors the

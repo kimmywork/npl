@@ -252,6 +252,16 @@ target_compile_options(parameter_test PRIVATE
 set_target_properties(parameter_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
 
+# Localization topology and uncaptured extent reclamation.
+add_executable(parameter_integrity_test
+  ${RUNTIME_SRC_DIR}/parameter_integrity_test.c
+  ${RUNTIME_SRC_DIR}/standalone-slots.c)
+target_link_libraries(parameter_integrity_test PRIVATE npl_runtime)
+target_compile_options(parameter_integrity_test PRIVATE
+  -std=c99 -Wall -Wextra -Wpedantic -O2)
+set_target_properties(parameter_integrity_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+
 # T2 acceptance: SRFI 18 heap objects, predicates, time, exceptions, and
 # GC visibility of the rooted current-thread object.
 add_executable(thread_object_test

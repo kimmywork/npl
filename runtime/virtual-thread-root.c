@@ -17,7 +17,6 @@ void npl_vthread_save_state(NplVirtualThread *vt)
     npl_vthread_set_field(vt, &vt->wind, CTX->current_wind);
     npl_vthread_set_field(vt, &vt->handler, CTX->current_handler);
     npl_vthread_set_field(vt, &vt->parameters, CTX->current_parameters);
-    npl_vthread_set_field(vt, &vt->parameter_extents, CTX->parameter_extents);
     npl_vthread_set_field(vt, &vt->pending_extent_key, CTX->pending_extent_key);
     npl_vthread_set_field(vt, &vt->initial_handler, CTX->initial_handler);
     npl_vthread_set_field(vt, &vt->prompts, CTX->current_prompts);
@@ -36,18 +35,12 @@ void npl_vthread_save_state(NplVirtualThread *vt)
 
 void npl_vthread_restore_state(NplVirtualThread *vt)
 {
-    /* Establish the logical-thread identity FIRST: parameter binding owners
-     * are per-virtual-thread, so any re-stamping must use this vt, not the
-     * carrier's context id. The owner is migration-stable, so re-stamping is
-     * only needed when a chain came from a different logical thread. */
+    /* Ownership follows the logical thread, never its carrier. A foreign
+     * snapshot may still contain shared legacy nodes; do not re-stamp them. */
     CTX->logical_thread = vt;
-    if (vt->carrier_context != (void *)npl_ctx())
-        npl_relocalize_parameter_bindings(vt->parameters,
-                                          (uintptr_t)vt);
     CTX->current_wind = vt->wind;
     CTX->current_handler = vt->handler;
     CTX->current_parameters = vt->parameters;
-    CTX->parameter_extents = vt->parameter_extents;
     CTX->pending_extent_key = vt->pending_extent_key;
     CTX->initial_handler = vt->initial_handler;
     CTX->current_prompts = vt->prompts;
@@ -68,7 +61,6 @@ void npl_vthread_clear_carrier_state(void)
     CTX->current_wind = npl_nil();
     CTX->current_handler = npl_nil();
     CTX->current_parameters = npl_nil();
-    CTX->parameter_extents = npl_nil();
     CTX->pending_extent_key = npl_nil();
     CTX->initial_handler = npl_nil();
     CTX->current_prompts = npl_nil();

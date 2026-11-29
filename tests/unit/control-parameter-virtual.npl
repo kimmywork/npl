@@ -49,6 +49,21 @@
 (check "virtual creation-time inheritance"
        '(31 310) (virtual-thread-join! inherited))
 
+(define legacy (make-parameter 0))
+(check "migration preserves foreign legacy ownership"
+       10
+       (parameterize ((legacy 10))
+         (let* ((snapshot (current-parameterization))
+                (worker (make-virtual-thread
+                          (lambda ()
+                            (call-with-parameterization snapshot
+                              (lambda ()
+                                (virtual-thread-yield!)
+                                (legacy 20)))))))
+           (virtual-thread-start! worker)
+           (virtual-thread-join! worker)
+           (legacy))))
+
 (if (= failures 0)
     (begin (display "control-parameter-virtual: PASS") (newline) (exit 0))
     (begin (display "control-parameter-virtual: FAIL") (newline) (exit 1)))

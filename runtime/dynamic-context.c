@@ -37,24 +37,24 @@ static NplVector *require_parameter_vector(NplVal value)
     return (NplVector *)npl_header(value);
 }
 
-/* ---- per-thread extent -> localized dynamic state ----
+/* ---- per-logical-thread extent state ----
  *
- * One entry is
- *   (key local baseline parameterization outer thread-changes)
- * where `local`/`baseline` are the localized legacy binding chain and the
- * chain outside the extent, `parameterization` is the extent's ordinary
- * mapping, `outer` the mapping to restore on exit, and `thread-changes` a
- * list of (parameter old-cell new-cell) for thread parameters.  The list
- * head holds the most recent entry.  The frames vector itself is never
- * written: it is shared by the before/after closures of a captured
- * parameterize extent and may still be in use on the source thread. */
+ * The compiler's frames vector is an opaque extent key. Its first slot
+ * holds (owner local baseline parameterization outer thread-changes) entries.
+ * Captured wind frames/closures keep this key alive; completed uncaptured
+ * extents are collectible. Entries are published atomically, and only their
+ * logical owner updates local state. No thread-rooted history is retained. */
 
 static NplVal extent_lookup(NplVal key)
 {
-    for (NplVal rest = CTX->parameter_extents; !npl_is_nil(rest);
+    NplVector *frames = require_parameter_vector(key);
+    if (!frames->length) return npl_nil();
+    NplVal owner = npl_fixnum((int64_t)npl_binding_owner());
+    NplVal rest = (NplVal)__atomic_load_n(&frames->data[0], __ATOMIC_ACQUIRE);
+    for (; npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
          rest = npl_cdr(rest)) {
         NplVal entry = npl_car(rest);
-        if (npl_car(entry) == key) return entry;
+        if (npl_car(entry) == owner) return entry;
     }
     return npl_nil();
 }
@@ -66,6 +66,12 @@ static NplVal extent_field(NplVal entry, int index)
                     npl_header(rest)->tag == BOX_PAIR; i++)
         rest = npl_cdr(rest);
     return npl_car(rest);
+}
+
+static void extent_set_field(NplVal entry, int index, NplVal value)
+{
+    for (int i = 0; i < index; i++) entry = npl_cdr(entry);
+    npl_set_car(entry, value);
 }
 
 static NplVal extent_local(NplVal entry) { return extent_field(entry, 1); }
@@ -85,7 +91,7 @@ static void extent_register(NplVal key, NplVal local, NplVal baseline,
                             NplVal thread_changes)
 {
     NplVal entry = npl_cons(
-        key,
+        npl_fixnum((int64_t)npl_binding_owner()),
         npl_cons(
             local,
             npl_cons(
@@ -93,7 +99,21 @@ static void extent_register(NplVal key, NplVal local, NplVal baseline,
                 npl_cons(
                     parameterization,
                     npl_cons(outer, npl_cons(thread_changes, npl_nil()))))));
-    CTX->parameter_extents = npl_cons(entry, CTX->parameter_extents);
+    npl_gc_root(&entry);
+    NplVector *frames = require_parameter_vector(key);
+    NplVal expected = (NplVal)__atomic_load_n(
+        &frames->data[0], __ATOMIC_ACQUIRE);
+    for (;;) {
+        NplVal list = npl_cons(entry, npl_is_false(expected) ? npl_nil() : expected);
+        npl_gc_root(&list);
+        int installed = __atomic_compare_exchange_n(
+            &frames->data[0], &expected, list, 0,
+            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        if (installed) npl_gc_write_barrier_atomic(frames, list);
+        npl_gc_unroot(&list);
+        if (installed) break;
+    }
+    npl_gc_unroot(&entry);
 }
 
 static void thread_changes_install(NplVal changes, int use_new)
@@ -136,7 +156,8 @@ static void seed_extent_cache(NplVal target, NplVal *cache)
             if (!npl_is_nil(entry)) {
                 NplVal source = frame->parameters;
                 NplVal local = extent_local(entry);
-                uint32_t count = ((NplVector *)npl_header(key))->length;
+                uint32_t count = ((NplParameterization *)
+                    npl_header(frame->parameterization))->legacy_count;
                 for (uint32_t i = 0; i < count &&
                      npl_is_ptr(source) &&
                      npl_header(source)->tag == BOX_PARAMETER_BINDING &&
@@ -210,6 +231,7 @@ NplVal npl_parameters_enter(NplVal parameters_value, NplVal values_value,
         fprintf(stderr, "parameterize: inconsistent binding vectors\n");
         exit(1);
     }
+    if (!parameters->length) return npl_nil();
     /* npl_wind_push runs in the before thunk's continuation (control.npl);
      * publish the extent key for it. A transfer never pushes a frame and
      * discards this at the start of its next step. */
@@ -225,9 +247,10 @@ NplVal npl_parameters_enter(NplVal parameters_value, NplVal values_value,
     }
 
     NplVal outer = npl_parameterization_current();
-    NplVal cells = npl_parameterization_cells(outer);
+    NplVal cells = npl_nil();
     NplVal baseline = CTX->current_parameters;
     NplVal local = baseline;
+    uint32_t legacy_count = 0;
     NplVal thread_parameters = npl_nil();
     NplVal thread_cells = npl_nil();
     NplVal thread_changes = npl_nil();
@@ -261,15 +284,19 @@ NplVal npl_parameters_enter(NplVal parameters_value, NplVal values_value,
             npl_gc_unroot(&new_cell);
             npl_gc_unroot(&old_cell);
         } else {
+            NplVal cell = npl_parameter_cell_new(values->data[i]);
+            npl_gc_root(&cell);
             NplParameterBinding *binding = (NplParameterBinding *)
                 npl_alloc_object(sizeof(NplParameterBinding));
             binding->header.tag = BOX_PARAMETER_BINDING;
             binding->header.flags = 0;
             binding->parent = local;
             binding->parameter = parameters->data[i];
-            binding->value = values->data[i];
+            binding->cell = cell;
             binding->owner = npl_binding_owner();
             local = boxed(binding);
+            npl_gc_unroot(&cell);
+            legacy_count++;
         }
     }
     NplVal parameterization =
@@ -277,6 +304,7 @@ NplVal npl_parameters_enter(NplVal parameters_value, NplVal values_value,
     npl_gc_root(&parameterization);
     NplParameterization *record =
         (NplParameterization *)npl_header(parameterization);
+    record->legacy_count = legacy_count;
     record->thread_parameters = thread_parameters;
     record->thread_cells = thread_cells;
     npl_gc_write_barrier(record, thread_parameters);
@@ -366,16 +394,11 @@ static void install_frame_environment(NplWindTransition *transition,
     CTX->marks = frame->marks;
     NplVal key = frame->extent_key;
     uint32_t count = 0;
-    if (npl_is_ptr(key) && npl_header(key)->tag == BOX_VECTOR)
-        count = ((NplVector *)npl_header(key))->length;
+    if (!npl_is_nil(key))
+        count = ((NplParameterization *)
+            npl_header(frame->parameterization))->legacy_count;
 
     NplVal entry = npl_is_nil(key) ? npl_nil() : extent_lookup(key);
-    if (!npl_is_nil(entry)) {
-        /* Re-entry on this thread: reuse the extent's own localized chain,
-         * parameterization and thread cells so mutations survive. */
-        extent_install(entry, 1);
-        return;
-    }
     /* Same-owner call-with-parameterization re-entry: reinstall the
      * snapshot's thread-parameter cells even without an extent key. */
     if (npl_is_nil(key) &&
@@ -402,6 +425,14 @@ static void install_frame_environment(NplWindTransition *transition,
         count, &baseline);
     CTX->current_parameters = local;
     if (npl_is_nil(key)) return;
+    if (!npl_is_nil(entry)) {
+        /* The cache may have reparented these nodes. Keep this extent's
+         * topology consistent while retaining its existing mutable cells. */
+        extent_set_field(entry, 1, local);
+        extent_set_field(entry, 2, baseline);
+        extent_install(entry, 1);
+        return;
+    }
 
     /* First entry on this thread for a captured parameterize extent.  The
      * extent's ordinary cells are shared from the source parameterization,

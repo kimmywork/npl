@@ -350,8 +350,8 @@ typedef struct {
     NplHeader header;
     NplVal parent;
     NplVal parameter;
-    NplVal value;
-    /* Native context that created this binding.  A thread may mutate a
+    NplVal cell;                /* shared by reparented local nodes */
+    /* Logical thread that created this binding.  A thread may mutate a
      * binding it owns in place (continuation re-entry semantics); a binding
      * owned by another thread must be shadowed by a fresh copy instead of
      * written, so parameter-set! cannot leak across threads (T1.3). */
@@ -366,17 +366,14 @@ typedef struct {
     uint32_t reserved;
 } NplParameterContext;
 
-/* A T4-D parameterization.  `bindings` is the legacy per-thread binding
- * chain (SRFI 18 compatibility); `cells` is the ordinary SRFI 226
- * parameter-to-cell mapping.  Capturing records the exact current heads and
- * shares every existing cell; installing one shares both structures so cell
- * identity and in-place updates survive re-entry.  A parameter missing from
- * `cells` gets a lazily allocated default cell in this parameterization (the
- * "future parameter object" rule). */
+/* A parameterization owns ordinary cells, or references their mapping when
+ * capturing legacy/thread state. Derived mappings use previous as their
+ * enclosing mapping; private enter/leave tokens use it as the restore target. */
 typedef struct {
     NplHeader header;
     NplVal bindings;
     NplVal cells;
+    NplVal mapping;             /* nil for a mapping owner */
     /* Thread parameters bound by a parameterize extent (not values: those
      * are per logical thread and localized on entry). */
     NplVal thread_parameters;
@@ -384,8 +381,7 @@ typedef struct {
      * thread.  Reinstalling the snapshot on that same thread restores them;
      * another thread keeps its own cells. */
     NplVal thread_cells;
-    /* Snapshot of the enclosing installed parameterization, restored when a
-     * call-with-parameterization extent exits. */
+    /* Enclosing mapping for overrides; caller state for a restore token. */
     NplVal previous;
     /* Logical thread that created the mapping.  It decides whether a
      * captured thread-parameter cell table belongs to this thread. */
@@ -394,7 +390,7 @@ typedef struct {
      * an explicitly installed parameterization but gets a fresh root one, so
      * a temporary top-level mutation is not visible to the child. */
     uint32_t root;
-    uint32_t reserved;
+    uint32_t legacy_count;      /* nodes introduced by this extent */
 } NplParameterization;
 
 /* A prompt segment/frame.  The frame chain is part of the runtime dynamic
@@ -1367,7 +1363,6 @@ NplParameter *require_parameter(NplVal value, const char *who);
  * virtual threads on one carrier otherwise share an owner and break COW. */
 NplVal npl_clone_parameter_bindings(NplVal chain);
 uintptr_t npl_binding_owner(void);
-void npl_relocalize_parameter_bindings(NplVal chain, uintptr_t owner);
 /* T2b: heap-rooted suspended scheduler tokens (virtual-thread.c). */
 void npl_virtual_thread_mark_roots(void);
 /* Startup rooting handshake (thread-start-root.c). */

@@ -297,7 +297,6 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
     vt->wind = npl_nil();
     vt->handler = npl_nil();
     vt->parameters = parameters;
-    vt->parameter_extents = npl_nil();
     vt->pending_extent_key = npl_nil();
     vt->initial_handler = npl_nil();
     vt->prompts = npl_nil();

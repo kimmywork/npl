@@ -63,7 +63,6 @@ static void init_context(NplThreadContext *context, uintptr_t stack_bottom)
     context->current_wind = npl_nil();
     context->current_handler = npl_nil();
     context->current_parameters = npl_nil();
-    context->parameter_extents = npl_nil();
     context->pending_extent_key = npl_nil();
     context->initial_handler = npl_nil();
     context->parameter_cells = npl_nil();
@@ -101,7 +100,6 @@ static NplThreadContext *attach_context(uintptr_t stack_bottom)
     npl_gc_root(&context->current_wind);
     npl_gc_root(&context->current_handler);
     npl_gc_root(&context->current_parameters);
-    npl_gc_root(&context->parameter_extents);
     npl_gc_root(&context->pending_extent_key);
     npl_gc_root(&context->initial_handler);
     npl_gc_root(&context->parameter_cells);
@@ -191,7 +189,6 @@ void npl_thread_detach(void)
     context->current_wind = npl_nil();
     context->current_handler = npl_nil();
     context->current_parameters = npl_nil();
-    context->parameter_extents = npl_nil();
     context->pending_extent_key = npl_nil();
     context->initial_handler = npl_nil();
     context->parameter_cells = npl_nil();

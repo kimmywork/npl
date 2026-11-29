@@ -61,8 +61,8 @@
       (%parameterization? object))
 
     ;; Installing a snapshot shares its mapping: ordinary cells keep their
-    ;; identity, a parameter first observed through this snapshot gets a new
-    ;; default cell in the snapshot, and the exact caller state is restored on
+    ;; identity, including parameters first observed after capture. The
+    ;; exact caller mapping and legacy chain are restored on
     ;; every exit (including a raised exception or continuation escape).
     (define (call-with-parameterization parameterization thunk)
       (let ((saved (%parameterization-enter parameterization)))

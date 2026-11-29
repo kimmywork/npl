@@ -99,20 +99,19 @@ The SRFI 226 component's `make-parameter` is a procedure, not a syntax
 binding. A program that imports both APIs must rename one of them (or use
 `(except (scheme base) make-parameter)`).
 
-An ordinary parameterization is a mapping from parameter objects to mutable
-cells. Capturing with `current-parameterization` is shallow: the snapshot
-records the exact current binding/cell-list heads and shares every existing
-cell by identity; no cell is copied. Installing the snapshot again therefore
-preserves in-place updates. A parameter first observed through a snapshot
-gets a default cell in that snapshot, while the surrounding parameterization
-stays isolated; the cell is remembered on the next installation.
+An ordinary parameterization maps parameter objects to mutable cells.
+`current-parameterization` retains that mapping, including cells first
+created after capture. `parameterize` creates fresh cells only for its
+explicit bindings; other parameters resolve through the enclosing mapping.
+Legacy binding chains and same-thread thread-cell capture state are saved
+separately from the shared ordinary mapping.
 
 ```scheme
 (define p (make-parameter 0))
 (define ps (current-parameterization))
 (call-with-parameterization ps (lambda () (p 1)))
 (call-with-parameterization ps p)          ; => 1
-(p)                                        ; => 0 outside the snapshot
+(p)                                      ; => 1 in the same mapping
 ```
 
 Parameterize creates fresh cells for the parameters it binds. Leaving (by

@@ -31,5 +31,21 @@
                     (list (a) (b)))
                   (a)
                   (b))))
+  ;; Unbound ordinary parameters keep the enclosing cell, including when
+  ;; their first access happens inside the extent.
+  (report 'unbound-ordinary
+          (let ((a (make-parameter 0)) (b (make-parameter 0)))
+            (parameterize ((b 1)) (a 7))
+            (a)))
+  (report 'unbound-ordinary-after-read
+          (let ((a (make-parameter 0)) (b (make-parameter 0)))
+            (a)
+            (parameterize ((b 1)) (a 7))
+            (a)))
+  (report 'late-parameter-in-captured-mapping
+          (let* ((mapping (current-parameterization))
+                 (late (make-parameter 0)))
+            (late 7)
+            (call-with-parameterization mapping late)))
 )
 (run)

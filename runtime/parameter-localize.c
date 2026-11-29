@@ -58,15 +58,19 @@ static NplVal clone_parameter_bindings(NplVal source)
     for (uint32_t i = length; i > 0; i--) {
         NplParameterBinding *src =
             (NplParameterBinding *)npl_header(nodes[i - 1]);
+        NplVal cell = npl_parameter_cell_new(
+            npl_parameter_cell_value(src->cell));
+        npl_gc_root(&cell);
         NplParameterBinding *copy = (NplParameterBinding *)
             npl_alloc_object(sizeof(NplParameterBinding));
         copy->header.tag = BOX_PARAMETER_BINDING;
         copy->header.flags = 0;
         copy->parent = parent;
         copy->parameter = src->parameter;
-        copy->value = npl_parameter_value_load(&src->value);
+        copy->cell = cell;
         copy->owner = npl_binding_owner();
         parent = boxed(copy);
+        npl_gc_unroot(&cell);
     }
     npl_gc_unroot(&parent);
     npl_cleanup_pop();
@@ -77,21 +81,6 @@ static NplVal clone_parameter_bindings(NplVal source)
 NplVal npl_clone_parameter_bindings(NplVal chain)
 {
     return clone_parameter_bindings(chain);
-}
-
-/* The chain is private to the virtual thread (cloned at its first mount),
- * and the per-thread parameter_extents mapping points into this same chain,
- * so a single walk covers both. */
-void npl_relocalize_parameter_bindings(NplVal chain, uintptr_t owner)
-{
-    for (NplVal rest = chain;
-         npl_is_ptr(rest) &&
-         npl_header(rest)->tag == BOX_PARAMETER_BINDING;
-         rest = ((NplParameterBinding *)npl_header(rest))->parent) {
-        NplParameterBinding *binding =
-            (NplParameterBinding *)npl_header(rest);
-        binding->owner = owner;
-    }
 }
 
 static uint32_t binding_chain_length(NplVal source)
@@ -139,17 +128,21 @@ NplVal npl_parameter_cache_find(NplVal cache, NplVal src)
     return npl_nil();
 }
 
-static NplVal make_local_binding(NplVal src, NplVal parent)
+static NplVal make_local_binding(NplVal src, NplVal parent, int share_cell)
 {
     NplParameterBinding *s = (NplParameterBinding *)npl_header(src);
+    NplVal cell = share_cell ? s->cell :
+        npl_parameter_cell_new(npl_parameter_cell_value(s->cell));
+    npl_gc_root(&cell);
     NplParameterBinding *copy = (NplParameterBinding *)
         npl_alloc_object(sizeof(NplParameterBinding));
     copy->header.tag = BOX_PARAMETER_BINDING;
     copy->header.flags = 0;
     copy->parent = parent;
     copy->parameter = s->parameter;
-    copy->value = npl_parameter_value_load(&s->value);
+    copy->cell = cell;
     copy->owner = npl_binding_owner();
+    npl_gc_unroot(&cell);
     return boxed(copy);
 }
 
@@ -176,7 +169,13 @@ NplVal npl_parameter_localize_chain(NplVal source, NplVal *cache,
         NplVal src = nodes[i - 1];
         NplVal copy = seed ? npl_nil() : npl_parameter_cache_find(*cache, src);
         if (npl_is_nil(copy)) {
-            copy = reuse_source ? src : make_local_binding(src, parent_copy);
+            copy = reuse_source ? src : make_local_binding(src, parent_copy, 0);
+            if (((NplParameterBinding *)npl_header(copy))->parent != parent_copy)
+                copy = make_local_binding(copy, parent_copy, 1);
+            npl_parameter_cache_put(cache, owner, src, copy);
+        } else if (((NplParameterBinding *)npl_header(copy))->parent != parent_copy) {
+            /* Preserve local mutations without altering another captured chain. */
+            copy = make_local_binding(copy, parent_copy, 1);
             npl_parameter_cache_put(cache, owner, src, copy);
         }
         parent_copy = copy;

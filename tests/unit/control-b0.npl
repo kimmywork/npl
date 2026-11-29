@@ -103,7 +103,7 @@
 (check "virtual-root-abort-across-sync-callback"
        (= (virtual-thread-join! hash-virtual) 44))
 
-;; A parameter with no binding in the snapshot must gain the snapshot's cell
+;; A parameter first accessed after capture uses the same mapping cell
 ;; on the first set!, so reinstalling the snapshot preserves the write.
 (define snapshot-parameter (make-parameter 0))
 (define saved-parameterization (current-parameterization))
@@ -113,8 +113,8 @@
        (= (call-with-parameterization saved-parameterization
                                       snapshot-parameter)
           1))
-(check "parameterization-surrounding-isolation"
-       (= (snapshot-parameter) 0))
+(check "parameterization-surrounding-sharing"
+       (= (snapshot-parameter) 1))
 
 ;; Prompt and wind frames are GC roots with fully initialized environment
 ;; fields.  The continuation escape exercises the wind-frame environment

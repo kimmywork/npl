@@ -6,13 +6,10 @@
  *
  *   - `bindings` is the SRFI 18/SRFI 39 per-thread copy-on-write binding
  *     chain used by `(scheme base)` parameters.  Its behaviour is unchanged.
- *   - `cells` is the SRFI 226 ordinary parameter-to-cell mapping.  It is a
- *     persistent association list with mutable cells, so a captured
- *     parameterization and every continuation/thread that installs it share
- *     the same cells.  A parameter missing from the mapping gets a lazily
- *     added default cell *in that parameterization*, which is what makes a
- *     parameter created after a snapshot observable when the snapshot is
- *     installed again.
+ *   - `cells` holds this mapping's explicit ordinary overrides. `previous`
+ *     resolves unbound parameters through the enclosing mapping. Captures
+ *     retain the `mapping` owner rather than copying its current list head,
+ *     so future parameters resolve to the same lazily installed default cell.
  *
  * Thread parameters and the `(srfi 226 thread-local)` component use a
  * per-logical-thread association list of cells.  That state follows the
@@ -85,12 +82,13 @@ NplVal npl_parameterization_make(NplVal bindings, NplVal cells,
     parameterization->header.flags = 0;
     parameterization->bindings = bindings;
     parameterization->cells = cells;
+    parameterization->mapping = npl_nil();
     parameterization->thread_parameters = npl_nil();
     parameterization->thread_cells = npl_nil();
     parameterization->previous = previous;
     parameterization->owner = npl_binding_owner();
     parameterization->root = root ? 1u : 0u;
-    parameterization->reserved = 0;
+    parameterization->legacy_count = 0;
     return boxed(parameterization);
 }
 
@@ -99,13 +97,21 @@ NplVal npl_parameterization_root(void)
     return npl_parameterization_make(npl_nil(), npl_nil(), npl_nil(), 1);
 }
 
+/* Captures retain the mapping owner, including cells first created later. */
+static NplVal parameter_mapping(NplVal value)
+{
+    NplParameterization *record = (NplParameterization *)npl_header(value);
+    return npl_is_nil(record->mapping) ? value : record->mapping;
+}
+
 NplVal npl_parameterization_cells(NplVal parameterization)
 {
     if (!npl_is_ptr(parameterization) ||
         npl_header(parameterization)->tag != BOX_PARAMETERIZATION)
         return npl_nil();
     return (NplVal)__atomic_load_n(
-        &((NplParameterization *)npl_header(parameterization))->cells,
+        &((NplParameterization *)npl_header(
+            parameter_mapping(parameterization)))->cells,
         __ATOMIC_ACQUIRE);
 }
 
@@ -114,10 +120,7 @@ NplVal npl_parameterization_current(void)
     NplVal current = CTX->current_parameterization;
     if (npl_is_ptr(current) &&
         npl_header(current)->tag == BOX_PARAMETERIZATION) {
-        CTX->parameter_cells =
-            (NplVal)__atomic_load_n(
-                &((NplParameterization *)npl_header(current))->cells,
-                __ATOMIC_ACQUIRE);
+        CTX->parameter_cells = npl_parameterization_cells(current);
         return current;
     }
     current = npl_parameterization_root();
@@ -158,27 +161,21 @@ NplVal npl_parameterization_p(NplVal value)
                : npl_false();
 }
 
-/* Capture is shallow: the snapshot object records the exact current binding
- * chain and cell-list head, but shares every existing cell by identity.  A
- * parameter first observed later gets a default cell in the snapshot itself,
- * so reinstalling the snapshot sees that cell while the surrounding
- * parameterization stays isolated.  No cells are copied. */
+/* Preserve the ordinary mapping by reference; capture thread/legacy state
+ * separately without freezing the mapping's current association-list head. */
 NplVal npl_parameterization_capture(void)
 {
-    /* SRFI 226 parameterization snapshots: the mapping is shared so cells
-     * created later through the same mapping are visible here.  A parameter
-     * with no binding yet gets its default cell when first observed, either
-     * through this snapshot or through the surrounding mapping. */
     NplVal current = npl_parameterization_current();
     NplVal thread_cells =
         parameter_thread_cell_entries(CTX->thread_local_cells);
     npl_gc_root(&thread_cells);
     NplVal snapshot = npl_parameterization_make(
-        CTX->current_parameters, npl_parameterization_cells(current),
-        npl_nil(), 0);
+        CTX->current_parameters, npl_nil(), npl_nil(), 0);
     npl_gc_root(&snapshot);
     NplParameterization *record = (NplParameterization *)npl_header(snapshot);
+    record->mapping = parameter_mapping(current);
     record->thread_cells = thread_cells;
+    npl_gc_write_barrier(record, record->mapping);
     npl_gc_write_barrier(record, thread_cells);
     npl_gc_unroot(&snapshot);
     npl_gc_unroot(&thread_cells);
@@ -194,12 +191,8 @@ NplVal npl_parameterization_enter(NplVal value)
     NplVal old = npl_parameterization_current();
     npl_gc_root(&old);
     npl_gc_root(&value);
-    NplVal old_bindings = (NplVal)__atomic_load_n(
-        &((NplParameterization *)npl_header(old))->bindings,
-        __ATOMIC_ACQUIRE);
-    NplVal old_cells = npl_parameterization_cells(old);
-    uint32_t old_root = __atomic_load_n(
-        &((NplParameterization *)npl_header(old))->root, __ATOMIC_ACQUIRE);
+    NplVal old_bindings = CTX->current_parameters;
+    npl_gc_root(&old_bindings);
     NplVal old_thread_cells = npl_nil();
     npl_gc_root(&old_thread_cells);
     /* Thread-parameter cells are thread locals.  A snapshot captured on this
@@ -223,34 +216,22 @@ NplVal npl_parameterization_enter(NplVal value)
             (void)npl_thread_cell_install(parameter, cell);
         }
     }
-    /* Once explicitly installed, this object is continuation state rather
-     * than the thread's private initial parameterization: a child created
-     * inside the extent inherits its shared cells. */
-    __atomic_store_n(&parameterization->root, 0u, __ATOMIC_RELEASE);
+    /* This private token restores the actual caller state, not the legacy
+     * chain stored in a mapping shared with the creator of this thread. */
+    NplVal saved = npl_parameterization_make(
+        old_bindings, npl_nil(), old, 0);
+    NplParameterization *record = (NplParameterization *)npl_header(saved);
+    record->thread_cells = old_thread_cells;
+    npl_gc_write_barrier(record, old_thread_cells);
     CTX->current_parameters = (NplVal)__atomic_load_n(
         &parameterization->bindings, __ATOMIC_ACQUIRE);
     CTX->current_parameterization = value;
-    CTX->parameter_cells = (NplVal)__atomic_load_n(
-        &parameterization->cells, __ATOMIC_ACQUIRE);
-    if (!npl_is_nil(old_thread_cells)) {
-        /* Keep the caller's mapping identity: the activation record carries
-         * only the thread-cell restoration data. */
-        NplVal activation = npl_parameterization_make(
-            old_bindings, old_cells, npl_nil(), 0);
-        npl_gc_root(&activation);
-        NplParameterization *record =
-            (NplParameterization *)npl_header(activation);
-        record->thread_cells = old_thread_cells;
-        record->previous = old;
-        __atomic_store_n(&record->root, old_root, __ATOMIC_RELEASE);
-        npl_gc_write_barrier(record, old_thread_cells);
-        npl_gc_unroot(&activation);
-        old = activation;
-    }
+    CTX->parameter_cells = npl_parameterization_cells(value);
     npl_gc_unroot(&old_thread_cells);
+    npl_gc_unroot(&old_bindings);
     npl_gc_unroot(&value);
     npl_gc_unroot(&old);
-    return old;
+    return saved;
 }
 
 NplVal npl_parameterization_leave(NplVal value)
@@ -266,9 +247,9 @@ NplVal npl_parameterization_leave(NplVal value)
     }
     CTX->current_parameters = (NplVal)__atomic_load_n(
         &parameterization->bindings, __ATOMIC_ACQUIRE);
-    CTX->current_parameterization = value;
-    CTX->parameter_cells = (NplVal)__atomic_load_n(
-        &parameterization->cells, __ATOMIC_ACQUIRE);
+    CTX->current_parameterization = parameterization->previous;
+    CTX->parameter_cells =
+        npl_parameterization_cells(parameterization->previous);
     return npl_unspecified();
 }
 
@@ -319,7 +300,7 @@ NplVal npl_make_parameter(NplVal converter, NplVal value)
 static NplVal ordinary_parameter_cell(NplVal parameter_value, NplVal initial,
                                       int create)
 {
-    NplVal current = npl_parameterization_current();
+    NplVal current = parameter_mapping(npl_parameterization_current());
     NplParameterization *parameterization =
         (NplParameterization *)npl_header(current);
     for (;;) {
@@ -328,6 +309,11 @@ static NplVal ordinary_parameter_cell(NplVal parameter_value, NplVal initial,
         CTX->parameter_cells = cells;
         NplVal found = parameter_cell_find(cells, parameter_value);
         if (!npl_is_nil(found)) return found;
+        if (!npl_is_nil(parameterization->previous)) {
+            current = parameter_mapping(parameterization->previous);
+            parameterization = (NplParameterization *)npl_header(current);
+            continue;
+        }
         if (!create) return npl_nil();
 
         NplVal cell = npl_parameter_cell_new(initial);
@@ -495,7 +481,7 @@ NplVal npl_parameter_ref(NplVal parameter_value)
         NplParameterBinding *binding =
             (NplParameterBinding *)npl_header(binding_value);
         if (binding->parameter == parameter_value)
-            return npl_parameter_value_load(&binding->value);
+            return npl_parameter_cell_value(binding->cell);
         binding_value = binding->parent;
     }
     return parameter->value;
@@ -509,16 +495,19 @@ NplVal npl_parameter_ref(NplVal parameter_value)
 static NplVal new_parameter_binding(NplVal parameter, NplVal value)
 {
     NplVal previous_head = CTX->current_parameters;
+    NplVal cell = npl_parameter_cell_new(value);
+    npl_gc_root(&cell);
     NplParameterBinding *binding = (NplParameterBinding *)
         npl_alloc_object(sizeof(NplParameterBinding));
     binding->header.tag = BOX_PARAMETER_BINDING;
     binding->header.flags = 0;
     binding->parent = previous_head;
     binding->parameter = parameter;
-    binding->value = value;
+    binding->cell = cell;
     binding->owner = npl_binding_owner();
     NplVal boxed_binding = boxed(binding);
     CTX->current_parameters = boxed_binding;
+    npl_gc_unroot(&cell);
     /* A set! at the top level of an installed parameterization must extend
      * that snapshot's legacy chain, not just the thread chain.  The update is
      * a CAS so two continuations installing the same snapshot cannot publish
@@ -528,6 +517,9 @@ static NplVal new_parameter_binding(NplVal parameter, NplVal value)
         npl_header(snapshot)->tag == BOX_PARAMETERIZATION) {
         NplParameterization *parameterization =
             (NplParameterization *)npl_header(snapshot);
+        /* Foreign legacy shadows belong only to this installation. */
+        if (parameterization->owner != npl_binding_owner())
+            return boxed_binding;
         NplVal expected = (NplVal)__atomic_load_n(&parameterization->bindings,
                                                   __ATOMIC_ACQUIRE);
         while (expected == previous_head) {
@@ -566,7 +558,7 @@ NplVal npl_parameter_set(NplVal parameter_value, NplVal value)
             (NplParameterBinding *)npl_header(binding_value);
         if (binding->parameter == parameter_value) {
             if (binding->owner == npl_binding_owner()) {
-                npl_parameter_value_store(binding, &binding->value, value);
+                npl_parameter_cell_set(binding->cell, value);
                 return npl_nil();
             }
             /* Shared node: copy on write instead of mutating it. */

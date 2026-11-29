@@ -125,8 +125,8 @@ int main(void)
     npl_gc_block_end();
 
     /* The concurrent first access must have produced one shared default
-     * cell: reinstalling the snapshot sees the workers' last write, while
-     * the surrounding root parameterization still has the initial value. */
+     * cell: capture and the surrounding mapping retain the same identity,
+     * including a cell first installed later by another thread. */
     NplVal old = npl_parameterization_enter(g_snapshot);
     npl_gc_root(&old);
     NplVal seen = npl_parameter_ref(g_ordinary);
@@ -136,8 +136,8 @@ int main(void)
         fprintf(stderr, "parameter_test: snapshot default cell not shared\n");
         return 1;
     }
-    if (npl_fixnum_value(npl_parameter_ref(g_ordinary)) != 0) {
-        fprintf(stderr, "parameter_test: snapshot leaked into surrounding "
+    if (npl_parameter_ref(g_ordinary) != seen) {
+        fprintf(stderr, "parameter_test: snapshot lost its surrounding "
                         "parameterization\n");
         return 1;
     }

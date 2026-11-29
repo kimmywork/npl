@@ -24,7 +24,7 @@
 (call-with-parameterization snapshot (lambda () (late 11)))
 (check "snapshot default cell persists"
        11 (call-with-parameterization snapshot late))
-(check "surrounding default cell isolated" 0 (late))
+(check "surrounding mapping shares late cell" 11 (late))
 
 (if (= failures 0)
     (begin (display "control-parameter-snapshot: PASS") (newline) (exit 0))

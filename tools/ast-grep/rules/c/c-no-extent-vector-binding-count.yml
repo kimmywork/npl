@@ -1,0 +1,9 @@
+id: c-no-extent-vector-binding-count
+language: c
+severity: error
+message: "The extent vector counts all parameter kinds; localization needs the legacy_count."
+files:
+  - runtime/dynamic-context.c
+rule:
+  pattern: ((NplVector *)npl_header(key))->length
+fix: ((NplParameterization *)npl_header(frame->parameterization))->legacy_count

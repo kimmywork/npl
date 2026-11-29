@@ -29,7 +29,7 @@ if [ "${NPL_NO_BUILD:-0}" != "1" ]; then
     cmake -S "$ROOT" -B "$BUILD" -G Ninja >/dev/null
     RUNTIME_TEST_TARGETS=()
     if [ "$SKIP_RUNTIME_TESTS" -eq 0 ]; then
-        RUNTIME_TEST_TARGETS=(thread_test safepoint_test thread_object_test thread_lifecycle_test shared_lock_test blocking_io_test virtual_thread_test parameter_test)
+        RUNTIME_TEST_TARGETS=(thread_test safepoint_test thread_object_test thread_lifecycle_test shared_lock_test blocking_io_test virtual_thread_test parameter_test parameter_integrity_test)
     fi
     ninja -C "$BUILD" qbe_build npl_runtime npl_runtime_shared npl_time npl_unix npl_demo_crc32 npl_demo_crc32_static npl_c_struct_layouts ${RUNTIME_TEST_TARGETS[@]+"${RUNTIME_TEST_TARGETS[@]}"} >/dev/null
     # zlib is optional; the target exists only when CMake found the library.
@@ -59,6 +59,7 @@ if [ "$SKIP_RUNTIME_TESTS" -eq 0 ]; then
     # legacy clone-vs-set! synchronization under forced collections.
     NPL_GC_NURSERY_BYTES=65536 NPL_GC_VERIFY=100 \
         "$BUILD/runtime/parameter_test"
+    "$BUILD/runtime/parameter_integrity_test"
 fi
 
 EXTRA_NATIVE=()
@@ -103,6 +104,7 @@ for name in cross-thread-terminal cross-thread-continuation \
             thread-timeouts review-fixes sync-nested-recovery atomic-threads \
             control-virtual control-default-prompt control-b0 \
             control-parameter-kinds control-parameter-snapshot \
+            control-parameter-integrity \
             control-parameter-virtual control-fluids \
             control-fluids-imports; do
     emit "$WORK/compiler" "$ROOT/tests/unit/$name.npl" "$WORK/$name.ssa"
