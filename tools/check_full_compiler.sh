@@ -63,6 +63,12 @@ fi
 
 EXTRA_NATIVE=()
 EXTRA_LIBS=()
+EXTRA_DYNAMIC=()
+if [ "$(uname -s)" = "Linux" ]; then
+    # Evaluated libraries that use define-c-primitive resolve runtime symbols
+    # from the executable's dynamic symbol table, as nplc's driver does.
+    EXTRA_DYNAMIC=(-rdynamic)
+fi
 if [ -f "$NATIVE/libnpl_demo_zlib.a" ]; then
     EXTRA_NATIVE=("$NATIVE/libnpl_demo_zlib.a")
     EXTRA_LIBS=(-lz)
@@ -73,6 +79,7 @@ build_ssa() {
     cc -o "$2" "$2.s" "$NATIVE/libnpl_time.a" "$NATIVE/libnpl_unix.a" \
         "$NATIVE/libnpl_demo_crc32.a" \
         ${EXTRA_NATIVE[@]+"${EXTRA_NATIVE[@]}"} "$RUNTIME" -lm \
+        ${EXTRA_DYNAMIC[@]+"${EXTRA_DYNAMIC[@]}"} \
         ${EXTRA_LIBS[@]+"${EXTRA_LIBS[@]}"}
 }
 
