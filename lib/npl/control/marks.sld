@@ -23,6 +23,18 @@
                   call/cc call-with-current-continuation)
           (npl control))
   (begin
+    ;; The expander recognizes with-continuation-mark as a core form.  This
+    ;; definition exists for export resolution and metadata; the fallback is
+    ;; only reached if a non-core expander fails to intercept it.
+    (define-syntax with-continuation-mark
+      (syntax-rules ()
+        ((_ key value body)
+         (syntax-error "with-continuation-mark is a core form"))))
+    (define-syntax with-continuation-marks
+      (syntax-rules ()
+        ((_ bindings body ...)
+         (syntax-error "with-continuation-marks is a core form"))))
+
     (define-c-primitive (%segment-current) any "npl_segment_current")
     (define-c-primitive (%segment-parent (segment any)) any
       "npl_segment_parent")
@@ -30,14 +42,14 @@
       "npl_segment_marks")
     (define-c-primitive (%segment-id (segment any)) any "npl_segment_id")
     (define-c-primitive (%mark-scope-current) any "npl_mark_scope_current")
-    (define-c-primitive (%continuation? (value any)) any
+    (define-c-primitive (%marks-continuation? (value any)) any
       "npl_continuation_p")
     (define-c-primitive (%continuation-segment (value any)) any
       "npl_continuation_segment")
-    (define-c-primitive (%continuation-prompts (value any)) any
+    (define-c-primitive (%marks-continuation-prompts (value any)) any
       "npl_continuation_prompts")
-    (define-c-primitive (%prompt-tag (prompt any)) any "npl_prompt_tag")
-    (define-c-primitive (%prompt-list-current) any "npl_prompt_list_current")
+    (define-c-primitive (%marks-prompt-tag (prompt any)) any "npl_prompt_tag")
+    (define-c-primitive (%marks-prompt-list-current) any "npl_prompt_list_current")
     (define-c-primitive (%prompt-inside? (prompt any) (segment any)) any
       "npl_prompt_inside_p")
 
@@ -70,7 +82,7 @@
     (define (find-prompt-by-tag tag prompts)
       (cond
         ((null? prompts) #f)
-        ((eq? (%prompt-tag (car prompts)) tag) (car prompts))
+        ((eq? (%marks-prompt-tag (car prompts)) tag) (car prompts))
         (else (find-prompt-by-tag tag (cdr prompts)))))
 
     (define (raise-missing-mark-prompt tag)
@@ -137,21 +149,21 @@
                   (collect-frames scope prompt bounded '())))))))
 
     (define (current-mark-set-frame tag)
-      (let ((prompt (find-prompt-by-tag tag (%prompt-list-current))))
+      (let ((prompt (find-prompt-by-tag tag (%marks-prompt-list-current))))
         (if (not prompt)
             (raise-missing-mark-prompt tag)
             (make-mark-set (%segment-current) (%mark-scope-current)
-                           (%prompt-list-current)))))
+                           (%marks-prompt-list-current)))))
 
     (define (current-continuation-marks . rest)
       (let ((tag (default-mark-tag (if (null? rest) #f (car rest)))))
         (current-mark-set-frame tag)))
 
     (define (continuation-marks continuation . rest)
-      (if (not (%continuation? continuation))
+      (if (not (%marks-continuation? continuation))
           (error "continuation-marks: not a continuation" continuation))
       (let ((tag (default-mark-tag (if (null? rest) #f (car rest))))
-            (prompts (%continuation-prompts continuation)))
+            (prompts (%marks-continuation-prompts continuation)))
         (if (find-prompt-by-tag tag prompts)
             (let ((segment (%continuation-segment continuation)))
               (make-mark-set segment segment prompts))
