@@ -50,18 +50,22 @@
       "npl_continuation_prompts")
     (define-c-primitive (%marks-prompt-tag (prompt any)) any "npl_prompt_tag")
     (define-c-primitive (%marks-prompt-list-current) any "npl_prompt_list_current")
-    (define-c-primitive (%prompt-inside? (prompt any) (segment any)) any
+    (define-c-primitive (%prompt-inside? (prompt any) (segment any) (splices any)) any
       "npl_prompt_inside_p")
+    (define-c-primitive (%prompt-splices) any "npl_prompt_splices_capture")
+    (define-c-primitive (%continuation-splices (value any)) any
+      "npl_continuation_splices")
 
     ;; A mark set is an immutable snapshot: the runtime's segments and their
     ;; mark lists are persistent, so later marks cannot change it.  Queries
     ;; re-apply the requested delimiter to the captured frame chain.
     (define-record-type continuation-mark-set
-      (make-mark-set segment scope prompts)
+      (make-mark-set segment scope prompts splices)
       continuation-mark-set?
       (segment mark-set-segment)
       (scope mark-set-scope)
-      (prompts mark-set-prompts))
+      (prompts mark-set-prompts)
+      (splices mark-set-splices))
 
     ;; The hidden identity closure makes two keys unequal? even when their
     ;; display names match; equal? compares procedures by identity.
@@ -105,14 +109,14 @@
     ;; Frames with marks, nearest first, as (id . alist), up to (excluding)
     ;; the frame just outside the delimiter prompt.  A missing delimiter
     ;; means the whole captured chain (the list*/iterator "if at all" rule).
-    (define (collect-frames segment prompt bounded acc)
+    (define (collect-frames segment prompt bounded splices acc)
       (cond
         ((null? segment) (reverse acc))
-        ((if bounded (not (%prompt-inside? prompt segment)) #f)
+        ((if bounded (not (%prompt-inside? prompt segment splices)) #f)
          (reverse acc))
         (else
          (let ((marks (%segment-marks segment)))
-           (collect-frames (%segment-parent segment) prompt bounded
+           (collect-frames (%segment-parent segment) prompt bounded splices
              (if (null? marks)
                  acc
                  (cons (cons (%segment-id segment) marks) acc)))))))
@@ -141,19 +145,21 @@
             (segment (mark-set-segment mark-set))
             (scope (mark-set-scope mark-set)))
         (let ((bounded (if prompt #t #f)))
-          (let ((actual (collect-frames segment prompt bounded '())))
+          (let ((actual (collect-frames segment prompt bounded
+                          (mark-set-splices mark-set) '())))
             (if (if (null? scope) #t (eq? scope segment))
                 actual
                 (merge-scope-frames
                   actual
-                  (collect-frames scope prompt bounded '())))))))
+                  (collect-frames scope prompt bounded
+                    (mark-set-splices mark-set) '())))))))
 
     (define (current-mark-set-frame tag)
       (let ((prompt (find-prompt-by-tag tag (%marks-prompt-list-current))))
         (if (not prompt)
             (raise-missing-mark-prompt tag)
             (make-mark-set (%segment-current) (%mark-scope-current)
-                           (%marks-prompt-list-current)))))
+                           (%marks-prompt-list-current) (%prompt-splices)))))
 
     (define (current-continuation-marks . rest)
       (let ((tag (default-mark-tag (if (null? rest) #f (car rest)))))
@@ -166,7 +172,8 @@
             (prompts (%marks-continuation-prompts continuation)))
         (if (find-prompt-by-tag tag prompts)
             (let ((segment (%continuation-segment continuation)))
-              (make-mark-set segment segment prompts))
+              (make-mark-set segment segment prompts
+                             (%continuation-splices continuation)))
             (raise-missing-mark-prompt tag))))
 
     (define (require-mark-set mark-set tag who)

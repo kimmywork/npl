@@ -12,3 +12,5 @@
 (escape-restores (12 2))
 (thread-fluid ((8 9) 8))
 (thread-fluid-after 5)
+(hygienic-definitions (1 2))
+(definition-site 2)

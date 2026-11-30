@@ -64,6 +64,19 @@
            (virtual-thread-join! worker)
            (legacy))))
 
+(define root-ordinary (make-ordinary-parameter 1))
+(root-ordinary 2)
+(define root-child
+  (make-virtual-thread
+    (lambda ()
+      (let ((before (root-ordinary)))
+        (root-ordinary 4)
+        before))))
+(root-ordinary 3)
+(virtual-thread-start! root-child)
+(check "initial mapping shared at creation" 3 (virtual-thread-join! root-child))
+(check "child initial mapping mutation visible" 4 (root-ordinary))
+
 (if (= failures 0)
     (begin (display "control-parameter-virtual: PASS") (newline) (exit 0))
     (begin (display "control-parameter-virtual: FAIL") (newline) (exit 1)))

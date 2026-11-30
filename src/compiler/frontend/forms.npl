@@ -105,16 +105,27 @@
 ; only those temporaries.
 (define MARK-TEMP-COUNTER (cell 0))
 
-(define (mark-temp-name)
-  (cell-set! MARK-TEMP-COUNTER (+ 1 (cell-get MARK-TEMP-COUNTER)))
-  (string-append "_npl_mark_temp_"
-                 (number->string (cell-get MARK-TEMP-COUNTER))))
+; Check the entire lowered form, including later initializers and free
+; globals. A counter alone is not fresh with respect to source identifiers.
+(define (mark-name-used? name form)
+  (if (pair? form)
+      (if (sym-atom? form)
+          (string=? name (cdr form))
+          (if (mark-name-used? name (car form)) #t
+              (mark-name-used? name (cdr form))))
+      #f))
 
-(define (mark-bind-names bindings)
+(define (mark-temp-name form)
+  (cell-set! MARK-TEMP-COUNTER (+ 1 (cell-get MARK-TEMP-COUNTER)))
+  (let ((name (string-append "_npl_mark_temp_"
+                 (number->string (cell-get MARK-TEMP-COUNTER)))))
+    (if (mark-name-used? name form) (mark-temp-name form) name)))
+
+(define (mark-bind-names bindings form)
   (if (null? bindings)
       ()
-      (cons (cons (mark-temp-name) (mark-temp-name))
-            (mark-bind-names (cdr bindings)))))
+      (cons (cons (mark-temp-name form) (mark-temp-name form))
+            (mark-bind-names (cdr bindings) form))))
 
 (define (lower-with-continuation-marks form)
   (if (not (pair-shape? (cdr form)))
@@ -122,12 +133,11 @@
   (let ((bindings (car (cdr form)))
         (body (cdr (cdr form))))
     (if (null? body) (fatal "with-continuation-marks needs a body"))
-    (let ((pairs (lower-mark-bindings bindings)))
-      (let ((names (mark-bind-names pairs)))
-        (mark-let-wrap
-          pairs names
-          (mark-chain-temps
-            names (core-body-expression (lower-expressions body))))))))
+    (let ((pairs (lower-mark-bindings bindings))
+          (lowered-body (core-body-expression (lower-expressions body))))
+      (let ((names (mark-bind-names pairs (cons pairs lowered-body))))
+        (mark-let-wrap pairs names
+          (mark-chain-temps names lowered-body))))))
 
 (define (mark-let-wrap pairs names body)
   (if (null? pairs)

@@ -14,6 +14,7 @@
           frontend-set-native-hook!
           frontend-set-c-primitive-hook!
           frontend-numeric-alias-suffixes
+          (rename primitive-row frontend-primitive-row)
           display-name-of)
   (import (npl internal primitive))
   (include "../../../src/compiler/common/base.npl")

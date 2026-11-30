@@ -1,0 +1,5 @@
+id: scheme-no-name-only-prebinding
+valid:
+  - '(define (identifier-prebound? id bound) (identifier-member? id bound))'
+invalid:
+  - '(define (identifier-prebound? id bound) (if (string=? (datum-symbol-name id) (datum-symbol-name (car bound))) #t #f))'

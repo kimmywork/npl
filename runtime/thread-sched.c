@@ -421,7 +421,8 @@ void npl_sched_abandon_mutexes(NplThread *thread)
 void npl_sched_finish(NplThread *thread, int terminated)
 {
     (void)terminated;
-    thread->state = NPL_THREAD_TERMINATED;
+    /* Extent pruning reads this after exclusion, without the scheduler lock. */
+    __atomic_store_n(&thread->state, NPL_THREAD_TERMINATED, __ATOMIC_RELEASE);
     thread->wait_kind = NPL_WAIT_NONE;
     thread->wait_target = NULL;
     npl_sched_wake_all();

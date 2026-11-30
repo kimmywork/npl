@@ -334,12 +334,26 @@
     ((pair? value) (eval-proper-list? (cdr value)))
     (else #f)))
 
-(define (eval-compile-application expression scope environment)
+(define (eval-call-boundary code)
+  (lambda (frame)
+    (let ((token (npl_mark_scope_push)))
+      (call-with-values
+        (lambda () (code frame))
+        (lambda results
+          (npl_mark_scope_end token)
+          (apply values results))))))
+
+(define (eval-compile-application expression scope environment tail)
   (if (eval-proper-list? expression)
-      (eval-application-of
-        (car expression)
-        (eval-compile-list (cdr expression) scope environment)
-        scope environment)
+      (let ((code (eval-application-of
+                    (car expression)
+                    (eval-compile-list (cdr expression) scope environment)
+                    scope environment)))
+        (if (or tail
+                (and (eval-core-symbol? (car expression))
+                     (not (string=? (cdr (car expression)) "apply"))
+                     (frontend-primitive-row (cdr (car expression)))))
+            code (eval-call-boundary code)))
       (error "malformed application")))
 
 ; The cell of an operator that names a global variable, else #f.
@@ -363,7 +377,8 @@
 ; operator and operand evaluation unspecified; the cell is read last.
 (define (eval-cell-procedure cell)
   (let ((procedure (car cell)))
-    (if (eq? procedure EVAL-UNBOUND) (eval-unbound cell) procedure)))
+    (if (eq? procedure EVAL-UNBOUND) (eval-unbound cell)
+        (npl_mark_scope_procedure procedure))))
 
 (define (eval-make-global-application cell operands)
   (let ((count (length operands)))
@@ -458,29 +473,29 @@
 (define (eval-make-application operator operands)
   (let ((count (length operands)))
     (cond
-      ((= count 0) (lambda (frame) ((operator frame))))
+      ((= count 0) (lambda (frame) ((npl_mark_scope_procedure (operator frame)))))
       ((= count 1)
        (let ((a (car operands)))
          (lambda (frame)
-           (let ((procedure (operator frame)))
+           (let ((procedure (npl_mark_scope_procedure (operator frame))))
              (procedure (a frame))))))
       ((= count 2)
        (let ((a (car operands)) (b (car (cdr operands))))
          (lambda (frame)
-           (let ((procedure (operator frame)))
+           (let ((procedure (npl_mark_scope_procedure (operator frame))))
              (let ((x (a frame)))
                (procedure x (b frame)))))))
       ((= count 3)
        (let ((a (car operands)) (b (car (cdr operands)))
              (c (car (cdr (cdr operands)))))
          (lambda (frame)
-           (let ((procedure (operator frame)))
+           (let ((procedure (npl_mark_scope_procedure (operator frame))))
              (let ((x (a frame)))
                (let ((y (b frame)))
                  (procedure x y (c frame))))))))
       (else
        (lambda (frame)
-         (let ((procedure (operator frame)))
+         (let ((procedure (npl_mark_scope_procedure (operator frame))))
            (apply procedure (eval-run-list operands frame))))))))
 
 (define (eval-compile-list expressions scope environment)
@@ -625,8 +640,10 @@
   (cond
     ((not (pair? form)) form)
     ((not (number? (car form)))
-     (cons (eval-tail-mark (car form) #f)
-           (eval-tail-mark-list (cdr form) #f)))
+     (let ((application
+            (cons (eval-tail-mark (car form) #f)
+                  (eval-tail-mark-list (cdr form) #f))))
+       (if tail (list 228 application) application)))
     ((= (car form) 225)
      ;; The body is always tail relative to the mark's own frame: a non-tail
      ;; wcm installs a fresh frame first, and nested marks on that body must
@@ -745,6 +762,8 @@
      (eval-compile-continuation-mark form scope environment #f))
     ((= tag 227)
      (eval-compile-continuation-mark form scope environment #t))
+    ((= tag 228)
+     (eval-compile-application (car (cdr form)) scope environment #t))
     (else (error "unsupported core expression"))))
 
 (define (eval-compile expression scope environment tail)
@@ -754,4 +773,4 @@
     ((not (pair? expression)) (eval-constant expression))
     ((number? (car expression))
      (eval-compile-tagged (car expression) expression scope environment tail))
-    (else (eval-compile-application expression scope environment))))
+    (else (eval-compile-application expression scope environment tail))))

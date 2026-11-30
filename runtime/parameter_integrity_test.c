@@ -1,6 +1,8 @@
 /* Focused parameter localization and extent lifetime regressions. */
 #include "npl.h"
 #include "thread.h"
+#include "thread-sched.h"
+#include <string.h>
 #include "parameter-localize.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,10 +96,47 @@ static void completed_extents(int count)
     npl_gc_unroot(&parameters);
 }
 
+/* Retain one continuation key while successive logical owners terminate.
+ * The key must preserve live entries and discard dead ones on full GC. */
+static void retired_extent_owners(void)
+{
+    NplVal p = npl_make_parameter_kind(npl_fixnum(NPL_PARAMETER_ORDINARY),
+                                       npl_nil(), npl_fixnum(0));
+    NplVal value = npl_fixnum(1), empty = npl_false();
+    NplVal parameters = npl_make_vector(1, &p);
+    NplVal values = npl_make_vector(1, &value);
+    NplVal key = npl_make_vector(1, &empty);
+    npl_gc_root(&parameters);
+    npl_gc_root(&values);
+    npl_gc_root(&key);
+    npl_parameters_enter(parameters, values, key);
+    npl_parameters_leave(key);
+    NplVal live = ((NplVector *)npl_header(key))->data[0];
+    for (int i = 0; i < 200; i++) {
+        NplVirtualThread *owner = npl_alloc_object(sizeof(*owner));
+        memset(owner, 0, sizeof(*owner));
+        owner->header.tag = BOX_VIRTUAL_THREAD;
+        owner->state = NPL_VTHREAD_RUNNING;
+        npl_ctx()->logical_thread = owner;
+        npl_parameters_enter(parameters, values, key);
+        npl_parameters_leave(key);
+        owner->state = NPL_VTHREAD_TERMINATED;
+        npl_ctx()->logical_thread = NULL;
+        npl_gc_collect();
+        check(((NplVector *)npl_header(key))->data[0] == live,
+              "retained extent kept a terminated owner's entry");
+    }
+    npl_ctx()->pending_extent_key = npl_nil();
+    npl_gc_unroot(&key);
+    npl_gc_unroot(&values);
+    npl_gc_unroot(&parameters);
+}
+
 int main(void)
 {
     npl_runtime_init();
     cache_parent_consistency();
+    retired_extent_owners();
     completed_extents(100);
     npl_gc_collect();
     size_t before = npl_gc_live_objects();

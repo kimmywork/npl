@@ -93,3 +93,58 @@
         (guard (condition ((continuation-violation? condition) #t)
                           (else #f))
           (current-continuation-marks (make-continuation-prompt-tag))))
+
+(report 'non-tail-procedure
+  (with-continuation-mark key 'outer
+    (list ((lambda ()
+             (with-continuation-mark key 'inner (mark-list #f key)))))))
+(report 'non-tail-frame-groups
+  (with-continuation-mark key 'outer
+    (list ((lambda ()
+             (with-continuation-mark key 'inner
+               (continuation-mark-set->list* #f (list key))))))))
+(report 'tail-procedure
+  (with-continuation-mark key 'outer
+    ((lambda () (with-continuation-mark key 'inner (mark-list #f key))))))
+(report 'form-boundary
+  (begin
+    (let () (with-continuation-mark key 'leak 1))
+    (mark-list #f key)))
+(define tail-parameter (make-parameter 0))
+(report 'parameterize-immediate
+  (with-continuation-mark key 'outer
+    (parameterize ((tail-parameter 1))
+      (call-with-immediate-continuation-mark key values 'none))))
+(define _npl_mark_temp_1 'outer)
+(define _npl_mark_temp_2 'second)
+(report 'temporary-hygiene
+  (with-continuation-marks ((key 'inner) (key2 _npl_mark_temp_2))
+    (list _npl_mark_temp_1 (mark-list #f key2))))
+
+;; A captured mark set keeps the prompt relationship of its composition.
+(define saved-prefix #f)
+(define saved-mark-set #f)
+(define saved-mark-continuation #f)
+(define active-marks #f)
+(define inner-tag (make-continuation-prompt-tag 'inner))
+(define outer-tag (make-continuation-prompt-tag 'outer))
+(define capture-result
+ (call-with-continuation-prompt
+  (lambda ()
+    (call-with-composable-continuation
+      (lambda (k) (set! saved-prefix k) (abort-current-continuation inner-tag (lambda () #f)))
+      inner-tag)
+    (with-continuation-mark key 'composed
+      (begin
+        (call/cc (lambda (k) (set! saved-mark-continuation k)))
+        (set! saved-mark-set (current-continuation-marks))
+        (set! active-marks
+              (continuation-mark-set->list saved-mark-set key outer-tag)))))
+  inner-tag))
+(define invoke-result
+  (call-with-continuation-prompt (lambda () (saved-prefix #f)) outer-tag))
+(report 'saved-splice
+  (list active-marks
+        (continuation-mark-set->list saved-mark-set key outer-tag)
+        (continuation-mark-set->list
+          (continuation-marks saved-mark-continuation) key outer-tag)))

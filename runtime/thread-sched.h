@@ -56,8 +56,8 @@ typedef struct {
     NplVal owned_mutexes;      /* list of mutex objects */
     NplVal thunk;              /* procedure run on the new thread */
     NplVal parameters;         /* inherited legacy parameter binding chain */
-    /* T4-D creation-time inheritance: the ordinary parameterization (shared
-     * unless it was the creator's private root) and a clone of the creator's
+    /* T4-D creation-time inheritance: the ordinary parameterization (shared,
+     * including the creator's initial mapping) and a clone of the creator's
      * inheritable thread-local cells. */
     NplVal parameterization;
     NplVal thread_cells;

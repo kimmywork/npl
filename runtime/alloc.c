@@ -529,9 +529,11 @@ void npl_gc_mark_roots_internal(void)
     npl_symbol_mark_roots();
     npl_keyword_mark_roots();
     if (g_minor)
-        for (size_t i = 0; i < g_remembered_count; i++)
+        for (size_t i = 0; i < g_remembered_count; i++) {
+            npl_parameter_extents_prune(g_remembered[i]);
             npl_gc_visit_children_internal(g_remembered[i],
                                            npl_gc_mark_candidate_internal);
+        }
 }
 
 void npl_gc_drain_internal(void)
@@ -539,6 +541,7 @@ void npl_gc_drain_internal(void)
     while (g_mark_stack) {
         NplAllocMeta *meta = g_mark_stack;
         g_mark_stack = meta->mark_next;
+        npl_parameter_extents_prune((NplHeader *)meta_object(meta));
         npl_gc_visit_children_internal((NplHeader *)meta_object(meta),
                        npl_gc_mark_candidate_internal);
     }

@@ -139,6 +139,8 @@ typedef NplVal (*NplGenericFunction)(NplVal, int64_t, NplVal *);
  * captured handler chain keeps its user frames but this bottom frame is
  * resolved against the invoking thread (SRFI 18). */
 #define NPL_FLAG_INITIAL_HANDLER 32
+/* Opaque parameterize key: discard dead owner entries during marking. */
+#define NPL_FLAG_PARAMETER_EXTENT 64
 #define IMM_CHAR_TAG 14
 
 /* ---- Immediate values ---- */
@@ -485,6 +487,7 @@ typedef struct {
     /* T4-C: the semantic frame chain at capture time (immutable snapshot for
      * continuation-marks). */
     NplVal segment;
+    NplVal prompt_splices;
 } NplContinuation;
 
 typedef struct {
@@ -923,7 +926,7 @@ NplVal npl_prompt_override_total(void);
 /* The most recent one-shot override for PROMPT, or #f after removing it. */
 NplVal npl_prompt_take_return(NplVal prompt);
 NplVal npl_prompt_origin(NplVal value);
-NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment);
+NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment, NplVal splices);
 NplVal npl_prompt_set_barrier(NplVal value, NplVal flag);
 NplVal npl_prompt_barrier_p(NplVal value);
 NplVal npl_prompt_root_p(NplVal value);
@@ -967,6 +970,9 @@ NplVal npl_segment_id(NplVal value);
 NplVal npl_mark_scope_begin(NplVal key, NplVal value);
 NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value);
 NplVal npl_mark_scope_save(void);
+NplVal npl_mark_scope_push(void);
+NplVal npl_mark_scope_procedure(NplVal procedure);
+NplVal npl_segment_relay(NplVal closure, NplVal continuation);
 NplVal npl_mark_scope_end(NplVal saved);
 /* Effective frame for mark queries: the evaluator scope frame when one is
  * installed, else the compiler-emitted current segment. */
@@ -987,6 +993,8 @@ NplVal npl_continuation_kind(NplVal value);
 NplVal npl_continuation_origin(NplVal value);
 NplVal npl_continuation_tag(NplVal value);
 NplVal npl_continuation_prompts(NplVal value);
+NplVal npl_continuation_splices(NplVal value);
+NplVal npl_prompt_splices_capture(void);
 NplVal npl_continuation_graft(NplVal value);
 NplVal npl_continuation_segment(NplVal value);
 NplVal npl_parameters_enter(NplVal parameters, NplVal values, NplVal frames);
@@ -1363,6 +1371,7 @@ NplParameter *require_parameter(NplVal value, const char *who);
  * virtual threads on one carrier otherwise share an owner and break COW. */
 NplVal npl_clone_parameter_bindings(NplVal chain);
 uintptr_t npl_binding_owner(void);
+void npl_parameter_extents_prune(NplHeader *header);
 /* T2b: heap-rooted suspended scheduler tokens (virtual-thread.c). */
 void npl_virtual_thread_mark_roots(void);
 /* Startup rooting handshake (thread-start-root.c). */

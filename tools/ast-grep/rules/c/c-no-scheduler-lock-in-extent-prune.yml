@@ -1,0 +1,13 @@
+id: c-no-scheduler-lock-in-extent-prune
+language: c
+severity: error
+message: "GC extent pruning holds the heap lock; observe termination atomically instead of taking the scheduler lock."
+files:
+  - runtime/dynamic-context.c
+rule:
+  any:
+    - pattern: pthread_mutex_lock(&npl_sched_lock)
+    - pattern: npl_sched_lock_enter()
+  inside:
+    pattern: void npl_parameter_extents_prune(NplHeader *header) { $$$BODY }
+    stopBy: end

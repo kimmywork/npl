@@ -133,15 +133,9 @@ NplVal npl_parameterization_current(void)
 
 NplVal npl_parameterization_inherit(void)
 {
-    NplVal current = npl_parameterization_current();
-    NplParameterization *parameterization =
-        (NplParameterization *)npl_header(current);
-    /* The initial parameterization is per-thread.  An explicitly installed
-     * one (parameterize or call-with-parameterization) is continuation state
-     * and is inherited by reference, so ordinary cells stay shared. */
-    if (__atomic_load_n(&parameterization->root, __ATOMIC_ACQUIRE))
-        return npl_parameterization_root();
-    return current;
+    /* Ordinary cells are shared at creation, including the initial mapping.
+     * Thread-local cells are cloned separately by the thread constructor. */
+    return npl_parameterization_current();
 }
 
 static NplParameterization *require_parameterization(NplVal value,

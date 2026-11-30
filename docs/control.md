@@ -121,11 +121,8 @@ re-entry sees the extent's own cells and mutations.
 
 Creation-time inheritance differs by kind:
 
-- a new thread created inside an explicit `parameterize` /
-  `call-with-parameterization` shares that parameterization object, so
-  ordinary cells are shared; a thread created under the private initial
-  parameterization receives a fresh initial one, so a top-level `temporarily`
-  mutation is not inherited;
+- a new thread shares its creator's ordinary parameterization, including the
+  initial mapping; ordinary cell writes are visible in both threads;
 - inheritable thread parameters and thread locals copy the creator's current
   cell value at `make-thread` / `make-virtual-thread` time, not at start;
   a non-inheritable thread local starts each thread from its initial value;
@@ -371,17 +368,12 @@ Remaining T4-C+ limits:
   the native/evaluated boundary.  The evaluator mark adapter installs an
   effective mark frame and restores it across helper calls, so ordinary
   evaluator marks, immediate lookup, captured snapshots, wind/converter/
-  promise captures and tail replacement match compiled code.  Non-tail call
-  frames introduced by evaluator helper activations are not always distinct
-  mark frames, so `continuation-mark-set->list*`/`->iterator` frame grouping
-  for evaluated code can merge frames that compiled code separates.  The
-  compiler suite covers the exact native grouping; the common fixture covers
-  the evaluated value-level surface;
+  promise captures and tail replacement match compiled code. Non-tail user
+  calls receive separate mark frames; synchronous primitives reuse the current
+  frame. Shared fixtures cover same-key caller/callee marks, tail replacement,
+  immediate lookup through parameterize, and saved composable mark sets;
 - the interactive REPL uses the process root prompt; a per-evaluation REPL
   default boundary belongs with the later initial-continuation work;
-- evaluated non-tail helper activations can still merge mark frames that
-  compiled code keeps distinct; the native suite covers exact grouping and
-  the evaluated value-level surface is covered by the common fixture;
 - promises, condition payloads and the SRFI 226 thread/time/interrupt
   adapters remain future increments. Parameters, parameterizations, fluids,
   thread locals and continuation marks are implemented as described above.

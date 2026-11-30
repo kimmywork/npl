@@ -163,8 +163,15 @@ static int segment_frame_same(NplVal left, NplVal right)
  * adopt the unmarked object and lose the frame's marks. */
 static NplVal adopt_current_frame(NplVal incoming)
 {
-    if (segment_frame_same(incoming, CTX->current_segment))
-        return CTX->current_segment;
+    if (segment_frame_same(incoming, CTX->current_segment)) {
+        NplVal closure = ((NplContinuationSegment *)npl_header(incoming))->closure;
+        if (closure == ((NplContinuationSegment *)
+                            npl_header(CTX->current_segment))->closure)
+            return CTX->current_segment;
+        /* Cleanup relays share the semantic frame, but their return closure
+         * must still run. Adopt marks without discarding that continuation. */
+        return npl_segment_relay(closure, CTX->current_segment);
+    }
     /* Evaluator-generated calls can pass a continuation segment that was
      * created before the current mark scope (it is an ancestor of the
      * current frame).  Entering the callee inside the same dynamic extent

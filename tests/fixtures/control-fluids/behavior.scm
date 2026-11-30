@@ -52,3 +52,21 @@
   (report 'thread-fluid-after t))
 
 (run)
+
+(define-syntax hygienic-definitions
+  (syntax-rules ()
+    ((_ supplied)
+     (let ()
+       (define supplied 1)
+       (f:define-fluid g 0)
+       (define tmp 2)
+       (list supplied tmp)))))
+(report 'hygienic-definitions (hygienic-definitions tmp))
+(define outer-x 100)
+(report 'definition-site
+  (let ()
+    (f:define-fluid g 0)
+    (define (read-x) (get-x))
+    (define-syntax get-x (syntax-rules () ((_) outer-x)))
+    (define outer-x 2)
+    (read-x)))

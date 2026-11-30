@@ -426,8 +426,8 @@
                                       (cons (control-symbol "npl_wind_push")
                                         (cons before (cons after ()))))
                                     (cons thunk
-                                      (cons (control-segment
-                                              body-continuation)
+                                      (cons (control-wind-body-segment
+                                              application body-continuation continuation)
                                             ()))))))
                           (cons before
                             (cons (control-segment before-continuation)

@@ -180,6 +180,7 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(continuation->prompts);
             visit(continuation->graft);
             visit(continuation->segment);
+            visit(continuation->prompt_splices);
             break;
         }
         case BOX_VIRTUAL_THREAD: {

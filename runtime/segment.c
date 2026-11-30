@@ -166,6 +166,21 @@ NplVal npl_segment_mark(NplVal continuation, NplVal key, NplVal value)
     return marked;
 }
 
+/* A dynamic-wind cleanup is an implementation continuation of the same
+ * semantic frame as the body's destination. Preserve that frame's marks/id. */
+NplVal npl_segment_relay(NplVal closure, NplVal continuation)
+{
+    if (!segment_tagged(continuation)) return npl_segment_make(closure);
+    NplContinuationSegment *source =
+        (NplContinuationSegment *)npl_header(continuation);
+    NplVal result = segment_copy_marks(source, source->marks);
+    NplContinuationSegment *relay =
+        (NplContinuationSegment *)npl_header(result);
+    relay->closure = closure;
+    npl_gc_write_barrier(relay, closure);
+    return result;
+}
+
 NplVal npl_segment_marks(NplVal value)
 {
     return require_segment(value, "segment-marks")->marks;
@@ -214,14 +229,16 @@ NplVal npl_mark_scope_begin(NplVal key, NplVal value)
     NplVal saved_marks = CTX->marks;
     NplVal base = mark_scope_base();
     NplVal marked;
-    if (segment_tagged(base)) {
+    if (segment_tagged(base) &&
+        ((NplContinuationSegment *)npl_header(base))->origin_prompt ==
+            CTX->current_prompts) {
         NplContinuationSegment *segment =
             (NplContinuationSegment *)npl_header(base);
         marked = segment_copy_marks(
             segment, marks_with(segment->marks, key, value));
     } else {
         NplVal closure = npl_make_closure(scope_identity, npl_nil(), 1);
-        marked = make_segment(closure, saved, CTX->current_prompts,
+        marked = make_segment(closure, base, CTX->current_prompts,
                               npl_cons(npl_cons(key, value), npl_nil()));
     }
     NplVal token = mark_scope_token(saved, saved_marks);
@@ -253,6 +270,38 @@ NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value)
 NplVal npl_mark_scope_save(void)
 {
     return npl_cons(CTX->current_segment, CTX->marks);
+}
+
+/* A non-tail evaluated call starts a fresh, initially unmarked frame. */
+NplVal npl_mark_scope_push(void)
+{
+    NplVal saved = npl_mark_scope_save();
+    npl_gc_root(&saved);
+    NplVal closure = npl_make_closure(scope_identity, npl_nil(), 1);
+    NplVal frame = make_segment(closure, mark_scope_base(),
+                                CTX->current_prompts, npl_nil());
+    CTX->current_segment = frame;
+    CTX->marks = frame;
+    npl_gc_unroot(&saved);
+    return saved;
+}
+
+/* Bridge an evaluator call to a native CPS procedure using the evaluator's
+ * effective frame, while retaining the actual return/cleanup closure. */
+static NplVal mark_scope_call(NplVal procedure, int64_t argc, NplVal *argv)
+{
+    if (argc < 1) npl_primitive_error("eval", "missing continuation", procedure);
+    NplVal continuation = argv[argc - 1];
+    if (segment_tagged(continuation))
+        continuation = npl_segment_closure(continuation);
+    argv[argc - 1] = npl_segment_relay(continuation, npl_mark_scope_current());
+    npl_tail_request_closure(procedure, argc, argv);
+    return npl_nil();
+}
+
+NplVal npl_mark_scope_procedure(NplVal procedure)
+{
+    return npl_make_closure(mark_scope_call, procedure, -1);
 }
 
 NplVal npl_mark_scope_end(NplVal saved)
@@ -326,6 +375,8 @@ NplVal npl_graft_splice(NplVal value)
 NplVal npl_continuation_make(NplVal procedure, NplVal kind, NplVal origin,
                              NplVal tag, NplVal prompts, NplVal graft)
 {
+    NplVal splices = npl_prompt_splices_capture();
+    npl_gc_root(&splices);
     NplContinuation *continuation = (NplContinuation *)
         npl_alloc_object(sizeof(NplContinuation));
     continuation->header.tag = BOX_CONTINUATION;
@@ -337,6 +388,8 @@ NplVal npl_continuation_make(NplVal procedure, NplVal kind, NplVal origin,
     continuation->prompts = prompts;
     continuation->graft = graft;
     continuation->segment = npl_mark_scope_current();
+    continuation->prompt_splices = splices;
+    npl_gc_unroot(&splices);
     return (NplVal)(uintptr_t)continuation | TAG_PTR;
 }
 
@@ -382,4 +435,9 @@ NplVal npl_continuation_graft(NplVal value)
 NplVal npl_continuation_segment(NplVal value)
 {
     return require_continuation(value, "continuation-segment")->segment;
+}
+
+NplVal npl_continuation_splices(NplVal value)
+{
+    return require_continuation(value, "continuation-splices")->prompt_splices;
 }

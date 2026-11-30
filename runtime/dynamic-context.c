@@ -17,6 +17,7 @@
 
 #include "npl.h"
 #include "thread.h"
+#include "thread-sched.h"
 #include "parameter-localize.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,10 +41,48 @@ static NplVector *require_parameter_vector(NplVal value)
 /* ---- per-logical-thread extent state ----
  *
  * The compiler's frames vector is an opaque extent key. Its first slot
- * holds (owner local baseline parameterization outer thread-changes) entries.
+ * holds (owner-id local baseline parameterization outer changes owner) entries.
  * Captured wind frames/closures keep this key alive; completed uncaptured
  * extents are collectible. Entries are published atomically, and only their
  * logical owner updates local state. No thread-rooted history is retained. */
+
+/* Trace the owner object for lifetime/pruning, separately from its stable
+ * lookup id. The primordial thread can acquire its heap object lazily. */
+static NplVal extent_owner(void)
+{
+    if (CTX->logical_thread) return boxed(CTX->logical_thread);
+    NplVal thread = CTX->current_thread_object;
+    if (npl_is_ptr(thread) && npl_header(thread)->tag == BOX_THREAD)
+        return thread;
+    return npl_fixnum((int64_t)npl_binding_owner());
+}
+
+/* Called only during stop-the-world marking, without allocation. Unlink
+ * terminated owners before tracing their local state. */
+void npl_parameter_extents_prune(NplHeader *header)
+{
+    if (header->tag != BOX_VECTOR ||
+        !(header->flags & NPL_FLAG_PARAMETER_EXTENT)) return;
+    NplVector *frames = (NplVector *)header;
+    NplVal *link = &frames->data[0];
+    while (npl_is_ptr(*link) && npl_header(*link)->tag == BOX_PAIR) {
+        NplPair *node = npl_pair_ptr(*link);
+        NplVal rest = node->car;
+        for (int i = 0; i < 6; i++) rest = npl_cdr(rest);
+        NplVal owner = npl_car(rest);
+        int dead = 0;
+        if (npl_is_ptr(owner) && npl_header(owner)->tag == BOX_THREAD) {
+            /* Termination can publish after GC exclusion. Do not take the
+             * scheduler mutex while the collector owns the heap lock. */
+            dead = __atomic_load_n(&((NplThread *)npl_header(owner))->state,
+                                   __ATOMIC_ACQUIRE) == NPL_THREAD_TERMINATED;
+        } else if (npl_is_ptr(owner) && npl_header(owner)->tag == BOX_VIRTUAL_THREAD) {
+            dead = ((NplVirtualThread *)npl_header(owner))->state == NPL_VTHREAD_TERMINATED;
+        }
+        if (dead) *link = node->cdr;
+        else link = &node->cdr;
+    }
+}
 
 static NplVal extent_lookup(NplVal key)
 {
@@ -98,9 +137,12 @@ static void extent_register(NplVal key, NplVal local, NplVal baseline,
                 baseline,
                 npl_cons(
                     parameterization,
-                    npl_cons(outer, npl_cons(thread_changes, npl_nil()))))));
+                    npl_cons(outer, npl_cons(thread_changes,
+                        npl_cons(extent_owner(), npl_nil())))))));
     npl_gc_root(&entry);
     NplVector *frames = require_parameter_vector(key);
+    __atomic_fetch_or(&frames->header.flags, NPL_FLAG_PARAMETER_EXTENT,
+                      __ATOMIC_RELAXED);
     NplVal expected = (NplVal)__atomic_load_n(
         &frames->data[0], __ATOMIC_ACQUIRE);
     for (;;) {

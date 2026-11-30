@@ -17,6 +17,29 @@
       (cons 224 (cons expression ()))
       expression))
 
+; The derived parameterize has a zero-argument cleanup thunk containing
+; only npl_parameters_leave. Its cleanup shares the destination frame; an
+; ordinary dynamic-wind thunk must retain its separate semantic frame.
+(define (control-parameter-cleanup? expression)
+  (if (control-tagged? expression 212)
+      (let ((body (car (cdr (cdr expression)))))
+        (if (and (null? (car (cdr expression)))
+                 (pair-shape? body) (null? (cdr body)))
+            (let ((call (car body)))
+              (if (pair-shape? call)
+                  (if (sym-atom? (car call))
+                      (string=? (cdr (car call)) "npl_parameters_leave")
+                      #f)
+                  #f))
+            #f))
+      #f))
+
+(define (control-wind-body-segment application body continuation)
+  (if (control-parameter-cleanup? (car (cdr (cdr (cdr application)))))
+      (control-application "npl_segment_relay"
+        (cons body (cons (control-segment continuation) ())))
+      (control-segment body)))
+
 (define (control-application name arguments)
   (cons (control-symbol name) arguments))
 
