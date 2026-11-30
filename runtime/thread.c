@@ -35,6 +35,11 @@ static volatile int g_registry_lock = 0;
 static volatile int g_thread_count = 0;
 static volatile uint64_t g_next_thread_id = 1;
 
+uint64_t npl_allocate_thread_id(void)
+{
+    return __sync_fetch_and_add(&g_next_thread_id, 1);
+}
+
 static void lock_registry(void)
 {
     while (__sync_lock_test_and_set(&g_registry_lock, 1)) {
@@ -51,7 +56,7 @@ static void init_context(NplThreadContext *context, uintptr_t stack_bottom)
 {
     memset(context, 0, sizeof(*context));
     context->native_handle = (uintptr_t)pthread_self();
-    context->id = __sync_fetch_and_add(&g_next_thread_id, 1);
+    context->id = npl_allocate_thread_id();
     context->attached = 1;
 #ifdef _WIN32
     npl_win32_stack_bounds(&context->stack_low, &context->stack_high);
@@ -63,15 +68,17 @@ static void init_context(NplThreadContext *context, uintptr_t stack_bottom)
     context->current_wind = npl_nil();
     context->current_handler = npl_nil();
     context->current_parameters = npl_nil();
-    context->parameter_extents = npl_nil();
     context->pending_extent_key = npl_nil();
     context->initial_handler = npl_nil();
+    context->parameter_cells = npl_nil();
+    context->thread_local_cells = npl_nil();
     context->current_prompts = npl_nil();
     context->prompt_overrides = npl_nil();
     context->prompt_splices = npl_nil();
     context->current_parameterization = npl_nil();
     context->default_prompt = npl_nil();
     context->current_segment = npl_nil();
+    context->marks = npl_nil();
     context->program_jump = NULL;
     context->program_result = npl_nil();
     context->mount_jump = NULL;
@@ -98,15 +105,17 @@ static NplThreadContext *attach_context(uintptr_t stack_bottom)
     npl_gc_root(&context->current_wind);
     npl_gc_root(&context->current_handler);
     npl_gc_root(&context->current_parameters);
-    npl_gc_root(&context->parameter_extents);
     npl_gc_root(&context->pending_extent_key);
     npl_gc_root(&context->initial_handler);
+    npl_gc_root(&context->parameter_cells);
+    npl_gc_root(&context->thread_local_cells);
     npl_gc_root(&context->current_prompts);
     npl_gc_root(&context->prompt_overrides);
     npl_gc_root(&context->prompt_splices);
     npl_gc_root(&context->current_parameterization);
     npl_gc_root(&context->default_prompt);
     npl_gc_root(&context->current_segment);
+    npl_gc_root(&context->marks);
     npl_gc_root(&context->program_result);
     npl_gc_root(&context->current_thread_object);
 
@@ -185,15 +194,17 @@ void npl_thread_detach(void)
     context->current_wind = npl_nil();
     context->current_handler = npl_nil();
     context->current_parameters = npl_nil();
-    context->parameter_extents = npl_nil();
     context->pending_extent_key = npl_nil();
     context->initial_handler = npl_nil();
+    context->parameter_cells = npl_nil();
+    context->thread_local_cells = npl_nil();
     context->current_prompts = npl_nil();
     context->prompt_overrides = npl_nil();
     context->prompt_splices = npl_nil();
     context->current_parameterization = npl_nil();
     context->default_prompt = npl_nil();
     context->current_segment = npl_nil();
+    context->marks = npl_nil();
     context->program_jump = NULL;
     context->program_result = npl_nil();
     context->mount_jump = NULL;

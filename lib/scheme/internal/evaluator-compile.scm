@@ -166,7 +166,7 @@
     (let ((value
             (eval-name-local-initializer
               name expression
-              (eval-compile expression scope environment))))
+              (eval-compile expression scope environment #f))))
       (let ((address (eval-scope-lookup name scope 0)))
         (cond
           (address
@@ -207,7 +207,7 @@
       name
       (eval-name-local-initializer
         name expression
-        (eval-compile expression scope environment))
+        (eval-compile expression scope environment #f))
       scope environment)))
 
 (define (eval-compile-define-function form scope environment)
@@ -259,6 +259,17 @@
 
 ; Small arities become native procedures of the same shape, so the native
 ; arity check and its error apply unchanged.
+;; Restore after a top-level form. Non-tail calls have their own boundary;
+;; a procedure body must tail-call its code without adding another cleanup.
+(define (eval-mark-boundary code)
+  (lambda (frame)
+    (let ((token (npl_mark_scope_save)))
+      (call-with-values
+        (lambda () (code frame))
+        (lambda results
+          (npl_mark_scope_end token)
+          (apply values results))))))
+
 (define (eval-make-procedure fixed rest code)
   (if rest
       (cond
@@ -291,19 +302,21 @@
 (define (eval-compile-lambda-parts formals body scope environment)
   (let ((fixed (eval-fixed-formals formals))
         (rest (eval-rest-formal formals)))
-    (eval-make-procedure
-      (length fixed) rest
-      (eval-compile-body
-        body
-        (cons (if rest (append fixed (list rest)) fixed) scope)
-        environment))))
+    (let ((make (eval-make-procedure
+                  (length fixed) rest
+                  (eval-compile-body body
+                    (cons (if rest (append fixed (list rest)) fixed) scope)
+                    environment #t))))
+      (lambda (frame) (%eval-callback (make frame))))))
 
 (define (eval-compile-lambda form scope environment)
   (eval-compile-lambda-parts (car (cdr form)) (car (cdr (cdr form)))
                              scope environment))
 
-(define (eval-compile-body body scope environment)
-  (eval-compile (frontend-core-body-expression body) scope environment))
+(define (eval-compile-body body scope environment tail)
+  (eval-compile
+    (eval-tail-mark (frontend-core-body-expression body) tail)
+    scope environment tail))
 
 ; ---------------- applications ----------------
 
@@ -319,12 +332,26 @@
     ((pair? value) (eval-proper-list? (cdr value)))
     (else #f)))
 
-(define (eval-compile-application expression scope environment)
+(define (eval-call-boundary code)
+  (lambda (frame)
+    (let ((token (npl_mark_scope_push)))
+      (call-with-values
+        (lambda () (code frame))
+        (lambda results
+          (npl_mark_scope_end token)
+          (apply values results))))))
+
+(define (eval-compile-application expression scope environment tail)
   (if (eval-proper-list? expression)
-      (eval-application-of
-        (car expression)
-        (eval-compile-list (cdr expression) scope environment)
-        scope environment)
+      (let ((code (eval-application-of
+                    (car expression)
+                    (eval-compile-list (cdr expression) scope environment)
+                    scope environment)))
+        (if (or tail
+                (and (eval-core-symbol? (car expression))
+                     (not (string=? (cdr (car expression)) "apply"))
+                     (frontend-primitive-row (cdr (car expression)))))
+            code (eval-call-boundary code)))
       (error "malformed application")))
 
 ; The cell of an operator that names a global variable, else #f.
@@ -341,14 +368,15 @@
   (let ((cell (eval-global-operator-cell operator scope environment)))
     (if cell
         (eval-make-global-application cell operands)
-        (eval-make-application (eval-compile operator scope environment)
+        (eval-make-application (eval-compile operator scope environment #f)
                                operands))))
 
 ; A global operator is read from its cell directly. R7RS leaves the order of
 ; operator and operand evaluation unspecified; the cell is read last.
 (define (eval-cell-procedure cell)
   (let ((procedure (car cell)))
-    (if (eq? procedure EVAL-UNBOUND) (eval-unbound cell) procedure)))
+    (if (eq? procedure EVAL-UNBOUND) (eval-unbound cell)
+        (npl_mark_scope_procedure procedure))))
 
 (define (eval-make-global-application cell operands)
   (let ((count (length operands)))
@@ -443,46 +471,47 @@
 (define (eval-make-application operator operands)
   (let ((count (length operands)))
     (cond
-      ((= count 0) (lambda (frame) ((operator frame))))
+      ((= count 0) (lambda (frame) ((npl_mark_scope_procedure (operator frame)))))
       ((= count 1)
        (let ((a (car operands)))
          (lambda (frame)
-           (let ((procedure (operator frame)))
+           (let ((procedure (npl_mark_scope_procedure (operator frame))))
              (procedure (a frame))))))
       ((= count 2)
        (let ((a (car operands)) (b (car (cdr operands))))
          (lambda (frame)
-           (let ((procedure (operator frame)))
+           (let ((procedure (npl_mark_scope_procedure (operator frame))))
              (let ((x (a frame)))
                (procedure x (b frame)))))))
       ((= count 3)
        (let ((a (car operands)) (b (car (cdr operands)))
              (c (car (cdr (cdr operands)))))
          (lambda (frame)
-           (let ((procedure (operator frame)))
+           (let ((procedure (npl_mark_scope_procedure (operator frame))))
              (let ((x (a frame)))
                (let ((y (b frame)))
                  (procedure x y (c frame))))))))
       (else
        (lambda (frame)
-         (let ((procedure (operator frame)))
+         (let ((procedure (npl_mark_scope_procedure (operator frame))))
            (apply procedure (eval-run-list operands frame))))))))
 
 (define (eval-compile-list expressions scope environment)
   (if (null? expressions)
       '()
-      (cons (eval-compile (car expressions) scope environment)
+      (cons (eval-compile (car expressions) scope environment #f)
             (eval-compile-list (cdr expressions) scope environment))))
 
 ; ---------------- conditionals, sequences, and bindings ----------------
 
-(define (eval-compile-if form scope environment)
-  (let ((test (eval-compile (car (cdr form)) scope environment))
-        (consequent (eval-compile (car (cdr (cdr form))) scope environment))
+(define (eval-compile-if form scope environment tail)
+  (let ((test (eval-compile (car (cdr form)) scope environment #f))
+        (consequent (eval-compile (car (cdr (cdr form))) scope environment tail))
         (alternate
           (if (null? (cdr (cdr (cdr form))))
               (lambda (frame) EVAL-UNSPECIFIED)
-              (eval-compile (car (cdr (cdr (cdr form)))) scope environment))))
+              (eval-compile (car (cdr (cdr (cdr form))))
+                            scope environment tail))))
     (lambda (frame)
       (if (test frame) (consequent frame) (alternate frame)))))
 
@@ -537,7 +566,7 @@
                 (cdr (car binding)) (cdr binding) (car inits))
               (eval-name-local-inits (cdr bindings) (cdr inits))))))
 
-(define (eval-compile-let form scope environment)
+(define (eval-compile-let form scope environment tail)
   (let ((bindings (car (cdr form))))
     (eval-make-let
       (eval-name-local-inits
@@ -545,7 +574,7 @@
         (eval-compile-list (eval-binding-inits bindings) scope environment))
       (eval-compile-body (car (cdr (cdr form)))
                          (cons (eval-binding-names bindings) scope)
-                         environment))))
+                         environment tail))))
 
 (define (eval-store-sequential! inits frame index)
   (if (pair? inits)
@@ -587,15 +616,106 @@
            (code (eval-store-values! (eval-run-list inits inner)
                                      inner 1))))))))
 
-(define (eval-compile-letrec form scope environment sequential)
+(define (eval-compile-letrec form scope environment sequential tail)
   (let ((bindings (car (cdr form))))
     (let ((inner (cons (eval-binding-names bindings) scope)))
       (eval-make-letrec
         (eval-name-local-inits
           bindings
           (eval-compile-list (eval-binding-inits bindings) inner environment))
-        (eval-compile-body (car (cdr (cdr form))) inner environment)
+        (eval-compile-body (car (cdr (cdr form))) inner environment tail)
         sequential))))
+
+; ---------------- continuation marks (T4-C) ----------------
+
+; The CPS compiler knows tail position structurally (expression continuation
+; identity); the evaluator compiles direct-style closures, so mark the core
+; form before compilation.  Tag 227 is a tail with-continuation-mark: it
+; reuses the enclosing semantic frame, while 225 creates a fresh frame for a
+; non-tail body.  This keeps frame counts and list*/iterator grouping aligned
+; with compiled code.
+(define (eval-tail-mark form tail)
+  (cond
+    ((not (pair? form)) form)
+    ((not (number? (car form)))
+     (let ((application
+            (cons (eval-tail-mark (car form) #f)
+                  (eval-tail-mark-list (cdr form) #f))))
+       (if tail (list 228 application) application)))
+    ((= (car form) 225)
+     ;; The body is always tail relative to the mark's own frame: a non-tail
+     ;; wcm installs a fresh frame first, and nested marks on that body must
+     ;; attach to it instead of creating another frame.
+     (let ((tag (if tail 227 225)))
+       (list tag
+             (eval-tail-mark (car (cdr form)) #f)
+             (eval-tail-mark (car (cdr (cdr form))) #f)
+             (eval-tail-mark (car (cdr (cdr (cdr form)))) #t))))
+    ((= (car form) 213)
+     (cons 213 (cons (eval-tail-mark (car (cdr form)) #f)
+                     (eval-tail-mark-list (cdr (cdr form)) tail))))
+    ((= (car form) 216)
+     (cons 216 (eval-tail-mark-body (cdr form) tail)))
+    ((if (= (car form) 214) #t
+         (if (= (car form) 221) #t (= (car form) 222)))
+     (list (car form)
+           (eval-tail-mark-bindings (car (cdr form)))
+           (eval-tail-mark-body (car (cdr (cdr form))) tail)))
+    ((= (car form) 217)
+     (list 217 (car (cdr form))
+           (eval-tail-mark (car (cdr (cdr form))) #f)))
+    ((= (car form) 200)
+     (list 200 (car (cdr form))
+           (eval-tail-mark (car (cdr (cdr form))) #f)))
+    ((= (car form) 211) form)
+    (else form)))
+
+(define (eval-tail-mark-list forms tail)
+  (if (null? forms)
+      '()
+      (cons (eval-tail-mark (car forms) tail)
+            (eval-tail-mark-list (cdr forms) tail))))
+
+(define (eval-tail-mark-body forms tail)
+  (if (null? forms)
+      '()
+      (if (null? (cdr forms))
+          (cons (eval-tail-mark (car forms) tail) '())
+          (cons (eval-tail-mark (car forms) #f)
+                (eval-tail-mark-body (cdr forms) tail)))))
+
+(define (eval-tail-mark-bindings bindings)
+  (if (null? bindings)
+      '()
+      (cons
+        (cons (car (car bindings))
+              (eval-tail-mark (cdr (car bindings)) #f))
+        (eval-tail-mark-bindings (cdr bindings)))))
+
+; Evaluated bodies are direct-style closures, so the current semantic frame
+; is installed temporarily around the body rather than lexically rebound as
+; in compiled CPS.  The frame copy keeps its id; tail calls inside the body
+; adopt the marked copy (runtime trampoline.c), and the saved frame is
+; restored on normal return.  A non-local exit transfers the target context,
+; which replaces the current segment itself.
+(define (eval-compile-continuation-mark form scope environment tail)
+  (let ((key (eval-compile (car (cdr form)) scope environment #f))
+        (value (eval-compile (car (cdr (cdr form))) scope environment #f))
+        (body (eval-compile
+                (eval-tail-mark (car (cdr (cdr (cdr form)))) #t)
+                scope environment #t)))
+    (if tail
+        (lambda (frame)
+          (npl_mark_scope_begin (key frame) (value frame))
+          (body frame))
+        (lambda (frame)
+          (let ((saved (npl_mark_scope_begin_frame
+                         (key frame) (value frame))))
+            (call-with-values
+              (lambda () (body frame))
+              (lambda results
+                (npl_mark_scope_end saved)
+                (apply values results))))))))
 
 ; ---------------- dispatch ----------------
 
@@ -606,7 +726,7 @@
 ; literal is copied first: its text belongs to the frontend.
 (define (eval-literal value) (eval-constant (npl_freeze_literal value)))
 
-(define (eval-compile-tagged tag form scope environment)
+(define (eval-compile-tagged tag form scope environment tail)
   (cond
     ((= tag 101) (eval-literal (string-copy (cdr form))))
     ((= tag 102) (eval-constant (integer->char (cdr form))))
@@ -623,24 +743,30 @@
     ((= tag 200) (eval-compile-define form scope environment))
     ((= tag 211) (eval-compile-define-function form scope environment))
     ((= tag 212) (eval-compile-lambda form scope environment))
-    ((= tag 213) (eval-compile-if form scope environment))
-    ((= tag 214) (eval-compile-let form scope environment))
+    ((= tag 213) (eval-compile-if form scope environment tail))
+    ((= tag 214) (eval-compile-let form scope environment tail))
     ((= tag 216)
      (eval-make-sequence (eval-compile-list (cdr form) scope environment)))
     ((= tag 217) (eval-compile-set form scope environment))
     ((= tag 220)
      (eval-compile
        (frontend-expand-core-letstar (car (cdr form)) (car (cdr (cdr form))))
-       scope environment))
-    ((= tag 221) (eval-compile-letrec form scope environment #f))
-    ((= tag 222) (eval-compile-letrec form scope environment #t))
+       scope environment tail))
+    ((= tag 221) (eval-compile-letrec form scope environment #f tail))
+    ((= tag 222) (eval-compile-letrec form scope environment #t tail))
+    ((= tag 225)
+     (eval-compile-continuation-mark form scope environment #f))
+    ((= tag 227)
+     (eval-compile-continuation-mark form scope environment #t))
+    ((= tag 228)
+     (eval-compile-application (car (cdr form)) scope environment #t))
     (else (error "unsupported core expression"))))
 
-(define (eval-compile expression scope environment)
+(define (eval-compile expression scope environment tail)
   (cond
     ((eval-core-symbol? expression)
      (eval-compile-reference (cdr expression) scope environment))
     ((not (pair? expression)) (eval-constant expression))
     ((number? (car expression))
-     (eval-compile-tagged (car expression) expression scope environment))
-    (else (eval-compile-application expression scope environment))))
+     (eval-compile-tagged (car expression) expression scope environment tail))
+    (else (eval-compile-application expression scope environment tail))))

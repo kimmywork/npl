@@ -84,11 +84,92 @@
           ((string=? name "letrec") (lower-binding-form form 221))
           ((string=? name "letrec*") (lower-binding-form form 222))
           ((string=? name "set!") (lower-set form))
+          ((string=? name "with-continuation-mark")
+           (require-raw-arity form 3 "with-continuation-mark")
+           (cons 225
+             (cons (lower-expr (car (cdr form)))
+               (cons (lower-expr (car (cdr (cdr form))))
+                 (cons (lower-expr (car (cdr (cdr (cdr form))))) ())))))
+          ((string=? name "with-continuation-marks")
+           (lower-with-continuation-marks form))
           (else (lower-application form))))
       (lower-application form)))
 
 (define (lower-application form)
   (lower-expressions form))
+
+; with-continuation-marks is nested with-continuation-mark forms: the marks
+; all attach to the same frame and the body keeps one definition scope.
+; SRFI 226 evaluates every binding key and value before installing any mark,
+; so each binding is first bound to a fresh temporary and the mark chain reads
+; only those temporaries.
+(define MARK-TEMP-COUNTER (cell 0))
+
+; Check the entire lowered form, including later initializers and free
+; globals. A counter alone is not fresh with respect to source identifiers.
+(define (mark-name-used? name form)
+  (if (pair? form)
+      (if (sym-atom? form)
+          (string=? name (cdr form))
+          (if (mark-name-used? name (car form)) #t
+              (mark-name-used? name (cdr form))))
+      #f))
+
+(define (mark-temp-name form)
+  (cell-set! MARK-TEMP-COUNTER (+ 1 (cell-get MARK-TEMP-COUNTER)))
+  (let ((name (string-append "_npl_mark_temp_"
+                 (number->string (cell-get MARK-TEMP-COUNTER)))))
+    (if (mark-name-used? name form) (mark-temp-name form) name)))
+
+(define (mark-bind-names bindings form)
+  (if (null? bindings)
+      ()
+      (cons (cons (mark-temp-name form) (mark-temp-name form))
+            (mark-bind-names (cdr bindings) form))))
+
+(define (lower-with-continuation-marks form)
+  (if (not (pair-shape? (cdr form)))
+      (fatal "with-continuation-marks needs mark bindings and a body"))
+  (let ((bindings (car (cdr form)))
+        (body (cdr (cdr form))))
+    (if (null? body) (fatal "with-continuation-marks needs a body"))
+    (let ((pairs (lower-mark-bindings bindings))
+          (lowered-body (core-body-expression (lower-expressions body))))
+      (let ((names (mark-bind-names pairs (cons pairs lowered-body))))
+        (mark-let-wrap pairs names
+          (mark-chain-temps names lowered-body))))))
+
+(define (mark-let-wrap pairs names body)
+  (if (null? pairs)
+      body
+      (core-single-let
+        (cons (cons 100 (car (car names))) (car (car pairs)))
+        (core-single-let
+          (cons (cons 100 (cdr (car names))) (cdr (car pairs)))
+          (mark-let-wrap (cdr pairs) (cdr names) body)))))
+
+(define (mark-chain-temps names body)
+  (if (null? names)
+      body
+      (cons 225
+        (cons (cons 100 (car (car names)))
+          (cons (cons 100 (cdr (car names)))
+            (cons (mark-chain-temps (cdr names) body) ()))))))
+
+(define (lower-mark-bindings bindings)
+  (if (null? bindings)
+      ()
+      (begin
+        (if (not (pair-shape? bindings))
+            (fatal "with-continuation-marks bindings must be proper"))
+        (let ((binding (car bindings)))
+          (if (not (pair-shape? binding))
+              (fatal "malformed continuation mark binding"))
+          (if (not (= (raw-list-count binding 0) 2))
+              (fatal "malformed continuation mark binding"))
+          (cons
+            (cons (lower-expr (car binding)) (lower-expr (car (cdr binding))))
+            (lower-mark-bindings (cdr bindings)))))))
 
 (define (lower-quote form)
   (require-raw-arity form 1 "quote")

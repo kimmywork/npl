@@ -1,1 +1,2 @@
-(import (scheme base) (scheme write) (srfi 226 parameter))
+(import (except (scheme base) make-parameter)
+        (scheme write) (srfi 226 parameter))

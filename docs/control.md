@@ -3,18 +3,22 @@
 `(npl control)` implements the first SRFI 226 control layer: continuation
 prompts, `abort-current-continuation`, non-composable and composable
 continuations, `call-in-continuation`/`call-in`/`return-to`, continuation
-barriers, continuation predicates, `unwind-protect`, and derived
-`reset`/`shift`. Component libraries and singular SRFI aliases are available:
+barriers, continuation predicates, `unwind-protect`, derived `reset`/`shift`,
+and continuation marks. Component libraries and singular SRFI aliases are
+available:
 
 ```scheme
 (import (except (scheme base) call/cc call-with-current-continuation)
         (npl control))
 
-(import (srfi 226 prompt))        ; prompts and violations
-(import (srfi 226 continuation))  ; continuation kinds
-(import (srfi 226 shift-reset))   ; reset / shift
-(import (srfi 226 inspection))    ; continuation predicates
-(import (srfi 226 parameter))     ; parameterizations and temporarily
+(import (srfi 226 prompt))             ; prompts and violations
+(import (srfi 226 continuation))       ; continuation kinds
+(import (srfi 226 shift-reset))        ; reset / shift
+(import (srfi 226 inspection))         ; continuation predicates
+(import (srfi 226 parameter))          ; parameter kinds and parameterizations
+(import (srfi 226 fluid))              ; fluids (except (scheme base) set!)
+(import (srfi 226 thread-local))       ; thread locals
+(import (srfi 226 continuation-mark))  ; continuation marks
 ```
 
 The component export is a **T4-A/T4-B prototype**, not a complete SRFI 226
@@ -74,50 +78,187 @@ inspected, non-composable continuations. `continuation?` and
 `non-composable-continuation?` are backed by an explicit registry, so ordinary
 procedures do not satisfy them.
 
-## Parameterizations and `temporarily`
+## Parameter kinds, parameterizations, and `temporarily`
 
-`(npl control parameters)` / `(srfi 226 parameter)` adds first-class ordinary
-parameterization snapshots:
+Two parameter APIs coexist deliberately:
+
+- `(scheme base)` `make-parameter` / `parameterize` keep the SRFI 18/SRFI 39
+  compatibility semantics. Each thread owns its binding chain; a binding
+  created by another thread is shadowed by copy-on-write, and the shared
+  default value is never written. Existing `(npl thread)` inheritance clones
+  this chain at `make-thread` time.
+- `(npl control parameters)` / `(srfi 226 parameter)` `make-parameter` is an
+  SRFI 226 **ordinary** parameter. Its cells are shared through a
+  parameterization, including across threads and foreign continuations.
+  `make-thread-parameter` instead creates an **inheritable thread parameter**
+  whose value belongs to the invoking logical thread.
+
+`parameter?` recognizes both kinds. `parameterize` is the shared `(scheme
+base)` expansion; the runtime selects the representation by parameter kind.
+The SRFI 226 component's `make-parameter` is a procedure, not a syntax
+binding. A program that imports both APIs must rename one of them (or use
+`(except (scheme base) make-parameter)`).
+
+An ordinary parameterization maps parameter objects to mutable cells.
+`current-parameterization` retains that mapping, including cells first
+created after capture. `parameterize` creates fresh cells only for its
+explicit bindings; other parameters resolve through the enclosing mapping.
+Legacy binding chains and same-thread thread-cell capture state are saved
+separately from the shared ordinary mapping.
 
 ```scheme
-(define p (make-parameter 10 (lambda (x) (* x x))))
-(p 12)                                    ; p is now 144
-
-(define saved
-  (parameterize ((p (p)))
-    (current-parameterization)))
-
-(call-with-parameterization
-  saved
-  (lambda ()
-    (let ((before (p)))
-      (p 0)
-      (list before (p)))))                ; => (20736 0)
+(define p (make-parameter 0))
+(define ps (current-parameterization))
+(call-with-parameterization ps (lambda () (p 1)))
+(call-with-parameterization ps p)          ; => 1
+(p)                                      ; => 1 in the same mapping
 ```
 
-`parameter?` recognizes existing parameter objects. A parameterization maps
-parameter objects to mutable cells: capturing shares the current binding
-chain, and installing the same parameterization again preserves in-place
-updates to cells already in that chain. A `parameter-set!` for a parameter
-with no binding in the snapshot extends the snapshot's own chain, so the next
-installation sees it. New cells are isolated from the surrounding
-parameterization. A cell already shared with an enclosing parameterization is
-still mutated in place and is visible outside the snapshot; that shared-cell
-behavior and the copy-on-write race are the D0 replacement work, not a claim
-of full SRFI 226 parameter semantics. Cross-thread installation follows NPL's
-existing thread-owned copy-on-write rules, so ordinary shared-cell behavior
-across threads and the separate inheritable thread-local kind remain T4-D
-work. `temporarily` accepts any parameter-like
-procedure and swaps its saved values
-with the current values on every entry and exit through `dynamic-wind`. Because
-the values are installed through the parameter's setter, a non-idempotent
-converter can transform the restored value (the SRFI 226 example with a `+1`
-converter ends at `3`, not the initial `2`).
+Parameterize creates fresh cells for the parameters it binds. Leaving (by
+normal return, raise, or continuation escape) restores the exact enclosing
+parameterization object and legacy chain, not a clone, so continuation
+re-entry sees the extent's own cells and mutations.
 
-NPL's existing parameters already use thread-owned copy-on-write bindings, so
-this prototype does not yet expose SRFI 226's separate ordinary shared-cell
-and inheritable-thread-local parameter kinds, `make-thread-parameter`, or the
-fluid syntax. Those remain T4-D work.
+Creation-time inheritance differs by kind:
+
+- a new thread shares its creator's ordinary parameterization, including the
+  initial mapping; ordinary cell writes are visible in both threads;
+- inheritable thread parameters and thread locals copy the creator's current
+  cell value at `make-thread` / `make-virtual-thread` time, not at start;
+  a non-inheritable thread local starts each thread from its initial value;
+- a thread parameter always selects the invoking logical thread's cell, even
+  when a parameterization captured on another thread is installed. A snapshot
+  captured on the same logical thread also remembers that thread's
+  thread-parameter cells (for example, a `parameterize` cell captured by a
+  nested `current-parameterization`), so reinstalling it there restores them;
+  a foreign thread keeps its own cell. Invoking a continuation after its
+  source thread ended therefore works for ordinary shared cells and uses the
+  invoker's thread cell. Virtual-thread save/restore carries both tables with
+  the logical thread across carriers.
+
+`temporarily` accepts any parameter-like procedure. Each entry and exit
+exchanges the pending values with the current values through `dynamic-wind`;
+a converter runs again when a value is installed, so a non-idempotent
+converter can transform the restored value (the SRFI 226 `+1` example ends at
+`3`, not the initial `2`).
+
+### Synchronization contract
+
+Ordinary cell values and legacy binding values use pointer-sized
+acquire/release loads and stores; the slow write barrier takes the heap lock
+and never allocates. A parameterization's cell list is extended by
+compare-and-swap on the list head: allocation happens outside any lock, a
+losing inserter retries against the winner's list, and one shared default cell
+is published for concurrent first access. The chain order, cell identity and
+GC barrier are preserved. Thread parameter/thread-local cells belong to one
+logical thread and follow its save/restore; they are not shared mutable state.
+Lock order is parameter cell list (atomic, no mutex) before the heap lock in
+the write barrier; no parameter path blocks while holding the heap lock, and
+no allocation happens with a parameter lock held. `runtime/parameter_test`
+runs concurrent snapshot installation, default-cell creation, legacy
+clone-vs-set! and forced collections.
+
+## Fluids
+
+`(npl control fluids)` / `(srfi 226 fluid)` implements fluids on the shared
+hygienic binding and assignment expansion:
+
+```scheme
+(import (except (scheme base) set! make-parameter)
+        (npl control fluids))
+
+(define-fluid counter 0)
+(define-thread-fluid local 5)
+(define-fluidified alias (fluid-parameter counter))
+
+(set! counter (+ counter 1))               ; calls the parameter setter
+(fluid-let ((counter 10) (local 20)) ...)
+(fluid-let* ((counter 10) (alias (+ counter 1))) ...)
+```
+
+A bare fluid reference reads the parameter cell; operator position calls the
+procedure stored in the cell; `set!` invokes the parameter setter. The
+expander records the fluid as a hygienic value binding, so lexical shadowing,
+renamed imports, prefixed imports and continuation re-entry use the same
+binding/assignment path as ordinary variables. The evaluator has no
+name-based fluid lookup. `define-fluid` creates an ordinary shared-cell
+parameter, `define-thread-fluid` a thread parameter, and `define-fluidified`
+associates a fluid with an existing parameter object. `fluid-let` is parallel
+`parameterize`; `fluid-let*` evaluates each later expression with the earlier
+bindings installed. Converter count and exceptions follow `parameterize`:
+conversion happens before the extent is installed.
+
+The component exports a fluid-aware `set!` syntax per the SRFI library list,
+so import it with `(except (scheme base) set!)`. `fluid-parameter` is also
+provided even though the specification's library listing omits it; it is the
+supported way to obtain the associated parameter object.
+
+## Thread locals
+
+`(npl control thread-locals)` / `(srfi 226 thread-local)` provides
+`make-thread-local`, `thread-local?`, `tlref` and `tlset!`. The optional
+inheritable flag defaults to `#f`: a non-inheritable local starts every thread
+from its initial value, while an inheritable local seeds a new thread from its
+creator's current value; `tlset!` affects future children of the current
+thread. Thread parameters use the same cell table with inheritable semantics.
+Cell tables are per logical thread and follow native/virtual save/restore.
+
+## Continuation marks
+
+`(npl control marks)` / `(srfi 226 continuation-mark)` implement the SRFI 226
+continuation-mark component over the shared semantic frames:
+
+```scheme
+(import (except (scheme base) call/cc call-with-current-continuation)
+        (npl control)
+        (npl control marks))
+
+(define key (make-continuation-mark-key 'work))
+(with-continuation-mark key 'value
+  (continuation-mark-set-first #f key 'missing))    ; => value
+
+(with-continuation-marks ((key 'a) (other 'b))
+  (continuation-mark-set->list* #f (list key other) 'missing))
+
+(call-with-immediate-continuation-mark key values 'absent)
+```
+
+- Syntax: `with-continuation-mark`, `with-continuation-marks`.
+- Queries: `continuation-marks`, `current-continuation-marks`,
+  `continuation-mark-set?`, `continuation-mark-set->list`,
+  `continuation-mark-set->list*`, `continuation-mark-set->iterator`,
+  `continuation-mark-set-first`.
+- Keys: `make-continuation-mark-key`, `continuation-mark-key?`; any object is
+  also a valid key.  Keys are identity keys (two printed names are distinct),
+  and the hidden identity cell keeps two generated keys unequal under
+  `equal?`.
+- The prompt condition types (`&continuation`,
+  `make-continuation-violation`, `continuation-violation?`,
+  `continuation-violation-prompt-tag`) are re-exported by this component, so
+  the marks and prompt sublibraries share one violation type.
+
+Marks attach to compiler-emitted semantic frames (`NplContinuationSegment`).
+A frame stores a persistent `(key . value)` list with identity-key
+replacement; a tail `with-continuation-mark` copies the current frame with a
+new mark list, while a non-tail continuation gets a fresh frame.  Same-key
+replacement in a tail loop therefore keeps a constant number of frames and
+one mark entry.  Frames are immutable, so `continuation-marks` snapshots and
+multi-shot/composable invocations keep the marks captured at their creation
+point.
+
+Queries walk the captured segment chain up to the requested prompt.  The
+delimiter is decided from each frame's origin prompt, so a prompt separates
+marks even when helper activations or copy-on-write nodes mean the delimiter's
+origin segment object is not a direct parent of the query frame.  The default
+prompt covers the whole chain; a fresh tag with no delimiter raises a
+continuation violation.  `list*` and `iterator` preserve nearest-first frame
+order, one vector per frame that has at least one requested key, with the
+absent-value argument for missing keys.
+
+The following runtime-created transitions now install a semantic frame for
+captures inside their thunks: wind before/after thunks, parameter converters,
+and promise force steps.  Native and evaluated code share the frame, mark
+list and continuation objects.
 
 ## Implementation boundary
 
@@ -132,6 +273,12 @@ compiler/evaluator representation used by prompts and barriers:
 - `NplThreadContext` roots the current segment, and virtual-thread
   save/restore carries it with the other dynamic state;
 - a prompt frame records its origin segment and a barrier flag;
+- each segment also carries persistent continuation-mark metadata; frame
+  copies keep their id, so tail marks replace in place while snapshots and
+  captured continuations keep the old list;
+- `NplDynamicContext`, wind frames, virtual-thread save/restore and the wind
+  transition carry the evaluator's effective mark-scope frame alongside the
+  segment chain; the evaluator adapter restores it around helper calls;
 - `call/cc` capture and invocation go through the segment wrapper, so a
   captured prefix retains non-tail frame boundaries rather than an opaque
   one-piece closure;
@@ -216,24 +363,30 @@ change existing `call/cc` behavior.
 Remaining T4-C+ limits:
 
 - evaluated user closures are direct-style native procedures, not
-  compiler-emitted CPS segments. The shared runtime continuation objects,
+  compiler-emitted CPS segments.  The shared runtime continuation objects,
   prompt frames and native control operators cover capture/invocation across
-  the native/evaluated boundary, but continuation marks over arbitrary
-  evaluated helper frames still need the T4-C evaluator frame adapter;
-- runtime-created transition continuations (wind before/after thunks,
-  parameter converters and promise work) do not yet install a compiler
-  segment, so capturing inside those thunks has incomplete frame metadata;
+  the native/evaluated boundary.  The evaluator mark adapter installs an
+  effective mark frame and restores it across helper calls, so ordinary
+  evaluator marks, immediate lookup, captured snapshots, wind/converter/
+  promise captures and tail replacement match compiled code. Non-tail user
+  calls receive separate mark frames; synchronous primitives reuse the current
+  frame. A native callback restores its caller's scope on return. Shared
+  fixtures cover same-key caller/callee grouping in `list*`, tail replacement,
+  immediate lookup through parameterize, and saved composable mark sets;
 - the interactive REPL uses the process root prompt; a per-evaluation REPL
   default boundary belongs with the later initial-continuation work;
-- continuation marks, thread parameters, fluids, promises, the
-  exception-handler-stack condition, and the SRFI 226 thread/interrupt
-  adapters remain future increments (ordinary parameterization snapshots and
-  `temporarily` are implemented).
+- promises, condition payloads and the SRFI 226 thread/time/interrupt
+  adapters remain future increments. Parameters, parameterizations, fluids,
+  thread locals and continuation marks are implemented as described above.
+  The promise force step installs a semantic frame so marks and captures
+  inside a forced thunk are visible; the full promise result/arbitration state
+  machine remains T4-E work.
 
-The frontend/backend segment emission changes the compiler's own emitted SSA,
-so `bootstrap/current.ssa` was relayed with the codegen-transient mode of
-`tools/update_current_ssa.sh`; the installed seed is gen2 with
-`gen2 == gen3` (441,853 lines, SHA-256 `c3dd9ec5…`). The permanent bootstrap compiler, stage0 and
+The frontend/backend segment and mark emission changes the compiler's own
+emitted SSA.  The merged C+D sources were relayed once with the
+codegen-transient mode of `tools/update_current_ssa.sh --relay-codegen`;
+the installed seed is gen2 with `gen2 == gen3` (449,882 lines, SHA-256
+`44a6a958…`).  The permanent bootstrap compiler, stage0 and
 `bootstrap/runtime/` are untouched.
 
 ## Verification
@@ -247,6 +400,28 @@ so `bootstrap/current.ssa` was relayed with the codegen-transient mode of
 - `src/compiler/tests/control-parameters.npl` — parameter snapshots,
   `call-with-parameterization`, `temporarily`, restoration on raise and
   continuation exit.
+- `src/compiler/tests/control-marks.npl` — 28 assertions: mark sets,
+  list/list*/iterator/first, absent values, identity and duplicate keys,
+  tail replacement/frame-id stability, non-tail accumulation, immediate
+  versus outward lookup, delimiter filtering and missing-tag violations,
+  captured snapshots, composable multi-shot use, wind/parameter-converter/
+  promise captures, apply/values, direct calls, mutual tail recursion,
+  native/evaluated interop and a GC-stress loop.
+- `tests/fixtures/control-marks` — deterministic nplc/npli differential
+  surface through `(npl control marks)` and the
+  `(srfi 226 continuation-mark)` alias.
+- `tests/unit/control-parameter-kinds.npl`,
+  `control-parameter-snapshot.npl` and `control-parameter-virtual.npl` —
+  ordinary shared cells, inheritable thread parameters, creation-time
+  inheritance, foreign continuation invocation after source-thread
+  termination, snapshot default/thread cells, and virtual migration on
+  M=1/M=4 carriers.
+- `tests/unit/control-fluids.npl` and `control-fluids-imports.npl` — fluid
+  definitions, fluid `set!`, lexical shadowing, parallel/sequential binding,
+  converter count and exceptions, continuation re-entry, thread fluids and
+  renamed imports.
+- `runtime/parameter_test.c` — concurrent snapshot cell creation,
+  clone-vs-set! synchronization and forced collections.
 - `tests/unit/control-virtual.npl` — composition, `reset`/`shift`, barriers
   and call-in inside virtual threads on M=1 and M=4 carriers.
 - `tests/unit/control-default-prompt.npl` — program, native-thread and
@@ -256,7 +431,9 @@ so `bootstrap/current.ssa` was relayed with the codegen-transient mode of
   handler result for native/virtual threads, root abort across a synchronous
   hash callback, parameterization cell persistence, and the program-level root
   landing pad.
-- `tests/fixtures/control` and `tests/fixtures/control-parameters` —
-  deterministic nplc/npli surface through all component aliases, including
-  barrier and call-in cases.
+- `tests/fixtures/control`, `tests/fixtures/control-parameters`,
+  `tests/fixtures/control-parameter-kinds` and
+  `tests/fixtures/control-fluids` — deterministic nplc/npli surface through
+  all component aliases, including barrier, call-in, parameter-kind and fluid
+  cases.
 - `runtime`/thread gates are unchanged and run in the normal full gate.

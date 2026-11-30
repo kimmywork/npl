@@ -14,6 +14,7 @@
           frontend-set-native-hook!
           frontend-set-c-primitive-hook!
           frontend-numeric-alias-suffixes
+          (rename primitive-row frontend-primitive-row)
           display-name-of)
   (import (npl internal primitive))
   (include "../../../src/compiler/common/base.npl")
@@ -28,6 +29,8 @@
   (include "../../../src/compiler/frontend/syntax-eval-syntax.npl")
   (include "../../../src/compiler/frontend/syntax-primitives.npl")
   (include "../../../src/compiler/frontend/expand.npl")
+  (include "../../../src/compiler/frontend/application.npl")
+  (include "../../../src/compiler/frontend/expand-marks.npl")
   (include "../../../src/compiler/frontend/keyword-args.npl")
   (include "../../../src/compiler/frontend/expand-values.npl")
   (include "../../../src/compiler/frontend/expand-record.npl")
@@ -238,7 +241,7 @@
                     (direct-defined-identifiers form)
                     (frontend-session-value-environment session))))
             (let ((expanded
-                    (expand-top-sequence
+                    (expand-top-group
                       (cons form ()) value-environment
                       (frontend-session-macro-environment session) ())))
               ; The final value environment includes names defined by

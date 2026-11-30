@@ -149,6 +149,8 @@ NplVal npl_thread_make(NplVal thunk, NplVal name, NplVal parameters)
     thread->owned_mutexes = npl_nil();
     thread->thunk = thunk;
     thread->parameters = parameters;
+    thread->parameterization = npl_nil();
+    thread->thread_cells = npl_nil();
     memset(&thread->handle, 0, sizeof(thread->handle));
     memset(&thread->terminate_jump, 0, sizeof(thread->terminate_jump));
     thread->state = NPL_THREAD_NEW;
@@ -419,7 +421,8 @@ void npl_sched_abandon_mutexes(NplThread *thread)
 void npl_sched_finish(NplThread *thread, int terminated)
 {
     (void)terminated;
-    thread->state = NPL_THREAD_TERMINATED;
+    /* Extent pruning reads this after exclusion, without the scheduler lock. */
+    __atomic_store_n(&thread->state, NPL_THREAD_TERMINATED, __ATOMIC_RELEASE);
     thread->wait_kind = NPL_WAIT_NONE;
     thread->wait_target = NULL;
     npl_sched_wake_all();

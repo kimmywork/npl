@@ -1,0 +1,11 @@
+id: c-no-unbounded-segment-adoption
+language: c
+severity: error
+message: "When adopting a continuation, stop the ancestor search at the incoming segment's depth."
+files:
+  - runtime/trampoline.c
+rule:
+  pattern: while (npl_is_ptr($FRAME) && npl_header($FRAME)->tag == BOX_CONTINUATION_SEGMENT) { $$$BODY }
+  inside:
+    pattern: static NplVal adopt_current_frame(NplVal $ARG) { $$$STMTS }
+    stopBy: end

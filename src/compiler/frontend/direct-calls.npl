@@ -163,6 +163,7 @@
     ((= tag 213) (direct-walk-if expression tail entry))
     ((= tag 216) (direct-walk-sequence (cdr expression) tail entry))
     ((= tag 217) (direct-walk (car (cdr (cdr expression))) #f entry))
+    ((= tag 225) (direct-unsafe! entry "marks"))
     ((direct-tag-in? tag DIRECT-BINDING-TAGS)
      (direct-walk-binding expression tail entry))
     (else (direct-unsafe! entry "form"))))

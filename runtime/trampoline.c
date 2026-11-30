@@ -146,6 +146,51 @@ static void report_closure_arity(const char *who, const NplClosure *closure,
                         npl_fixnum(argc - 1));
 }
 
+static int segment_frame_same(NplVal left, NplVal right)
+{
+    if (!npl_is_ptr(left) || !npl_is_ptr(right)) return 0;
+    if (npl_header(left)->tag != BOX_CONTINUATION_SEGMENT ||
+        npl_header(right)->tag != BOX_CONTINUATION_SEGMENT)
+        return 0;
+    NplContinuationSegment *a = (NplContinuationSegment *)npl_header(left);
+    NplContinuationSegment *b = (NplContinuationSegment *)npl_header(right);
+    return a->id == b->id && a->parent == b->parent;
+}
+
+/* A mark-scope update replaces CTX->current_segment with a copy that keeps
+ * the frame id.  Compiled continuations still carry the original segment, so
+ * a tail call in an evaluated body must keep the marked copy rather than
+ * adopt the unmarked object and lose the frame's marks. */
+static NplVal adopt_current_frame(NplVal incoming)
+{
+    if (segment_frame_same(incoming, CTX->current_segment)) {
+        NplVal closure = ((NplContinuationSegment *)npl_header(incoming))->closure;
+        if (closure == ((NplContinuationSegment *)
+                            npl_header(CTX->current_segment))->closure)
+            return CTX->current_segment;
+        /* Cleanup relays share the semantic frame, but their return closure
+         * must still run. Adopt marks without discarding that continuation. */
+        return npl_segment_relay(closure, CTX->current_segment);
+    }
+    /* Evaluator-generated calls can pass a continuation segment that was
+     * created before the current mark scope (it is an ancestor of the
+     * current frame).  Entering the callee inside the same dynamic extent
+     * must not discard the marked copy of the nearer frame. */
+    if (npl_is_ptr(incoming) && npl_is_ptr(CTX->current_segment) &&
+        npl_header(incoming)->tag == BOX_CONTINUATION_SEGMENT &&
+        npl_header(CTX->current_segment)->tag == BOX_CONTINUATION_SEGMENT) {
+        /* Only a shallower segment can be a strict ancestor. In particular,
+         * two relays at the same depth need no parent-chain walk. */
+        uint64_t depth = ((NplContinuationSegment *)npl_header(incoming))->depth;
+        NplVal frame = CTX->current_segment;
+        while (((NplContinuationSegment *)npl_header(frame))->depth > depth) {
+            frame = ((NplContinuationSegment *)npl_header(frame))->parent;
+        }
+        if (frame == incoming) return CTX->current_segment;
+    }
+    return incoming;
+}
+
 void npl_tail_request_closure(NplVal value, int64_t argc, NplVal *argv)
 {
     while (npl_is_ptr(value) &&
@@ -162,7 +207,7 @@ void npl_tail_request_closure(NplVal value, int64_t argc, NplVal *argv)
                    BOX_CONTINUATION_SEGMENT) {
         /* A procedure call's trailing continuation establishes the frame
          * that a capture inside the callee belongs to. */
-        CTX->current_segment = argv[argc - 1];
+        CTX->current_segment = adopt_current_frame(argv[argc - 1]);
     }
     if (npl_is_ptr(value) && npl_header(value)->tag == BOX_PROMISE) {
         if (argc != 1) {
@@ -300,7 +345,7 @@ NplVal npl_apply(NplVal value, int64_t argc, NplVal *argv)
     } else if (argc > 0 && npl_is_ptr(argv[argc - 1]) &&
                npl_header(argv[argc - 1])->tag ==
                    BOX_CONTINUATION_SEGMENT) {
-        CTX->current_segment = argv[argc - 1];
+        CTX->current_segment = adopt_current_frame(argv[argc - 1]);
     }
     if (npl_is_ptr(value) && npl_header(value)->tag == BOX_PARAMETER) {
         npl_parameter_dispatch(value, argc, argv);

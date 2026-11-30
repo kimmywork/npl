@@ -1,0 +1,6 @@
+id: c-no-scheduler-lock-in-extent-prune
+valid:
+  - 'void npl_parameter_extents_prune(NplHeader *header) { dead = __atomic_load_n(&thread->state, __ATOMIC_ACQUIRE); }'
+invalid:
+  - 'void npl_parameter_extents_prune(NplHeader *header) { pthread_mutex_lock(&npl_sched_lock); }'
+  - 'void npl_parameter_extents_prune(NplHeader *header) { npl_sched_lock_enter(); }'

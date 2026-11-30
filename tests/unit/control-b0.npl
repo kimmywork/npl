@@ -3,7 +3,8 @@
 ; Native-only: program/thread/virtual-thread root completion and snapshot
 ; cells have no evaluator surface.  The program-level root abort is the last
 ; action so the process exits through the default handler with status 0.
-(import (except (scheme base) call/cc call-with-current-continuation)
+(import (except (scheme base) call/cc call-with-current-continuation
+                make-parameter)
         (scheme write)
         (scheme process-context)
         (npl control)
@@ -102,7 +103,7 @@
 (check "virtual-root-abort-across-sync-callback"
        (= (virtual-thread-join! hash-virtual) 44))
 
-;; A parameter with no binding in the snapshot must gain the snapshot's cell
+;; A parameter first accessed after capture uses the same mapping cell
 ;; on the first set!, so reinstalling the snapshot preserves the write.
 (define snapshot-parameter (make-parameter 0))
 (define saved-parameterization (current-parameterization))
@@ -112,8 +113,8 @@
        (= (call-with-parameterization saved-parameterization
                                       snapshot-parameter)
           1))
-(check "parameterization-surrounding-isolation"
-       (= (snapshot-parameter) 0))
+(check "parameterization-surrounding-sharing"
+       (= (snapshot-parameter) 1))
 
 ;; Prompt and wind frames are GC roots with fully initialized environment
 ;; fields.  The continuation escape exercises the wind-frame environment

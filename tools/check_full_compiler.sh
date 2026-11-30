@@ -29,7 +29,7 @@ if [ "${NPL_NO_BUILD:-0}" != "1" ]; then
     cmake -S "$ROOT" -B "$BUILD" -G Ninja >/dev/null
     RUNTIME_TEST_TARGETS=()
     if [ "$SKIP_RUNTIME_TESTS" -eq 0 ]; then
-        RUNTIME_TEST_TARGETS=(thread_test safepoint_test thread_object_test thread_lifecycle_test shared_lock_test blocking_io_test virtual_thread_test)
+        RUNTIME_TEST_TARGETS=(thread_test safepoint_test thread_object_test thread_lifecycle_test shared_lock_test blocking_io_test virtual_thread_test parameter_test parameter_integrity_test)
     fi
     ninja -C "$BUILD" qbe_build npl_runtime npl_runtime_shared npl_time npl_unix npl_demo_crc32 npl_demo_crc32_static npl_c_struct_layouts ${RUNTIME_TEST_TARGETS[@]+"${RUNTIME_TEST_TARGETS[@]}"} >/dev/null
     # zlib is optional; the target exists only when CMake found the library.
@@ -55,10 +55,21 @@ if [ "$SKIP_RUNTIME_TESTS" -eq 0 ]; then
     # carrier, then cross-carrier migration with M carriers.
     "$BUILD/runtime/virtual_thread_test" 1
     "$BUILD/runtime/virtual_thread_test" 4
+    # T4-D acceptance: concurrent snapshot cells/capture/inheritance and
+    # legacy clone-vs-set! synchronization under forced collections.
+    NPL_GC_NURSERY_BYTES=65536 NPL_GC_VERIFY=100 \
+        "$BUILD/runtime/parameter_test"
+    "$BUILD/runtime/parameter_integrity_test"
 fi
 
 EXTRA_NATIVE=()
 EXTRA_LIBS=()
+EXTRA_DYNAMIC=()
+if [ "$(uname -s)" = "Linux" ]; then
+    # Evaluated libraries that use define-c-primitive resolve runtime symbols
+    # from the executable's dynamic symbol table, as nplc's driver does.
+    EXTRA_DYNAMIC=(-rdynamic)
+fi
 if [ -f "$NATIVE/libnpl_demo_zlib.a" ]; then
     EXTRA_NATIVE=("$NATIVE/libnpl_demo_zlib.a")
     EXTRA_LIBS=(-lz)
@@ -69,6 +80,7 @@ build_ssa() {
     cc -o "$2" "$2.s" "$NATIVE/libnpl_time.a" "$NATIVE/libnpl_unix.a" \
         "$NATIVE/libnpl_demo_crc32.a" \
         ${EXTRA_NATIVE[@]+"${EXTRA_NATIVE[@]}"} "$RUNTIME" -lm \
+        ${EXTRA_DYNAMIC[@]+"${EXTRA_DYNAMIC[@]}"} \
         ${EXTRA_LIBS[@]+"${EXTRA_LIBS[@]}"}
 }
 
@@ -89,11 +101,29 @@ build_ssa "$ROOT/bootstrap/current.ssa" "$WORK/compiler"
 # internally and exits non-zero on failure.
 for name in cross-thread-terminal cross-thread-continuation \
             cross-thread-wind-parameters virtual-threads virtual-thread-edge \
-            thread-timeouts review-fixes sync-nested-recovery; do
+            thread-timeouts review-fixes sync-nested-recovery atomic-threads \
+            control-virtual control-default-prompt control-b0 \
+            control-parameter-kinds control-parameter-snapshot \
+            control-parameter-integrity \
+            control-parameter-virtual control-fluids \
+            control-fluids-imports; do
     emit "$WORK/compiler" "$ROOT/tests/unit/$name.npl" "$WORK/$name.ssa"
     build_ssa "$WORK/$name.ssa" "$WORK/$name"
     "$WORK/$name" > "$WORK/$name.out" 2>&1
     printf 'PASS: %s (native-only thread increment)\n' "$name"
+done
+# T3 C: native and virtual workers share the same atomic objects on one and
+# four carriers, under a small nursery with barrier verification.
+for carriers in 1 4; do
+    NPL_VTHREAD_CARRIERS=$carriers NPL_GC_NURSERY_BYTES=65536 \
+        NPL_GC_VERIFY=10 "$WORK/atomic-threads" > "$WORK/atomic-threads.out"
+    NPL_VTHREAD_CARRIERS=$carriers NPL_GC_NURSERY_BYTES=65536 \
+        NPL_GC_VERIFY=10 "$WORK/control-virtual" > "$WORK/control-virtual.out"
+    NPL_VTHREAD_CARRIERS=$carriers NPL_GC_NURSERY_BYTES=65536 \
+        NPL_GC_VERIFY=10 "$WORK/control-b0" > "$WORK/control-b0.out"
+    NPL_VTHREAD_CARRIERS=$carriers NPL_GC_NURSERY_BYTES=65536 \
+        NPL_GC_VERIFY=10 "$WORK/control-parameter-virtual" \
+        > "$WORK/control-parameter-virtual.out"
 done
 
 run_suite() {
@@ -219,6 +249,10 @@ run_suite fold-case "PASS fold-case 5"
 run_suite directive-parameters "PASS directive-parameters 3"
 run_suite reader-directive-errors "PASS reader-directive-errors 11"
 run_suite thread "PASS thread 26"
+run_suite srfi-230 "PASS srfi-230 19"
+run_suite control "PASS control 47"
+run_suite control-parameters "PASS control-parameters 10"
+run_suite control-marks "PASS control-marks 28"
 run_suite srfi-170 "PASS srfi-170 132"
 run_suite platform "PASS platform 5"
 run_suite native-crc32 "PASS native-crc32 4"
@@ -235,9 +269,6 @@ run_suite dynamic-wind "PASS dynamic-wind 5"
 run_suite exceptions "PASS exceptions 6"
 run_suite guard "PASS guard 9"
 run_suite parameters "PASS parameters 10"
-run_suite srfi-230 "PASS srfi-230 19"
-run_suite control "PASS control 47"
-run_suite control-parameters "PASS control-parameters 10"
 run_suite promises "PASS promises 10"
 run_suite libraries "PASS libraries 24"
 run_suite forward-references "PASS forward-references 4"

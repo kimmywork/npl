@@ -114,14 +114,15 @@ typedef struct NplThreadContext {
     NplVal current_wind;
     NplVal current_handler;
     NplVal current_parameters;
-    /* SRFI 18 cross-thread continuation support: a per-thread mapping from a
-     * parameterize extent (frames vector) to its thread-owned binding chain
-     * plus the baseline to restore on exit; the frames vector published by
-     * npl_parameters_enter for the following npl_wind_push; and this thread's
-     * initial uncaught handler frame. All three are GC roots (thread.c). */
-    NplVal parameter_extents;
+    /* Frames key published by parameters_enter for the next wind_push,
+     * and the thread's initial uncaught handler; both are GC roots. */
     NplVal pending_extent_key;
     NplVal initial_handler;
+    /* T4-D: current ordinary SRFI 226 parameter-to-cell mapping (mirrors the
+     * installed parameterization) and this logical thread's inheritable
+     * thread-local cells (thread parameters and (srfi 226 thread-local)). */
+    NplVal parameter_cells;
+    NplVal thread_local_cells;
     /* T4-A: runtime prompt frame chain, same-thread one-shot overrides and
      * the current compiler-emitted continuation segment. */
     NplVal current_prompts;
@@ -132,6 +133,9 @@ typedef struct NplThreadContext {
     NplVal current_parameterization;
     NplVal default_prompt;
     NplVal current_segment;
+    /* T4-C: effective mark-scope frame while an evaluated body carries
+     * marks (nil outside the evaluator adapter). */
+    NplVal marks;
     uint64_t next_segment_id;
     uint64_t next_wind_id;
 
@@ -207,6 +211,7 @@ static inline NplThreadContext *npl_ctx(void)
  * npl_gc_swap_stack_bottom / npl_thread_attach_exact. A thread that already
  * has a TLS context (e.g. an implicit attach) reuses it. */
 NplThreadContext *npl_thread_attach(void);
+uint64_t npl_allocate_thread_id(void);
 void npl_thread_detach(void);
 
 /* Registry enumeration for the collector. */

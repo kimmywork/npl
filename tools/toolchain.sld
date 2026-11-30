@@ -121,7 +121,8 @@
       (let* ((build (string-append root "/build"))
              (targets '("thread_test" "safepoint_test" "thread_object_test"
                         "thread_lifecycle_test" "shared_lock_test"
-                        "blocking_io_test" "virtual_thread_test"))
+                        "blocking_io_test" "virtual_thread_test"
+                        "parameter_test" "parameter_integrity_test"))
              (built (if (toolchain-skip-build?)
                         #t
                         (if (= (run-command "cmake" "-S" root "-B" build
@@ -142,7 +143,9 @@
                                (list "shared_lock_test")
                                (list "blocking_io_test")
                                (list "virtual_thread_test" "1")
-                               (list "virtual_thread_test" "4"))))
+                               (list "virtual_thread_test" "4")
+                               (list "parameter_test")
+                               (list "parameter_integrity_test"))))
               (let loop ((rest cases) (ok #t))
                 (if (null? rest)
                     (if ok

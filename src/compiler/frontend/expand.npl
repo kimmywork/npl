@@ -27,7 +27,12 @@
 (define (expand-expression expression value-env macro-env)
   (cond
     ((datum-symbol? expression)
-     (resolve-identifier expression value-env))
+     (let ((binding (lookup-value-binding expression value-env)))
+       (if (fluid-value-binding? binding)
+           (cons
+             (datum-symbol (fluid-value-binding-parameter binding))
+             ())
+           (resolve-identifier expression value-env))))
     ((datum-keyword? expression) expression)
     ((datum-string? expression) expression)
     ((datum-char? expression) expression)
@@ -47,7 +52,9 @@
       #t
       (if (raw-form? form "define-values")
           #t
-          (raw-form? form "define-syntax"))))
+          (if (raw-form? form "define-syntax")
+              #t
+              (raw-form? form "%fluid-bind")))))
 
 (define (definition-begin? form)
   (if (not (raw-form? form "begin"))
@@ -158,43 +165,6 @@
       (if (not (null? (cdr expression)))
           (validate-case-clauses (cdr (cdr expression)) ()))))
 
-(define (expand-pair-expression expression value-env macro-env)
-  (let ((head (car expression)))
-    (if (datum-symbol? head)
-        (let ((transformer
-                (if (head-value-bound? head value-env)
-                    ()
-                    (lookup-macro-binding head macro-env))))
-          (if (if (not (null? transformer))
-                  (core-syntax-value? transformer)
-                  #f)
-              (expand-keyword-or-application
-                (cons (datum-symbol (core-syntax-value-name transformer))
-                      (cdr expression))
-                (core-syntax-value-name transformer)
-                value-env macro-env)
-          (if (not (null? transformer))
-              (begin
-                (if (if (string=? (datum-symbol-name head) "case")
-                        (not (internal-case-use? expression))
-                        #f)
-                    (validate-case-use expression))
-                (if (eq? transformer UNINITIALIZED-SYNTAX)
-                    (fatal "syntax keyword used before its definition")
-                    (if (procedural-transformer? transformer)
-                        (expand-procedural-transcription
-                          transformer expression value-env macro-env)
-                        (expand-transcription
-                          transformer
-                          (transcribe-macro transformer expression value-env)
-                          value-env macro-env))))
-              (if (head-value-bound? head value-env)
-                  (expand-application expression value-env macro-env)
-                  (expand-keyword-or-application
-                    expression (datum-symbol-name head)
-                    value-env macro-env)))))
-        (expand-application expression value-env macro-env))))
-
 (define (expand-keyword-or-application form name value-env macro-env)
   (cond
     ((string=? name "quote") form)
@@ -240,6 +210,15 @@
      (expand-expression
        (library-expand-cond-expression form) value-env macro-env))
     ((string=? name "set!") (expand-set form value-env macro-env))
+    ((string=? name "with-continuation-mark")
+     (expand-with-continuation-mark form value-env macro-env))
+    ((string=? name "with-continuation-marks")
+     (expand-with-continuation-marks form value-env macro-env))
+    ((string=? name "%set!") (expand-set form value-env macro-env))
+    ((string=? name "%fluid-parameter")
+     (expand-fluid-parameter form value-env))
+    ((string=? name "%fluid-bind")
+     (fatal "%fluid-bind is a definition form"))
     ((string=? name "syntax-error") (expand-syntax-error form))
     ((string=? name "%c-call") (expand-c-call form value-env macro-env))
     ((string=? name "%c-procedure") (expand-c-procedure form))
@@ -322,7 +301,7 @@
   (if (null? body)
       (rev acc)
       (let ((form (car body)))
-        (if (raw-form? form "define-syntax")
+        (if (or (raw-form? form "define-syntax") (raw-form? form "%fluid-bind"))
             (body-defined-identifiers (cdr body) acc)
             (let ((identifiers (direct-defined-identifiers form)))
               (if (null? identifiers)
@@ -333,6 +312,28 @@
 
 (define (bind-body-definitions body environment)
   (bind-identifiers (body-defined-identifiers body ()) environment))
+
+; A definition-producing macro (a fluid definition, for example) can appear
+; before later internal definitions.  The first prebinding pass stops at the
+; macro use because it is not yet a raw definition form; after splicing the
+; macro output, bind the still-unbound names from the remaining definitions
+; without replacing names the enclosing body already bound.
+
+(define (bind-unbound-identifiers identifiers environment prebound)
+  (if (null? identifiers)
+      environment
+      (let ((identifier (car identifiers)))
+        (if (identifier-member? identifier prebound)
+            (bind-unbound-identifiers (cdr identifiers) environment prebound)
+            (let ((emitted (fresh-value-name identifier)))
+              (bind-unbound-identifiers
+                (cdr identifiers)
+                (add-value-binding identifier emitted environment)
+                (cons identifier prebound)))))))
+
+(define (bind-body-definitions-unbound body environment prebound)
+  (bind-unbound-identifiers (body-defined-identifiers body ())
+                            environment prebound))
 
 (define (syntax-definition-keyword form)
   (if (raw-form? form "define-syntax")
@@ -364,11 +365,13 @@
                 (cdr body)
                 (add-macro-binding keyword UNINITIALIZED-SYNTAX macro-env)
                 (cons keyword seen)))
-            (if (if (raw-form? form "define")
-                    #t
-                    (raw-form? form "define-values"))
+            (if (raw-form? form "%fluid-bind")
                 (prebind-body-syntax (cdr body) macro-env seen)
-                macro-env)))))
+                (if (if (raw-form? form "define")
+                        #t
+                        (raw-form? form "define-values"))
+                    (prebind-body-syntax (cdr body) macro-env seen)
+                    macro-env))))))
 
 (define (procedure-definition? form)
   (let ((target (car (cdr form))))
@@ -376,10 +379,25 @@
         #f
         (pair? target))))
 
-(define (expand-body-sequence body value-env macro-env all-macros)
+(define (fluid-bind-body body environment)
+  (if (null? body)
+      environment
+      (let ((form (car body)))
+        (fluid-bind-body
+          (cdr body)
+          (if (raw-form? form "%fluid-bind")
+              (fluid-bind-environment form environment)
+              environment)))))
+
+(define (expand-body-sequence body value-env macro-env all-macros prebound)
   (if (null? body)
       ()
       (let ((form (car body)))
+        (if (raw-form? form "%fluid-bind")
+            (expand-body-sequence
+              (cdr body)
+              (fluid-bind-environment form value-env)
+              macro-env all-macros prebound)
         (if (raw-form? form "define-syntax")
             (let ((keyword (syntax-definition-keyword form)))
               (let ((binding-cell (lookup-macro-cell keyword macro-env)))
@@ -391,49 +409,61 @@
                       (expand-body-sequence
                         (cdr body) value-env
                         (add-macro-binding keyword transformer macro-env)
-                        all-macros))
+                        all-macros prebound))
                     (begin
                       (cell-set! binding-cell
                         (parse-syntax-rules
                           (car (cdr (cdr form))) value-env macro-env))
                       (expand-body-sequence
-                        (cdr body) value-env macro-env all-macros)))))
+                        (cdr body) value-env macro-env all-macros prebound)))))
             (if (raw-form? form "define")
                 (cons
                   (if (procedure-definition? form)
                       (expand-define form value-env all-macros)
                       (expand-define form value-env macro-env))
                   (expand-body-sequence
-                    (cdr body) value-env macro-env all-macros))
+                    (cdr body) value-env macro-env all-macros prebound))
                 (let ((expanded
                         (expand-expression form value-env macro-env)))
                   (if (raw-form? expanded "define-syntax")
                       (expand-body-sequence
                         (cons expanded (cdr body)) value-env macro-env
                         (install-body-syntax
-                          (cons expanded (cdr body)) value-env all-macros))
+                          (cons expanded (cdr body)) value-env all-macros)
+                        prebound)
                   (if (definition-begin? expanded)
                       (let ((spliced
                               (append-forms (cdr expanded) (cdr body))))
-                        (let ((spliced-macros
-                                (prebind-body-syntax
-                                  spliced macro-env ()))
-                              (spliced-all
-                                (install-body-syntax
-                                  spliced value-env all-macros))
-                              (spliced-values
+                        (let ((base-env
                                 (cdr (bind-identifiers
-                                       (begin-defined-value-list (cdr expanded) ())
+                                       (begin-defined-value-list
+                                         (cdr expanded) ())
                                        value-env))))
-                          (expand-body-sequence
-                            spliced spliced-values spliced-macros spliced-all)))
+                          (let ((fluid-value-env
+                                  (fluid-bind-body spliced base-env)))
+                            (let* ((spliced-values
+                                     (bind-body-definitions-unbound
+                                       (cdr body) fluid-value-env prebound))
+                                   (spliced-macros
+                                     (prebind-body-syntax
+                                       spliced macro-env ()))
+                                   (spliced-all
+                                     (install-body-syntax
+                                       spliced spliced-values all-macros)))
+                              (expand-body-sequence
+                                spliced spliced-values spliced-macros
+                                spliced-all
+                                (append-forms
+                                  prebound
+                                  (body-defined-identifiers (cdr body) ())))))))
                       (if (raw-form? expanded "define")
                           (cons expanded
                                 (expand-body-sequence
-                                  (cdr body) value-env macro-env all-macros))
+                                  (cdr body) value-env macro-env
+                                  all-macros prebound))
                           (cons expanded
                                 (expand-expression-list
-                                  (cdr body) value-env macro-env)))))))))))
+                                  (cdr body) value-env macro-env))))))))))))
 
 ; Syntax definitions are visible to the whole body (R7RS 5.3.2), but a
 ; transformer used in an earlier lambda body must already be parsed, not just
@@ -456,8 +486,14 @@
 (define (expand-body body value-env macro-env)
   (let ((bound (bind-body-definitions body value-env)))
     (let ((body-macros (prebind-body-syntax body macro-env ())))
-      (let ((installed (install-body-syntax body (cdr bound) body-macros)))
-        (expand-body-sequence body (cdr bound) body-macros installed)))))
+      (let* ((forms (prepare-fluid-definitions body (cdr bound) body-macros))
+             (values (if (eq? forms body) (cdr bound)
+                         (fluid-bind-body forms (cdr (bind-body-definitions forms value-env)))))
+             (macros (if (eq? forms body) body-macros
+                         (prebind-body-syntax forms macro-env ())))
+             (installed (install-body-syntax forms values macros)))
+        (expand-body-sequence forms values macros installed
+                              (body-defined-identifiers forms ()))))))
 
 (define (expand-lambda form value-env macro-env)
   (if (null? (cdr form)) (fatal "lambda needs parameters"))
@@ -507,12 +543,24 @@
   (let ((identifier (car (cdr form))))
     (if (not (datum-symbol? identifier))
         (fatal "set! needs an identifier"))
-    (cons (car form)
-      (cons (resolve-identifier identifier value-env)
-        (cons (expand-expression (car (cdr (cdr form)))
-                                 value-env macro-env)
-              ())))))
+    (let ((binding (lookup-value-binding identifier value-env)))
+      (if (fluid-value-binding? binding)
+          ; Set a fluid by invoking its parameter object with the value.
+          ; Build the application directly: the parameter name is emitted,
+          ; not a source identifier to resolve again.
+          (cons (datum-symbol (fluid-value-binding-parameter binding))
+                (cons (expand-expression (car (cdr (cdr form)))
+                                         value-env macro-env)
+                      ()))
+          (cons (datum-symbol "set!")
+            (cons (resolve-identifier identifier value-env)
+              (cons (expand-expression (car (cdr (cdr form)))
+                                       value-env macro-env)
+                    ())))))))
 
+; (%fluid-parameter fluid) resolves a fluid identifier to its hidden
+; parameter object.  It is the shared expansion boundary used by fluid-let;
+; there is no evaluator-side lookup by name.
 (define (binding-identifiers bindings)
   (if (null? bindings)
       ()

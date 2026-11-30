@@ -1,0 +1,5 @@
+id: c-no-address-as-binding-owner
+valid:
+  - 'uintptr_t npl_binding_owner(void) { return vt ? vt->id : CTX->id; }'
+invalid:
+  - 'uintptr_t npl_binding_owner(void) { return vt ? (uintptr_t)vt : CTX->id; }'

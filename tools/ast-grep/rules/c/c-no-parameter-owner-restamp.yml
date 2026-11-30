@@ -1,0 +1,8 @@
+id: c-no-parameter-owner-restamp
+language: c
+severity: error
+message: "Carrier migration must preserve logical-thread ownership, including foreign legacy tails."
+files:
+  - runtime/**/*.c
+rule:
+  pattern: npl_relocalize_parameter_bindings($CHAIN, $OWNER)

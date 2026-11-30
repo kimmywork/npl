@@ -7,3 +7,6 @@
 (restored 144)
 (temporarily 3)
 (temporarily-multiple ((10 20) 1 2))
+(unbound-ordinary 7)
+(unbound-ordinary-after-read 7)
+(late-parameter-in-captured-mapping 7)

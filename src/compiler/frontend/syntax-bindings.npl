@@ -73,6 +73,30 @@
   (cell-set! SYNTAX-NEXT-MARK (+ 1 (cell-get SYNTAX-NEXT-MARK)))
   (cell-get SYNTAX-NEXT-MARK))
 
+; T4-D fluids: a value binding whose emitted name carries this prefix is an
+; identifier macro for a parameter object.  Bare references read the cell,
+; operator position calls the procedure stored in the cell, and set! invokes
+; the parameter setter.  Keeping the marker in the ordinary binding layer
+; means lexical shadowing and hygienic renamed imports use the same lookup.
+(define FLUID-BINDING-PREFIX "__npl_fluid_binding__")
+
+(define (fluid-value-binding? binding)
+  (if (string? binding)
+      (if (>= (string-length binding) (string-length FLUID-BINDING-PREFIX))
+          (string=? (substring binding 0 (string-length FLUID-BINDING-PREFIX))
+                    FLUID-BINDING-PREFIX)
+          #f)
+      #f))
+
+(define (fluid-value-binding-parameter binding)
+  (substring binding (string-length FLUID-BINDING-PREFIX)
+             (string-length binding)))
+
+(define (add-fluid-binding identifier parameter environment)
+  (add-value-binding identifier
+                     (string-append FLUID-BINDING-PREFIX parameter)
+                     environment))
+
 (define (lookup-value-binding identifier environment)
   (let ((name (datum-symbol-name identifier))
         (mark (identifier-mark identifier))

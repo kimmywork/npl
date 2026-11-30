@@ -263,7 +263,9 @@
   (if (string=? name "letrec-syntax") #t
   (if (string=? name "let-values") #t
   (if (string=? name "define-values") #t
-  (if (string=? name "syntax-rules") #t #f)))))))))))))))))))
+  (if (string=? name "with-continuation-mark") #t
+  (if (string=? name "with-continuation-marks") #t
+  (if (string=? name "syntax-rules") #t #f)))))))))))))))))))))
 
 (define (library-export-binding spec value-env macro-env)
   (let ((internal
@@ -690,7 +692,7 @@
                               library-body prefix (car imports))))
                       (cell-set! TOP-DEFINITION-PREFIX prefix)
                       (let ((expanded
-                              (expand-top-sequence
+                              (expand-top-group
                                 library-body value-env
                                 (top-syntax-cells library-body
                                                   (car (cdr imports)))
@@ -779,7 +781,7 @@
         (let ((value-env
                 (predeclare-globals body (car imports))))
           (let ((program
-                  (expand-top-sequence
+                  (expand-top-group
                     body value-env
                     (top-syntax-cells body (car (cdr imports))) ())))
             (append-forms

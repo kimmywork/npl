@@ -74,6 +74,9 @@
     ((= (car expression) 110) #t)
     ((= (car expression) 204) #t)
     ((= (car expression) 205) #t)
+    ; A continuation expression already in CPS (control-segment) has no
+    ; control effect of its own and can stay embedded in a value position.
+    ((= (car expression) 224) #t)
     (else #f)))
 
 (define (control-transform-simple-list expressions)
@@ -146,6 +149,7 @@
     ((= (car expression) 212) (control-transform-lambda expression))
     ((= (car expression) 213)
      (cons 213 (control-transform-simple-list (cdr expression))))
+    ((= (car expression) 224) expression)
     (else expression)))
 
 ; An if test that is itself an if of simple parts ((if (and a b) ...)) is
@@ -422,8 +426,8 @@
                                       (cons (control-symbol "npl_wind_push")
                                         (cons before (cons after ()))))
                                     (cons thunk
-                                      (cons (control-segment
-                                              body-continuation)
+                                      (cons (control-wind-body-segment
+                                              application body-continuation continuation)
                                             ()))))))
                           (cons before
                             (cons (control-segment before-continuation)
@@ -432,58 +436,6 @@
 (define (control-dynamic-wind-name? head)
   (if (sym-atom? head)
       (string=? (cdr head) "dynamic-wind")
-      #f))
-
-(define (control-cps-with-exception-handler application continuation)
-  (if (not (= (count-up (cdr application) 0) 2))
-      (fatal "with-exception-handler needs handler and thunk"))
-  (control-evaluate-list
-    (cdr application) ()
-    (lambda (procedures)
-      (let ((handler (car procedures)))
-        (let ((thunk (car (cdr procedures))))
-          (let ((frame-name (control-fresh-name "_npl_handler_frame_")))
-            (let ((body-name (control-fresh-name "_npl_handler_values_")))
-              (let ((body-continuation
-                      (control-raw-continuation
-                        body-name
-                        (cons 216
-                          (cons
-                            (cons (control-symbol "npl_handler_pop")
-                              (cons (control-symbol frame-name) ()))
-                            (cons
-                              (control-send
-                                continuation (control-symbol body-name))
-                              ()))))))
-                (core-single-let
-                  (cons (control-symbol frame-name)
-                    (cons (control-symbol "npl_handler_push")
-                      (cons handler ())))
-                  (cons thunk
-                        (cons (control-segment body-continuation)
-                              ())))))))))))
-
-(define (control-cps-raise application continuation continuable)
-  (if (not (= (count-up (cdr application) 0) 1))
-      (fatal "raise needs one object"))
-  (control-evaluate-list
-    (cdr application) ()
-    (lambda (values)
-      (cons
-        (control-symbol
-          (if continuable
-              "_npl_raise_continuable"
-              "_npl_raise"))
-        (cons (car values) (cons continuation ()))))))
-
-(define (control-with-handler-name? head)
-  (if (sym-atom? head)
-      (string=? (cdr head) "with-exception-handler")
-      #f))
-
-(define (control-raise-name? head name)
-  (if (sym-atom? head)
-      (string=? (cdr head) name)
       #f))
 
 (define (control-cps-application application continuation)
@@ -786,6 +738,8 @@
      (control-cps-sequence (cdr expression) continuation))
     ((= (car expression) 217)
      (control-cps-set expression continuation))
+    ((= (car expression) 225)
+     (control-cps-continuation-mark expression continuation))
     ((= (car expression) 220)
      (control-cps-expression
        (core-expand-letstar

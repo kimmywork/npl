@@ -20,3 +20,5 @@
 (define r8 (show (eq? (if #f #f) (vector-set! v 1 0))))
 ; The unspecified value is true, like every value except #f.
 (define r9 (show (if (if #f #f) 'true 'false)))
+(define (maybe-one flag) (if flag 1))
+(define r10 (show (list (maybe-one #t) (maybe-one #f))))

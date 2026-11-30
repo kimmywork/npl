@@ -48,7 +48,7 @@ jobs:
           cmake -S . -B build -G Ninja
           ninja -C build nplc npli gc_stress numeric_stress \
             thread_test safepoint_test thread_object_test thread_lifecycle_test \
-            shared_lock_test blocking_io_test virtual_thread_test
+            shared_lock_test blocking_io_test virtual_thread_test parameter_test parameter_integrity_test
 
       - name: Classify changed files with npli
         id: classify

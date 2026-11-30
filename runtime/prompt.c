@@ -124,6 +124,22 @@ NplVal npl_prompt_splice_next(NplVal frame)
     return npl_false();
 }
 
+/* Removal mutates the live spine; snapshots keep an independent spine. */
+NplVal npl_prompt_splices_capture(void)
+{
+    NplVal result = npl_nil();
+    npl_gc_root(&result);
+    NplVal tail = npl_nil();
+    for (NplVal rest = CTX->prompt_splices; !npl_is_nil(rest); rest = npl_cdr(rest)) {
+        NplVal node = npl_cons(npl_car(rest), npl_nil());
+        if (npl_is_nil(tail)) result = node;
+        else npl_set_cdr(tail, node);
+        tail = node;
+    }
+    npl_gc_unroot(&result);
+    return result;
+}
+
 NplVal npl_prompt_install_splice(NplVal origin, NplVal tail)
 {
     (void)require_prompt(origin, "prompt-install-splice!");
@@ -202,6 +218,36 @@ NplVal npl_prompt_list_from(NplVal origin)
 NplVal npl_prompt_origin(NplVal value)
 {
     return require_prompt(value, "prompt-origin")->origin;
+}
+
+/* T4-C: is a semantic frame inside the dynamic extent of PROMPT?  Frame
+ * chains are not required to contain the delimiter's origin segment object
+ * (evaluator helpers and copy-on-write mark frames may use a different node
+ * for the same semantic frame), so decide from the frame's origin prompt:
+ * a frame created while PROMPT (or a descendant) was current belongs to the
+ * prompt's extent, and a frame created outside does not.  The root prompt
+ * encloses every frame. */
+NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment, NplVal splices)
+{
+    NplPromptFrame *frame = require_prompt(prompt, "prompt-inside?");
+    if (frame->root) return npl_true();
+    if (!npl_is_ptr(segment) ||
+        npl_header(segment)->tag != BOX_CONTINUATION_SEGMENT)
+        return npl_false();
+    NplVal origin =
+        ((NplContinuationSegment *)npl_header(segment))->origin_prompt;
+    /* Use the capture-time splice relation, including origins that are no
+     * longer on the querying thread's active prompt chain. */
+    while (npl_is_ptr(origin) && npl_header(origin)->tag == BOX_PROMPT_FRAME) {
+        if (origin == prompt) return npl_true();
+        NplVal next = ((NplPromptFrame *)npl_header(origin))->parent;
+        for (NplVal rest = splices; !npl_is_nil(rest); rest = npl_cdr(rest)) {
+            NplVal entry = npl_car(rest);
+            if (npl_car(entry) == origin) { next = npl_cdr(entry); break; }
+        }
+        origin = next;
+    }
+    return npl_false();
 }
 
 NplVal npl_prompt_set_barrier(NplVal value, NplVal flag)

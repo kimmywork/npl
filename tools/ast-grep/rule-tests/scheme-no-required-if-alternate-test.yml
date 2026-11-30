@@ -1,0 +1,5 @@
+id: scheme-no-required-if-alternate
+invalid:
+  - '(list 213 test (eval-tail-mark (car (cdr (cdr form))) tail) (eval-tail-mark (car (cdr (cdr (cdr form)))) tail))'
+valid:
+  - '(cons 213 (cons test (eval-tail-mark-list (cdr (cdr form)) tail)))'

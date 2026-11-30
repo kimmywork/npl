@@ -21,6 +21,8 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/lexer.c
   ${RUNTIME_SRC_DIR}/number_read.c
   ${RUNTIME_SRC_DIR}/numeric.c
+  ${RUNTIME_SRC_DIR}/parameter.c
+  ${RUNTIME_SRC_DIR}/parameter-localize.c
   ${RUNTIME_SRC_DIR}/platform.c
   ${RUNTIME_SRC_DIR}/port.c
   ${RUNTIME_SRC_DIR}/port-ready.c
@@ -36,6 +38,7 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/symbol.c
   ${RUNTIME_SRC_DIR}/thread.c
   ${RUNTIME_SRC_DIR}/thread-sched.c
+  ${RUNTIME_SRC_DIR}/thread-entry.c
   ${RUNTIME_SRC_DIR}/thread-lifecycle.c
   ${RUNTIME_SRC_DIR}/thread-start-root.c
   ${RUNTIME_SRC_DIR}/trampoline.c
@@ -98,6 +101,8 @@ add_library(npl_runtime_shared_objects OBJECT
   ${RUNTIME_SRC_DIR}/lexer.c
   ${RUNTIME_SRC_DIR}/number_read.c
   ${RUNTIME_SRC_DIR}/numeric.c
+  ${RUNTIME_SRC_DIR}/parameter.c
+  ${RUNTIME_SRC_DIR}/parameter-localize.c
   ${RUNTIME_SRC_DIR}/platform.c
   ${RUNTIME_SRC_DIR}/port.c
   ${RUNTIME_SRC_DIR}/port-ready.c
@@ -113,6 +118,7 @@ add_library(npl_runtime_shared_objects OBJECT
   ${RUNTIME_SRC_DIR}/symbol.c
   ${RUNTIME_SRC_DIR}/thread.c
   ${RUNTIME_SRC_DIR}/thread-sched.c
+  ${RUNTIME_SRC_DIR}/thread-entry.c
   ${RUNTIME_SRC_DIR}/thread-lifecycle.c
   ${RUNTIME_SRC_DIR}/thread-start-root.c
   ${RUNTIME_SRC_DIR}/trampoline.c
@@ -231,6 +237,29 @@ target_link_libraries(thread_test PRIVATE npl_runtime)
 target_compile_options(thread_test PRIVATE
   -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
 set_target_properties(thread_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+
+# T4-D acceptance: concurrent parameterization cell creation, ordinary
+# snapshot sharing, legacy clone/setter synchronization and forced GC.
+add_executable(parameter_test
+  ${RUNTIME_SRC_DIR}/parameter_test.c
+  ${RUNTIME_SRC_DIR}/standalone-slots.c
+)
+target_include_directories(parameter_test PRIVATE ${RUNTIME_SRC_DIR})
+target_link_libraries(parameter_test PRIVATE npl_runtime)
+target_compile_options(parameter_test PRIVATE
+  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2)
+set_target_properties(parameter_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+
+# Localization topology and uncaptured extent reclamation.
+add_executable(parameter_integrity_test
+  ${RUNTIME_SRC_DIR}/parameter_integrity_test.c
+  ${RUNTIME_SRC_DIR}/standalone-slots.c)
+target_link_libraries(parameter_integrity_test PRIVATE npl_runtime)
+target_compile_options(parameter_integrity_test PRIVATE
+  -std=c99 -Wall -Wextra -Wpedantic -O2)
+set_target_properties(parameter_integrity_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
 
 # T2 acceptance: SRFI 18 heap objects, predicates, time, exceptions, and

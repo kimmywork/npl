@@ -1,0 +1,12 @@
+id: scheme-no-name-only-prebinding
+language: scheme
+severity: error
+message: "Prebinding must compare identifier marks as well as names; reuse identifier-member?."
+files:
+  - src/compiler/frontend/expand.npl
+rule:
+  pattern: (string=? (datum-symbol-name $ID) (datum-symbol-name (car $BOUND)))
+  inside:
+    pattern: (define (identifier-prebound? $$$ARGS) $$$BODY)
+    stopBy: end
+fix: (identifier-member? $ID $BOUND)

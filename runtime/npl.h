@@ -116,6 +116,9 @@ typedef NplVal (*NplGenericFunction)(NplVal, int64_t, NplVal *);
 #define BOX_PROMPT_TAG 44
 /* T4-B0 pending root-abort activation: prompt, default handler and objects. */
 #define BOX_ROOT_ABORT 45
+/* T4-D parameterization mapping cell and opaque thread local. */
+#define BOX_PARAMETER_CELL 46
+#define BOX_THREAD_LOCAL 47
 /* Root completion protocol selected by npl_default_prompt_set_root. */
 #define NPL_PROMPT_ROOT_NONE 0
 #define NPL_PROMPT_ROOT_PROGRAM 1
@@ -136,6 +139,8 @@ typedef NplVal (*NplGenericFunction)(NplVal, int64_t, NplVal *);
  * captured handler chain keeps its user frames but this bottom frame is
  * resolved against the invoking thread (SRFI 18). */
 #define NPL_FLAG_INITIAL_HANDLER 32
+/* Opaque parameterize key: discard dead owner entries during marking. */
+#define NPL_FLAG_PARAMETER_EXTENT 64
 #define IMM_CHAR_TAG 14
 
 /* ---- Immediate values ---- */
@@ -213,6 +218,8 @@ typedef struct {
     NplVal prompt_splices;
     NplVal parameterization;
     NplVal segment;
+    /* T4-C: evaluator mark-scope frame in this extent. */
+    NplVal marks;
     NplVal extent_key;
     uint64_t id;
 } NplWindFrame;
@@ -226,6 +233,8 @@ typedef struct {
     NplVal wind;
     NplVal handler;
     NplVal parameters;
+    /* T4-D: ordinary parameter cell mapping current at capture. */
+    NplVal parameter_cells;
     NplVal prompts;
     NplVal prompt_overrides;
     /* T4-B0: activation-local composable prompt splices and the installed
@@ -233,6 +242,8 @@ typedef struct {
     NplVal prompt_splices;
     NplVal parameterization;
     NplVal segment;
+    /* T4-C: effective evaluator mark-scope frame at capture. */
+    NplVal marks;
     NplVal source_initial_handler;
 } NplDynamicContext;
 
@@ -280,6 +291,7 @@ typedef struct {
     NplVal target_prompt_splices;
     NplVal target_parameterization;
     NplVal target_segment;
+    NplVal target_marks;
     /* (src-binding . localized-copy) map for this transfer. A binding shared
      * by a destination chain and a wind frame must resolve to ONE node, so a
      * parameter-set! in a before thunk is visible to the continuation body. */
@@ -302,18 +314,46 @@ typedef struct {
     uint32_t reserved;
 } NplRaiseContext;
 
+/* T4-D parameter kinds.  Legacy objects keep the SRFI 18/SRFI 39
+ * per-thread copy-on-write binding chain.  Ordinary SRFI 226 parameters use
+ * shared cells in the current parameterization.  Thread parameters use an
+ * inheritable per-logical-thread cell. */
+#define NPL_PARAMETER_LEGACY 0
+#define NPL_PARAMETER_ORDINARY 1
+#define NPL_PARAMETER_THREAD 2
+
 typedef struct {
     NplHeader header;
     NplVal converter;
-    NplVal value;
+    NplVal value;                 /* initial value (never mutated) */
+    uint32_t kind;
+    uint32_t reserved;
 } NplParameter;
+
+/* A mutable value cell in a parameterization mapping.  Ordinary parameter
+ * cells are shared by every thread that installs the same parameterization;
+ * thread parameter cells belong to one logical thread's cell table. */
+typedef struct {
+    NplHeader header;
+    NplVal value;
+} NplParameterCell;
+
+/* SRFI 226 thread-local component.  Cells live in the per-logical-thread
+ * table; an inheritable local also seeds the table of a newly created
+ * thread from its creator's current value. */
+typedef struct {
+    NplHeader header;
+    NplVal value;                 /* initial value for new cells */
+    uint32_t inheritable;
+    uint32_t reserved;
+} NplThreadLocal;
 
 typedef struct {
     NplHeader header;
     NplVal parent;
     NplVal parameter;
-    NplVal value;
-    /* Native context that created this binding.  A thread may mutate a
+    NplVal cell;                /* shared by reparented local nodes */
+    /* Logical thread that created this binding.  A thread may mutate a
      * binding it owns in place (continuation re-entry semantics); a binding
      * owned by another thread must be shadowed by a fresh copy instead of
      * written, so parameter-set! cannot leak across threads (T1.3). */
@@ -328,15 +368,31 @@ typedef struct {
     uint32_t reserved;
 } NplParameterContext;
 
-/* A T4-D parameterization snapshot.  The binding chain is cloned when
- * installed so a snapshot shared by a continuation or another thread is never
- * mutated in place. */
+/* A parameterization owns ordinary cells, or references their mapping when
+ * capturing legacy/thread state. Derived mappings use previous as their
+ * enclosing mapping; private enter/leave tokens use it as the restore target. */
 typedef struct {
     NplHeader header;
     NplVal bindings;
-    /* Snapshot of the enclosing installed parameterization, restored when a
-     * call-with-parameterization extent exits. */
+    NplVal cells;
+    NplVal mapping;             /* nil for a mapping owner */
+    /* Thread parameters bound by a parameterize extent (not values: those
+     * are per logical thread and localized on entry). */
+    NplVal thread_parameters;
+    /* (thread-parameter . cell) entries belonging to the creating logical
+     * thread.  Reinstalling the snapshot on that same thread restores them;
+     * another thread keeps its own cells. */
+    NplVal thread_cells;
+    /* Enclosing mapping for overrides; caller state for a restore token. */
     NplVal previous;
+    /* Logical thread that created the mapping.  It decides whether a
+     * captured thread-parameter cell table belongs to this thread. */
+    uintptr_t owner;
+    /* 1 for the per-thread initial parameterization.  A new thread inherits
+     * an explicitly installed parameterization but gets a fresh root one, so
+     * a temporary top-level mutation is not visible to the child. */
+    uint32_t root;
+    uint32_t legacy_count;      /* nodes introduced by this extent */
 } NplParameterization;
 
 /* A prompt segment/frame.  The frame chain is part of the runtime dynamic
@@ -376,7 +432,14 @@ typedef struct {
     NplVal closure;
     NplVal parent;
     NplVal origin_prompt;
+    /* T4-C: persistent continuation-mark metadata for this semantic frame.
+     * The list is (key . value) in most-recent-first order with one entry per
+     * key (object identity).  A copy-on-write update creates a new segment with
+     * the same id, so a tail mark replaces metadata without growing the
+     * frame; snapshots and multi-shot continuations keep the old list. */
+    NplVal marks;
     uint64_t id;
+    uint64_t depth; /* immutable parent chain; a root has depth 1 */
 } NplContinuationSegment;
 
 /* A graft carries a procedure and its argument list through the ordinary
@@ -422,6 +485,10 @@ typedef struct {
     NplVal tag;
     NplVal prompts;
     NplVal graft;
+    /* T4-C: the semantic frame chain at capture time (immutable snapshot for
+     * continuation-marks). */
+    NplVal segment;
+    NplVal prompt_splices;
 } NplContinuation;
 
 typedef struct {
@@ -637,6 +704,23 @@ static inline void npl_gc_write_barrier(void *object, NplVal value) {
         npl_gc_remember_internal(holder);
 }
 
+/* T4-D: parameter cells and legacy bindings can be read by another thread's
+ * continuation transfer while their owner mutates them.  A pointer-sized
+ * acquire/release load/store is the compatible synchronization boundary; the
+ * slow write barrier takes the heap lock (atomic-domain lock first when a
+ * caller already holds it). */
+static inline NplVal npl_parameter_value_load(NplVal *slot)
+{
+    return (NplVal)__atomic_load_n(slot, __ATOMIC_ACQUIRE);
+}
+
+static inline void npl_parameter_value_store(void *object, NplVal *slot,
+                                             NplVal value)
+{
+    __atomic_store_n(slot, value, __ATOMIC_RELEASE);
+    npl_gc_write_barrier_atomic(object, value);
+}
+
 static inline NplPair *npl_pair_ptr(NplVal v) {
     return (NplPair *)(v & ~(NplVal)3);
 }
@@ -782,15 +866,41 @@ NplVal npl_handler_push(NplVal procedure);
 NplVal npl_handler_push_initial(NplVal procedure);
 NplVal npl_handler_pop(NplVal frame);
 NplVal npl_make_parameter(NplVal converter, NplVal value);
+NplVal npl_make_parameter_kind(NplVal kind, NplVal converter, NplVal value);
 NplVal npl_parameter_ref(NplVal parameter);
 NplVal npl_parameter_set(NplVal parameter, NplVal value);
 NplVal npl_parameter_converter(NplVal parameter);
-/* T4-D parameterization objects (control.c). */
+void npl_parameter_dispatch(NplVal parameter, int64_t argc, NplVal *argv);
+/* T4-D parameterization objects (parameter.c). */
 NplVal npl_parameter_p(NplVal value);
 NplVal npl_parameterization_capture(void);
 NplVal npl_parameterization_p(NplVal value);
 NplVal npl_parameterization_enter(NplVal value);
 NplVal npl_parameterization_leave(NplVal value);
+NplVal npl_parameterization_current(void);
+NplVal npl_parameterization_root(void);
+NplVal npl_parameterization_cells(NplVal parameterization);
+NplVal npl_parameterization_make(NplVal bindings, NplVal cells,
+                                 NplVal previous, int root);
+NplVal npl_parameter_cell_new(NplVal value);
+NplVal npl_parameter_cell_value(NplVal cell);
+void npl_parameter_cell_set(NplVal cell, NplVal value);
+NplVal npl_parameter_cells_push(NplVal cells, NplVal parameter,
+                                NplVal cell);
+/* Inheritance snapshot for a new native/virtual thread: the current explicit
+ * parameterization, or a fresh root for the thread's initial one. */
+NplVal npl_parameterization_inherit(void);
+/* Thread cells for the current logical thread. */
+NplVal npl_thread_cell_ref(NplVal key, NplVal initial);
+NplVal npl_thread_cell_install(NplVal key, NplVal cell);
+NplVal npl_thread_cell_for_key(NplVal key);
+NplVal npl_thread_cells_snapshot(NplVal cells);
+NplVal npl_parameterization_restore_thread_cells(NplParameterization *snapshot, int save);
+/* SRFI 226 thread-local component primitives. */
+NplVal npl_make_thread_local(NplVal value, NplVal inheritable);
+NplVal npl_thread_local_p(NplVal value);
+NplVal npl_thread_local_ref(NplVal value);
+NplVal npl_thread_local_set(NplVal value, NplVal object);
 /* T4-A runtime prompt frames (prompt.c). */
 NplVal npl_prompt_make(NplVal tag, NplVal handler);
 NplVal npl_prompt_p(NplVal value);
@@ -818,6 +928,7 @@ NplVal npl_prompt_override_total(void);
 /* The most recent one-shot override for PROMPT, or #f after removing it. */
 NplVal npl_prompt_take_return(NplVal prompt);
 NplVal npl_prompt_origin(NplVal value);
+NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment, NplVal splices);
 NplVal npl_prompt_set_barrier(NplVal value, NplVal flag);
 NplVal npl_prompt_barrier_p(NplVal value);
 NplVal npl_prompt_root_p(NplVal value);
@@ -841,11 +952,34 @@ NplVal npl_program_exit_value(void);
 NplVal npl_default_prompt_current(void);
 /* T4-A continuation segments (segment.c). */
 NplVal npl_segment_make(NplVal closure);
+/* Unconditional frame for a runtime-created transition continuation (wind
+ * thunk, parameter converter, promise step): unlike npl_segment_make it does
+ * not depend on an active prompt. */
+NplVal npl_segment_ensure(NplVal closure);
 NplVal npl_segment_p(NplVal value);
 NplVal npl_segment_current(void);
 NplVal npl_segment_parent(NplVal value);
 NplVal npl_segment_closure(NplVal value);
 NplVal npl_segment_depth(NplVal value);
+/* T4-C continuation marks: annotate the frame named by continuation with
+ * (key . value) using copy-on-write, then make it the current segment.  A
+ * non-segment continuation gets a fresh semantic frame. */
+NplVal npl_segment_mark(NplVal continuation, NplVal key, NplVal value);
+NplVal npl_segment_marks(NplVal value);
+NplVal npl_segment_id(NplVal value);
+/* Evaluator adapter: install marks on the current frame for the dynamic
+ * extent of an evaluated body.  begin returns the previous segment. */
+NplVal npl_mark_scope_begin(NplVal key, NplVal value);
+NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value);
+NplVal npl_mark_scope_save(void);
+NplVal npl_mark_scope_push(void);
+NplVal npl_mark_scope_procedure(NplVal procedure);
+NplVal npl_eval_callback(NplVal procedure);
+NplVal npl_segment_relay(NplVal closure, NplVal continuation);
+NplVal npl_mark_scope_end(NplVal saved);
+/* Effective frame for mark queries: the evaluator scope frame when one is
+ * installed, else the compiler-emitted current segment. */
+NplVal npl_mark_scope_current(void);
 NplVal npl_graft_make(NplVal procedure, NplVal arguments,
                       NplVal prompt, NplVal target, NplVal splice);
 NplVal npl_graft_p(NplVal value);
@@ -862,7 +996,10 @@ NplVal npl_continuation_kind(NplVal value);
 NplVal npl_continuation_origin(NplVal value);
 NplVal npl_continuation_tag(NplVal value);
 NplVal npl_continuation_prompts(NplVal value);
+NplVal npl_continuation_splices(NplVal value);
+NplVal npl_prompt_splices_capture(void);
 NplVal npl_continuation_graft(NplVal value);
+NplVal npl_continuation_segment(NplVal value);
 NplVal npl_parameters_enter(NplVal parameters, NplVal values, NplVal frames);
 NplVal npl_parameters_leave(NplVal frames);
 NplVal npl_promise_op(int64_t argc, NplVal *argv);
@@ -1237,7 +1374,7 @@ NplParameter *require_parameter(NplVal value, const char *who);
  * virtual threads on one carrier otherwise share an owner and break COW. */
 NplVal npl_clone_parameter_bindings(NplVal chain);
 uintptr_t npl_binding_owner(void);
-void npl_relocalize_parameter_bindings(NplVal chain, uintptr_t owner);
+void npl_parameter_extents_prune(NplHeader *header);
 /* T2b: heap-rooted suspended scheduler tokens (virtual-thread.c). */
 void npl_virtual_thread_mark_roots(void);
 /* Startup rooting handshake (thread-start-root.c). */

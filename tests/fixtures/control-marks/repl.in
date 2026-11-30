@@ -1,0 +1,13 @@
+(import (except (scheme base) call/cc call-with-current-continuation)
+        (scheme write)
+        (npl control)
+        (only (srfi 226 continuation-mark)
+              with-continuation-mark with-continuation-marks
+              call-with-immediate-continuation-mark
+              continuation-marks current-continuation-marks
+              continuation-mark-set?
+              continuation-mark-set->list
+              continuation-mark-set->list*
+              continuation-mark-set->iterator
+              continuation-mark-set-first
+              make-continuation-mark-key continuation-mark-key?))

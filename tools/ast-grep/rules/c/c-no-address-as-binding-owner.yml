@@ -1,0 +1,11 @@
+id: c-no-address-as-binding-owner
+language: c
+severity: error
+message: "Use the stable logical thread id for parameter ownership. A thread address can be reused after GC."
+files:
+  - runtime/parameter-localize.c
+rule:
+  pattern: (uintptr_t)$PTR
+  inside:
+    pattern: uintptr_t npl_binding_owner(void) { $$$BODY }
+    stopBy: end
