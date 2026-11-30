@@ -652,10 +652,8 @@
              (eval-tail-mark (car (cdr (cdr form))) #f)
              (eval-tail-mark (car (cdr (cdr (cdr form)))) #t))))
     ((= (car form) 213)
-     (list 213
-           (eval-tail-mark (car (cdr form)) #f)
-           (eval-tail-mark (car (cdr (cdr form))) tail)
-           (eval-tail-mark (car (cdr (cdr (cdr form)))) tail)))
+     (cons 213 (cons (eval-tail-mark (car (cdr form)) #f)
+                     (eval-tail-mark-list (cdr (cdr form)) tail))))
     ((= (car form) 216)
      (cons 216 (eval-tail-mark-body (cdr form) tail)))
     ((if (= (car form) 214) #t

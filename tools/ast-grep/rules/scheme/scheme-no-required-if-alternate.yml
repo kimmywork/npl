@@ -1,0 +1,9 @@
+id: scheme-no-required-if-alternate
+language: scheme
+severity: error
+message: "Traverse only the branches present in a core if; its alternate is optional."
+files:
+  - lib/scheme/internal/evaluator-compile.scm
+rule:
+  pattern: (list 213 $TEST (eval-tail-mark (car (cdr (cdr $FORM))) $TAIL) (eval-tail-mark (car (cdr (cdr (cdr $FORM)))) $TAIL))
+fix: (cons 213 (cons $TEST (eval-tail-mark-list (cdr (cdr $FORM)) $TAIL)))
