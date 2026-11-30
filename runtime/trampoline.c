@@ -179,16 +179,14 @@ static NplVal adopt_current_frame(NplVal incoming)
     if (npl_is_ptr(incoming) && npl_is_ptr(CTX->current_segment) &&
         npl_header(incoming)->tag == BOX_CONTINUATION_SEGMENT &&
         npl_header(CTX->current_segment)->tag == BOX_CONTINUATION_SEGMENT) {
-        /* A fresh child frame cannot be an ancestor: adopt it directly. */
-        if (((NplContinuationSegment *)npl_header(incoming))->parent ==
-            CTX->current_segment)
-            return incoming;
+        /* Only a shallower segment can be a strict ancestor. In particular,
+         * two relays at the same depth need no parent-chain walk. */
+        uint64_t depth = ((NplContinuationSegment *)npl_header(incoming))->depth;
         NplVal frame = CTX->current_segment;
-        while (npl_is_ptr(frame) &&
-               npl_header(frame)->tag == BOX_CONTINUATION_SEGMENT) {
-            if (frame == incoming) return CTX->current_segment;
+        while (((NplContinuationSegment *)npl_header(frame))->depth > depth) {
             frame = ((NplContinuationSegment *)npl_header(frame))->parent;
         }
+        if (frame == incoming) return CTX->current_segment;
     }
     return incoming;
 }

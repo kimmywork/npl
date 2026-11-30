@@ -439,6 +439,7 @@ typedef struct {
      * frame; snapshots and multi-shot continuations keep the old list. */
     NplVal marks;
     uint64_t id;
+    uint64_t depth; /* immutable parent chain; a root has depth 1 */
 } NplContinuationSegment;
 
 /* A graft carries a procedure and its argument list through the ordinary

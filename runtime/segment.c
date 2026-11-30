@@ -37,6 +37,8 @@ static NplVal make_segment(NplVal closure, NplVal parent, NplVal prompt,
     segment->origin_prompt = prompt;
     segment->marks = marks;
     segment->id = CTX->next_segment_id++;
+    segment->depth = segment_tagged(parent)
+        ? ((NplContinuationSegment *)npl_header(parent))->depth + 1 : 1;
     return (NplVal)(uintptr_t)segment | TAG_PTR;
 }
 
@@ -91,11 +93,8 @@ NplVal npl_segment_closure(NplVal value)
 
 NplVal npl_segment_depth(NplVal value)
 {
-    uint64_t depth = 0;
-    while (segment_tagged(value)) {
-        depth++;
-        value = ((NplContinuationSegment *)npl_header(value))->parent;
-    }
+    uint64_t depth = segment_tagged(value)
+        ? ((NplContinuationSegment *)npl_header(value))->depth : 0;
     return npl_fixnum((int64_t)depth);
 }
 
