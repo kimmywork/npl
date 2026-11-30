@@ -370,7 +370,8 @@ Remaining T4-C+ limits:
   evaluator marks, immediate lookup, captured snapshots, wind/converter/
   promise captures and tail replacement match compiled code. Non-tail user
   calls receive separate mark frames; synchronous primitives reuse the current
-  frame. Shared fixtures cover same-key caller/callee marks, tail replacement,
+  frame. A native callback restores its caller's scope on return. Shared
+  fixtures cover same-key caller/callee grouping in `list*`, tail replacement,
   immediate lookup through parameterize, and saved composable mark sets;
 - the interactive REPL uses the process root prompt; a per-evaluation REPL
   default boundary belongs with the later initial-continuation work;

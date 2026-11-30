@@ -11,6 +11,7 @@
  */
 #include "npl.h"
 #include "thread.h"
+#include "thread-sched.h"
 #include "parameter-localize.h"
 #include <stdlib.h>
 
@@ -26,8 +27,8 @@ static NplVal boxed(void *header)
  * thread, not per carrier. */
 uintptr_t npl_binding_owner(void)
 {
-    void *logical = CTX->logical_thread;
-    return logical ? (uintptr_t)logical : (uintptr_t)npl_ctx()->id;
+    NplVirtualThread *logical = CTX->logical_thread;
+    return logical ? logical->id : CTX->id;
 }
 
 /* Iterative, order-preserving clone: a deeply nested parameterize chain

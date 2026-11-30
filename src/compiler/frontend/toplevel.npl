@@ -144,6 +144,14 @@
                                UNINITIALIZED-SYNTAX macro-env)
             macro-env))))
 
+(define (expand-top-group forms value-env macro-env acc)
+  (let ((prepared (prepare-fluid-definitions forms value-env macro-env)))
+    (expand-top-sequence prepared
+      (if (eq? prepared forms) value-env
+          (fluid-bind-body prepared (predeclare-spliced-globals
+            (begin-defined-value-list prepared ()) value-env)))
+      macro-env acc)))
+
 (define (expand-top-sequence forms value-env macro-env acc)
   (if (null? forms)
       (begin

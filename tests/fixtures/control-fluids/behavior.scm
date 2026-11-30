@@ -53,6 +53,14 @@
 
 (run)
 
+(begin
+  (define (read-forward) forward-fluid)
+  (f:define-fluid forward-fluid 7)
+  (report 'top-forward (read-forward)))
+(report 'local-forward
+  (let ((f 100))
+    (let () (define (read-f) f) (f:define-fluid f 1) (read-f))))
+
 (define-syntax hygienic-definitions
   (syntax-rules ()
     ((_ supplied)

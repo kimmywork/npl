@@ -187,29 +187,8 @@ NplVal npl_parameterization_enter(NplVal value)
     npl_gc_root(&value);
     NplVal old_bindings = CTX->current_parameters;
     npl_gc_root(&old_bindings);
-    NplVal old_thread_cells = npl_nil();
+    NplVal old_thread_cells = npl_parameterization_restore_thread_cells(parameterization, 1);
     npl_gc_root(&old_thread_cells);
-    /* Thread-parameter cells are thread locals.  A snapshot captured on this
-     * logical thread restores its cells; a foreign snapshot selects the
-     * invoking thread's own cells instead. */
-    int same_owner = parameterization->owner == npl_binding_owner();
-    if (same_owner && !npl_is_nil(parameterization->thread_cells)) {
-        for (NplVal rest = parameterization->thread_cells;
-             !npl_is_nil(rest); rest = npl_cdr(rest)) {
-            NplVal entry = npl_car(rest);
-            NplVal parameter = npl_car(entry);
-            NplVal cell = npl_cdr(entry);
-            NplVal old_cell = npl_thread_cell_ref(
-                parameter,
-                require_parameter(parameter, "call-with-parameterization")
-                    ->value);
-            npl_gc_root(&old_cell);
-            old_thread_cells =
-                npl_cons(npl_cons(parameter, old_cell), old_thread_cells);
-            npl_gc_unroot(&old_cell);
-            (void)npl_thread_cell_install(parameter, cell);
-        }
-    }
     /* This private token restores the actual caller state, not the legacy
      * chain stored in a mapping shared with the creator of this thread. */
     NplVal saved = npl_parameterization_make(
@@ -342,7 +321,7 @@ static NplVal thread_cell_find(NplVal key)
         NplVal entry = npl_car(rest);
         if (npl_is_ptr(entry) && npl_header(entry)->tag == BOX_PAIR &&
             npl_car(entry) == key)
-            return npl_cdr(entry);
+            return npl_car(npl_cdr(entry));
     }
     return npl_nil();
 }
@@ -358,7 +337,9 @@ NplVal npl_thread_cell_ref(NplVal key, NplVal initial)
     if (!npl_is_nil(cell)) return cell;
     cell = npl_parameter_cell_new(initial);
     npl_gc_root(&cell);
-    NplVal entry = npl_cons(key, cell);
+    /* (key active . default): a parameterize changes only the active cell.
+     * Snapshots taken before the first lookup still denote the default. */
+    NplVal entry = npl_cons(key, npl_cons(cell, cell));
     npl_gc_root(&entry);
     NplVal fresh = npl_cons(entry, CTX->thread_local_cells);
     npl_gc_root(&fresh);
@@ -378,11 +359,11 @@ NplVal npl_thread_cell_install(NplVal key, NplVal cell)
         NplVal entry = npl_car(rest);
         if (npl_is_ptr(entry) && npl_header(entry)->tag == BOX_PAIR &&
             npl_car(entry) == key) {
-            npl_set_cdr(entry, cell);
+            npl_set_car(npl_cdr(entry), cell);
             return cell;
         }
     }
-    NplVal entry = npl_cons(key, cell);
+    NplVal entry = npl_cons(key, npl_cons(cell, cell));
     npl_gc_root(&entry);
     NplVal fresh = npl_cons(entry, CTX->thread_local_cells);
     npl_gc_root(&fresh);
@@ -406,11 +387,33 @@ static NplVal parameter_thread_cell_entries(NplVal cells)
         NplVal key = npl_car(entry);
         if (npl_is_ptr(key) && npl_header(key)->tag == BOX_PARAMETER &&
             ((NplParameter *)npl_header(key))->kind == NPL_PARAMETER_THREAD) {
-            result = npl_cons(npl_cons(key, npl_cdr(entry)), result);
+            result = npl_parameter_cells_push(result, key, npl_car(npl_cdr(entry)));
         }
     }
     npl_gc_unroot(&result);
     return result;
+}
+
+/* Only a capture (not a parameterize extent) represents a complete mapping.
+ * Later first reads share the logical thread's default cell. Preserve a
+ * caller override for leave, but never roll back writes to the default. */
+NplVal npl_parameterization_restore_thread_cells(NplParameterization *snapshot,
+                                                  int save)
+{
+    NplVal old = npl_nil();
+    if (snapshot->owner != npl_binding_owner()) return old;
+    npl_gc_root(&old);
+    for (NplVal rest = CTX->thread_local_cells; !npl_is_nil(rest); rest = npl_cdr(rest)) {
+        NplVal entry = npl_car(rest), key = npl_car(entry), slot = npl_cdr(entry);
+        if (npl_header(key)->tag != BOX_PARAMETER) continue;
+        NplVal target = parameter_cell_find(snapshot->thread_cells, key);
+        if (npl_is_nil(target) && !npl_is_nil(snapshot->mapping)) target = npl_cdr(slot);
+        if (npl_is_nil(target) || target == npl_car(slot)) continue;
+        if (save) old = npl_parameter_cells_push(old, key, npl_car(slot));
+        npl_set_car(slot, target);
+    }
+    npl_gc_unroot(&old);
+    return old;
 }
 
 static int thread_key_inheritable(NplVal key)
@@ -437,11 +440,11 @@ NplVal npl_thread_cells_snapshot(NplVal cells)
         if (!npl_is_ptr(entry) || npl_header(entry)->tag != BOX_PAIR) continue;
         NplVal key = npl_car(entry);
         if (!thread_key_inheritable(key)) continue;
-        NplVal old_cell = npl_cdr(entry);
+        NplVal old_cell = npl_car(npl_cdr(entry));
         NplVal value = npl_parameter_cell_value(old_cell);
         NplVal cell = npl_parameter_cell_new(value);
         npl_gc_root(&cell);
-        NplVal clone_entry = npl_cons(key, cell);
+        NplVal clone_entry = npl_cons(key, npl_cons(cell, cell));
         npl_gc_root(&clone_entry);
         result = npl_cons(clone_entry, result);
         npl_gc_unroot(&clone_entry);

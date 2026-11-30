@@ -895,6 +895,7 @@ NplVal npl_thread_cell_ref(NplVal key, NplVal initial);
 NplVal npl_thread_cell_install(NplVal key, NplVal cell);
 NplVal npl_thread_cell_for_key(NplVal key);
 NplVal npl_thread_cells_snapshot(NplVal cells);
+NplVal npl_parameterization_restore_thread_cells(NplParameterization *snapshot, int save);
 /* SRFI 226 thread-local component primitives. */
 NplVal npl_make_thread_local(NplVal value, NplVal inheritable);
 NplVal npl_thread_local_p(NplVal value);
@@ -973,6 +974,7 @@ NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value);
 NplVal npl_mark_scope_save(void);
 NplVal npl_mark_scope_push(void);
 NplVal npl_mark_scope_procedure(NplVal procedure);
+NplVal npl_eval_callback(NplVal procedure);
 NplVal npl_segment_relay(NplVal closure, NplVal continuation);
 NplVal npl_mark_scope_end(NplVal saved);
 /* Effective frame for mark queries: the evaluator scope frame when one is

@@ -84,6 +84,7 @@ typedef struct {
  * carrier loop. */
 typedef struct NplVirtualThread {
     NplHeader header;
+    uint64_t id;               /* same identity namespace as native contexts */
     NplVal name;
     NplVal end_result;
     NplVal end_exception;

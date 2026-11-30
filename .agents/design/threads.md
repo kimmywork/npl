@@ -16,8 +16,7 @@ across compiled/evaluated libraries, and compiler/evaluator interop fixtures.
 T4-C continuation marks are implemented as `(npl control marks)` /
 `(srfi 226 continuation-mark)`, including compiler/evaluator parity for the
 common value-level surface and a native suite for exact frame grouping;
-evaluated non-tail helper activations can still merge mark frames that
-compiled code keeps distinct. T4-D parameter kinds, fluids and thread locals
+evaluated non-tail user calls also have distinct mark frames. T4-D parameter kinds, fluids and thread locals
 are implemented through the shared dynamic-state path. Promises, conditions
 and the thread/interrupt adapters remain **designs, not implemented
 features**, as do optional pair specialization and the
@@ -1425,11 +1424,9 @@ The semantic frame is now a mark frame as well as a call boundary.
   (`marks`), `NplDynamicContext`, `NplWindFrame`, the wind transition and
   virtual-thread saved state lets queries and captures see evaluator marks
   across helper activations.  `npl_mark_scope_current` is the effective frame.
-  Evaluated non-tail helper frames are not always distinct mark frames, so
-  `list*`/iterator frame grouping in evaluated code can merge frames that
-  compiled code separates; list/list*/first scalar results and snapshots
-  match.  The compiler suite covers the exact native grouping, and the common
-  fixture covers the evaluated value-level surface.
+  Evaluated non-tail calls introduce a semantic frame; tail calls reuse the
+  caller's frame. The common fixture checks caller/callee grouping with
+  `list*` and verifies that successive native callbacks do not leak marks.
 - Runtime-created wind before/after thunks, parameter converters and promise
   force steps install a semantic frame (`npl_segment_ensure`), so captures
   inside them see marks and prompt boundaries.

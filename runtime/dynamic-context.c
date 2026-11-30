@@ -448,14 +448,7 @@ static void install_frame_environment(NplWindTransition *transition,
         npl_header(frame->parameterization)->tag == BOX_PARAMETERIZATION) {
         NplParameterization *parameterization =
             (NplParameterization *)npl_header(frame->parameterization);
-        if (parameterization->owner == npl_binding_owner()) {
-            for (NplVal rest = parameterization->thread_cells;
-                 !npl_is_nil(rest); rest = npl_cdr(rest)) {
-                NplVal cell_entry = npl_car(rest);
-                (void)npl_thread_cell_install(npl_car(cell_entry),
-                                              npl_cdr(cell_entry));
-            }
-        }
+        (void)npl_parameterization_restore_thread_cells(parameterization, 0);
     }
 
     NplVal baseline;

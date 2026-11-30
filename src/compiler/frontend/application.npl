@@ -57,6 +57,39 @@
               (expand-head-expression expression head value-env macro-env)))
         (expand-application expression value-env macro-env))))
 
+; Recognize the declaration by its hygienic transformer, including renamed
+; imports. Only expand definition templates here; initializers and procedure
+; bodies still expand in their ordinary environments.
+(define (fluid-definition-rules? rules)
+  (if (null? rules) #t
+      (let ((template (car (cdr (car rules)))))
+        (and (raw-form? template "begin")
+             (pair? (cdr template)) (pair? (cdr (cdr template)))
+             (raw-form? (car (cdr template)) "define")
+             (raw-form? (car (cdr (cdr template))) "%fluid-bind")
+             (null? (cdr (cdr (cdr template))))
+             (fluid-definition-rules? (cdr rules))))))
+
+(define (prepare-fluid-definitions forms value-env macro-env)
+  (if (null? forms) ()
+      (let* ((form (car forms))
+             (rest (prepare-fluid-definitions (cdr forms) value-env macro-env))
+             (transformer (if (and (pair? form) (datum-symbol? (car form)))
+                              (lookup-macro-binding (car form) macro-env) ())))
+        (cond
+          ((and (syntax-transformer? transformer)
+                (fluid-definition-rules? (transformer-rules transformer))
+                (not (head-value-bound? (car form) value-env)))
+           (append-forms (cdr (expand-expression form value-env macro-env)) rest))
+          ((and (raw-form? form "begin")
+                (head-is-core? form "begin" value-env macro-env))
+           (let ((body (prepare-fluid-definitions (cdr form) value-env macro-env)))
+             (if (eq? body (cdr form))
+                 (if (eq? rest (cdr forms)) forms (cons form rest))
+                 (append-forms body rest))))
+          ((eq? rest (cdr forms)) forms)
+          (else (cons form rest))))))
+
 (define (expand-fluid-parameter form value-env)
   (require-raw-arity form 1 "%fluid-parameter")
   (let ((identifier (car (cdr form))))

@@ -301,7 +301,7 @@
   (if (null? body)
       (rev acc)
       (let ((form (car body)))
-        (if (raw-form? form "define-syntax")
+        (if (or (raw-form? form "define-syntax") (raw-form? form "%fluid-bind"))
             (body-defined-identifiers (cdr body) acc)
             (let ((identifiers (direct-defined-identifiers form)))
               (if (null? identifiers)
@@ -486,9 +486,14 @@
 (define (expand-body body value-env macro-env)
   (let ((bound (bind-body-definitions body value-env)))
     (let ((body-macros (prebind-body-syntax body macro-env ())))
-      (let ((installed (install-body-syntax body (cdr bound) body-macros)))
-        (expand-body-sequence body (cdr bound) body-macros installed
-                              (body-defined-identifiers body ()))))))
+      (let* ((forms (prepare-fluid-definitions body (cdr bound) body-macros))
+             (values (if (eq? forms body) (cdr bound)
+                         (fluid-bind-body forms (cdr (bind-body-definitions forms value-env)))))
+             (macros (if (eq? forms body) body-macros
+                         (prebind-body-syntax forms macro-env ())))
+             (installed (install-body-syntax forms values macros)))
+        (expand-body-sequence forms values macros installed
+                              (body-defined-identifiers forms ()))))))
 
 (define (expand-lambda form value-env macro-env)
   (if (null? (cdr form)) (fatal "lambda needs parameters"))

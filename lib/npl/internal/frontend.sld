@@ -241,7 +241,7 @@
                     (direct-defined-identifiers form)
                     (frontend-session-value-environment session))))
             (let ((expanded
-                    (expand-top-sequence
+                    (expand-top-group
                       (cons form ()) value-environment
                       (frontend-session-macro-environment session) ())))
               ; The final value environment includes names defined by

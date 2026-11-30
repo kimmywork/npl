@@ -692,7 +692,7 @@
                               library-body prefix (car imports))))
                       (cell-set! TOP-DEFINITION-PREFIX prefix)
                       (let ((expanded
-                              (expand-top-sequence
+                              (expand-top-group
                                 library-body value-env
                                 (top-syntax-cells library-body
                                                   (car (cdr imports)))
@@ -781,7 +781,7 @@
         (let ((value-env
                 (predeclare-globals body (car imports))))
           (let ((program
-                  (expand-top-sequence
+                  (expand-top-group
                     body value-env
                     (top-syntax-cells body (car (cdr imports))) ())))
             (append-forms

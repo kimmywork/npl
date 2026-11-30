@@ -116,6 +116,7 @@ static void retired_extent_owners(void)
         NplVirtualThread *owner = npl_alloc_object(sizeof(*owner));
         memset(owner, 0, sizeof(*owner));
         owner->header.tag = BOX_VIRTUAL_THREAD;
+        owner->id = npl_allocate_thread_id();
         owner->state = NPL_VTHREAD_RUNNING;
         npl_ctx()->logical_thread = owner;
         npl_parameters_enter(parameters, values, key);
@@ -132,11 +133,33 @@ static void retired_extent_owners(void)
     npl_gc_unroot(&parameters);
 }
 
+/* Simulate the allocator giving a later virtual thread the same address. */
+static void reused_owner_address(void)
+{
+    NplVirtualThread owner = {0};
+    owner.id = npl_allocate_thread_id();
+    npl_ctx()->logical_thread = &owner;
+    NplVal p = npl_make_parameter_kind(npl_fixnum(NPL_PARAMETER_THREAD),
+                                       npl_nil(), npl_fixnum(10));
+    (void)npl_parameter_ref(p);
+    NplVal snapshot = npl_parameterization_capture();
+    npl_gc_root(&snapshot);
+    owner.id = npl_allocate_thread_id();
+    npl_ctx()->thread_local_cells = npl_nil();
+    (void)npl_thread_cell_install(p, npl_parameter_cell_new(npl_fixnum(20)));
+    NplVal saved = npl_parameterization_enter(snapshot);
+    check(npl_parameter_ref(p) == npl_fixnum(20), "reused address adopted a foreign cell");
+    npl_parameterization_leave(saved);
+    npl_ctx()->logical_thread = NULL;
+    npl_gc_unroot(&snapshot);
+}
+
 int main(void)
 {
     npl_runtime_init();
     cache_parent_consistency();
     retired_extent_owners();
+    reused_owner_address();
     completed_extents(100);
     npl_gc_collect();
     size_t before = npl_gc_live_objects();

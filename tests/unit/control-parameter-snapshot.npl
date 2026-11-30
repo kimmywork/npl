@@ -26,6 +26,16 @@
        11 (call-with-parameterization snapshot late))
 (check "surrounding mapping shares late cell" 11 (late))
 
+(define unread (make-thread-parameter 0))
+(define before-read (current-parameterization))
+(check "capture before first read selects the default cell"
+       '(0 1)
+       (parameterize ((unread 1))
+         (let ((seen (call-with-parameterization before-read
+                       (lambda () (let ((v (unread))) (unread 8) v)))))
+           (list seen (unread)))))
+(check "writes through the lazy mapping persist" 8 (unread))
+
 (if (= failures 0)
     (begin (display "control-parameter-snapshot: PASS") (newline) (exit 0))
     (begin (display "control-parameter-snapshot: FAIL") (newline) (exit 1)))

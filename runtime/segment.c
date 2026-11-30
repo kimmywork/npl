@@ -264,7 +264,7 @@ NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value)
 }
 
 /* Boundary token: the evaluator restores the mark scope of the enclosing
- * continuation boundary (lambda body, top-level form) instead of running a
+ * continuation boundary (native callback or top-level form) instead of running a
  * cleanup for every tail-mark iteration. */
 NplVal npl_mark_scope_save(void)
 {
@@ -298,8 +298,41 @@ static NplVal mark_scope_call(NplVal procedure, int64_t argc, NplVal *argv)
     return npl_nil();
 }
 
+static NplVal eval_callback_return(NplVal state, int64_t argc, NplVal *argv)
+{
+    npl_mark_scope_end(npl_car(state));
+    npl_tail_request_closure(npl_cdr(state), argc, argv);
+    return npl_nil();
+}
+
+/* A native caller (map, a converter, etc.) has no evaluator call boundary.
+ * Restore its scope when its callback returns. Tail entries from evaluated
+ * code already have a destination and bypass this adapter below. */
+static NplVal eval_callback(NplVal procedure, int64_t argc, NplVal *argv)
+{
+    NplVal k = argv[argc - 1];
+    NplVal closure = segment_tagged(k) ? npl_segment_closure(k) : k;
+    if (!(npl_is_ptr(closure) && npl_header(closure)->tag == BOX_CLOSURE &&
+          ((NplClosure *)npl_header(closure))->function == eval_callback_return)) {
+        NplVal state = npl_cons(npl_mark_scope_save(), k);
+        NplVal cleanup = npl_make_closure(eval_callback_return, state, -1);
+        argv[argc - 1] = npl_segment_relay(cleanup, k);
+    }
+    npl_tail_request_closure(procedure, argc, argv);
+    return npl_nil();
+}
+
+NplVal npl_eval_callback(NplVal procedure)
+{
+    return npl_make_closure(eval_callback, procedure,
+                            ((NplClosure *)npl_header(procedure))->arity);
+}
+
 NplVal npl_mark_scope_procedure(NplVal procedure)
 {
+    if (npl_is_ptr(procedure) && npl_header(procedure)->tag == BOX_CLOSURE &&
+        ((NplClosure *)npl_header(procedure))->function == eval_callback)
+        procedure = ((NplClosure *)npl_header(procedure))->environment;
     return npl_make_closure(mark_scope_call, procedure, -1);
 }
 

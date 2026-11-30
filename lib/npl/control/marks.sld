@@ -93,11 +93,11 @@
       (raise (make-continuation-violation tag)))
 
     ;; One frame's marks for one key, or #f.  The runtime compares keys with
-    ;; eqv? (same printed name but different identity stays distinct).
+    ;; identity, including for separately allocated numeric objects.
     (define (frame-mark marks key)
       (cond
         ((null? marks) #f)
-        ((eqv? (car (car marks)) key) (car marks))
+        ((eq? (car (car marks)) key) (car marks))
         (else (frame-mark (cdr marks) key))))
 
     (define (frame-has-any? marks keys)

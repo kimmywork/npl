@@ -285,6 +285,7 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
     NplVirtualThread *vt = (NplVirtualThread *)
         npl_alloc_object(sizeof(NplVirtualThread));
     vt->header.tag = BOX_VIRTUAL_THREAD;
+    vt->id = npl_allocate_thread_id();
     vt->header.flags = 0;
     vt->name = name;
     vt->end_result = npl_unspecified();

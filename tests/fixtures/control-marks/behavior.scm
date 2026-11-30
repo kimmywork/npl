@@ -53,6 +53,14 @@
               tag))
           (with-continuation-mark key 'later
             (mark-list (continuation-marks saved) key))))
+(report 'boxed-key-identity
+  (let ((a (string->number "999999999999999999999"))
+        (b (string->number "999999999999999999999")))
+    (with-continuation-mark a 'A
+      (with-continuation-mark b 'B
+        (with-continuation-mark a 'C
+          (list (continuation-mark-set-first #f a)
+                (continuation-mark-set-first #f b)))))))
 (report 'wind
         (let ((saved #f))
           (dynamic-wind
@@ -110,6 +118,9 @@
   (begin
     (let () (with-continuation-mark key 'leak 1))
     (mark-list #f key)))
+(report 'callback-boundary
+  (map (lambda (n) (if (= n 1) (with-continuation-mark key 'first n)
+                       (mark-list #f key))) '(1 2)))
 (define tail-parameter (make-parameter 0))
 (report 'parameterize-immediate
   (with-continuation-mark key 'outer

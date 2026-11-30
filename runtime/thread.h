@@ -211,6 +211,7 @@ static inline NplThreadContext *npl_ctx(void)
  * npl_gc_swap_stack_bottom / npl_thread_attach_exact. A thread that already
  * has a TLS context (e.g. an implicit attach) reuses it. */
 NplThreadContext *npl_thread_attach(void);
+uint64_t npl_allocate_thread_id(void);
 void npl_thread_detach(void);
 
 /* Registry enumeration for the collector. */

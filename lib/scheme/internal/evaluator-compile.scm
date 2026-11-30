@@ -259,9 +259,8 @@
 
 ; Small arities become native procedures of the same shape, so the native
 ; arity check and its error apply unchanged.
-;; The mark scope of a call is restored at the procedure boundary, so a tail
-;; mark does not retain a cleanup per iteration.  Non-tail marks restore
-;; immediately after their body (eval-compile-continuation-mark).
+;; Restore after a top-level form. Non-tail calls have their own boundary;
+;; a procedure body must tail-call its code without adding another cleanup.
 (define (eval-mark-boundary code)
   (lambda (frame)
     (let ((token (npl_mark_scope_save)))
@@ -272,7 +271,6 @@
           (apply values results))))))
 
 (define (eval-make-procedure fixed rest code)
-  (let ((code (eval-mark-boundary code)))
   (if rest
       (cond
         ((= fixed 0)
@@ -294,7 +292,7 @@
         ((= fixed 4)
          (lambda (frame)
            (lambda (a b c d) (code (vector frame a b c d)))))
-        (else (eval-make-spread-procedure fixed rest code))))))
+        (else (eval-make-spread-procedure fixed rest code)))))
 
 (define (eval-make-spread-procedure fixed rest code)
   (lambda (frame)
@@ -304,12 +302,12 @@
 (define (eval-compile-lambda-parts formals body scope environment)
   (let ((fixed (eval-fixed-formals formals))
         (rest (eval-rest-formal formals)))
-    (eval-make-procedure
-      (length fixed) rest
-      (eval-compile-body
-        body
-        (cons (if rest (append fixed (list rest)) fixed) scope)
-        environment #t))))
+    (let ((make (eval-make-procedure
+                  (length fixed) rest
+                  (eval-compile-body body
+                    (cons (if rest (append fixed (list rest)) fixed) scope)
+                    environment #t))))
+      (lambda (frame) (%eval-callback (make frame))))))
 
 (define (eval-compile-lambda form scope environment)
   (eval-compile-lambda-parts (car (cdr form)) (car (cdr (cdr form)))
