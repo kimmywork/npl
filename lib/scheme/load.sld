@@ -1,6 +1,6 @@
 (define-library (scheme load)
   (export load)
-  (import (only (scheme base) null? car eof-object? close-input-port
+  (import (only (scheme base) not null? car eof-object? close-input-port
                 dynamic-wind)
           (only (scheme file) open-input-file)
           (only (scheme read) read)

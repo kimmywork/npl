@@ -147,7 +147,12 @@
 
     (define (clock-selector type)
       (cond ((or (eq? type 'time-utc) (eq? type 'time-tai)) 0)
-            ((or (eq? type 'time-monotonic) (eq? type 'time-thread)) 1)
+            ((eq? type 'time-monotonic) 1)
+            ;; SRFI 19 time-thread is CPU time consumed by the current
+            ;; thread.  The native package has no thread-CPU clock yet; do
+            ;; not substitute CLOCK_MONOTONIC, which also counts time spent
+            ;; sleeping or waiting.  Both current-time and time-resolution
+            ;; report the unsupported clock until that selector exists.
             (else (error "time: unsupported clock type" type))))
 
     (define (current-time . rest)

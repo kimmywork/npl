@@ -1,6 +1,8 @@
-; Shared hash functions re-exported by (npl hashtable) and (npl comparator)
+; Shared hash functions imported by (npl hashtable) and (npl comparator)
 ; so both libraries share binding identity without a circular import.
-(define-library (npl internal hash)
+; This is a layer-2 library: it uses (scheme base) and (scheme char), so it
+; cannot live under (npl internal ...), which only depends on primitives.
+(define-library (npl hash)
   (export hash string-hash string-ci-hash hash-by-identity hash-by-eqv)
   (import (scheme base) (scheme char)
           (only (npl internal primitive) npl_hash_value))

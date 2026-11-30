@@ -122,8 +122,69 @@
               (#t (test-record! name #f "raised an exception")))
         (test-record! name (if (thunk) #t #f) ""))))
 
+; Structural equality for test-equal.  Importless suites include this file in
+; the compiler's default environment, where equal? is a (scheme base) binding
+; rather than a builtin, so the comparison must be implemented here.  A pair or
+; vector already compared on both sides is treated as equal, which keeps
+; shared and cyclic datums from looping.
 (define (test-value-equal? actual expected)
-  (equal? actual expected))
+  (let ((seen '()))
+    (letrec
+        ((seen-pair?
+          (lambda (left right entries)
+            (if (null? entries)
+                #f
+                (if (if (eq? left (car (car entries)))
+                        (eq? right (cdr (car entries)))
+                        #f)
+                    #t
+                    (seen-pair? left right (cdr entries))))))
+         (walk
+          (lambda (left right)
+            (cond
+              ((eqv? left right) #t)
+              ((pair? left)
+               (if (pair? right)
+                   (if (seen-pair? left right seen)
+                       #t
+                       (begin
+                         (set! seen (cons (cons left right) seen))
+                         (if (walk (car left) (car right))
+                             (walk (cdr left) (cdr right))
+                             #f)))
+                   #f))
+              ((vector? left)
+               (if (if (vector? right)
+                       (= (vector-length left) (vector-length right))
+                       #f)
+                   (if (seen-pair? left right seen)
+                       #t
+                       (begin
+                         (set! seen (cons (cons left right) seen))
+                         (let loop ((index 0))
+                           (if (= index (vector-length left))
+                               #t
+                               (if (walk (vector-ref left index)
+                                         (vector-ref right index))
+                                   (loop (+ index 1))
+                                   #f)))))
+                   #f))
+              ((string? left)
+               (if (string? right) (string=? left right) #f))
+              ((bytevector? left)
+               (if (if (bytevector? right)
+                       (= (bytevector-length left) (bytevector-length right))
+                       #f)
+                   (let loop ((index 0))
+                     (if (= index (bytevector-length left))
+                         #t
+                         (if (= (bytevector-u8-ref left index)
+                                (bytevector-u8-ref right index))
+                             (loop (+ index 1))
+                             #f)))
+                   #f))
+              (else #f)))))
+      (walk actual expected))))
 
 (define (%test-equal name thunk expected)
   (if (not (test-skip-pending? name))

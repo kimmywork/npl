@@ -1,0 +1,6 @@
+id: scheme-no-raw-stub-comment-name
+valid:
+  - '(c-stub-line port (string-append "// " (c-stub-comment-text (c-function-entry-name entry))))'
+  - '(c-stub-literal (c-function-entry-name entry))'
+invalid:
+  - '(c-stub-line port (string-append "// " (c-function-entry-name entry)))'

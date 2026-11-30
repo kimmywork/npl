@@ -234,27 +234,38 @@
               ((exact-natural? (car items)) (loop (cdr items)))
               (else (array-error who "invalid dimension" (car items))))))
 
+    ; An empty typed prototype still constrains its element kind.  SRFI 47
+    ; leaves the initial contents unspecified, so choose the kind's own zero
+    ; instead of the integer 0, which is not a valid at1 (boolean) element.
+    (define (prototype-zero-fill kind)
+      (cond ((eq? kind 'at1) #f)
+            ((or (eq? kind 'ar32) (eq? kind 'ar64)
+                 (eq? kind 'ac32) (eq? kind 'ac64)) 0.0)
+            (else 0)))
+
     (define (prototype-fill prototype)
-      (cond ((prototype? prototype) (prototype-value prototype))
-            ((array-record? prototype)
-             (if (zero? (shape-product (array-dimensions-list prototype)))
-                 0
-                 (apply array-ref prototype
-                        (make-list (array-rank prototype) 0))))
-            ((array-literal? prototype)
-             (if (zero? (vector-length (vector-ref prototype 2)))
-                 0
-                 (apply array-ref prototype
-                        (make-list (array-rank prototype) 0))))
-            ((vector? prototype)
-             (if (zero? (vector-length prototype))
-                 0
-                 (vector-ref prototype 0)))
-            ((string? prototype)
-             (if (zero? (string-length prototype))
-                 #\space
-                 (string-ref prototype 0)))
-            (else (array-error "make-array" "invalid prototype" prototype))))
+      (let ((empty-fill
+              (prototype-zero-fill (prototype-element-kind prototype))))
+        (cond ((prototype? prototype) (prototype-value prototype))
+              ((array-record? prototype)
+               (if (zero? (shape-product (array-dimensions-list prototype)))
+                   empty-fill
+                   (apply array-ref prototype
+                          (make-list (array-rank prototype) 0))))
+              ((array-literal? prototype)
+               (if (zero? (vector-length (vector-ref prototype 2)))
+                   empty-fill
+                   (apply array-ref prototype
+                          (make-list (array-rank prototype) 0))))
+              ((vector? prototype)
+               (if (zero? (vector-length prototype))
+                   empty-fill
+                   (vector-ref prototype 0)))
+              ((string? prototype)
+               (if (zero? (string-length prototype))
+                   #\space
+                   (string-ref prototype 0)))
+              (else (array-error "make-array" "invalid prototype" prototype)))))
 
     (define (shape-product dimensions)
       (let loop ((items dimensions) (total 1))
@@ -264,7 +275,13 @@
 
     (define (prototype-element-kind prototype)
       (cond ((prototype? prototype) (prototype-kind prototype))
-            ((array-record? prototype) (array-proto prototype))
+            ((array-record? prototype)
+             ; A shared view must report the wrapped array's kind, including
+             ; views built on other shared views, so make-array keeps the
+             ; element constraint when a view is used as a prototype.
+             (if (eq? (array-kind prototype) 'shared)
+                 (prototype-element-kind (array-base prototype))
+                 (array-proto prototype)))
             (else #f)))
 
     (define (make-array prototype . dimensions)
@@ -290,7 +307,8 @@
       (if (not (array? value))
           (array-error "make-shared-array" "expected an array" value))
       (check-dimensions "make-shared-array" dimensions)
-      (make-array-record 'shared #f value mapper dimensions #f))
+      (make-array-record 'shared (prototype-element-kind value)
+                         value mapper dimensions #f))
 
     (define (uniform-prototype kind default)
       (lambda args

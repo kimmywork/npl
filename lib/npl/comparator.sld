@@ -24,7 +24,7 @@
     eq-comparator eqv-comparator equal-comparator)
   (import (scheme base) (scheme char)
           (only (scheme inexact) finite?)
-          (npl internal hash))
+          (npl hash))
   (begin
     (define-record-type comparator-type
       (make-comparator-record type-test equality ordering hash)

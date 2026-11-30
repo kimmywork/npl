@@ -1,0 +1,18 @@
+id: scheme-no-explicit-match-state
+valid:
+  - |
+    (match-one v
+               (p . tmp)
+               g+s
+               (match-quasiquote tmp rest g+s sk fk)
+               fk
+               i)
+  - '(match-quasiquote v p g+s sk fk i)'
+invalid:
+  - |
+    (match-one v
+               (p . tmp)
+               g+s
+               (match-quasiquote tmp rest g+s sk fk i)
+               fk
+               i)

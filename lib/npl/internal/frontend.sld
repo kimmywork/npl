@@ -4,6 +4,7 @@
           frontend-register-runtime-library!
           frontend-reset-interaction-bindings!
           frontend-require-bound!
+          frontend-head-value-bound?
           frontend-error?
           frontend-error-message
           frontend-set-standard-root!
@@ -159,6 +160,27 @@
     (define (frontend-current-state)
       (frontend-capture-state! (frontend-blank-session)))
 
+    ; Stage a session so a failed expansion cannot commit half of its state.
+    ; frontend-expand-form writes slots 0-2 directly and frontend-capture-
+    ; state! writes the remaining global cells; both must reach the live
+    ; session together, only after lower-program succeeds.
+    (define (frontend-copy-session session)
+      (let ((count (vector-length session)))
+        (list->vector
+          (let loop ((index 0))
+            (if (= index count)
+                ()
+                (cons (vector-ref session index)
+                      (loop (+ index 1))))))))
+
+    (define (frontend-commit-session! from to)
+      (let loop ((index 0))
+        (if (= index (vector-length to))
+            to
+            (begin
+              (vector-set! to index (vector-ref from index))
+              (loop (+ index 1))))))
+
     (define (frontend-set-standard-root! root)
       (library-set-standard-root! root))
 
@@ -209,6 +231,13 @@
     (define (frontend-require-bound! session)
       (vector-set! session 11 2)
       session)
+
+    ; Resolve a source name the same way head-is-core? does: a value binding
+    ; under a definition keyword shadows the keyword.  The evaluator uses
+    ; this to reject only genuine definitions in a frozen environment.
+    (define (frontend-head-value-bound? session name)
+      (head-value-bound? (datum-symbol name)
+                         (frontend-session-value-environment session)))
 
     (define (frontend-reset-interaction-bindings! session)
       (vector-set! session 1 '())
@@ -264,12 +293,6 @@
                 session (cdr expanded))
               (lower-program (car expanded))))))
 
-    (define (frontend-runtime-list values)
-      (if (null? values)
-          ()
-          (cons (frontend-datum->runtime (car values))
-                (frontend-runtime-list (cdr values)))))
-
     (define (frontend-runtime-symbol name)
       (string->symbol name))
 
@@ -286,19 +309,23 @@
     (define (frontend-bytevector-items->runtime items)
       (frontend-runtime-bytevector items))
 
-    (define (frontend-seen-lookup datum seen)
-      (cond
-        ((null? seen) #f)
-        ((eq? (car (car seen)) datum) (car seen))
-        (else (frontend-seen-lookup datum (cdr seen)))))
+    ; Identity-indexed memo table shared by both datum conversion directions.
+    ; An association list made conversion of large datums quadratic; eq?-keyed
+    ; hash tables keep every node lookup amortized constant time.  Registering
+    ; the destination before converting children preserves sharing and cycles.
+    (define (frontend-memo-make) (npl_make_hash_table 0 #f #f 0))
+    (define (frontend-memo-find memo key)
+      (npl_hash_table_ref memo key #f))
+    (define (frontend-memo-put! memo key destination)
+      (npl_hash_table_set memo key destination))
 
     (define (frontend-false-list n acc)
       (if (= n 0) acc (frontend-false-list (- n 1) (cons #f acc))))
 
-    (define (frontend-datum->runtime-seen datum seen-cell)
-      (let ((existing (frontend-seen-lookup datum (cell-get seen-cell))))
+    (define (frontend-datum->runtime-seen datum memo)
+      (let ((existing (frontend-memo-find memo datum)))
         (if existing
-            (cdr existing)
+            existing
             (cond
               ((number? datum) datum)
               ((null? datum) ())
@@ -317,13 +344,13 @@
                (let* ((items (datum-vector-items datum))
                       (count (raw-list-count items 0))
                       (vec (list->vector (frontend-false-list count ()))))
-                 (cell-set! seen-cell (cons (cons datum vec) (cell-get seen-cell)))
+                 (frontend-memo-put! memo datum vec)
                  (let loop ((rest items) (i 0))
                    (if (null? rest)
                        vec
                        (begin
                          (vector-set! vec i
-                                      (frontend-datum->runtime-seen (car rest) seen-cell))
+                                      (frontend-datum->runtime-seen (car rest) memo))
                          (loop (cdr rest) (+ i 1)))))))
               ((datum-bytevector? datum)
                (frontend-runtime-bytevector (datum-bytevector-items datum)))
@@ -331,14 +358,14 @@
               ((datum-false? datum) #f)
               ((pair? datum)
                (let ((cell-pair (cons #f #f)))
-                 (cell-set! seen-cell (cons (cons datum cell-pair) (cell-get seen-cell)))
-                 (set-car! cell-pair (frontend-datum->runtime-seen (car datum) seen-cell))
-                 (set-cdr! cell-pair (frontend-datum->runtime-seen (cdr datum) seen-cell))
+                 (frontend-memo-put! memo datum cell-pair)
+                 (set-car! cell-pair (frontend-datum->runtime-seen (car datum) memo))
+                 (set-cdr! cell-pair (frontend-datum->runtime-seen (cdr datum) memo))
                  cell-pair))
               (else (fatal "cannot convert frontend datum"))))))
 
     (define (frontend-datum->runtime datum)
-      (frontend-datum->runtime-seen datum (cell ())))
+      (frontend-datum->runtime-seen datum (frontend-memo-make)))
 
     (define (frontend-bytevector->list bv index len)
       (if (= index len)
@@ -346,18 +373,18 @@
           (cons (bytevector-u8-ref bv index)
                 (frontend-bytevector->list bv (+ index 1) len))))
 
-    (define (frontend-vector->datum-list vec index len seen-cell)
+    (define (frontend-vector->datum-list vec index len memo)
       (if (= index len)
           ()
-          (cons (frontend-runtime->datum-seen (vector-ref vec index) seen-cell)
-                (frontend-vector->datum-list vec (+ index 1) len seen-cell))))
+          (cons (frontend-runtime->datum-seen (vector-ref vec index) memo)
+                (frontend-vector->datum-list vec (+ index 1) len memo))))
 
     ; Direct in-memory conversion from runtime Scheme datum to frontend datum,
     ; preserving shared/cyclic structure without write+reparse overhead.
-    (define (frontend-runtime->datum-seen value seen-cell)
-      (let ((existing (frontend-seen-lookup value (cell-get seen-cell))))
+    (define (frontend-runtime->datum-seen value memo)
+      (let ((existing (frontend-memo-find memo value)))
         (if existing
-            (cdr existing)
+            existing
             (cond
               ((null? value) ())
               ((eq? value #t) (datum-true))
@@ -372,35 +399,38 @@
                  (frontend-bytevector->list value 0 (bytevector-length value))))
               ((vector? value)
                (let ((box (datum-vector ())))
-                 (cell-set! seen-cell (cons (cons value box) (cell-get seen-cell)))
+                 (frontend-memo-put! memo value box)
                  (set-cdr! box
                    (frontend-vector->datum-list
-                     value 0 (vector-length value) seen-cell))
+                     value 0 (vector-length value) memo))
                  box))
               ((pair? value)
                (let ((cell-pair (cons #f #f)))
-                 (cell-set! seen-cell (cons (cons value cell-pair) (cell-get seen-cell)))
+                 (frontend-memo-put! memo value cell-pair)
                  (set-car! cell-pair
-                   (frontend-runtime->datum-seen (car value) seen-cell))
+                   (frontend-runtime->datum-seen (car value) memo))
                  (set-cdr! cell-pair
-                   (frontend-runtime->datum-seen (cdr value) seen-cell))
+                   (frontend-runtime->datum-seen (cdr value) memo))
                  cell-pair))
               (else (fatal "cannot evaluate non-datum value"))))))
 
     (define (frontend-runtime->datum value)
-      (frontend-runtime->datum-seen value (cell ())))
+      (frontend-runtime->datum-seen value (frontend-memo-make)))
 
     (define (frontend-expand-datum session datum)
-      (let ((previous (frontend-current-state)))
+      (let ((previous (frontend-current-state))
+            (staging (frontend-copy-session session)))
         (dynamic-wind
-          (lambda () (frontend-activate-state! session))
+          (lambda () (frontend-activate-state! staging))
           (lambda ()
             (let ((result
                     (with-frontend-errors
                       (lambda ()
                         (frontend-expand-form
-                          session (frontend-runtime->datum datum))))))
+                          staging (frontend-runtime->datum datum))))))
               (if (not (frontend-error? result))
-                  (frontend-capture-state! session))
+                  (begin
+                    (frontend-capture-state! staging)
+                    (frontend-commit-session! staging session)))
               result))
           (lambda () (frontend-activate-state! previous)))))))

@@ -67,6 +67,18 @@
               #t
               (begin-contains-definition? (cdr forms))))))
 
+; A (begin (define ...)) is a body prefix, not an expression.  Splice it
+; before the initial prebind/install passes so syntax definitions inside it
+; are visible to earlier procedure definitions (R7RS 5.3.2); the late
+; expansion-time splice in expand-body-sequence cannot help those.
+(define (flatten-body-begins body)
+  (if (null? body)
+      ()
+      (let ((form (car body)))
+        (if (definition-begin? form)
+            (flatten-body-begins (append-forms (cdr form) (cdr body)))
+            (cons form (flatten-body-begins (cdr body)))))))
+
 ; Definition-producing output (define-syntax, define-values, or begin
 ; containing definitions) is returned unexpanded so the enclosing body or top
 ; level can splice it; define-values is wrapped in a begin for that. Its
@@ -491,16 +503,21 @@
             (install-body-syntax (cdr body) value-env macro-env)))))
 
 (define (expand-body body value-env macro-env)
-  (let ((bound (bind-body-definitions body value-env)))
-    (let ((body-macros (prebind-body-syntax body macro-env ())))
-      (let* ((forms (prepare-fluid-definitions body (cdr bound) body-macros))
-             (values (if (eq? forms body) (cdr bound)
-                         (fluid-bind-body forms (cdr (bind-body-definitions forms value-env)))))
-             (macros (if (eq? forms body) body-macros
-                         (prebind-body-syntax forms macro-env ())))
-             (installed (install-body-syntax forms values macros)))
-        (expand-body-sequence forms values macros installed
-                              (body-defined-identifiers forms ()))))))
+  (let* ((flat (flatten-body-begins body))
+         (bound (bind-body-definitions flat value-env))
+         (body-macros (prebind-body-syntax flat macro-env ()))
+         (prepared (prepare-fluid-definitions flat (cdr bound) body-macros))
+         ; prepare-fluid-definitions can emit fresh (begin (define ...)) forms
+         ; from fluid definitions; flatten those too before installing syntax.
+         (forms (flatten-body-begins prepared))
+         (values (if (eq? prepared flat) (cdr bound)
+                     (fluid-bind-body forms
+                       (cdr (bind-body-definitions forms value-env)))))
+         (macros (if (eq? prepared flat) body-macros
+                     (prebind-body-syntax forms macro-env ())))
+         (installed (install-body-syntax forms values macros)))
+    (expand-body-sequence forms values macros installed
+                          (body-defined-identifiers forms ()))))
 
 (define (expand-lambda form value-env macro-env)
   (if (null? (cdr form)) (fatal "lambda needs parameters"))

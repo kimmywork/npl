@@ -30,7 +30,7 @@
     hash string-hash string-ci-hash hash-by-identity hash-by-eqv
     hash-table-equivalence-function hash-table-hash-function)
   (import (scheme base) (scheme char)
-          (npl internal hash)
+          (npl hash)
           (only (npl comparator)
                 comparator? comparator-equality-predicate
                 comparator-hash-function)

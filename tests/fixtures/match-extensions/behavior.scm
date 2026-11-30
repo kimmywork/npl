@@ -36,3 +36,12 @@
     (list (point-x p) (point-y p))))
 (report 'record-type-mismatch
   (match (make-other 1) (($ point a b) 'point) (($ other a) (list 'other a))))
+; An unquote-splicing pattern lets match-one append the identifier state
+; itself.  Passing it explicitly lands in the quasiquote-depth slot and
+; loses the pattern variables after the splice.
+(report 'quasiquote-splicing-unquote
+  (match '(1 2) (`(,@a ,b) (list a b)) (_ 'no)))
+(report 'quasiquote-splicing-splicing
+  (match '(1 2) (`(,@a ,@b) (list a b)) (_ 'no)))
+(report 'quasiquote-splicing-middle
+  (match '(1 2 3) (`(,a ,@b ,c) (list a b c)) (_ 'no)))

@@ -52,6 +52,27 @@
 
 (define (c-stub-literal text) (c-stub-literal-from text 0 "\""))
 
+; A // comment must not contain a line terminator or end with a backslash:
+; the C preprocessor would splice the next generated line into the comment
+; or let a control byte forge a new source line.  Sanitize the user-supplied
+; name for the comment only; the stub's own literal keeps the exact name.
+(define (c-stub-comment-byte byte)
+  (cond
+    ((= byte 92) "_")
+    ((< byte 32) " ")
+    ((< byte 127) (int->string byte))
+    (else "?")))
+
+(define (c-stub-comment-from text index out)
+  (if (= index (string-length text))
+      out
+      (c-stub-comment-from
+        text (+ index 1)
+        (string-append out
+          (c-stub-comment-byte (string-byte-ref text index))))))
+
+(define (c-stub-comment-text text) (c-stub-comment-from text 0 ""))
+
 (define (c-stub-line port text)
   (display text port)
   (newline port))
@@ -262,7 +283,9 @@
         (count (c-function-results (c-function-entry-arguments entry)
                                    (c-function-entry-result entry))))
     (newline port)
-    (c-stub-line port (string-append "// " (c-function-entry-name entry)))
+    (c-stub-line port
+      (string-append "// "
+        (c-stub-comment-text (c-function-entry-name entry))))
     (c-stub-line port (c-stub-prototype entry))
     (c-stub-line port (c-stub-header entry))
     (c-stub-line port "{")

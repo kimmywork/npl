@@ -39,6 +39,16 @@
       ((_) 42)))
   (get))
 
+; A (begin (define-syntax ...)) is a body prefix, not an expression: its
+; macro must be installed before earlier procedure definitions are expanded.
+(define (begin-wrapped-internal-macro)
+  (define (get) (answer))
+  (begin
+    (define-syntax answer
+      (syntax-rules ()
+        ((_) 42))))
+  (get))
+
 (define-syntax with-tmp
   (syntax-rules ()
     ((_ body) (let ((tmp 'inner)) body))))
@@ -99,6 +109,9 @@
               '(1 2))
   (test-equal "later internal macro in earlier lambda body"
               (lambda () (later-internal-macro))
+              42)
+  (test-equal "begin-wrapped internal macro in earlier lambda body"
+              (lambda () (begin-wrapped-internal-macro))
               42)
   (test-identity "hygiene: user identifier in nested macro sees outer binding"
                  (lambda ()

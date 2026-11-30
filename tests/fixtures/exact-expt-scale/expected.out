@@ -1,0 +1,4 @@
+(huge (#t #t))
+(tiny (#t #t))
+(ordinary #t)
+(negative #t)

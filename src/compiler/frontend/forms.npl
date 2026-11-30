@@ -57,7 +57,11 @@
     ((datum-string? value) (cons 101 (datum-string-text value)))
     ((datum-char? value) (cons 102 (datum-char-code value)))
     ((datum-vector? value)
-     (cons 103 (cons (datum-vector-items value) ())))
+     ; Lower the whole datum, not just its items: a cyclic vector literal
+     ; must keep its root identity in both the compiler (static data labels)
+     ; and the evaluator (datum->runtime conversion).  Lowering only the
+     ; items allocates a fresh outer vector and hangs on a self-reference.
+     (quote-node value))
     ((datum-bytevector? value)
      (cons 104 (cons (datum-bytevector-items value) ())))
     ((datum-true? value) (core-true))

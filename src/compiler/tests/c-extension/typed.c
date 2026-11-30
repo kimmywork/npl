@@ -6,6 +6,8 @@
 #include <stdlib.h>
 
 int demo_add(int a, int b) { return a + b; }
+int demo_noop_a(void) { return 0; }
+int demo_noop_b(void) { return 0; }
 
 double demo_scale(double x, long factor) { return x * (double)factor; }
 

@@ -6,3 +6,6 @@
 (too-many-field-patterns ("match: too many field patterns" #<point x: 1 y: 2>))
 (record-set (10 2))
 (record-type-mismatch (other 1))
+(quasiquote-splicing-unquote (1 2))
+(quasiquote-splicing-splicing (1 2))
+(quasiquote-splicing-middle (1 2 3))

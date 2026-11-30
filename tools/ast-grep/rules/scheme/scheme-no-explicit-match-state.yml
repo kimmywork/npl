@@ -1,0 +1,16 @@
+id: scheme-no-explicit-match-state
+language: scheme
+severity: error
+message: "Do not pass the identifier state i explicitly to match-quasiquote inside a match-one success continuation; match-one appends it."
+note: >-
+  An explicit i lands in match-quasiquote's quasiquote-depth slot, so pattern
+  variables after an unquote-splicing are lost. Let match-one supply the
+  updated state through sk.
+files:
+  - src/compiler/frontend/derived-match.npl
+rule:
+  all:
+    - pattern: (match-quasiquote $$$ARGS i)
+    - inside:
+        pattern: (match-one $$$CALL)
+        stopBy: end

@@ -46,3 +46,9 @@
   (list (equal? '(1 (2 #(3 "x")) . 4) (cons 1 (cons (list 2 (vector 3 "x")) 4)))
         (equal? (make-list 1000 'z) (make-list 1000 'z))
         (equal? (make-list 1000 'z) (make-list 999 'z)))))
+; A self-evaluating cyclic vector literal must keep its root identity on
+; both surfaces: lowering only the items would allocate a fresh outer vector
+; (and loop forever in the compiler on the self-reference).
+(define r14 (report 'literal-vector-cycle
+  (let ((v #0=#(1 #0#)))
+    (eq? v (vector-ref v 1)))))

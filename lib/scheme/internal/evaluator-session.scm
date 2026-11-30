@@ -246,6 +246,18 @@
                                define-record-type import begin-for-syntax))
       #f))
 
+; A value binding shadows a definition keyword: the shared frontend resolves
+; the head binding before treating a form as a phase/definition form (as
+; head-is-core? does for compiled code).  Rejecting by raw head symbol would
+; make (begin-for-syntax 1 2) an immutable-environment error in a frozen
+; environment that imports begin-for-syntax as a procedure.
+(define (eval-frozen-definition? expression environment)
+  (if (eval-definition-form? expression)
+      (not (frontend-head-value-bound?
+             (eval-environment-frontend-session environment)
+             (symbol->string (car expression))))
+      #f))
+
 ; Every value of the last form is returned (it runs in tail position).
 (define (eval-run-forms forms environment)
   (cond
@@ -268,7 +280,7 @@
       (eval-frozen-expression expression environment)))
 
 (define (eval-frozen-expression expression environment)
-  (if (eval-definition-form? expression)
+  (if (eval-frozen-definition? expression environment)
       (error "eval: immutable environment")
       (eval-expanded (eval-expand expression environment) environment)))
 

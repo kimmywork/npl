@@ -58,6 +58,10 @@
     (list (magnitude -3) (magnitude z) (magnitude -5/2)
           (angle -1) (angle i) (make-polar 2 0) (make-polar 2.0 0)
           (real-part z) (imag-part z)))))
+; A scaled magnitude must not divide an infinite component by itself.
+(define r11b (report 'magnitude-infinite
+  (list (magnitude (make-rectangular +inf.0 1.0))
+        (magnitude (make-rectangular 1.0 +inf.0)))))
 (define r12 (report 'text-errors
   (list (guard (e ((error-object? e) 'error)) (read-string -1 (open-input-string "")))
         (guard (e ((error-object? e) 'error)) (write-string 1))

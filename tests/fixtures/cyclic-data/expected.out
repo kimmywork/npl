@@ -11,3 +11,4 @@
 (read-back (p q #t))
 (equal-cycles (#t #t #f #f #t #t))
 (equal-acyclic (#t #t #f))
+(literal-vector-cycle #t)

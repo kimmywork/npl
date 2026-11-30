@@ -42,7 +42,7 @@
 (string-fold-right npl/data/collection npl/string npl/string/cursor npl/string/immutable)
 (string-foldcase npl/string/immutable scheme/char)
 (string-for-each-index npl/string npl/string/immutable)
-(string-hash npl/hashtable npl/string)
+(string-hash npl/hash npl/string)
 (string-index npl/string npl/string/cursor npl/string/immutable)
 (string-index-right npl/string npl/string/cursor npl/string/immutable)
 (string-join npl/string npl/string/cursor npl/string/immutable)

@@ -89,6 +89,42 @@
   (if (raw-less exponent 0)
       (rational-divide 1 (power-loop base (raw-subtract 0 exponent) 1))
       (power-loop base exponent 1)))
+
+; log(n/d) for an exact real, computed as log(m) + k*log(2) where
+; m = (n/d)/2^k lies in [1,2).  Converting an exact rational larger than
+; 2^1024 (or smaller than 2^-1075) straight to binary64 clamps to +inf.0 or
+; 0.0, so (expt (expt 2 2000) 1/2) lost its finite 2^1000 result.  The
+; string radix gives an O(1) estimate of k; a small correction finds the
+; exact power of two and m stays exactly representable as a double.
+(define (exact-log-scale n d k)
+  (let ((p (integer-power 2 k)))
+    (cond ((not (raw-less n (raw-multiply (raw-multiply d p) 2)))
+           (exact-log-scale n d (raw-add k 1)))
+          ((raw-less n (raw-multiply d p))
+           (exact-log-scale n d (raw-subtract k 1)))
+          (else k))))
+
+(define (exact-log-mantissa n d k)
+  (if (raw-less k 0)
+      (rational-divide (raw-multiply n (integer-power 2 (raw-subtract 0 k))) d)
+      (rational-divide n (raw-multiply d (integer-power 2 k)))))
+
+(define (exact-positive-log base)
+  (let* ((n (numerator base))
+         (d (denominator base))
+         (bn (string-length (npl_number_to_string_radix n 2)))
+         (bd (string-length (npl_number_to_string_radix d 2)))
+         (k (exact-log-scale n d (raw-subtract bn bd))))
+    (raw-add (npl_inexact_op 14 (exact-log-mantissa n d k))
+             (raw-multiply k (npl_inexact_op 14 2.0)))))
+
+(define (exact-log base)
+  (if (negative? base)
+      ; log(-x) = log(x) + i*pi; keep the complex domain that clog supplies.
+      (make-rectangular (exact-positive-log (abs base))
+                        3.141592653589793)
+      (exact-positive-log base)))
+
 (define (expt base exponent)
   (if (if (number? base) (number? exponent) #f)
       (if (integer? exponent)
@@ -102,7 +138,10 @@
                       (argument-error "expt" "zero raised to non-positive power"
                                       exponent)))
               (npl_inexact_op 13
-                (raw-multiply exponent (npl_inexact_op 14 base)))))
+                (raw-multiply exponent
+                  (if (if (exact? base) (real? base) #f)
+                      (exact-log base)
+                      (npl_inexact_op 14 base))))))
       (argument-error "expt" "expected a number"
                       (if (number? base) exponent base))))
 (define (square value) (if (number? value) (raw-multiply value value)

@@ -508,7 +508,9 @@
               ()))))
       (let ((name (control-fresh-name "_npl_if_k_")))
         (cons 214
-          (cons (cons (cons (control-symbol name) continuation) ())
+          (cons (cons (cons (control-symbol name)
+                            (control-segment continuation))
+                      ())
                 (cons (cons (control-cps-if-branches
                               test expression (control-symbol name))
                             ())

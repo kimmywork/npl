@@ -17,6 +17,10 @@
 #include "thread.h"
 #include <pthread.h>
 #include <sched.h>
+#include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 static pthread_mutex_t g_shared_lock;
 static pthread_once_t g_shared_once = PTHREAD_ONCE_INIT;
@@ -28,6 +32,18 @@ static void init_shared_lock(void)
     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&g_shared_lock, &attr);
     pthread_mutexattr_destroy(&attr);
+}
+
+/* Bounded sleep: a waiter must wake even while another thread holds the
+ * lock across a blocking read, so cancellation is observed promptly. */
+static void shared_lock_pause(void)
+{
+#ifdef _WIN32
+    Sleep(1);
+#else
+    struct timespec pause = { 0, 1000000L }; /* 1 ms */
+    (void)nanosleep(&pause, NULL);
+#endif
 }
 
 void npl_shared_lock(void)
@@ -42,11 +58,22 @@ void npl_shared_lock(void)
         npl_safepoint_poll();
         sched_yield();
     }
-    /* Park for STW GC and sleep in the OS mutex instead of burning 100% CPU
-     * when another thread holds g_shared_lock across blocking I/O. */
+    /* Publish ONE blocking snapshot for STW GC, then keep every wait
+     * bounded: retry the lock between short sleeps instead of sleeping in
+     * pthread_mutex_lock until the holder finishes.  A cancelled waiter can
+     * therefore be terminated while another thread still holds the lock.
+     * npl_safepoint_poll skips the GC park for a blocked thread and the
+     * cooperative-termination landing in thread-entry.c calls
+     * npl_gc_block_end() if a poll longjmps out of here. */
     npl_gc_block_begin();
-    pthread_mutex_lock(&g_shared_lock);
-    context->shared_depth++;
+    for (;;) {
+        if (pthread_mutex_trylock(&g_shared_lock) == 0) {
+            context->shared_depth++;
+            break;
+        }
+        npl_safepoint_poll();
+        shared_lock_pause();
+    }
     npl_gc_block_end();
 }
 

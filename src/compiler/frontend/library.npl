@@ -254,23 +254,28 @@
                 (car (cdr (cdr spec))))))
       (if (not (datum-symbol? external))
           (fatal "export rename needs identifiers"))
-      (let ((value (lookup-value-binding internal value-env)))
-        (if (> (string-length value) 0)
-            (begin
-              (register-numeric-alias!
-                (datum-symbol-name external)
-                (datum-symbol-name internal)
-                value)
-              (library-binding (datum-symbol-name external) 1 value))
-            (let ((macro (lookup-macro-cell internal macro-env)))
-              (if (not (null? macro))
-                  (library-binding
-                    (datum-symbol-name external) 2 macro)
-                  (if (core-syntax-name? (datum-symbol-name internal))
-                      (library-binding (datum-symbol-name external) 2
-                        (cell (make-core-syntax (datum-symbol-name internal))))
+      ;; A core form must keep its core-syntax binding even when the library
+      ;; declares a placeholder under the same name (for example the
+      ;; with-continuation-mark fallbacks in (npl control marks)).  Exporting
+      ;; that macro instead would turn every use into a syntax-error, because
+      ;; the expander lowers these forms by their core name.
+      (if (core-syntax-name? (datum-symbol-name internal))
+          (library-binding (datum-symbol-name external) 2
+            (cell (make-core-syntax (datum-symbol-name internal))))
+          (let ((value (lookup-value-binding internal value-env)))
+            (if (> (string-length value) 0)
+                (begin
+                  (register-numeric-alias!
+                    (datum-symbol-name external)
+                    (datum-symbol-name internal)
+                    value)
+                  (library-binding (datum-symbol-name external) 1 value))
+                (let ((macro (lookup-macro-cell internal macro-env)))
+                  (if (null? macro)
                       (fatal (string-append "unknown export: "
-                               (datum-symbol-name internal)))))))))))
+                               (datum-symbol-name internal)))
+                      (library-binding
+                        (datum-symbol-name external) 2 macro)))))))))
 
 (define (library-export-bindings specs value-env macro-env)
   (if (null? specs)

@@ -3,9 +3,11 @@
         (scheme file)
         (scheme process-context)
         (only (scheme base)
-              + - = car cdr close-input-port close-output-port eof-object?
-              eq? eqv? guard newline null? read-char string? string=?
-              symbol->string vector-ref write-char))
+              + - = > car cdr close-input-port close-output-port cond
+              cons eof-object? eq? eqv? guard newline not null? pair?
+              read-char string? string=? symbol->string vector?
+              vector-length vector-ref write-char bytevector?
+              bytevector-length bytevector-u8-ref))
 
 (include "framework.npl")
 

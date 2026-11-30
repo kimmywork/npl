@@ -1,0 +1,5 @@
+(empty-at1 #f)
+(empty-ar64 0.0)
+(empty-au8 0)
+(shared-kind rejected)
+(nested-shared-kind rejected)

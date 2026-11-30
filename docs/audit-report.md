@@ -43,8 +43,8 @@
 - [x] `lib/npl/test/property.sld`：修复 `symbol-generator` 必崩 Bug 与 `complex-generator` / `number-generator` 敷衍别名。
 - [x] `lib/npl/time.sld`：修复 `normalize-time` 与 `iso-week-number` 符号反转。
 - [x] `lib/npl/comparator.sld`、`lib/npl/data/map/submapping.scm`、`lib/npl/data/bag.sld`、`lib/npl/data/generator.sld`、`lib/npl/data/bitvector/core.scm`、`lib/npl/vector.sld`、`lib/npl/ffi.sld`、`lib/npl/unix.sld`、`lib/scheme/r5rs.sld`、`lib/scheme/complex.sld`、`lib/scheme/text-io.scm`：完成高危逻辑、越界、Windows LLP64、CRLF 与特征对齐修复。
-- [x] `lib/npl/hashtable.scm` + `lib/npl/hashtable.sld` + `lib/npl/internal/hash.sld` + `lib/npl/comparator.sld`：支持 SRFI 128 Comparator（`make-hash-table`、`hash-table`、`hash-table-unfold`、`alist->hash-table`、`hash-table=?`、`hash-table-map`）与 `hash` 可选 `bound` 参数，同时保持绑定同一性且无循环依赖。
-- [x] `lib/npl/time.sld`：补齐 `time-tai` / `time-thread` 时钟及 `time-monotonic->time-utc` / `time-monotonic->date` 纪元换算。
+- [x] `lib/npl/hashtable.scm` + `lib/npl/hashtable.sld` + `lib/npl/hash.sld` + `lib/npl/comparator.sld`：支持 SRFI 128 Comparator（`make-hash-table`、`hash-table`、`hash-table-unfold`、`alist->hash-table`、`hash-table=?`、`hash-table-map`）与 `hash` 可选 `bound` 参数，同时保持绑定同一性且无循环依赖。共享 hash 库位于 `(npl hash)`（layer 2），因为 `(npl internal ...)` 只允许依赖 primitive 层。
+- [x] `lib/npl/time.sld`：补齐 `time-tai` 时钟及 `time-monotonic->time-utc` / `time-monotonic->date` 纪元换算。`time-thread` 需要当前线程的 CPU 时钟；原生包尚无该 selector，因此 `current-time` / `time-resolution` 对 `'time-thread` 明确报 unsupported-clock 错误，不再用 `CLOCK_MONOTONIC` 的 uptime 冒充。
 - [x] `lib/npl/lambda.sld` + `lib/npl/data/stream/derived.scm` + `lib/npl/data/bitvector/core.scm` + `lib/scheme/rational.scm` + `lib/scheme/load.sld`：修复 `(λ x (+ x 1))`、`stream-unfolds` 急切二次调用、多 bitvector 最短长度边界、非整数/复数 `expt`、`load` 可选环境参数。
 - [x] `lib/npl/test/core.scm`：`test-skip` 真正跳过 thunk 执行而非先跑再丢弃。
 - [ ] `src/compiler/frontend/derived.npl`：`make-parameter`、`make-promise`、`promise?`、`force` 导出为一等过程而非仅限宏。
@@ -74,13 +74,13 @@
 - [x] `src/compiler/frontend/expand.npl:318-333`：`body-defined-identifiers` 深入 `(begin (define ...))` 预先收集内部定义绑定。
 - [x] `src/compiler/frontend/control.npl`：修复非尾调用 `if` 的 $O(2^N)$ 续延复制膨胀，并为 `call-with-values`/`dynamic-wind`/`with-exception-handler` 包装裸原语头。
 - [x] `src/compiler/frontend/expand-values.npl` + `derived.npl`：支持 `let-values`/`let*-values` 点对与 rest 形参。
-- [x] `src/compiler/frontend/library.npl:255-272`：`library-export-binding` 优先查找本库绑定而非硬覆盖为核心语法。
+- [x] `src/compiler/frontend/library.npl:255-272`：核心语法导出保持 core-syntax 优先。曾改为优先本库 value/macro 绑定，导致 `(npl control marks)` 的 `with-continuation-mark` 占位宏被当作真实宏导出、`control-marks` REPL fixture 全线失败；已回退该优先级，`(npl control fluids)` 的 `set!` 仍由核心 `set!` 的 fluid 绑定语义正确处理。
 
 ---
 
 ## 三、性能瓶颈与 `ast-grep` 防线
 
-- [x] `runtime/shared-lock.c`：消除 `g_shared_lock` 100% CPU 忙等自旋（短自旋后 GC-park + 内核阻塞）。
+- [x] `runtime/shared-lock.c`：消除 `g_shared_lock` 100% CPU 忙等自旋（短自旋 + 单个 GC-block 快照下的 1 ms 有界睡眠 + `trylock`/`npl_safepoint_poll()` 重试），使等待线程在持锁线程做阻塞 I/O 时仍能响应 `thread-terminate!`。
 - [x] `runtime/number_read.c`：`npl_integer_from_string` 9 位打包 $O(N)$ 解析。
 - [x] `lib/scheme/vector.scm`：`make-bytevector` / `bytevector-copy` / `bytevector-copy!` / `bytevector-append` 去除 cons 链表分配。
 - [x] `lib/npl/data/bitvector/core.scm`：移除 `make-bitvector/*/generator` 的 `call/cc` 协程。
@@ -89,3 +89,13 @@
 - [ ] `lib/npl/sort.sld`：`vector-find-median!` 改用 `vector-select-range!`。
 - [ ] `src/compiler/frontend/primitive-table.npl` + `src/compiler/backend/state.npl`：热点线性表改哈希表（`SYMS`/`KEYWORDS`/`PRIMITIVE-TABLE`）。
 - [ ] `tools/ast-grep/rules/`：扩大 `c-no-unboxed-64bit-stat-field`、`c-no-mutable-static-array`、`scheme-no-redefine-shared-util` 覆盖面，并补齐 `lib/**/native/` GC root 与 `tools/` 检查规则。
+
+---
+
+## 四、PR #15 构建 / Review 修复与验证
+
+- [x] `bootstrap/current.ssa` 重新 relay（`--relay-codegen`，gen2 == gen3，SHA-256 `00acb22ffd70cf8c50b62246f6222ca3adaa9f2d3b4c5c73ad30d0b861384398`，320200 行）；此前提交的 seed 与 `src/compiler/**` 源不一致。新增 `.gitattributes` 固定该文件的 LF 行尾。
+- [x] 构建问题：共享 hash 库移到 `(npl hash)`（消除 layer violation）、同步 `coverage-baseline.scm` 与 `export-origin-exceptions.scm`、`lib/npl/test/core.scm` 去掉不在默认环境中的 `equal?`、补齐 `standard-io.npl` 受限 import、更新 `check_full_compiler.sh` 的冲突消息与错误 arity 结构断言。
+- [x] Review 问题：空类型化原型填充与共享视图类型、`magnitude` 无穷分量、精确大数 `expt` 缩放对数、`time-thread` 假实现、循环向量字面量恒等性、冻结环境 `begin-for-syntax` 影子绑定、frontend 线性 seen 表改 identity memo 与会话状态 staging、`match-quasiquote` 续延参数、`expand-body` begin 展平、`control-segment`、C 桩注释转义、Smith 复数除法下溢、`npl_shared_lock` 取消响应。
+- [x] 回归：`array-prototypes` / `exact-expt-scale` 新 fixture；`cyclic-data` / `definition-macros` / `match-extensions` / `time` / `text-io-time` 差分用例；`blocking_io_test` 取消用例、`numeric_stress` 复数除法用例、`control-segment` SSA 结构检查；新增 3 条 `ast-grep` 规则（含正/负用例）。
+- [x] 验证：`./tools/run_tests.sh` 全部 suite PASS；`./tools/ast-grep/lint.sh` 34/34 PASS；`./tools/check_current_fixed_point.sh` PASS。

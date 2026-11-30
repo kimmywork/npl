@@ -334,6 +334,50 @@ static void rectangular(void)
     npl_gc_unroot(&i);
 }
 
+/* Smith's division must keep the real cross term when d/c (or c/d)
+ * underflows to zero; the unguarded ratio loses it. */
+static void complex_division(void)
+{
+    NplVal num = npl_complex_make(npl_float(0.0), npl_float(1e308));
+    npl_gc_root(&num);
+    NplVal den = npl_complex_make(npl_float(1e100), npl_float(1e-300));
+    npl_gc_root(&den);
+    NplVal q = npl_number_div(num, den);
+    npl_gc_root(&q);
+    double re = npl_real_double(npl_complex_real(q));
+    double im = npl_real_double(npl_complex_imag(q));
+    check(npl_complex_p(q) == npl_true() && re > 9e-193 && re < 1.1e-191,
+          "complex division keeps the underflowed real cross term");
+    check(im > 9e207 && im < 1.1e209,
+          "complex division keeps the imaginary magnitude");
+
+    /* Mirrored case: c/d underflows, the imaginary cross term survives. */
+    NplVal den2 = npl_complex_make(npl_float(1e-300), npl_float(1e100));
+    npl_gc_root(&den2);
+    NplVal q2 = npl_number_div(npl_complex_make(npl_float(1e308),
+                                               npl_float(0.0)), den2);
+    npl_gc_root(&q2);
+    double im2 = npl_real_double(npl_complex_imag(q2));
+    check(im2 < -9e207 && im2 > -1.1e209,
+          "complex division keeps the mirrored cross term");
+
+    /* Smith's overflow protection must not regress. */
+    NplVal one = npl_complex_make(npl_float(1e300), npl_float(1e300));
+    npl_gc_root(&one);
+    NplVal same = npl_number_div(one, one);
+    npl_gc_root(&same);
+    check(npl_complex_p(same) == npl_true() &&
+          npl_real_double(npl_complex_real(same)) == 1.0,
+          "complex division still protects against c^2+d^2 overflow");
+    npl_gc_unroot(&same);
+    npl_gc_unroot(&one);
+    npl_gc_unroot(&q2);
+    npl_gc_unroot(&den2);
+    npl_gc_unroot(&q);
+    npl_gc_unroot(&den);
+    npl_gc_unroot(&num);
+}
+
 static void ports(void)
 {
     const char *expected = "1234567890123456789012345678901234567890";
@@ -476,6 +520,7 @@ int main(int argc, char **argv)
     inexact();
     branches();
     rectangular();
+    complex_division();
     ports();
     printf("numeric substrate: PASS (%u checks)\n", checks);
     return 0;
