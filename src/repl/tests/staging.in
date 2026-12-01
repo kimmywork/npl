@@ -3,6 +3,8 @@
 ; phase frame in an earlier form.
 (import (scheme base) (scheme write))
 (begin-for-syntax (define helper 1))
+; A frozen literal in the phase frame must survive the restore untouched.
+(begin-for-syntax (define items '(1 2)))
 (define-syntax m (lambda (stx) helper))
 (write (m)) (newline)
 (begin (begin-for-syntax (set! helper 2)) (quote 1 2))
@@ -14,3 +16,5 @@
 (write (m2)) (newline)
 (begin-for-syntax (set! helper 4))
 (write (m2)) (newline)
+; Another failed expansion rolls back over the frozen literal as well.
+(quote 1 2)

@@ -191,9 +191,16 @@
       (if (null? snapshot)
           #t
           (begin
+            ; Write only fields that actually changed.  Quoted phase values
+            ; are frozen literal pairs; set-car! on an unchanged one would
+            ; raise "cannot mutate a literal" and abort the rollback.
             (let ((entry (car snapshot)))
-              (set-car! (car entry) (car (cdr entry)))
-              (set-cdr! (car entry) (car (cdr (cdr entry)))))
+              (if (eq? (car (car entry)) (car (cdr entry)))
+                  #t
+                  (set-car! (car entry) (car (cdr entry))))
+              (if (eq? (cdr (car entry)) (car (cdr (cdr entry))))
+                  #t
+                  (set-cdr! (car entry) (car (cdr (cdr entry))))))
             (frontend-restore-snapshot (cdr snapshot)))))
 
     (define (frontend-copy-session session)
@@ -451,20 +458,30 @@
 
     (define (frontend-expand-datum session datum)
       (let ((previous (frontend-current-state))
-            (staging (frontend-copy-session session)))
+            (staging (frontend-copy-session session))
+            (snapshot (cell ()))
+            (committed #f))
         (dynamic-wind
-          (lambda () (frontend-activate-state! staging))
           (lambda ()
-            (let ((snapshot (frontend-snapshot-phase-env)))
-              (let ((result
-                      (with-frontend-errors
-                        (lambda ()
-                          (frontend-expand-form
-                            staging (frontend-runtime->datum datum))))))
-                (if (frontend-error? result)
-                    (frontend-restore-snapshot snapshot)
-                    (begin
-                      (frontend-capture-state! staging)
-                      (frontend-commit-session! staging session)))
-                result)))
-          (lambda () (frontend-activate-state! previous)))))))
+            (frontend-activate-state! staging)
+            (cell-set! snapshot (frontend-snapshot-phase-env)))
+          (lambda ()
+            (let ((result
+                    (with-frontend-errors
+                      (lambda ()
+                        (frontend-expand-form
+                          staging (frontend-runtime->datum datum))))))
+              (if (not (frontend-error? result))
+                  (begin
+                    (frontend-capture-state! staging)
+                    (frontend-commit-session! staging session)
+                    (set! committed #t)))
+              result))
+          ; A primitive error can escape the value thunk through the runtime
+          ; handler stack without producing a frontend-error object.  The
+          ; after thunk restores the phase snapshot on ANY abnormal exit.
+          (lambda ()
+            (if (not committed)
+                (frontend-restore-snapshot (cell-get snapshot))
+                #t)
+            (frontend-activate-state! previous)))))))
