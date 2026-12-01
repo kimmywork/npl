@@ -44,8 +44,13 @@
                            (numeric-alias-primitive-name
                              (cdr head))) 0)
                       (emit-numeric-alias-tail (cdr head) ops argv)
-                      (emit-tail-request-function (cdr head)
-                        (number->string count) argv))
+                      (if (registered-arity-accepts?
+                            (lookup-func-arity (cdr head)) count)
+                          (emit-tail-request-function (cdr head)
+                            (number->string count) argv)
+                          (func-line
+                            (string-append "call $npl_wrong_argument_count(l "
+                                           (number->string count) ")"))))
                   (let ((closure (symbol-value (cdr head) env)))
                     (func-line
                       (string-append

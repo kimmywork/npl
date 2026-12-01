@@ -87,7 +87,11 @@ NplVal npl_set_command_line(NplVal arguments) {
 
 NplVal npl_read_file(NplVal path) {
     char *buf = npl_c_string_internal(npl_require_bytes_internal(path, "read-file"));
+#ifdef _WIN32
+    FILE *fp = npl_win32_fopen(buf, "rb");
+#else
     FILE *fp = fopen(buf, "rb");
+#endif
     free(buf);
     if (!fp) npl_primitive_file_error("read-file", "cannot open file", path);
     /* fopen() accepts directories on Linux, where ftell() then reports a
@@ -246,7 +250,9 @@ NplVal npl_process_run(NplVal arguments, NplVal output_path)
      * block_end so a longjmp cannot leave the blocked state set. */
     int wait_result;
     npl_gc_block_begin();
-    wait_result = waitpid(child, &status, 0);
+    do {
+        wait_result = waitpid(child, &status, 0);
+    } while (wait_result < 0 && errno == EINTR);
     npl_gc_block_end();
     if (wait_result < 0)
         npl_primitive_error("run-process", "wait failed", arguments);
@@ -314,7 +320,9 @@ NplVal npl_process_run_full(NplVal arguments, NplVal input_path,
      * and park (see npl_process_run). */
     int wait_result;
     npl_gc_block_begin();
-    wait_result = waitpid(child, &status, 0);
+    do {
+        wait_result = waitpid(child, &status, 0);
+    } while (wait_result < 0 && errno == EINTR);
     npl_gc_block_end();
     if (wait_result < 0)
         npl_primitive_error("run-process*", "wait failed", arguments);
@@ -369,7 +377,11 @@ NplVal npl_get_environment_variables(void)
 NplVal npl_file_exists(NplVal path_value)
 {
     char *path = npl_c_string_internal(process_string(path_value, "file-exists?"));
+#ifdef _WIN32
+    int exists = npl_win32_file_exists(path);
+#else
     int exists = access(path, F_OK) == 0;
+#endif
     free(path);
     return exists ? npl_true() : npl_false();
 }
@@ -377,7 +389,11 @@ NplVal npl_file_exists(NplVal path_value)
 NplVal npl_delete_file(NplVal path_value)
 {
     char *path = npl_c_string_internal(process_string(path_value, "delete-file"));
+#ifdef _WIN32
+    int failed = npl_win32_unlink(path) != 0;
+#else
     int failed = unlink(path) != 0;
+#endif
     free(path);
     if (failed)
         npl_primitive_file_error("delete-file", "cannot delete file",

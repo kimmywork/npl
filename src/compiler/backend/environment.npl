@@ -169,18 +169,19 @@
 
 (define (bind-variadic-params params env)
   (let ((fixed (variadic-fixed-parameters params)))
-    (let ((fixed-env (bind-generic-params fixed 0 env)))
-      (let ((rest-value (new-tmp)))
-        (func-line
-          (string-append rest-value
-            " =l call $npl_rest_arguments(l %npl_argc, l %npl_argv, l "
-            (number->string (count-up fixed 0)) ", l 1)"))
-        (let ((continuation-value (load-last-argv)))
-          (env-bind
-            (env-bind fixed-env
-              (cdr (variadic-rest-parameter params)) rest-value)
-            (cdr (variadic-continuation-parameter params))
-            continuation-value))))))
+    (let ((rest-value (new-tmp)))
+      ; Validate argc via npl_rest_arguments before reading fixed argv slots.
+      (func-line
+        (string-append rest-value
+          " =l call $npl_rest_arguments(l %npl_argc, l %npl_argv, l "
+          (number->string (count-up fixed 0)) ", l 1)"))
+      (let ((fixed-env (bind-generic-params fixed 0 env))
+            (continuation-value (load-last-argv)))
+        (env-bind
+          (env-bind fixed-env
+            (cdr (variadic-rest-parameter params)) rest-value)
+          (cdr (variadic-continuation-parameter params))
+          continuation-value)))))
 
 (define (bind-generic-params params index env)
   (if (variadic-parameters? params)

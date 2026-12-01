@@ -23,9 +23,10 @@
                   call/cc call-with-current-continuation)
           (npl control))
   (begin
-    ;; The expander recognizes with-continuation-mark as a core form.  This
-    ;; definition exists for export resolution and metadata; the fallback is
-    ;; only reached if a non-core expander fails to intercept it.
+    ;; The expander recognizes with-continuation-mark as a core form.  These
+    ;; definitions exist for export resolution and metadata; the fallback is
+    ;; only reached if a non-core expander fails to intercept the head.  The
+    ;; frontend exports the core-syntax binding, not this placeholder macro.
     (define-syntax with-continuation-mark
       (syntax-rules ()
         ((_ key value body)

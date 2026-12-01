@@ -162,7 +162,6 @@
     (let ((variables
             (validate-pattern-list (cdr pattern)
                                    literals ellipsis 0 ())))
-      (cell-set! TEMPLATE-BUDGET 2000)
       (validate-template (car (cdr rule)) variables ellipsis literals 0)
       (cons pattern
         (cons (car (cdr rule))
@@ -211,13 +210,7 @@
                                          literals depth))
               (template-driver? templates variables ellipsis literals depth)))))
 
-(define TEMPLATE-BUDGET (cell 0))
-
 (define (validate-template template variables ellipsis literals depth)
-  (if (<= (cell-get TEMPLATE-BUDGET) 0)
-      #t
-      (begin
-        (cell-set! TEMPLATE-BUDGET (- (cell-get TEMPLATE-BUDGET) 1))
   (cond
     ((datum-symbol? template)
      (let ((descriptor
@@ -231,9 +224,10 @@
     ((datum-vector? template)
      (validate-template-list (datum-vector-items template)
                              variables ellipsis literals depth))
+    ((syntax-atomic? template) #t)
     ((pair? template)
      (validate-template-list template variables ellipsis literals depth))
-    (else #t)))))
+    (else #t)))
 
 (define (ellipsis-count-from templates ellipsis literals count)
   (if (pair? templates)

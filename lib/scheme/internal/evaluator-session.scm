@@ -243,7 +243,19 @@
 (define (eval-definition-form? expression)
   (if (pair? expression)
       (memq (car expression) '(define define-syntax define-values
-                               define-record-type))
+                               define-record-type import begin-for-syntax))
+      #f))
+
+; A value binding shadows a definition keyword: the shared frontend resolves
+; the head binding before treating a form as a phase/definition form (as
+; head-is-core? does for compiled code).  Rejecting by raw head symbol would
+; make (begin-for-syntax 1 2) an immutable-environment error in a frozen
+; environment that imports begin-for-syntax as a procedure.
+(define (eval-frozen-definition? expression environment)
+  (if (eval-definition-form? expression)
+      (not (frontend-head-value-bound?
+             (eval-environment-frontend-session environment)
+             (symbol->string (car expression))))
       #f))
 
 ; Every value of the last form is returned (it runs in tail position).
@@ -268,7 +280,7 @@
       (eval-frozen-expression expression environment)))
 
 (define (eval-frozen-expression expression environment)
-  (if (eval-definition-form? expression)
+  (if (eval-frozen-definition? expression environment)
       (error "eval: immutable environment")
       (eval-expanded (eval-expand expression environment) environment)))
 
@@ -286,7 +298,11 @@
           (eval-load-forms port environment)))))
 
 (define (eval-load-file filename environment)
-  (eval-load-forms (open-input-file filename) environment))
+  (let ((port (open-input-file filename)))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda () (eval-load-forms port environment))
+      (lambda () (close-input-port port)))))
 
 ; Text of an uncaught raise, as compiled programs report it
 ; (npl_report_error_object): the message, then ": " and each irritant.

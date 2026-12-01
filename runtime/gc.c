@@ -408,6 +408,10 @@ static void collect(int minor)
         npl_safepoint_poll();
         sched_yield();
     }
+    if (minor && !npl_gc_minor_due_internal()) {
+        npl_collect_unlock();
+        return;
+    }
     npl_gc_stop_world();
     npl_heap_lock();
 

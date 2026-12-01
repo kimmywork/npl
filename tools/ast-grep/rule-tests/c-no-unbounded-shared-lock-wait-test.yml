@@ -1,0 +1,10 @@
+id: c-no-unbounded-shared-lock-wait
+valid:
+  - 'if (pthread_mutex_trylock(&g_shared_lock) == 0) { context->shared_depth++; return; }'
+  - 'shared_lock_pause();'
+  - 'pthread_mutex_lock(&other_lock);'
+  - 'if (pthread_mutex_trylock(&g_shared_lock) != 0) sched_yield();'
+invalid:
+  - 'npl_gc_block_begin(); pthread_mutex_lock(&g_shared_lock); npl_gc_block_end();'
+  - 'if (pthread_mutex_lock(&g_shared_lock) != 0) return 1;'
+  - '(void)pthread_mutex_lock(&g_shared_lock);'

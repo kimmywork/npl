@@ -16,6 +16,10 @@
 (define-c-function split "demo_split" (int64 pointer-out pointer-out) -> void)
 (define-c-function c-strlen "strlen" (string) -> size_t)
 (define-c-function c-abs "abs" (int) -> int)
+; Names with a trailing backslash or a line terminator must not splice into,
+; or forge, the generated C source through the // comment.
+(define-c-function |probe?\x5c;| "demo_noop_a" () -> int)
+(define-c-function |probe\xa;forged| "demo_noop_b" () -> int)
 
 (define (show label value) (write (list label value)) (newline))
 (define (message thunk)

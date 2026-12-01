@@ -17,9 +17,10 @@
     (define ARRAY-TAG 'npl-array-literal-5f8d)
 
     (define-record-type array-record
-      (make-array-record kind base mapper dimensions content)
+      (make-array-record kind proto base mapper dimensions content)
       array-record?
       (kind array-kind)
+      (proto array-proto)
       (base array-base)
       (mapper array-mapper)
       (dimensions array-dimensions-list)
@@ -53,6 +54,30 @@
 
     (define (array-error who message . irritants)
       (apply error (string-append who ": " message) irritants))
+
+    (define (valid-prototype-element? kind item)
+      (cond ((not kind) #t)
+            ((eq? kind 'at1) (boolean? item))
+            ((eq? kind 'au8) (and (exact-integer? item) (<= 0 item 255)))
+            ((eq? kind 'au16) (and (exact-integer? item) (<= 0 item 65535)))
+            ((eq? kind 'au32) (and (exact-integer? item) (<= 0 item 4294967295)))
+            ((eq? kind 'au64)
+             (and (exact-integer? item) (<= 0 item 18446744073709551615)))
+            ((eq? kind 'as8) (and (exact-integer? item) (<= -128 item 127)))
+            ((eq? kind 'as16) (and (exact-integer? item) (<= -32768 item 32767)))
+            ((eq? kind 'as32)
+             (and (exact-integer? item) (<= -2147483648 item 2147483647)))
+            ((eq? kind 'as64)
+             (and (exact-integer? item)
+                  (<= -9223372036854775808 item 9223372036854775807)))
+            ((or (eq? kind 'ar32) (eq? kind 'ar64)) (real? item))
+            ((or (eq? kind 'ac32) (eq? kind 'ac64)) (number? item))
+            (else #t)))
+
+    (define (check-prototype-element who kind item)
+      (if (not (valid-prototype-element? kind item))
+          (array-error who "element incompatible with array prototype"
+                       kind item)))
 
     (define (array-rank value)
       (cond ((array-literal? value)
@@ -155,6 +180,8 @@
                     (check-indices "array-set!"
                                    (array-dimensions-list value)
                                    indices)
+                    (check-prototype-element "array-set!"
+                                             (array-proto value) item)
                     (vector-set! (array-content value)
                                  (flat-index (list->vector
                                               (array-dimensions-list value))
@@ -168,6 +195,8 @@
                     (apply array-set! (array-base value) item
                            (apply (array-mapper value) indices)))
                    ((null? indices)
+                    (check-prototype-element "array-set!"
+                                             (array-proto value) item)
                     (set-array-content! value item)
                     item)
                    (else
@@ -175,7 +204,11 @@
                                  "rank-0 array takes no indices" indices))))
             ((prototype? value)
              (if (null? indices)
-                 (begin (set-prototype-value! value item) item)
+                 (begin
+                   (check-prototype-element "array-set!"
+                                            (prototype-kind value) item)
+                   (set-prototype-value! value item)
+                   item)
                  (array-error "array-set!" "prototype takes no indices")))
             ((vector? value)
              (if (and (pair? indices) (null? (cdr indices)))
@@ -201,27 +234,38 @@
               ((exact-natural? (car items)) (loop (cdr items)))
               (else (array-error who "invalid dimension" (car items))))))
 
+    ; An empty typed prototype still constrains its element kind.  SRFI 47
+    ; leaves the initial contents unspecified, so choose the kind's own zero
+    ; instead of the integer 0, which is not a valid at1 (boolean) element.
+    (define (prototype-zero-fill kind)
+      (cond ((eq? kind 'at1) #f)
+            ((or (eq? kind 'ar32) (eq? kind 'ar64)
+                 (eq? kind 'ac32) (eq? kind 'ac64)) 0.0)
+            (else 0)))
+
     (define (prototype-fill prototype)
-      (cond ((prototype? prototype) (prototype-value prototype))
-            ((array-record? prototype)
-             (if (zero? (shape-product (array-dimensions-list prototype)))
-                 0
-                 (apply array-ref prototype
-                        (make-list (array-rank prototype) 0))))
-            ((array-literal? prototype)
-             (if (zero? (vector-length (vector-ref prototype 2)))
-                 0
-                 (apply array-ref prototype
-                        (make-list (array-rank prototype) 0))))
-            ((vector? prototype)
-             (if (zero? (vector-length prototype))
-                 0
-                 (vector-ref prototype 0)))
-            ((string? prototype)
-             (if (zero? (string-length prototype))
-                 #\space
-                 (string-ref prototype 0)))
-            (else (array-error "make-array" "invalid prototype" prototype))))
+      (let ((empty-fill
+              (prototype-zero-fill (prototype-element-kind prototype))))
+        (cond ((prototype? prototype) (prototype-value prototype))
+              ((array-record? prototype)
+               (if (zero? (shape-product (array-dimensions-list prototype)))
+                   empty-fill
+                   (apply array-ref prototype
+                          (make-list (array-rank prototype) 0))))
+              ((array-literal? prototype)
+               (if (zero? (vector-length (vector-ref prototype 2)))
+                   empty-fill
+                   (apply array-ref prototype
+                          (make-list (array-rank prototype) 0))))
+              ((vector? prototype)
+               (if (zero? (vector-length prototype))
+                   empty-fill
+                   (vector-ref prototype 0)))
+              ((string? prototype)
+               (if (zero? (string-length prototype))
+                   #\space
+                   (string-ref prototype 0)))
+              (else (array-error "make-array" "invalid prototype" prototype)))))
 
     (define (shape-product dimensions)
       (let loop ((items dimensions) (total 1))
@@ -229,32 +273,48 @@
             total
             (loop (cdr items) (* total (car items))))))
 
+    (define (prototype-element-kind prototype)
+      (cond ((prototype? prototype) (prototype-kind prototype))
+            ((array-record? prototype)
+             ; A shared view must report the wrapped array's kind, including
+             ; views built on other shared views, so make-array keeps the
+             ; element constraint when a view is used as a prototype.
+             (if (eq? (array-kind prototype) 'shared)
+                 (prototype-element-kind (array-base prototype))
+                 (array-proto prototype)))
+            (else #f)))
+
     (define (make-array prototype . dimensions)
       (check-dimensions "make-array" dimensions)
-      (let ((fill (prototype-fill prototype)))
+      (let ((fill (prototype-fill prototype))
+            (proto-kind (prototype-element-kind prototype)))
+        (check-prototype-element "make-array" proto-kind fill)
         (cond ((null? dimensions)
-               (make-array-record 'rank0 #f #f '() fill))
+               (make-array-record 'rank0 proto-kind #f #f '() fill))
               ((and (string? prototype) (= 1 (length dimensions)))
                (if (char? fill)
                    (make-string (car dimensions) fill)
                    (array-error "make-array"
                                 "string prototype needs a character" fill)))
-              ((= 1 (length dimensions))
+              ((and (not proto-kind) (= 1 (length dimensions)))
                (make-vector (car dimensions) fill))
               (else
                (make-array-record
-                'array #f #f dimensions
+                'array proto-kind #f #f dimensions
                 (make-vector (shape-product dimensions) fill))))))
 
     (define (make-shared-array value mapper . dimensions)
       (if (not (array? value))
           (array-error "make-shared-array" "expected an array" value))
       (check-dimensions "make-shared-array" dimensions)
-      (make-array-record 'shared value mapper dimensions #f))
+      (make-array-record 'shared (prototype-element-kind value)
+                         value mapper dimensions #f))
 
     (define (uniform-prototype kind default)
       (lambda args
-        (make-prototype kind (if (pair? args) (car args) default))))
+        (let ((val (if (pair? args) (car args) default)))
+          (check-prototype-element "make-array" kind val)
+          (make-prototype kind val))))
 
     (define ac64 (uniform-prototype 'ac64 0.0))
     (define ac32 (uniform-prototype 'ac32 0.0))

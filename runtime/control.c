@@ -249,6 +249,7 @@ static void promise_force_step(NplVal context_value, NplVal value)
             break;
         }
         if (promise->state == PROMISE_REDIRECT) {
+            npl_safepoint_poll();
             value = promise->value;
             continue;
         }

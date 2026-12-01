@@ -1,0 +1,11 @@
+id: c-no-unbounded-shared-lock-wait
+language: c
+severity: error
+message: "npl_shared_lock must not block indefinitely in pthread_mutex_lock; a waiting thread cannot observe cooperative cancellation."
+note: >-
+  Loop on pthread_mutex_trylock with npl_safepoint_poll() and a bounded
+  pause published as a GC-blocked snapshot instead.
+files:
+  - runtime/shared-lock.c
+rule:
+  pattern: pthread_mutex_lock(&g_shared_lock)

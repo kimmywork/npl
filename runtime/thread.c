@@ -102,6 +102,7 @@ static NplThreadContext *attach_context(uintptr_t stack_bottom)
     /* Publish the TLS pointer before registering roots: npl_gc_root resolves
      * the current context through it. */
     npl_tls_current_context = context;
+    npl_stack_init_internal(stack_bottom);
     npl_gc_root(&context->current_wind);
     npl_gc_root(&context->current_handler);
     npl_gc_root(&context->current_parameters);

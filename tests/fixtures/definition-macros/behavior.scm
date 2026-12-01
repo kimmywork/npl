@@ -20,6 +20,15 @@
   (define-counter tick)
   (tick)
   (list inner-a inner-b (tick)))
+; A begin containing definitions splices into the body: the syntax keyword
+; must be installed before the earlier procedure definition is expanded.
+(define (begin-wrapped-internal-syntax)
+  (define (get) (answer))
+  (begin
+    (define-syntax answer
+      (syntax-rules ()
+        ((_) 42))))
+  (get))
 (define (definition-results)
   (report 'top (list top-a top-b))
   (report 'body (body-results))
@@ -55,5 +64,6 @@
   (report 'define-values (values-results))
   (report 'nearest-binding (nearest-binding))
   (report 'empty-subpattern (list (count-bindings () 'none)
-                                  (count-bindings ((a 1) (b 2)) (+ a b)))))
+                                  (count-bindings ((a 1) (b 2)) (+ a b))))
+  (report 'begin-wrapped-syntax (begin-wrapped-internal-syntax)))
 (define fixture-result (begin (definition-results) (more-results) 0))

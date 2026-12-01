@@ -4,6 +4,7 @@
           frontend-register-runtime-library!
           frontend-reset-interaction-bindings!
           frontend-require-bound!
+          frontend-head-value-bound?
           frontend-error?
           frontend-error-message
           frontend-set-standard-root!
@@ -116,6 +117,12 @@
       (vector-set! session 17 (cell-get LIBRARY-NEXT-ID))
       (vector-set! session 18 (cell-get TRANSCRIPTION-ALIASES))
       (vector-set! session 19 (cell-get TRANSCRIPTION-MACRO-ALIASES))
+      (vector-set! session 20 (cell-get PHASE-VALUE-ENV))
+      (vector-set! session 21 (cell-get PHASE-MACRO-ENV))
+      (vector-set! session 22 (cell-get SYNTAX-EVAL-LOCAL-MACROS))
+      (vector-set! session 23 (cell-get SYNTAX-SOURCE-MARKS))
+      (vector-set! session 24 (cell-get TOP-DEFINITION-PREFIX))
+      (vector-set! session 25 (cell-get TOP-VALUE-ENVIRONMENT))
       session)
 
     (define (frontend-activate-state! session)
@@ -136,13 +143,82 @@
       (cell-set! LIBRARY-NEXT-ID (vector-ref session 17))
       (cell-set! TRANSCRIPTION-ALIASES (vector-ref session 18))
       (cell-set! TRANSCRIPTION-MACRO-ALIASES (vector-ref session 19))
+      (cell-set! PHASE-VALUE-ENV (vector-ref session 20))
+      (cell-set! PHASE-MACRO-ENV (vector-ref session 21))
+      (cell-set! SYNTAX-EVAL-LOCAL-MACROS (vector-ref session 22))
+      (cell-set! SYNTAX-SOURCE-MARKS (vector-ref session 23))
+      (cell-set! TOP-DEFINITION-PREFIX (vector-ref session 24))
+      (cell-set! TOP-VALUE-ENVIRONMENT (vector-ref session 25))
       session)
 
+    (define (frontend-blank-session)
+      (vector FRONTEND-SESSION-TAG () ()
+              () () 0 () 0 () 1000000000 0 0
+              "" () () () () 0 () ()
+              () () () () "" ()))
+
     (define (frontend-current-state)
-      (frontend-capture-state!
-        (vector FRONTEND-SESSION-TAG () ()
-                () () 0 () 0 () 1000000000 0 0
-                "" () () () () 0 () ())))
+      (frontend-capture-state! (frontend-blank-session)))
+
+    ; Stage a session so a failed expansion cannot commit half of its state.
+    ; frontend-expand-form writes slots 0-2 directly and frontend-capture-
+    ; state! writes the remaining global cells; both must reach the live
+    ; session together, only after lower-program succeeds.
+    ; Phase frames must stay shared with syntax closures captured in an
+    ; earlier form: a deep copy would hide later, successful `set!` updates
+    ; from those closures.  Instead, snapshot every mutable cons cell of the
+    ; phase environment and restore the recorded car/cdr only when an
+    ; expansion fails (syntax-eval-set! uses set-cdr!, syntax-env-set! uses
+    ; set-car!).  An identity memo keeps shared/aliased cells to one entry
+    ; and stops cycles.
+    (define (frontend-snapshot-cons value seen out)
+      (if (not (pair? value))
+          out
+          (if (frontend-memo-find seen value)
+              out
+              (begin
+                (frontend-memo-put! seen value #t)
+                (cons (cons value
+                        (cons (car value) (cons (cdr value) ())))
+                      (frontend-snapshot-cons (car value) seen
+                        (frontend-snapshot-cons (cdr value) seen out)))))))
+
+    (define (frontend-snapshot-phase-env)
+      (frontend-snapshot-cons (cell-get PHASE-VALUE-ENV)
+                              (frontend-memo-make) ()))
+
+    (define (frontend-restore-snapshot snapshot)
+      (if (null? snapshot)
+          #t
+          (begin
+            ; Write only fields that actually changed.  Quoted phase values
+            ; are frozen literal pairs; set-car! on an unchanged one would
+            ; raise "cannot mutate a literal" and abort the rollback.
+            (let ((entry (car snapshot)))
+              (if (eq? (car (car entry)) (car (cdr entry)))
+                  #t
+                  (set-car! (car entry) (car (cdr entry))))
+              (if (eq? (cdr (car entry)) (car (cdr (cdr entry))))
+                  #t
+                  (set-cdr! (car entry) (car (cdr (cdr entry))))))
+            (frontend-restore-snapshot (cdr snapshot)))))
+
+    (define (frontend-copy-session session)
+      (let ((count (vector-length session)))
+        (list->vector
+          (let loop ((index 0))
+            (if (= index count)
+                ()
+                (cons (vector-ref session index)
+                      (loop (+ index 1))))))))
+
+    (define (frontend-commit-session! from to)
+      (let loop ((index 0))
+        (if (= index (vector-length to))
+            to
+            (begin
+              (vector-set! to index (vector-ref from index))
+              (loop (+ index 1))))))
 
     (define (frontend-set-standard-root! root)
       (library-set-standard-root! root))
@@ -156,10 +232,7 @@
 
     (define (make-frontend-session)
       (let ((previous (frontend-current-state))
-            (session
-              (vector FRONTEND-SESSION-TAG () ()
-                      () () 0 () 0 () 1000000000 0 0
-                      "" () () () () 0 () ())))
+            (session (frontend-blank-session)))
         (cell-set! EXPAND-REQUIRE-BOUND 0)
         (cell-set! TRANSCRIPTION-ALIASES ())
         (cell-set! TRANSCRIPTION-MACRO-ALIASES ())
@@ -197,6 +270,13 @@
     (define (frontend-require-bound! session)
       (vector-set! session 11 2)
       session)
+
+    ; Resolve a source name the same way head-is-core? does: a value binding
+    ; under a definition keyword shadows the keyword.  The evaluator uses
+    ; this to reject only genuine definitions in a frozen environment.
+    (define (frontend-head-value-bound? session name)
+      (head-value-bound? (datum-symbol name)
+                         (frontend-session-value-environment session)))
 
     (define (frontend-reset-interaction-bindings! session)
       (vector-set! session 1 '())
@@ -252,12 +332,6 @@
                 session (cdr expanded))
               (lower-program (car expanded))))))
 
-    (define (frontend-runtime-list values)
-      (if (null? values)
-          ()
-          (cons (frontend-datum->runtime (car values))
-                (frontend-runtime-list (cdr values)))))
-
     (define (frontend-runtime-symbol name)
       (string->symbol name))
 
@@ -274,44 +348,140 @@
     (define (frontend-bytevector-items->runtime items)
       (frontend-runtime-bytevector items))
 
+    ; Identity-indexed memo table shared by both datum conversion directions.
+    ; An association list made conversion of large datums quadratic; eq?-keyed
+    ; hash tables keep every node lookup amortized constant time.  Registering
+    ; the destination before converting children preserves sharing and cycles.
+    (define (frontend-memo-make) (npl_make_hash_table 0 #f #f 0))
+    (define (frontend-memo-find memo key)
+      (npl_hash_table_ref memo key #f))
+    (define (frontend-memo-put! memo key destination)
+      (npl_hash_table_set memo key destination))
+
+    (define (frontend-false-list n acc)
+      (if (= n 0) acc (frontend-false-list (- n 1) (cons #f acc))))
+
+    (define (frontend-datum->runtime-seen datum memo)
+      (let ((existing (frontend-memo-find memo datum)))
+        (if existing
+            existing
+            (cond
+              ((number? datum) datum)
+              ((null? datum) ())
+              ((datum-symbol? datum)
+               (frontend-runtime-symbol (datum-symbol-name datum)))
+              ((datum-keyword? datum)
+               (string->keyword (datum-keyword-name datum)))
+              ; A copy: the evaluator marks constants immutable
+              ; (evaluator-compile.scm eval-literal), and the datum's text belongs
+              ; to the frontend.
+              ((datum-string? datum)
+               (let ((text (datum-string-text datum)))
+                 (substring text 0 (string-length text))))
+              ((datum-char? datum) (integer->char (datum-char-code datum)))
+              ((datum-vector? datum)
+               (let* ((items (datum-vector-items datum))
+                      (count (raw-list-count items 0))
+                      (vec (list->vector (frontend-false-list count ()))))
+                 (frontend-memo-put! memo datum vec)
+                 (let loop ((rest items) (i 0))
+                   (if (null? rest)
+                       vec
+                       (begin
+                         (vector-set! vec i
+                                      (frontend-datum->runtime-seen (car rest) memo))
+                         (loop (cdr rest) (+ i 1)))))))
+              ((datum-bytevector? datum)
+               (frontend-runtime-bytevector (datum-bytevector-items datum)))
+              ((datum-true? datum) #t)
+              ((datum-false? datum) #f)
+              ((pair? datum)
+               (let ((cell-pair (cons #f #f)))
+                 (frontend-memo-put! memo datum cell-pair)
+                 (set-car! cell-pair (frontend-datum->runtime-seen (car datum) memo))
+                 (set-cdr! cell-pair (frontend-datum->runtime-seen (cdr datum) memo))
+                 cell-pair))
+              (else (fatal "cannot convert frontend datum"))))))
+
     (define (frontend-datum->runtime datum)
-      (cond
-        ((number? datum) datum)
-        ((null? datum) ())
-        ((datum-symbol? datum)
-         (frontend-runtime-symbol (datum-symbol-name datum)))
-        ((datum-keyword? datum)
-         (string->keyword (datum-keyword-name datum)))
-        ; A copy: the evaluator marks constants immutable
-        ; (evaluator-compile.scm eval-literal), and the datum's text belongs
-        ; to the frontend.
-        ((datum-string? datum)
-         (let ((text (datum-string-text datum)))
-           (substring text 0 (string-length text))))
-        ((datum-char? datum) (integer->char (datum-char-code datum)))
-        ((datum-vector? datum)
-         (list->vector
-           (frontend-runtime-list (datum-vector-items datum))))
-        ((datum-bytevector? datum)
-         (frontend-runtime-bytevector (datum-bytevector-items datum)))
-        ((datum-true? datum) #t)
-        ((datum-false? datum) #f)
-        ((pair? datum)
-         (cons (frontend-datum->runtime (car datum))
-               (frontend-datum->runtime (cdr datum))))
-        (else (fatal "cannot convert frontend datum"))))
+      (frontend-datum->runtime-seen datum (frontend-memo-make)))
+
+    (define (frontend-bytevector->list bv index len)
+      (if (= index len)
+          ()
+          (cons (bytevector-u8-ref bv index)
+                (frontend-bytevector->list bv (+ index 1) len))))
+
+    (define (frontend-vector->datum-list vec index len memo)
+      (if (= index len)
+          ()
+          (cons (frontend-runtime->datum-seen (vector-ref vec index) memo)
+                (frontend-vector->datum-list vec (+ index 1) len memo))))
+
+    ; Direct in-memory conversion from runtime Scheme datum to frontend datum,
+    ; preserving shared/cyclic structure without write+reparse overhead.
+    (define (frontend-runtime->datum-seen value memo)
+      (let ((existing (frontend-memo-find memo value)))
+        (if existing
+            existing
+            (cond
+              ((null? value) ())
+              ((eq? value #t) (datum-true))
+              ((eq? value #f) (datum-false))
+              ((number? value) value)
+              ((symbol? value) (datum-symbol (symbol->string value)))
+              ((keyword? value) (datum-keyword (keyword->string value)))
+              ((string? value) (datum-string value))
+              ((char? value) (datum-char (char->integer value)))
+              ((bytevector? value)
+               (datum-bytevector
+                 (frontend-bytevector->list value 0 (bytevector-length value))))
+              ((vector? value)
+               (let ((box (datum-vector ())))
+                 (frontend-memo-put! memo value box)
+                 (set-cdr! box
+                   (frontend-vector->datum-list
+                     value 0 (vector-length value) memo))
+                 box))
+              ((pair? value)
+               (let ((cell-pair (cons #f #f)))
+                 (frontend-memo-put! memo value cell-pair)
+                 (set-car! cell-pair
+                   (frontend-runtime->datum-seen (car value) memo))
+                 (set-cdr! cell-pair
+                   (frontend-runtime->datum-seen (cdr value) memo))
+                 cell-pair))
+              (else (fatal "cannot evaluate non-datum value"))))))
+
+    (define (frontend-runtime->datum value)
+      (frontend-runtime->datum-seen value (frontend-memo-make)))
 
     (define (frontend-expand-datum session datum)
-      (let ((previous (frontend-current-state)))
-        (frontend-activate-state! session)
-        (let ((result
-                (with-frontend-errors
-                  (lambda ()
-                    (let ((forms
-                            (parse-source-text (frontend-datum-source datum))))
-                      (if (not (= (raw-list-count forms 0) 1))
-                          (fatal "interaction must contain one datum"))
-                      (frontend-expand-form session (car forms)))))))
-          (frontend-capture-state! session)
-          (frontend-activate-state! previous)
-          result)))))
+      (let ((previous (frontend-current-state))
+            (staging (frontend-copy-session session))
+            (snapshot (cell ()))
+            (committed #f))
+        (dynamic-wind
+          (lambda ()
+            (frontend-activate-state! staging)
+            (cell-set! snapshot (frontend-snapshot-phase-env)))
+          (lambda ()
+            (let ((result
+                    (with-frontend-errors
+                      (lambda ()
+                        (frontend-expand-form
+                          staging (frontend-runtime->datum datum))))))
+              (if (not (frontend-error? result))
+                  (begin
+                    (frontend-capture-state! staging)
+                    (frontend-commit-session! staging session)
+                    (set! committed #t)))
+              result))
+          ; A primitive error can escape the value thunk through the runtime
+          ; handler stack without producing a frontend-error object.  The
+          ; after thunk restores the phase snapshot on ANY abnormal exit.
+          (lambda ()
+            (if (not committed)
+                (frontend-restore-snapshot (cell-get snapshot))
+                #t)
+            (frontend-activate-state! previous)))))))

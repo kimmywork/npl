@@ -97,10 +97,10 @@
   (syntax-rules ()
     ((let*-values () body ...)
      (let () body ...))
-    ((let*-values (((var ...) init) binding ...) body ...)
+    ((let*-values ((formals init) binding ...) body ...)
      (call-with-values
        (lambda () init)
-       (lambda (var ...)
+       (lambda formals
          (let*-values (binding ...) body ...))))))
 
 (define-syntax guard

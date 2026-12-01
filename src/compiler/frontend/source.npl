@@ -52,18 +52,24 @@
 (define (resolve-include-path base path)
   (if (absolute-path? path) path (string-append base path)))
 
-(define (parse-source-text source)
+(define (parse-source-text-with-fold source fold-case)
   ; Reader feature directives are per source file, not per compiler process.
   (cell-set! LEX-SRFI-88 #f)
   (cell-set! LEX-NEOTERIC #f)
-  (cell-set! LEX-FOLD-CASE #f)
+  (cell-set! LEX-FOLD-CASE fold-case)
   (cell-set! LEX-PENDING-SPACE #t)
   (check-parens source 0 1 1 () 0)
   (let ((cur (cell (lex-loop source 0 ()))))
     (parse-all cur ())))
 
+(define (parse-source-text source)
+  (parse-source-text-with-fold source #f))
+
 (define (parse-source-file path)
   (parse-source-text (read-file path)))
+
+(define (parse-source-file-fold path fold-case)
+  (parse-source-text-with-fold (read-file path) fold-case))
 
 (define (expand-include-paths paths base stack)
   (if (null? paths)

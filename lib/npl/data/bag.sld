@@ -138,11 +138,15 @@
                 (success
                  (stored-element bag element)
                  (lambda (new-element object)
-                   (hash-table-delete! (bag-table bag) element)
+                   (if (> found 1)
+                       (hash-table-set! (bag-table bag) element (- found 1))
+                       (hash-table-delete! (bag-table bag) element))
                    (bag-adjoin! bag new-element)
                    (values bag object))
                  (lambda (object)
-                   (hash-table-delete! (bag-table bag) element)
+                   (if (> found 1)
+                       (hash-table-set! (bag-table bag) element (- found 1))
+                       (hash-table-delete! (bag-table bag) element))
                    (values bag object))))))))
 
     (define (bag-size bag)

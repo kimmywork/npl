@@ -18,10 +18,10 @@ static const NplString *lex_str(NplVal s) {
 static inline NplVal npl_bool(int x) { return x ? (NplVal)6 : (NplVal)10; }
 
 NplVal npl_lex_class_w(NplVal cT, NplVal wantT) {
-    long c = (long)(cT >> 2);
-    long want = (long)(wantT >> 2);
+    long c = (long)npl_fixnum_value(cT);
+    long want = (long)npl_fixnum_value(wantT);
     int cls;
-    if (c == 32 || c == 9 || c == 10 || c == 13)      cls = 0; /* ws    */
+    if (c == 32 || c == 9 || c == 10 || c == 12 || c == 13) cls = 0; /* ws */
     else if (c == ';')                                 cls = 1;
     else if (c == '(' || c == '[')                     cls = 2;
     else if (c == ')' || c == ']')                     cls = 3;
@@ -33,7 +33,7 @@ NplVal npl_lex_class_w(NplVal cT, NplVal wantT) {
              c=='-' || c=='_' || c=='?' || c=='!' || c=='*' ||
              c=='/' || c=='+' || c=='=' || c=='<' || c=='>' ||
              c=='%' || c=='.' || c==':' || c=='$' || c=='&' ||
-             c=='^' || c=='~' || c >= 128)     cls = 7; /* symch */
+             c=='^' || c=='~' || c=='@' || c >= 128)   cls = 7; /* symch */
     else if (c == '#')                                 cls = 9; /* hash */
     else if (c == '`')                                 cls = 11;
     else if (c == ',')                                 cls = 12;
@@ -65,7 +65,7 @@ NplVal npl_lex_scan_sym_end(NplVal sT, NplVal jT) {
                       c=='-' || c=='_' || c=='?' || c=='!' || c=='*' ||
                       c=='/' || c=='+' || c=='=' || c=='<' || c=='>' ||
                       c=='%' || c=='.' || c==':' || c=='$' || c=='&' ||
-                      c=='^' || c=='~' || c >= 128);
+                      c=='^' || c=='~' || c=='@' || c >= 128);
         if (!is_sym) break;
         j++;
     }

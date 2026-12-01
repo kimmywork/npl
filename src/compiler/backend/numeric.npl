@@ -252,7 +252,12 @@
 (define (emit-numeric-alias-inline primitive ops)
   (cond
     ((string=? primitive "+") (emit-fixnum-sum ops #f))
-    ((string=? primitive "*") (emit-integer-fold "npl_number_mul" ops "4"))
+    ((string=? primitive "*")
+     (if (null? ops)
+         "4"
+         (if (null? (cdr ops))
+             (car ops)
+             (emit-integer-fold "npl_number_mul" (cdr ops) (car ops)))))
     ((string=? primitive "-")
      (if (null? (cdr ops))
          (emit-fixnum-arith "npl_number_sub" "sub" "0" (car ops) #f)

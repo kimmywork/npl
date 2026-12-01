@@ -178,7 +178,8 @@
             ("primitive-errors" "primitive-errors.in")
             ("eval" "eval.in")
             ("interop" "interop.in")
-            ("load" "load.in")))
+            ("load" "load.in")
+            ("staging" "staging.in")))
 
         (let ((input (path-join work "prompt.in"))
               (expected (path-join work "prompt.expected"))
@@ -522,7 +523,7 @@
                                            "(#t #t)")
                                  #f)))))
         (remove-tree work)
-        (if (null? FAILURES)
+        (if (and ok (null? FAILURES))
             (begin
               (display "npli REPL and script mode: PASS")
               (newline)

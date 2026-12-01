@@ -360,7 +360,11 @@ static void resize(NplHashTable *table, uint32_t capacity)
 static uint32_t capacity_for(uint64_t count)
 {
     uint32_t capacity = 8;
-    while ((uint64_t)capacity < count * 4) capacity *= 2;
+    uint64_t target = count * 4;
+    while ((uint64_t)capacity < target) {
+        if (capacity > (UINT32_MAX >> 1)) npl_runtime_oom_internal();
+        capacity *= 2;
+    }
     return capacity;
 }
 /* ---- operations ---- */
@@ -424,7 +428,14 @@ NplVal npl_hash_table_set(NplVal value, NplVal key, NplVal element)
     }
     if ((uint64_t)(table->used + 1) * 2 > table->capacity) {
         resize(table, capacity_for((uint64_t)table->count + 1));
-        find_slot(table, key, hash, &insert);
+        insert = -1;
+        slot = find_slot(table, key, hash, &insert);
+        if (slot >= 0) {
+            NplVal *existing = slots(table) + (size_t)slot * 3;
+            existing[2] = element;
+            npl_gc_write_barrier(npl_header(table->entries), element);
+            return npl_unspecified();
+        }
     }
     NplVal *entry = slots(table) + (size_t)insert * 3;
     if (entry[0] == EMPTY_SLOT) table->used++;

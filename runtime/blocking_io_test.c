@@ -11,6 +11,7 @@
 
 #include "npl.h"
 #include "thread.h"
+#include "thread-sched.h"
 #include <pthread.h>
 #include <stdio.h>
 #ifdef _WIN32
@@ -54,6 +55,22 @@ static void *reader(void *argument)
     return NULL;
 }
 
+/* A cooperative cancellation must be observed while another thread holds
+ * g_shared_lock across a blocking read: the waiter polls between bounded
+ * waits instead of sleeping in pthread_mutex_lock until the I/O finishes. */
+static NplVal lock_waiter(NplVal environment, int64_t argc, NplVal *argv)
+{
+    (void)environment;
+    (void)argc;
+    /* The shared-lock retry counter is the readiness signal: main waits
+     * until this thread has actually entered the GC-blocked retry loop. */
+    npl_shared_lock();
+    npl_shared_unlock();
+    NplVal result = npl_fixnum(0);
+    npl_tail_request_closure(argv[0], 1, &result);
+    return npl_nil();
+}
+
 int main(void)
 {
 #ifdef _WIN32
@@ -83,6 +100,37 @@ int main(void)
     /* Let the reader reach fread before collecting. */
     usleep(50000);
     for (int i = 0; i < 30; i++) npl_gc_collect();
+
+    /* Start a thread that contends for the shared lock while the reader is
+     * still blocked in fread.  Terminating it must complete before the pipe
+     * is written to; the watchdog catches the unbounded mutex wait. */
+    NplVal thunk = npl_make_closure(lock_waiter, npl_nil(), 1);
+    npl_gc_root(&thunk);
+    NplVal waiter_thread = npl_thread_make_prim(thunk, npl_false());
+    npl_gc_root(&waiter_thread);
+    (void)npl_thread_start(waiter_thread);
+    /* Baseline is taken after start so only a retry iteration entered by
+     * the waiter (main is idle in this wait loop) can advance the counter.
+     * Waiting for that iteration, rather than elapsed time, proves the
+     * cancellation poll runs in the GC-blocked retry loop itself. */
+    uint64_t retries_before = npl_shared_lock_retries();
+    int waited = 0;
+    while (npl_shared_lock_retries() == retries_before) {
+        if (++waited > 60000) {
+            fprintf(stderr, "FAIL: waiter never reached the shared-lock retry loop\n");
+            return 1;
+        }
+        usleep(1000);
+    }
+    (void)npl_thread_terminate(waiter_thread);
+    if (((NplThread *)npl_header(waiter_thread))->state !=
+        NPL_THREAD_TERMINATED) {
+        fprintf(stderr, "FAIL: cancellation while waiting for shared lock\n");
+        failures++;
+    }
+    npl_gc_unroot(&waiter_thread);
+    npl_gc_unroot(&thunk);
+
     if (write(fds[1], "A", 1) != 1) {
         fprintf(stderr, "FAIL: write\n");
         return 1;

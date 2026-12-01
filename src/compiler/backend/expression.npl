@@ -258,17 +258,12 @@
           result)))))
 
 (define (function-closure nm)
-  (let ((result (new-tmp)))
-    (func-line
-      (string-append result " =l call $npl_make_closure(l $"
-                     (lookup-func nm) ", l 2, l "
-                     (number->string (lookup-func-arity nm)) ")"))
-    (func-line
-      (string-append "call $npl_closure_set_name(l " result ", l "
-                     (label-ref-op
-                       (intern-sym (library-procedure-display-name nm)))
-                     ")"))
-    result))
+  (label-ref-op
+    (intern-static-closure
+      (string-append "f:" nm)
+      (lookup-func nm)
+      (lookup-func-arity nm)
+      (library-procedure-display-name nm))))
 
 (define (emit-expr e env)
   (if (number? e)
@@ -363,8 +358,17 @@
     (let ((order (new-tmp)))
       (func-line (string-append order " =w call $npl_number_compare(l "
                                 va ", l " vb ")"))
-      (func-line (string-append raw " =w " (compare-instruction opn "w")
-                                " " order ", 0")))
+      ; npl_number_compare returns -1, 0, 1, or 2 (unordered / NaN).
+      ; For <, <=, =, comparing against 0 rejects 2; for > and >=,
+      ; compare against 1 (ceqw / unsigned culew) so 2 yields false.
+      (cond
+        ((string=? opn ">")
+         (func-line (string-append raw " =w ceqw " order ", 1")))
+        ((string=? opn ">=")
+         (func-line (string-append raw " =w culew " order ", 1")))
+        (else
+         (func-line (string-append raw " =w " (compare-instruction opn "w")
+                                   " " order ", 0")))))
     (func-line merge)
     raw))
 

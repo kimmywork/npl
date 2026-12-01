@@ -26,23 +26,36 @@
     (else (table-capacity (cdr args)))))
 
 (define (new-table who equivalence args)
-  (if (not (procedure? equivalence))
-      (table-error who "expected an equality predicate (comparators need SRFI 128)"
-                   equivalence))
-  (let* ((hash-function (if (and (pair? args) (procedure? (car args)))
-                            (car args)
-                            #f))
-         (rest (if hash-function (cdr args) args))
-         (kind (equality-kind equivalence))
-         (capacity (table-capacity rest)))
-    (if (= kind 4)
-        (let ((hash-function
-                (or hash-function (default-hash-function equivalence))))
-          (if (not hash-function)
-              (table-error who "unknown equality predicate needs a hash function"
-                           equivalence))
-          (npl_make_hash_table 4 equivalence hash-function capacity))
-        (npl_make_hash_table kind equivalence hash-function capacity))))
+  (if (comparator? equivalence)
+      (let* ((eq-pred (comparator-equality-predicate equivalence))
+             (hash-fn (comparator-hash-function equivalence))
+             (kind (equality-kind eq-pred))
+             (capacity (table-capacity args)))
+        (if (= kind 4)
+            (let ((hash-fn (or hash-fn (default-hash-function eq-pred))))
+              (if (not hash-fn)
+                  (table-error who "comparator is not hashable" equivalence))
+              (npl_make_hash_table 4 eq-pred hash-fn capacity))
+            (npl_make_hash_table kind eq-pred hash-fn capacity)))
+      (begin
+        (if (not (procedure? equivalence))
+            (table-error who "expected a comparator or equality predicate"
+                         equivalence))
+        (let* ((hash-function (if (and (pair? args) (procedure? (car args)))
+                                  (car args)
+                                  #f))
+               (rest (if hash-function (cdr args) args))
+               (kind (equality-kind equivalence))
+               (capacity (table-capacity rest)))
+          (if (= kind 4)
+              (let ((hash-function
+                      (or hash-function (default-hash-function equivalence))))
+                (if (not hash-function)
+                    (table-error who
+                                 "unknown equality predicate needs a hash function"
+                                 equivalence))
+                (npl_make_hash_table 4 equivalence hash-function capacity))
+              (npl_make_hash_table kind equivalence hash-function capacity))))))
 
 (define (make-hash-table . args)
   (if (null? args)
@@ -93,18 +106,20 @@
 
 (define missing (list 'missing))
 
-; The value comparator is an equality predicate here (no SRFI 128).
 (define (hash-table=? same-value? left right)
-  (and (= (npl_hash_table_size left) (npl_hash_table_size right))
-       (let ((items (npl_hash_table_items left)))
-         (let loop ((index 0))
-           (if (= index (vector-length items))
-               #t
-               (let ((other (npl_hash_table_ref
-                              right (vector-ref items index) missing)))
-                 (and (not (eq? other missing))
-                      (same-value? (vector-ref items (+ index 1)) other)
-                      (loop (+ index 2)))))))))
+  (let ((val-eq (if (comparator? same-value?)
+                    (comparator-equality-predicate same-value?)
+                    same-value?)))
+    (and (= (npl_hash_table_size left) (npl_hash_table_size right))
+         (let ((items (npl_hash_table_items left)))
+           (let loop ((index 0))
+             (if (= index (vector-length items))
+                 #t
+                 (let ((other (npl_hash_table_ref
+                                right (vector-ref items index) missing)))
+                   (and (not (eq? other missing))
+                        (val-eq (vector-ref items (+ index 1)) other)
+                        (loop (+ index 2))))))))))
 
 (define (hash-table-ref table key . procedures)
   (let ((value (npl_hash_table_ref table key missing)))
@@ -265,19 +280,6 @@
           (npl_hash_table_delete table1 key)
           (npl_hash_table_set table1 key value))))
   table1)
-
-; The optional second argument of the SRFI 69 hash functions is ignored.
-(define (hash object . bound) (npl_hash_value 2 object))
-(define (bounded-hash hash . bound)
-  (if (pair? bound) (modulo hash (car bound)) hash))
-(define (string-hash string . bound)
-  (apply bounded-hash (npl_hash_value 3 string) bound))
-(define (string-ci-hash string . bound)
-  (apply bounded-hash (npl_hash_value 3 (string-foldcase string)) bound))
-(define (hash-by-identity object . bound)
-  (apply bounded-hash (npl_hash_value 0 object) bound))
-(define (hash-by-eqv object . bound)
-  (apply bounded-hash (npl_hash_value 1 object) bound))
 
 (define (hash-table-equivalence-function table) (npl_hash_table_info table 1))
 

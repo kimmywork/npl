@@ -77,5 +77,14 @@
   (test-equal "environment survives failure"
               (lambda () (eval '(+ 20 22) base-environment))
               42)
+  ; A value binding under a definition keyword shadows the keyword: the
+  ; frontend resolves the head before treating the form as a phase form, so
+  ; a frozen environment must not reject it as an immutable definition.
+  (test-equal "shadowed definition keyword in frozen environment"
+              (lambda ()
+                (eval '(begin-for-syntax 1 2)
+                      (environment '(rename (only (scheme base) +)
+                                           (+ begin-for-syntax)))))
+              3)
   (finish-tests "eval"))
 (main)

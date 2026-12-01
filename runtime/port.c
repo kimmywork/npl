@@ -175,7 +175,11 @@ static NplVal try_open_file_port(NplVal path, const char *mode,
                                  uint32_t port_mode, const char *who)
 {
     char *buffer = npl_c_string_internal(npl_require_bytes_internal(path, who));
+#ifdef _WIN32
+    FILE *stream = npl_win32_fopen(buffer, mode);
+#else
     FILE *stream = fopen(buffer, mode);
+#endif
     free(buffer);
     return stream ? make_port(stream, port_mode | NPL_PORT_OWNED)
                   : npl_false();
@@ -305,6 +309,7 @@ NplVal npl_open_output_bytevector(void)
 
 NplVal npl_get_output_bytevector(NplVal value)
 {
+    NPL_SHARED_GUARD();
     NplPort *port = require_port(value, NPL_PORT_OUTPUT,
                                  "get-output-bytevector");
     if ((port->mode & (NPL_PORT_MEMORY | NPL_PORT_BINARY)) !=
@@ -332,6 +337,7 @@ NplVal npl_open_output_string(void)
 
 NplVal npl_get_output_string(NplVal value)
 {
+    NPL_SHARED_GUARD();
     NplPort *port = require_port(value, NPL_PORT_OUTPUT,
                                  "get-output-string");
     if ((port->mode & (NPL_PORT_MEMORY | NPL_PORT_TEXTUAL)) !=

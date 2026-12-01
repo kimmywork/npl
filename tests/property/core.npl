@@ -32,7 +32,7 @@
                50)
 
 (test-property (lambda (bytes)
-                 (= (bytevector-length bytes) (bytevector-length bytes)))
+                 (equal? (bytevector-copy bytes) bytes))
                (list (bytevector-generator))
                50)
 

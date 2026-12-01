@@ -39,42 +39,32 @@
 ; The fixed names below cover the language; OS, architecture, and width come
 ; from the runtime bootstrap hook so cond-expand and (features) agree.
 (define (library-feature-name? name)
-  (if (string=? name "r7rs")
-      #t
-      (if (string=? name "npl")
-          #t
-          (if (string=? name "full-unicode")
-              #t
-              (if (string=? name "ratios")
-                  #t
-                  (if (string=? name "exact-closed")
-                      #t
-                      (if (string=? name "exact-complex")
-                          #t
-                          (if (string=? name "ieee-float")
-                              #t
-                              (if (string=? name "posix")
-                                  #t
-                                  (if (string=? name "unix")
-                                      #t
-                                      (if (string=? name "srfi-46")
-                                          #t
-                                          (if (string=? name "srfi-149")
-                                              #t
-                                              (if (string=? name "srfi-149-compatible")
-                                                  #t
-                                                  (if (string=? name "npl-native-linked")
-                                          (native-package-linked?)
-                                          (if (string=? name "npl-native-static")
-                                              (native-package-static?)
-                                              (if (string=? name "npl-native-shared")
-                                                  (native-package-shared?)
-                                                  (if (string=? name "little-endian")
-                                          (npl_little_endian_p)
-                                          (if (string=? name "big-endian")
-                                              (not (npl_little_endian_p))
-                                              (npl_platform_feature
-                                                name)))))))))))))))))))
+  (cond
+    ((string=? name "r7rs") #t)
+    ((string=? name "npl") #t)
+    ((string=? name "full-unicode") #t)
+    ((string=? name "ratios") #t)
+    ((string=? name "exact-closed") #t)
+    ((string=? name "exact-complex") #t)
+    ((string=? name "ieee-float") #t)
+    ((string=? name "posix") (not (npl_platform_feature "windows")))
+    ((string=? name "unix") (not (npl_platform_feature "windows")))
+    ((string=? name "srfi-18") #t)
+    ((string=? name "srfi-46") #t)
+    ((string=? name "srfi-48") #t)
+    ((string=? name "srfi-88") #t)
+    ((string=? name "srfi-89") #t)
+    ((string=? name "srfi-105") #t)
+    ((string=? name "srfi-149") #t)
+    ((string=? name "srfi-149-compatible") #t)
+    ((string=? name "srfi-230") #t)
+    ((string=? name "virtual-threads") #t)
+    ((string=? name "npl-native-linked") (native-package-linked?))
+    ((string=? name "npl-native-static") (native-package-static?))
+    ((string=? name "npl-native-shared") (native-package-shared?))
+    ((string=? name "little-endian") (npl_little_endian_p))
+    ((string=? name "big-endian") (not (npl_little_endian_p)))
+    (else (npl_platform_feature name))))
 
 (define (library-feature? requirement)
   (if (datum-symbol? requirement)

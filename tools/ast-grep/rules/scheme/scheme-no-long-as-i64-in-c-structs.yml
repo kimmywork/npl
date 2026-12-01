@@ -8,11 +8,16 @@ note: >-
   (npl_platform_feature \"windows\").
 files:
   - src/compiler/frontend/c-structs.npl
+  - lib/npl/ffi.sld
 rule:
   any:
-    - pattern: ((string=? $NAME $TYPE) 7)
-    - pattern: ((string=? $NAME $TYPE) 3)
-  has:
-    kind: string
-    regex: '^"(unsigned )?long"$'
-    stopBy: end
+    - all:
+        - any:
+            - pattern: ((string=? $NAME $TYPE) 7)
+            - pattern: ((string=? $NAME $TYPE) 3)
+        - has:
+            kind: string
+            regex: '^"(unsigned )?long"$'
+            stopBy: end
+    - pattern: ((eq? $TYPE 'long) 7)
+    - pattern: ((eq? $TYPE 'unsigned-long) 3)

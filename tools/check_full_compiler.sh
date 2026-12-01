@@ -208,7 +208,7 @@ run_suite reader-datum "PASS reader-datum 26"
 run_suite macros-basic "PASS macros-basic 10"
 run_suite macro-ellipsis "PASS macro-ellipsis 11"
 run_suite macro-scopes "PASS macro-scopes 10"
-run_suite macro-conformance "PASS macro-conformance 11"
+run_suite macro-conformance "PASS macro-conformance 12"
 run_suite macro-core-syntax "PASS macro-core-syntax 4"
 run_suite srfi-46 "PASS srfi-46 5"
 run_suite srfi-149 "PASS srfi-149 5"
@@ -270,9 +270,9 @@ run_suite exceptions "PASS exceptions 6"
 run_suite guard "PASS guard 9"
 run_suite parameters "PASS parameters 10"
 run_suite promises "PASS promises 10"
-run_suite libraries "PASS libraries 24"
+run_suite libraries "PASS libraries 25"
 run_suite forward-references "PASS forward-references 4"
-run_suite eval "PASS eval 14"
+run_suite eval "PASS eval 15"
 run_load() {
     emit "$WORK/compiler" "$TESTS/load.npl" "$WORK/load.ssa"
     build_ssa "$WORK/load.ssa" "$WORK/load"
@@ -319,6 +319,7 @@ run_suite srfi-review-vectors-arrays "PASS review-vectors-arrays 69"
 run_suite srfi-review-lazy-data "PASS review-lazy-data 60"
 
 run_import all-aliases-with-base
+run_import scheme-load-and-r5rs
 run_import unix-process
 run_import test-expect-and-util
 run_import base-and-npl-string
@@ -328,7 +329,7 @@ run_import srfi-140-readme-recipe
 run_import srfi-140-spec-names
 reject_import scheme-char-and-srfi-13-reject
 reject_import srfi-13-and-125-reject \
-    "conflicting imported binding: string-hash (from (npl string) and (npl hashtable))"
+    "conflicting imported binding: string-hash (from (npl string) and (npl hash))"
 reject_import srfi-13-and-130-reject
 run_suite srfi-196 "PASS srfi-196 29"
 run_suite srfi-189 "PASS srfi-189 39"
@@ -360,6 +361,20 @@ printf 'inner\nouter\n' | cmp - "$WORK/exit-wind.out"
 [ ! -s "$WORK/exit-emergency.out" ]
 # Declared C primitives are called directly, like table rows, and a symbol
 # used as a value gets one wrapper.
+# A non-tail if binds its continuation inline; control-segment must keep a
+# semantic frame for it (frontend/control.npl).  Without it the emitted SSA
+# refers to the raw closure directly and the runtime skips the frame.
+SEG="$TESTS/control-segment"
+emit "$WORK/compiler" "$SEG/probe.npl" "$WORK/control-segment.ssa"
+segment_function() {
+    awk -v f='function l $_npl_fn_f(' \
+        'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
+        "$WORK/control-segment.ssa"
+}
+if ! segment_function | grep -qF 'call $npl_segment_make('; then
+    echo "non-tail if continuation lost its segment frame" >&2
+    exit 1
+fi
 grep -F 'call $npl_integer_string_p(' "$WORK/c-primitives.ssa" >/dev/null
 [ "$(grep -c 'function l $_npl_prim_npl_integer_string_p(' \
       "$WORK/c-primitives.ssa")" -eq 1 ]
@@ -382,7 +397,9 @@ for name in count_2ddown swap_2dloop rotate collect str_2dloop; do
         exit 1
     fi
 done
-self_function bad | grep -qF 'npl_tail_request(l $_npl_fn_bad,'
+# A wrong-arity self call keeps the trampoline; the arity guard may route it
+# through a closure request rather than a direct function request.
+self_function bad | grep -qF 'npl_tail_request'
 # A named loop whose name is assigned once jumps back to the start of its
 # body (backend/bindings.npl self-loop-binding?); a reassigned name, a call
 # from a nested lambda, and a call with another arity keep the trampoline.
@@ -540,6 +557,24 @@ awk 'BEGIN { feature = 0; include = 0 }
 if grep -E '#include <(time|sys/stat|dirent|pwd|grp|sys/utsname|sys/resource)\.h>' \
         "$WORK/typed-stubs.c" >/dev/null; then
     echo "C stub includes a POSIX header" >&2
+    exit 1
+fi
+# Comment text must stay on one physical line: a trailing backslash would
+# splice the prototype into the comment, and a line terminator could forge
+# generated C.  Both escaped names above must leave the prototypes intact.
+if grep -nE '^// .*\\$' "$WORK/typed-stubs.c" >/dev/null; then
+    echo "C stub // comment ends with a backslash" >&2
+    exit 1
+fi
+# A '?' in a // comment can form the C99 trigraph ??/ with a following '/'
+# and splice the next line into the comment.
+if grep -nE '^// .*\?' "$WORK/typed-stubs.c" >/dev/null; then
+    echo "C stub // comment contains a question mark" >&2
+    exit 1
+fi
+if ! grep -F 'NplVal npl_cfn_demo_noop_a(' "$WORK/typed-stubs.c" >/dev/null || \
+   ! grep -F 'NplVal npl_cfn_demo_noop_b(' "$WORK/typed-stubs.c" >/dev/null; then
+    echo "C stub prototype lost after an unsafe // comment" >&2
     exit 1
 fi
 cc -std=c99 -Wall -Wextra -Wpedantic -Werror -I "$ROOT/runtime" -c \

@@ -125,7 +125,7 @@
               state))))
 
     (define (vector-map! proc vec . rest)
-      (let ((len (vector-length vec)))
+      (let ((len (%shortest (cons vec rest))))
         (let loop ((i 0))
           (if (< i len)
               (begin

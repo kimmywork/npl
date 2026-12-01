@@ -8,8 +8,16 @@
     (define (magnitude z)
       (if (real? z)
           (abs z)
-          (let ((x (real-part z)) (y (imag-part z)))
-            (sqrt (+ (* x x) (* y y))))))
+          (let ((x (abs (real-part z))) (y (abs (imag-part z))))
+            (let ((m (max x y)))
+              (cond
+                ((zero? m) m)
+                ;; An infinite component makes m infinite; dividing it by
+                ;; itself would produce NaN instead of +inf.0 (R7RS 6.2.5).
+                ((infinite? m) m)
+                (else
+                  (let ((rx (/ x m)) (ry (/ y m)))
+                    (* m (sqrt (+ (* rx rx) (* ry ry)))))))))))
     ; real-part rejects a non-number with the standard argument error.
     (define (angle z)
       (let ((x (real-part z)))

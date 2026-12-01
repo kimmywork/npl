@@ -35,6 +35,7 @@
         ((_ (arg . rest) body ...)
          (lambda (arg . rest) body ...))
         ((_ => body ...) (lambda () body ...))
+        ((_ arg (head . tail)) (lambda (arg) (head . tail)))
         ((_ arg rest ...)
          (λ "collect" (arg) rest ...))))
     (define-syntax fn

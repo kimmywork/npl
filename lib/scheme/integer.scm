@@ -43,9 +43,6 @@
   (cond ((raw-equal operation 0) (numbers-equal? a b))
         ((raw-equal operation 1) (raw-less a b))
         ((raw-equal operation 2) (raw-less-equal a b))
-        ; Raw > and >= lower to order > 0 / >= 0, which treats the unordered
-        ; result as true; exclude NaN here until the compiler lowering changes.
-        ((if (npl_nan_p a) #t (npl_nan_p b)) #f)
         ((raw-equal operation 3) (raw-greater a b))
         (else (raw-greater-equal a b))))
 (define (compare-integer-chain operation xs)

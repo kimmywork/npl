@@ -207,8 +207,7 @@
                                                "~Y-~m-~d ~H:~M:~S ~z")))
                      (equal? (list (date-zone-offset parsed)
                                    (time-second (date->time-utc parsed)))
-                             (list -28800
-                                   (time-second (date->time-utc parsed))))))
+                             '(-28800 981201906))))
                  #t)
   (test-identity "last day before 1900 leap boundary"
                  (lambda ()
@@ -273,7 +272,7 @@
                                    (time-nanosecond carry)
                                    (time-second borrow)
                                    (time-nanosecond borrow))
-                             '(1 0 -1 1))))
+                             '(1 0 -2 1))))
                  #t)
   (test-identity "time type mismatch raises"
                  (lambda ()

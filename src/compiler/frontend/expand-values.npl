@@ -12,7 +12,7 @@
             (if (not (= (raw-list-count binding 0) 2))
                 (fatal "malformed let-values binding"))
             (let ((identifiers (car binding)))
-              (bind-identifiers identifiers value-env)
+              (bind-formals identifiers value-env)
               (let ((producer
                       (datum-symbol
                         (fresh-value-name
@@ -45,7 +45,7 @@
         (expand-body body value-env macro-env))
       (let ((record (car records)))
         (let ((bound
-                (bind-identifiers (car (cdr record)) value-env)))
+                (bind-formals (car (cdr record)) value-env)))
           (cons (datum-symbol "call-with-values")
             (cons (car record)
               (cons

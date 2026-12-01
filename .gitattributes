@@ -1,0 +1,3 @@
+# The self-hosted compiler seed is QBE IL: QBE rejects a carriage return
+# after `}`, so the committed blob must always use LF line endings.
+bootstrap/current.ssa text eol=lf

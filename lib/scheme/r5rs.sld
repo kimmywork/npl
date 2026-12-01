@@ -20,7 +20,7 @@
     string-set! string<=? string<? string=? string>=? string>? string?
     substring symbol->string symbol? truncate values vector vector->list
     vector-fill! vector-length vector-ref vector-set! vector? write-char zero?
-    char-alphabetic? char-ci<? char-ci=? char-ci>=? char-ci>? char-downcase
+    char-alphabetic? char-ci<=? char-ci<? char-ci=? char-ci>=? char-ci>? char-downcase
     char-lower-case? char-numeric? char-upcase char-upper-case?
     char-whitespace? string-ci<=? string-ci<? string-ci=? string-ci>=?
     string-ci>? angle magnitude make-polar caaaar caaadr caaar caadar caaddr
@@ -53,7 +53,7 @@
           vector-fill! vector-length vector-ref vector-set! vector? write-char
           zero?)
     (only (scheme char)
-          char-alphabetic? char-ci<? char-ci=? char-ci>=? char-ci>?
+          char-alphabetic? char-ci<=? char-ci<? char-ci=? char-ci>=? char-ci>?
           char-downcase char-lower-case? char-numeric? char-upcase
           char-upper-case? char-whitespace? string-ci<=? string-ci<?
           string-ci=? string-ci>=? string-ci>?)

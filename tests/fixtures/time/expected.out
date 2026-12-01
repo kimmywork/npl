@@ -3,6 +3,7 @@
 (format "1970-01-01 00:00:00 +0000")
 (resolution #t)
 (monotonic #t)
+(thread-clock-unsupported (#t #t))
 (difference 7)
 (add 15)
 (julian 2440587.5)

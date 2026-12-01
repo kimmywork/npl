@@ -30,6 +30,10 @@
     hash string-hash string-ci-hash hash-by-identity hash-by-eqv
     hash-table-equivalence-function hash-table-hash-function)
   (import (scheme base) (scheme char)
+          (npl hash)
+          (only (npl comparator)
+                comparator? comparator-equality-predicate
+                comparator-hash-function)
           (only (npl internal primitive)
                 npl_make_hash_table npl_hash_table_p npl_hash_table_ref
                 npl_hash_table_set npl_hash_table_delete

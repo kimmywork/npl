@@ -39,10 +39,7 @@
     ((datum-bytevector? expression) expression)
     ((datum-true? expression) expression)
     ((datum-false? expression) expression)
-    ((datum-vector? expression)
-     (datum-vector
-       (expand-expression-list (datum-vector-items expression)
-                               value-env macro-env)))
+    ((datum-vector? expression) expression)
     ((pair? expression)
      (expand-pair-expression expression value-env macro-env))
     (else expression)))
@@ -69,6 +66,18 @@
           (if (definition-begin? (car forms))
               #t
               (begin-contains-definition? (cdr forms))))))
+
+; A (begin (define ...)) is a body prefix, not an expression.  Splice it
+; before the initial prebind/install passes so syntax definitions inside it
+; are visible to earlier procedure definitions (R7RS 5.3.2); the late
+; expansion-time splice in expand-body-sequence cannot help those.
+(define (flatten-body-begins body)
+  (if (null? body)
+      ()
+      (let ((form (car body)))
+        (if (definition-begin? form)
+            (flatten-body-begins (append-forms (cdr form) (cdr body)))
+            (cons form (flatten-body-begins (cdr body)))))))
 
 ; Definition-producing output (define-syntax, define-values, or begin
 ; containing definitions) is returned unexpanded so the enclosing body or top
@@ -303,12 +312,15 @@
       (let ((form (car body)))
         (if (or (raw-form? form "define-syntax") (raw-form? form "%fluid-bind"))
             (body-defined-identifiers (cdr body) acc)
-            (let ((identifiers (direct-defined-identifiers form)))
-              (if (null? identifiers)
-                  (rev acc)
-                  (body-defined-identifiers
-                    (cdr body)
-                    (prepend-identifiers-reversed identifiers acc))))))))
+            (if (definition-begin? form)
+                (body-defined-identifiers
+                  (append-forms (cdr form) (cdr body)) acc)
+                (let ((identifiers (direct-defined-identifiers form)))
+                  (if (null? identifiers)
+                      (rev acc)
+                      (body-defined-identifiers
+                        (cdr body)
+                        (prepend-identifiers-reversed identifiers acc)))))))))
 
 (define (bind-body-definitions body environment)
   (bind-identifiers (body-defined-identifiers body ()) environment))
@@ -423,6 +435,13 @@
                       (expand-define form value-env macro-env))
                   (expand-body-sequence
                     (cdr body) value-env macro-env all-macros prebound))
+                (if (definition-begin? form)
+                    (let ((spliced (append-forms (cdr form) (cdr body))))
+                      (expand-body-sequence
+                        spliced value-env
+                        (prebind-body-syntax spliced macro-env ())
+                        (install-body-syntax spliced value-env all-macros)
+                        prebound))
                 (let ((expanded
                         (expand-expression form value-env macro-env)))
                   (if (raw-form? expanded "define-syntax")
@@ -463,7 +482,7 @@
                                   all-macros prebound))
                           (cons expanded
                                 (expand-expression-list
-                                  (cdr body) value-env macro-env))))))))))))
+                                  (cdr body) value-env macro-env)))))))))))))
 
 ; Syntax definitions are visible to the whole body (R7RS 5.3.2), but a
 ; transformer used in an earlier lambda body must already be parsed, not just
@@ -484,16 +503,21 @@
             (install-body-syntax (cdr body) value-env macro-env)))))
 
 (define (expand-body body value-env macro-env)
-  (let ((bound (bind-body-definitions body value-env)))
-    (let ((body-macros (prebind-body-syntax body macro-env ())))
-      (let* ((forms (prepare-fluid-definitions body (cdr bound) body-macros))
-             (values (if (eq? forms body) (cdr bound)
-                         (fluid-bind-body forms (cdr (bind-body-definitions forms value-env)))))
-             (macros (if (eq? forms body) body-macros
-                         (prebind-body-syntax forms macro-env ())))
-             (installed (install-body-syntax forms values macros)))
-        (expand-body-sequence forms values macros installed
-                              (body-defined-identifiers forms ()))))))
+  (let* ((flat (flatten-body-begins body))
+         (bound (bind-body-definitions flat value-env))
+         (body-macros (prebind-body-syntax flat macro-env ()))
+         (prepared (prepare-fluid-definitions flat (cdr bound) body-macros))
+         ; prepare-fluid-definitions can emit fresh (begin (define ...)) forms
+         ; from fluid definitions; flatten those too before installing syntax.
+         (forms (flatten-body-begins prepared))
+         (values (if (eq? prepared flat) (cdr bound)
+                     (fluid-bind-body forms
+                       (cdr (bind-body-definitions forms value-env)))))
+         (macros (if (eq? prepared flat) body-macros
+                     (prebind-body-syntax forms macro-env ())))
+         (installed (install-body-syntax forms values macros)))
+    (expand-body-sequence forms values macros installed
+                          (body-defined-identifiers forms ()))))
 
 (define (expand-lambda form value-env macro-env)
   (if (null? (cdr form)) (fatal "lambda needs parameters"))

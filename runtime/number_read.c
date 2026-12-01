@@ -43,20 +43,22 @@ NplVal npl_integer_from_string(NplVal value)
         sign = text->data[0] == '-' ? -1 : 1;
         index = 1;
     }
-    uint32_t capacity = text->length / 9 + 1;
+    uint32_t digits = text->length - index;
+    uint32_t capacity = digits / 9 + 1;
     uint32_t *limbs = (uint32_t *)calloc(capacity, sizeof(uint32_t));
     if (!limbs) npl_runtime_oom_internal();
+    /* Pack 9 decimal digits directly into each base-10^9 limb in O(N) time. */
     uint32_t count = 0;
-    for (; index < text->length; index++) {
-        unsigned char digit = (unsigned char)text->data[index];
-        uint64_t carry = (uint64_t)(digit - '0');
-        for (uint32_t limb = 0; limb < count; limb++) {
-            uint64_t product = (uint64_t)limbs[limb] * 10 + carry;
-            limbs[limb] = (uint32_t)(product % NPL_BIG_BASE);
-            carry = product / NPL_BIG_BASE;
-        }
-        if (carry != 0) limbs[count++] = (uint32_t)carry;
+    uint32_t end = text->length;
+    while (end > index) {
+        uint32_t start = (end - index > 9) ? (end - 9) : index;
+        uint32_t chunk = 0;
+        for (uint32_t k = start; k < end; k++)
+            chunk = chunk * 10u + (uint32_t)(unsigned char)(text->data[k] - '0');
+        limbs[count++] = chunk;
+        end = start;
     }
+    while (count > 0 && limbs[count - 1] == 0) count--;
     NplVal result = npl_box_integer_limbs_internal(sign, limbs, count);
     free(limbs);
     return result;
@@ -290,9 +292,9 @@ static NplVal apply_exactness(NplVal number, int exactness)
 /* The number syntax without prefixes (decimal or a radix). */
 static NplVal unprefixed_number(NplVal value, int radix)
 {
+    if (radix != 10) return exact_number_from_string(value, radix, 0);
     NplVal complex = complex_from_string(value);
     if (complex != npl_false()) return complex;
-    if (radix != 10) return exact_number_from_string(value, radix, 0);
     NplVal exact = npl_number_from_string_radix(value, npl_fixnum(10));
     return exact == npl_false() ? npl_inexact_parse(value) : exact;
 }

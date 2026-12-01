@@ -146,9 +146,14 @@
       (if (time? value) (eq? (time-type value) 'time-thread) #f))
 
     (define (clock-selector type)
-      (cond ((eq? type 'time-utc) 0)
+      (cond ((or (eq? type 'time-utc) (eq? type 'time-tai)) 0)
             ((eq? type 'time-monotonic) 1)
-            (else (error "time: expected time-utc or time-monotonic" type))))
+            ;; SRFI 19 time-thread is CPU time consumed by the current
+            ;; thread.  The native package has no thread-CPU clock yet; do
+            ;; not substitute CLOCK_MONOTONIC, which also counts time spent
+            ;; sleeping or waiting.  Both current-time and time-resolution
+            ;; report the unsupported clock until that selector exists.
+            (else (error "time: unsupported clock type" type))))
 
     (define (current-time . rest)
       (let ((type (if (null? rest) 'time-utc (car rest))))
@@ -306,8 +311,8 @@
     ; ---- durations --------------------------------------------------------
 
     (define (normalize-time type second nanosecond)
-      (let ((carry (quotient nanosecond 1000000000))
-            (rest (modulo nanosecond 1000000000)))
+      (let ((carry (floor-quotient nanosecond 1000000000))
+            (rest (floor-remainder nanosecond 1000000000)))
         (make-time-record type (+ second carry) rest)))
 
     (define (time-difference left right)
@@ -388,39 +393,52 @@
     (define (retype value type)
       (make-time-record type (time-second value) (time-nanosecond value)))
 
+    ; Offset between Unix UTC epoch and CLOCK_MONOTONIC epoch so monotonic
+    ; conversions produce real calendar dates rather than 1970 uptime values.
+    (define (monotonic-to-utc-delta)
+      (let ((u (current-time 'time-utc))
+            (m (current-time 'time-monotonic)))
+        (normalize-time 'time-duration
+                        (- (time-second u) (time-second m))
+                        (- (time-nanosecond u) (time-nanosecond m)))))
+
     (define (date->time-tai value) (retype (date->time-utc value) 'time-tai))
-    (define (date->time-monotonic value)
-      (retype (date->time-utc value) 'time-monotonic))
     (define (time-utc->time-tai value) (retype value 'time-tai))
-    (define (time-utc->time-monotonic value) (retype value 'time-monotonic))
     (define (time-tai->time-utc value) (retype value 'time-utc))
-    (define (time-monotonic->time-utc value) (retype value 'time-utc))
+    (define (time-utc->time-monotonic value)
+      (retype (subtract-duration value (monotonic-to-utc-delta))
+              'time-monotonic))
+    (define (time-monotonic->time-utc value)
+      (retype (add-duration value (monotonic-to-utc-delta))
+              'time-utc))
+    (define (date->time-monotonic value)
+      (time-utc->time-monotonic (date->time-utc value)))
     (define (time-tai->date value . rest)
-      (apply time-utc->date (retype value 'time-utc)
+      (apply time-utc->date (time-tai->time-utc value)
              (if (null? rest)
                  (list (date-zone-offset (current-date)))
                  rest)))
     (define (time-monotonic->date value . rest)
-      (apply time-utc->date (retype value 'time-utc)
+      (apply time-utc->date (time-monotonic->time-utc value)
              (if (null? rest)
                  (list (date-zone-offset (current-date)))
                  rest)))
     (define (time-tai->julian-day value)
-      (time-utc->julian-day (retype value 'time-utc)))
+      (time-utc->julian-day (time-tai->time-utc value)))
     (define (time-monotonic->julian-day value)
-      (time-utc->julian-day (retype value 'time-utc)))
+      (time-utc->julian-day (time-monotonic->time-utc value)))
     (define (time-tai->modified-julian-day value)
-      (time-utc->modified-julian-day (retype value 'time-utc)))
+      (time-utc->modified-julian-day (time-tai->time-utc value)))
     (define (time-monotonic->modified-julian-day value)
-      (time-utc->modified-julian-day (retype value 'time-utc)))
+      (time-utc->modified-julian-day (time-monotonic->time-utc value)))
     (define (julian-day->time-tai value)
       (retype (julian-day->time-utc value) 'time-tai))
     (define (julian-day->time-monotonic value)
-      (retype (julian-day->time-utc value) 'time-monotonic))
+      (time-utc->time-monotonic (julian-day->time-utc value)))
     (define (modified-julian-day->time-tai value)
       (retype (modified-julian-day->time-utc value) 'time-tai))
     (define (modified-julian-day->time-monotonic value)
-      (retype (modified-julian-day->time-utc value) 'time-monotonic))
+      (time-utc->time-monotonic (modified-julian-day->time-utc value)))
 
     ; ---- formatting -------------------------------------------------------
 
@@ -449,7 +467,7 @@
              (week-day (date-week-day value))
              (iso-week-day (if (= week-day 0) 7 week-day))
              (year-day (date-year-day value))
-             (thursday (- year-day (- 4 iso-week-day))))
+             (thursday (+ year-day (- 4 iso-week-day))))
         (cond
           ((< thursday 1) (iso-week-number
                             (make-date 0 0 0 0 31 12 (- year 1) 0)))

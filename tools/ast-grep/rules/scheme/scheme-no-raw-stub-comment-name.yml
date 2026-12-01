@@ -1,0 +1,11 @@
+id: scheme-no-raw-stub-comment-name
+language: scheme
+severity: error
+message: "Sanitize c-function-entry-name before writing it into a generated // comment; a backslash or line terminator can splice or forge C source."
+note: >-
+  Use c-stub-comment-text for comment text. The escaped string literal used
+  for the diagnostic (c-stub-literal) is safe, but a raw // comment is not.
+files:
+  - src/compiler/backend/c-stubs.npl
+rule:
+  pattern: (c-stub-line $PORT (string-append "// " (c-function-entry-name $ENTRY)))

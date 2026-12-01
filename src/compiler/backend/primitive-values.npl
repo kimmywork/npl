@@ -35,17 +35,12 @@
 (define (primitive-closure name)
   (if (not (assigned-name? name (cell-get PRIMITIVE-VALUES)))
       (cell-set! PRIMITIVE-VALUES (cons name (cell-get PRIMITIVE-VALUES))))
-  (let ((result (new-tmp)))
-    (func-line
-      (string-append result " =l call $npl_make_closure(l $"
-                     (primitive-wrapper-symbol name) ", l 2, l "
-                     (number->string
-                       (primitive-closure-arity (primitive-row name)))
-                     ")"))
-    (func-line
-      (string-append "call $npl_closure_set_name(l " result ", l "
-                     (label-ref-op (intern-sym name)) ")"))
-    result))
+  (label-ref-op
+    (intern-static-closure
+      (string-append "p:" name)
+      (primitive-wrapper-symbol name)
+      (primitive-closure-arity (primitive-row name))
+      name)))
 
 ; Operand temporaries for argv[0..count-1] as core symbol references.
 (define (primitive-wrapper-operands index count env)

@@ -596,7 +596,10 @@ NplVal npl_write_simple_port(NplVal value, NplVal port)
 NplVal npl_newline(void)
 {
     npl_runtime_init();
-    output_char(port_value(npl_current_output_port(), "newline"), '\n');
+    NplPort *port = require_port_mode(npl_current_output_port(),
+                                      NPL_PORT_OUTPUT, NPL_PORT_TEXTUAL,
+                                      "newline");
+    output_char(port, '\n');
     return npl_unspecified();
 }
 

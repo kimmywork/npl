@@ -138,35 +138,6 @@
                     (fatal "library file name does not match definition"))
                 entry)))))))
 
-(define (library-ascii-fold-name name index output)
-  (if (= index (string-length name))
-      output
-      (let ((code (string-byte-ref name index)))
-        (library-ascii-fold-name name (+ index 1)
-          (string-append output
-            (int->string
-              (if (if (> code 64) (< code 91) #f)
-                  (+ code 32)
-                  code)))))))
-
-(define (library-fold-datum value)
-  (cond
-    ((datum-symbol? value)
-     (datum-symbol
-       (library-ascii-fold-name (datum-symbol-name value) 0 "")))
-    ((datum-vector? value)
-     (datum-vector (library-fold-list (datum-vector-items value))))
-    ((pair? value)
-     (cons (library-fold-datum (car value))
-           (library-fold-datum (cdr value))))
-    (else value)))
-
-(define (library-fold-list values)
-  (if (null? values)
-      ()
-      (cons (library-fold-datum (car values))
-            (library-fold-list (cdr values)))))
-
 (define (library-read-paths paths base fold-case)
   (if (null? paths)
       ()
@@ -176,8 +147,7 @@
                   (resolve-include-path
                     base (datum-string-text (car paths)))))
             (append-forms
-              (let ((forms (parse-source-file path)))
-                (if fold-case (library-fold-list forms) forms))
+              (parse-source-file-fold path fold-case)
               (library-read-paths (cdr paths) base fold-case))))))
 
 (define (library-expand-declarations declarations base)
@@ -267,6 +237,16 @@
   (if (string=? name "with-continuation-marks") #t
   (if (string=? name "syntax-rules") #t #f)))))))))))))))))))))
 
+; (npl control marks) declares syntax-error placeholders for the two
+; continuation-mark core forms so metadata can resolve their exports.  The
+; expander lowers them by name, so their export must be the core-syntax
+; binding rather than the placeholder macro.
+(define (library-placeholder-core-syntax? name macro)
+  (if (not (null? macro))
+      (if (string=? name "with-continuation-mark") #t
+          (string=? name "with-continuation-marks"))
+      #f))
+
 (define (library-export-binding spec value-env macro-env)
   (let ((internal
           (if (datum-symbol? spec)
@@ -284,9 +264,11 @@
                 (car (cdr (cdr spec))))))
       (if (not (datum-symbol? external))
           (fatal "export rename needs identifiers"))
-      (if (core-syntax-name? (datum-symbol-name internal))
-          (library-binding (datum-symbol-name external) 2
-            (cell (make-core-syntax (datum-symbol-name internal))))
+      ;; A library's own value or macro binding wins over a core-syntax name:
+      ;; (rename let token) must export the library's `let` value, not core
+      ;; `let` syntax.  Only the two continuation-mark core forms keep a
+      ;; narrow override for their placeholder macros; a name with no local
+      ;; binding still resolves to core syntax.
       (let ((value (lookup-value-binding internal value-env)))
         (if (> (string-length value) 0)
             (begin
@@ -296,11 +278,20 @@
                 value)
               (library-binding (datum-symbol-name external) 1 value))
             (let ((macro (lookup-macro-cell internal macro-env)))
-              (if (null? macro)
-                  (fatal (string-append "unknown export: "
-                           (datum-symbol-name internal)))
-                  (library-binding
-                    (datum-symbol-name external) 2 macro)))))))))
+              (if (not (null? macro))
+                  (if (library-placeholder-core-syntax?
+                        (datum-symbol-name internal) macro)
+                      (library-binding (datum-symbol-name external) 2
+                        (cell (make-core-syntax
+                                (datum-symbol-name internal))))
+                      (library-binding
+                        (datum-symbol-name external) 2 macro))
+                  (if (core-syntax-name? (datum-symbol-name internal))
+                      (library-binding (datum-symbol-name external) 2
+                        (cell (make-core-syntax
+                                (datum-symbol-name internal))))
+                      (fatal (string-append "unknown export: "
+                               (datum-symbol-name internal)))))))))))
 
 (define (library-export-bindings specs value-env macro-env)
   (if (null? specs)

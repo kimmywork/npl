@@ -1,4 +1,6 @@
 (define (report name value) (write (list name value)) (newline))
+(define (raises? thunk)
+  (guard (condition (#t #t)) (thunk) #f))
 
 (define epoch (time-utc->date (make-time 'time-utc 0 0) 0))
 (report 'epoch
@@ -11,6 +13,11 @@
 (report 'format (date->string epoch "~Y-~m-~d ~H:~M:~S ~z"))
 (report 'resolution (exact-integer? (time-resolution)))
 (report 'monotonic (time-monotonic? (current-time 'time-monotonic)))
+; time-thread needs a thread-CPU clock; the monotonic wall clock is not a
+; substitute.  Both entry points must reject it instead of returning uptime.
+(report 'thread-clock-unsupported
+        (list (raises? (lambda () (current-time 'time-thread)))
+              (raises? (lambda () (time-resolution 'time-thread)))))
 (report 'difference
         (time-second
           (time-difference (make-time 'time-utc 0 10)

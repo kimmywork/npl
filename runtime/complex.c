@@ -2,6 +2,7 @@
  * Components are real numbers; component arithmetic reuses numeric dispatch. */
 
 #include "npl.h"
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,6 +74,44 @@ NplVal npl_complex_arithmetic(NplVal left, NplVal right, char operation)
         v[T0] = npl_number_mul(v[A], v[D]);
         v[T1] = npl_number_mul(v[B], v[C]);
         v[IMAG] = npl_number_add(v[T0], v[T1]);
+    } else if (npl_is_inexact(v[A]) || npl_is_inexact(v[B]) ||
+               npl_is_inexact(v[C]) || npl_is_inexact(v[D])) {
+        /* Smith's algorithm avoids intermediate overflow/underflow in c^2 + d^2. */
+        double a = npl_real_double(v[A]);
+        double b = npl_real_double(v[B]);
+        double c = npl_real_double(v[C]);
+        double d = npl_real_double(v[D]);
+        double re, im;
+        if (fabs(d) <= fabs(c)) {
+            double r = d / c;
+            if (r == 0.0 && d != 0.0) {
+                /* d/c underflowed.  Forming b*r drops the cross term
+                 * b*d/c^2, which can still be representable: (0+1e308i) /
+                 * (1e100+1e-300i) has a real part of about 1e-192.  With
+                 * |d/c| < 2^-1075 and |c| <= DBL_MAX, every product below
+                 * stays under 2^975, so the direct form cannot overflow. */
+                re = (a + (b * d) / c) / c;
+                im = (b - (a * d) / c) / c;
+            } else {
+                double denom = c + d * r;
+                re = (a + b * r) / denom;
+                im = (b - a * r) / denom;
+            }
+        } else {
+            double r = c / d;
+            if (r == 0.0 && c != 0.0) {
+                /* Symmetric case: c/d underflowed, keep the a*c/d^2 and
+                 * b*c/d^2 cross terms. */
+                re = (b + (a * c) / d) / d;
+                im = ((b * c) / d - a) / d;
+            } else {
+                double denom = d + c * r;
+                re = (a * r + b) / denom;
+                im = (b * r - a) / denom;
+            }
+        }
+        v[REAL] = npl_float(re);
+        v[IMAG] = npl_float(im);
     } else {
         v[T0] = npl_number_mul(v[C], v[C]);
         v[T1] = npl_number_mul(v[D], v[D]);

@@ -485,6 +485,13 @@ void npl_runtime_init(void)
  * context that owns it; the collector enumerates it through
  * npl_thread_foreach in npl_gc_mark_roots_internal below. */
 
+int npl_gc_minor_due_internal(void)
+{
+    size_t nursery = __atomic_load_n(&g_nursery_bytes, __ATOMIC_RELAXED);
+    size_t young = __atomic_load_n(&g_young_bytes, __ATOMIC_RELAXED);
+    return nursery != 0 && young >= nursery / 2;
+}
+
 void npl_gc_begin_internal(int minor)
 {
     retire_bump_region();
@@ -565,7 +572,8 @@ void npl_gc_write_barrier_value(NplVal holder, NplVal value)
  * for the same object; re-check here so it is enqueued at most once. */
 static void remember_locked(NplHeader *object)
 {
-    if (object->flags & NPL_FLAG_REMEMBERED)
+    if (__atomic_load_n(&object->flags, __ATOMIC_RELAXED) &
+        NPL_FLAG_REMEMBERED)
         return;
     if (g_remembered_count == g_remembered_capacity) {
         size_t capacity = g_remembered_capacity ? g_remembered_capacity * 2
@@ -576,7 +584,7 @@ static void remember_locked(NplHeader *object)
         g_remembered = grown;
         g_remembered_capacity = capacity;
     }
-    object->flags |= NPL_FLAG_REMEMBERED;
+    __atomic_fetch_or(&object->flags, NPL_FLAG_REMEMBERED, __ATOMIC_RELAXED);
     g_remembered[g_remembered_count++] = object;
 }
 
