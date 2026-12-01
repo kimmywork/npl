@@ -94,8 +94,9 @@
 
 ## 四、PR #15 构建 / Review 修复与验证
 
-- [x] `bootstrap/current.ssa` 重新 relay（`--relay-codegen`，gen2 == gen3，SHA-256 `00acb22ffd70cf8c50b62246f6222ca3adaa9f2d3b4c5c73ad30d0b861384398`，320200 行）；此前提交的 seed 与 `src/compiler/**` 源不一致。新增 `.gitattributes` 固定该文件的 LF 行尾。
+- [x] `bootstrap/current.ssa` 重新 relay（`--relay-codegen`，gen2 == gen3，SHA-256 `f915ce435a828091936c19efdc6d51fb590be22b972f4a4cff85ccc58285572a`，320386 行）；此前提交的 seed 与 `src/compiler/**` 源不一致。新增 `.gitattributes` 固定该文件的 LF 行尾。
 - [x] 构建问题：共享 hash 库移到 `(npl hash)`（消除 layer violation）、同步 `coverage-baseline.scm` 与 `export-origin-exceptions.scm`、`lib/npl/test/core.scm` 去掉不在默认环境中的 `equal?`、补齐 `standard-io.npl` 受限 import、更新 `check_full_compiler.sh` 的冲突消息与错误 arity 结构断言。
 - [x] Review 问题：空类型化原型填充与共享视图类型、`magnitude` 无穷分量、精确大数 `expt` 缩放对数、`time-thread` 假实现、循环向量字面量恒等性、冻结环境 `begin-for-syntax` 影子绑定、frontend 线性 seen 表改 identity memo 与会话状态 staging、`match-quasiquote` 续延参数、`expand-body` begin 展平、`control-segment`、C 桩注释转义、Smith 复数除法下溢、`npl_shared_lock` 取消响应。
 - [x] 回归：`array-prototypes` / `exact-expt-scale` 新 fixture；`cyclic-data` / `definition-macros` / `match-extensions` / `time` / `text-io-time` 差分用例；`blocking_io_test` 取消用例、`numeric_stress` 复数除法用例、`control-segment` SSA 结构检查；新增 3 条 `ast-grep` 规则（含正/负用例）。
+- [x] 增量 Review（CodeRabbit 7 项 + Gemini 5 项，去重后 7 处）：`frontend-copy-session` 深拷贝 phase/环境帧并加 `staging` REPL 回滚回归；`blocking_io_test` 加入原子握手；`numeric_stress` 补镜像除法实部断言；C 桩注释去掉 `?` 规避 `??/` 三字符组；`library-export-binding` 恢复「本地 value/macro 优先、仅 continuation-mark 占位宏回落 core syntax」并加 `(rename let token)` 回归；`c-no-unbounded-shared-lock-wait` 规则改为表达式匹配并补正/负用例。
 - [x] 验证：`./tools/run_tests.sh` 全部 suite PASS；`./tools/ast-grep/lint.sh` 34/34 PASS；`./tools/check_current_fixed_point.sh` PASS。

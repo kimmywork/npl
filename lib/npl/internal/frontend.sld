@@ -164,14 +164,40 @@
     ; frontend-expand-form writes slots 0-2 directly and frontend-capture-
     ; state! writes the remaining global cells; both must reach the live
     ; session together, only after lower-program succeeds.
+    ; Environments are lists of entries (or, for the phase value env, lists
+    ; of frames of entries).  syntax-eval-set! mutates an existing entry's
+    ; cdr and syntax-env-set! mutates a frame spine in place, so a shallow
+    ; vector copy would let a failed expansion leak phase mutations into the
+    ; live session.  Copy every cons spine that can be mutated.
+    (define (frontend-copy-entries entries)
+      (if (null? entries)
+          ()
+          (cons (if (pair? (car entries))
+                    (cons (car (car entries)) (cdr (car entries)))
+                    (car entries))
+                (frontend-copy-entries (cdr entries)))))
+
+    (define (frontend-copy-phase-env env)
+      (if (null? env)
+          ()
+          (cons (frontend-copy-entries (car env))
+                (frontend-copy-phase-env (cdr env)))))
+
     (define (frontend-copy-session session)
       (let ((count (vector-length session)))
-        (list->vector
-          (let loop ((index 0))
-            (if (= index count)
-                ()
-                (cons (vector-ref session index)
-                      (loop (+ index 1))))))))
+        (let ((copy
+                (list->vector
+                  (let loop ((index 0))
+                    (if (= index count)
+                        ()
+                        (cons (vector-ref session index)
+                              (loop (+ index 1))))))))
+          (vector-set! copy 1 (frontend-copy-entries (vector-ref copy 1)))
+          (vector-set! copy 2 (frontend-copy-entries (vector-ref copy 2)))
+          (vector-set! copy 20 (frontend-copy-phase-env (vector-ref copy 20)))
+          (vector-set! copy 21 (frontend-copy-entries (vector-ref copy 21)))
+          (vector-set! copy 25 (frontend-copy-entries (vector-ref copy 25)))
+          copy)))
 
     (define (frontend-commit-session! from to)
       (let loop ((index 0))

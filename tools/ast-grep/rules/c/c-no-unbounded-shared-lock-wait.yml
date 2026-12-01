@@ -8,4 +8,4 @@ note: >-
 files:
   - runtime/shared-lock.c
 rule:
-  pattern: pthread_mutex_lock(&g_shared_lock);
+  pattern: pthread_mutex_lock(&g_shared_lock)

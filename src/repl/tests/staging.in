@@ -1,0 +1,12 @@
+; A failed expansion must not leak phase-frame mutations into the session.
+; The first (m) reads helper=1; the malformed quote aborts an expansion that
+; already ran (set! helper 2), so the second (m) must still read 1.  A
+; successful set! is retained, so the last (m) reads 3.
+(import (scheme base) (scheme write))
+(begin-for-syntax (define helper 1))
+(define-syntax m (lambda (stx) helper))
+(write (m)) (newline)
+(begin (begin-for-syntax (set! helper 2)) (quote 1 2))
+(write (m)) (newline)
+(begin-for-syntax (set! helper 3))
+(write (m)) (newline)

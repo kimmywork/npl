@@ -59,9 +59,12 @@
 (define (c-stub-comment-byte byte)
   (cond
     ((= byte 92) "_")
+    ; '?' plus a following '/' is the C99 trigraph ??/ (a line splice).
+    ; C stub compilation uses -std=c99, so no '?' may reach a // comment.
+    ((= byte 63) "_")
     ((< byte 32) " ")
     ((< byte 127) (int->string byte))
-    (else "?")))
+    (else "_")))
 
 (define (c-stub-comment-from text index out)
   (if (= index (string-length text))

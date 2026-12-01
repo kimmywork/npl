@@ -237,6 +237,16 @@
   (if (string=? name "with-continuation-marks") #t
   (if (string=? name "syntax-rules") #t #f)))))))))))))))))))))
 
+; (npl control marks) declares syntax-error placeholders for the two
+; continuation-mark core forms so metadata can resolve their exports.  The
+; expander lowers them by name, so their export must be the core-syntax
+; binding rather than the placeholder macro.
+(define (library-placeholder-core-syntax? name macro)
+  (if (not (null? macro))
+      (if (string=? name "with-continuation-mark") #t
+          (string=? name "with-continuation-marks"))
+      #f))
+
 (define (library-export-binding spec value-env macro-env)
   (let ((internal
           (if (datum-symbol? spec)
@@ -254,28 +264,34 @@
                 (car (cdr (cdr spec))))))
       (if (not (datum-symbol? external))
           (fatal "export rename needs identifiers"))
-      ;; A core form must keep its core-syntax binding even when the library
-      ;; declares a placeholder under the same name (for example the
-      ;; with-continuation-mark fallbacks in (npl control marks)).  Exporting
-      ;; that macro instead would turn every use into a syntax-error, because
-      ;; the expander lowers these forms by their core name.
-      (if (core-syntax-name? (datum-symbol-name internal))
-          (library-binding (datum-symbol-name external) 2
-            (cell (make-core-syntax (datum-symbol-name internal))))
-          (let ((value (lookup-value-binding internal value-env)))
-            (if (> (string-length value) 0)
-                (begin
-                  (register-numeric-alias!
-                    (datum-symbol-name external)
-                    (datum-symbol-name internal)
-                    value)
-                  (library-binding (datum-symbol-name external) 1 value))
-                (let ((macro (lookup-macro-cell internal macro-env)))
-                  (if (null? macro)
-                      (fatal (string-append "unknown export: "
-                               (datum-symbol-name internal)))
+      ;; A library's own value or macro binding wins over a core-syntax name:
+      ;; (rename let token) must export the library's `let` value, not core
+      ;; `let` syntax.  Only the two continuation-mark core forms keep a
+      ;; narrow override for their placeholder macros; a name with no local
+      ;; binding still resolves to core syntax.
+      (let ((value (lookup-value-binding internal value-env)))
+        (if (> (string-length value) 0)
+            (begin
+              (register-numeric-alias!
+                (datum-symbol-name external)
+                (datum-symbol-name internal)
+                value)
+              (library-binding (datum-symbol-name external) 1 value))
+            (let ((macro (lookup-macro-cell internal macro-env)))
+              (if (not (null? macro))
+                  (if (library-placeholder-core-syntax?
+                        (datum-symbol-name internal) macro)
+                      (library-binding (datum-symbol-name external) 2
+                        (cell (make-core-syntax
+                                (datum-symbol-name internal))))
                       (library-binding
-                        (datum-symbol-name external) 2 macro)))))))))
+                        (datum-symbol-name external) 2 macro))
+                  (if (core-syntax-name? (datum-symbol-name internal))
+                      (library-binding (datum-symbol-name external) 2
+                        (cell (make-core-syntax
+                                (datum-symbol-name internal))))
+                      (fatal (string-append "unknown export: "
+                               (datum-symbol-name internal)))))))))))
 
 (define (library-export-bindings specs value-env macro-env)
   (if (null? specs)

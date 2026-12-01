@@ -270,7 +270,7 @@ run_suite exceptions "PASS exceptions 6"
 run_suite guard "PASS guard 9"
 run_suite parameters "PASS parameters 10"
 run_suite promises "PASS promises 10"
-run_suite libraries "PASS libraries 24"
+run_suite libraries "PASS libraries 25"
 run_suite forward-references "PASS forward-references 4"
 run_suite eval "PASS eval 15"
 run_load() {
@@ -564,6 +564,12 @@ fi
 # generated C.  Both escaped names above must leave the prototypes intact.
 if grep -nE '^// .*\\$' "$WORK/typed-stubs.c" >/dev/null; then
     echo "C stub // comment ends with a backslash" >&2
+    exit 1
+fi
+# A '?' in a // comment can form the C99 trigraph ??/ with a following '/'
+# and splice the next line into the comment.
+if grep -nE '^// .*\?' "$WORK/typed-stubs.c" >/dev/null; then
+    echo "C stub // comment contains a question mark" >&2
     exit 1
 fi
 if ! grep -F 'NplVal npl_cfn_demo_noop_a(' "$WORK/typed-stubs.c" >/dev/null || \

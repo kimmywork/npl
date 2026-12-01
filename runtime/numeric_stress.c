@@ -357,7 +357,10 @@ static void complex_division(void)
     NplVal q2 = npl_number_div(npl_complex_make(npl_float(1e308),
                                                npl_float(0.0)), den2);
     npl_gc_root(&q2);
+    double re2 = npl_real_double(npl_complex_real(q2));
     double im2 = npl_real_double(npl_complex_imag(q2));
+    check(re2 > 9e-193 && re2 < 1.1e-191,
+          "complex division keeps the mirrored real cross term");
     check(im2 < -9e207 && im2 > -1.1e209,
           "complex division keeps the mirrored cross term");
 

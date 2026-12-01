@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 static int failures = 0;
+static volatile int waiter_entered;
 
 typedef struct {
     int read_fd;
@@ -62,6 +63,10 @@ static NplVal lock_waiter(NplVal environment, int64_t argc, NplVal *argv)
 {
     (void)environment;
     (void)argc;
+    /* Handshake: main must not terminate this thread before it reaches the
+     * contended lock, or the cancellation would be observed at the pre-thunk
+     * check and the assertion would pass without exercising the wait. */
+    __atomic_store_n(&waiter_entered, 1, __ATOMIC_RELEASE);
     npl_shared_lock();
     npl_shared_unlock();
     NplVal result = npl_fixnum(0);
@@ -107,7 +112,18 @@ int main(void)
     NplVal waiter_thread = npl_thread_make_prim(thunk, npl_false());
     npl_gc_root(&waiter_thread);
     (void)npl_thread_start(waiter_thread);
-    usleep(50000);
+    /* Bounded wait for the handshake; the alarm(60) watchdog is the outer
+     * bound.  The extra millisecond lets the short spin loop reach the
+     * contended wait before termination is requested. */
+    int waited = 0;
+    while (!__atomic_load_n(&waiter_entered, __ATOMIC_ACQUIRE)) {
+        if (++waited > 60000) {
+            fprintf(stderr, "FAIL: waiter never reached the shared lock\n");
+            return 1;
+        }
+        usleep(1000);
+    }
+    usleep(1000);
     (void)npl_thread_terminate(waiter_thread);
     if (((NplThread *)npl_header(waiter_thread))->state !=
         NPL_THREAD_TERMINATED) {

@@ -32,6 +32,14 @@
     (define-getter first-getter 1)
     (define-getter second-getter 2)))
 
+; A library's own value binding wins over a core-syntax name: exporting
+; (rename let token) must export that value, not core `let` syntax.
+(define-library (libraries core-named)
+  (export (rename let token))
+  (import (scheme base))
+  (begin
+    (define let (lambda (a b c) 'core-named-value))))
+
 (import (only (libraries core) base-value add)
         (except (libraries extra) omitted)
         (prefix (libraries core) core-)
@@ -41,6 +49,7 @@
         (libraries inline)
         (libraries generated)
         (libraries hygienic-defs)
+        (libraries core-named)
         (scheme base)
         (scheme write)
         (scheme process-context)
@@ -56,6 +65,9 @@
   (test-equal "except retains selected value"
               (lambda () (if (number? kept) kept 0))
               42)
+  (test-equal "core-named value export"
+              (lambda () (token 1 2 3))
+              'core-named-value)
   (test-equal "prefix import"
               (lambda () (+ core-base-value core-hidden))
               30)
