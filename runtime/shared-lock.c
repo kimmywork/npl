@@ -24,6 +24,14 @@
 
 static pthread_mutex_t g_shared_lock;
 static pthread_once_t g_shared_once = PTHREAD_ONCE_INIT;
+/* Acceptance hook: counts entries into the bounded retry path, so a test
+ * can prove the waiter reached the GC-blocked loop before cancelling it. */
+static uint64_t g_shared_lock_retries;
+
+uint64_t npl_shared_lock_retries(void)
+{
+    return __atomic_load_n(&g_shared_lock_retries, __ATOMIC_RELAXED);
+}
 
 static void init_shared_lock(void)
 {
@@ -67,6 +75,7 @@ void npl_shared_lock(void)
      * npl_gc_block_end() if a poll longjmps out of here. */
     npl_gc_block_begin();
     for (;;) {
+        __atomic_fetch_add(&g_shared_lock_retries, 1, __ATOMIC_RELAXED);
         if (pthread_mutex_trylock(&g_shared_lock) == 0) {
             context->shared_depth++;
             break;

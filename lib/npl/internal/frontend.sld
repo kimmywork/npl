@@ -164,40 +164,46 @@
     ; frontend-expand-form writes slots 0-2 directly and frontend-capture-
     ; state! writes the remaining global cells; both must reach the live
     ; session together, only after lower-program succeeds.
-    ; Environments are lists of entries (or, for the phase value env, lists
-    ; of frames of entries).  syntax-eval-set! mutates an existing entry's
-    ; cdr and syntax-env-set! mutates a frame spine in place, so a shallow
-    ; vector copy would let a failed expansion leak phase mutations into the
-    ; live session.  Copy every cons spine that can be mutated.
-    (define (frontend-copy-entries entries)
-      (if (null? entries)
-          ()
-          (cons (if (pair? (car entries))
-                    (cons (car (car entries)) (cdr (car entries)))
-                    (car entries))
-                (frontend-copy-entries (cdr entries)))))
+    ; Phase frames must stay shared with syntax closures captured in an
+    ; earlier form: a deep copy would hide later, successful `set!` updates
+    ; from those closures.  Instead, snapshot every mutable cons cell of the
+    ; phase environment and restore the recorded car/cdr only when an
+    ; expansion fails (syntax-eval-set! uses set-cdr!, syntax-env-set! uses
+    ; set-car!).  An identity memo keeps shared/aliased cells to one entry
+    ; and stops cycles.
+    (define (frontend-snapshot-cons value seen out)
+      (if (not (pair? value))
+          out
+          (if (frontend-memo-find seen value)
+              out
+              (begin
+                (frontend-memo-put! seen value #t)
+                (cons (cons value
+                        (cons (car value) (cons (cdr value) ())))
+                      (frontend-snapshot-cons (car value) seen
+                        (frontend-snapshot-cons (cdr value) seen out)))))))
 
-    (define (frontend-copy-phase-env env)
-      (if (null? env)
-          ()
-          (cons (frontend-copy-entries (car env))
-                (frontend-copy-phase-env (cdr env)))))
+    (define (frontend-snapshot-phase-env)
+      (frontend-snapshot-cons (cell-get PHASE-VALUE-ENV)
+                              (frontend-memo-make) ()))
+
+    (define (frontend-restore-snapshot snapshot)
+      (if (null? snapshot)
+          #t
+          (begin
+            (let ((entry (car snapshot)))
+              (set-car! (car entry) (car (cdr entry)))
+              (set-cdr! (car entry) (car (cdr (cdr entry)))))
+            (frontend-restore-snapshot (cdr snapshot)))))
 
     (define (frontend-copy-session session)
       (let ((count (vector-length session)))
-        (let ((copy
-                (list->vector
-                  (let loop ((index 0))
-                    (if (= index count)
-                        ()
-                        (cons (vector-ref session index)
-                              (loop (+ index 1))))))))
-          (vector-set! copy 1 (frontend-copy-entries (vector-ref copy 1)))
-          (vector-set! copy 2 (frontend-copy-entries (vector-ref copy 2)))
-          (vector-set! copy 20 (frontend-copy-phase-env (vector-ref copy 20)))
-          (vector-set! copy 21 (frontend-copy-entries (vector-ref copy 21)))
-          (vector-set! copy 25 (frontend-copy-entries (vector-ref copy 25)))
-          copy)))
+        (list->vector
+          (let loop ((index 0))
+            (if (= index count)
+                ()
+                (cons (vector-ref session index)
+                      (loop (+ index 1))))))))
 
     (define (frontend-commit-session! from to)
       (let loop ((index 0))
@@ -449,14 +455,16 @@
         (dynamic-wind
           (lambda () (frontend-activate-state! staging))
           (lambda ()
-            (let ((result
-                    (with-frontend-errors
-                      (lambda ()
-                        (frontend-expand-form
-                          staging (frontend-runtime->datum datum))))))
-              (if (not (frontend-error? result))
-                  (begin
-                    (frontend-capture-state! staging)
-                    (frontend-commit-session! staging session)))
-              result))
+            (let ((snapshot (frontend-snapshot-phase-env)))
+              (let ((result
+                      (with-frontend-errors
+                        (lambda ()
+                          (frontend-expand-form
+                            staging (frontend-runtime->datum datum))))))
+                (if (frontend-error? result)
+                    (frontend-restore-snapshot snapshot)
+                    (begin
+                      (frontend-capture-state! staging)
+                      (frontend-commit-session! staging session)))
+                result)))
           (lambda () (frontend-activate-state! previous)))))))

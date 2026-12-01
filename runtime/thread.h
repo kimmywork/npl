@@ -232,6 +232,9 @@ NplThreadContext *npl_thread_attach_exact(uintptr_t stack_bottom);
 void npl_coordinator_attach_internal(NplThreadContext *context);
 void npl_coordinator_detach_internal(NplThreadContext *context);
 
+/* shared-lock.c acceptance hook: bounded retry iterations entered. */
+uint64_t npl_shared_lock_retries(void);
+
 /* Capture registers and stack marker in the caller's live frame so a
  * concurrent GC never scans a popped npl_gc_block_begin() frame. */
 void npl_gc_block_begin_at(uintptr_t marker);
