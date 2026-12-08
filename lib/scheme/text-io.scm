@@ -63,5 +63,5 @@
       (if (memq 'windows plat) '() (list 'posix 'unix))
       (list 'srfi-18 'srfi-46 'srfi-48 'srfi-88
             'srfi-89 'srfi-105 'srfi-149 'srfi-149-compatible
-            'srfi-230 'virtual-threads)
+            'srfi-226 'srfi-230 'virtual-threads)
       plat)))

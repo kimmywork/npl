@@ -1,14 +1,14 @@
 /*
- * prompt.c — T4-A runtime prompt frames and per-thread meta-continuations.
+ * prompt.c — runtime prompt frames and per-thread meta-continuations.
  *
  * A prompt frame is part of the runtime dynamic context: call/cc captures the
  * current chain in NplDynamicContext and npl_wind_transfer reinstates it on the
- * invoking thread.  This is the shared semantic boundary used by compiled code
+ * invoking thread. This is the shared semantic boundary used by compiled code
  * and the evaluator; the library-level prompt operators no longer hide prompt
  * state in a parameter or in user thread-specific fields.
  *
  * A same-thread composable/non-composable invocation installs a one-shot
- * override in the invoking thread's context.  The prompt terminal consumes it,
+ * override in the invoking thread's context. The prompt terminal consumes it,
  * so the captured prefix returns to that invocation while a later return
  * through the same prompt uses the ordinary continuation.
  */
@@ -108,8 +108,8 @@ NplVal npl_prompt_pop(NplVal value)
     return npl_unspecified();
 }
 
-/* T4-B0: activation-local splice from the captured delimiter to the
- * invoking continuation's prompt chain.  Entries are (origin . tail); the
+/* activation-local splice from the captured delimiter to the
+ * invoking continuation's prompt chain. Entries are (origin . tail); the
  * head is the innermost activation. */
 NplVal npl_prompt_splice_next(NplVal frame)
 {
@@ -177,6 +177,13 @@ static NplVal prompt_next(NplVal frame)
     return tail;
 }
 
+NplVal npl_prompt_swap_chain(NplVal chain)
+{
+    NplVal saved = CTX->current_prompts;
+    CTX->current_prompts = chain;
+    return saved;
+}
+
 NplVal npl_prompt_find(NplVal tag)
 {
     NplVal rest = CTX->current_prompts;
@@ -220,12 +227,12 @@ NplVal npl_prompt_origin(NplVal value)
     return require_prompt(value, "prompt-origin")->origin;
 }
 
-/* T4-C: is a semantic frame inside the dynamic extent of PROMPT?  Frame
+/* is a semantic frame inside the dynamic extent of PROMPT? Frame
  * chains are not required to contain the delimiter's origin segment object
  * (evaluator helpers and copy-on-write mark frames may use a different node
  * for the same semantic frame), so decide from the frame's origin prompt:
  * a frame created while PROMPT (or a descendant) was current belongs to the
- * prompt's extent, and a frame created outside does not.  The root prompt
+ * prompt's extent, and a frame created outside does not. The root prompt
  * encloses every frame. */
 NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment, NplVal splices)
 {
@@ -237,7 +244,7 @@ NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment, NplVal splices)
     NplVal origin =
         ((NplContinuationSegment *)npl_header(segment))->origin_prompt;
     /* Use the capture-time splice relation, including origins that are no
-     * longer on the querying thread's active prompt chain. */
+ * longer on the querying thread's active prompt chain. */
     while (npl_is_ptr(origin) && npl_header(origin)->tag == BOX_PROMPT_FRAME) {
         if (origin == prompt) return npl_true();
         NplVal next = ((NplPromptFrame *)npl_header(origin))->parent;
@@ -304,7 +311,7 @@ NplVal npl_prompt_take_return(NplVal prompt)
             else
                 npl_set_cdr(previous, next);
             /* A composable activation's splice lives exactly as long as its
-             * one-shot return relation at this prompt. */
+ * one-shot return relation at this prompt. */
             npl_prompt_remove_splice(prompt);
             return npl_cdr(entry);
         }
@@ -315,12 +322,12 @@ NplVal npl_prompt_take_return(NplVal prompt)
     return npl_false();
 }
 
-/* ---- default prompt root (T4-A) ---- */
+/* ---- default prompt root ---- */
 
 static NplVal g_default_prompt_tag = 0;
 
 /* Initialized by program entry (or the first prompt in a C harness) before
- * user threads run.  The allocation intentionally stays outside pthread_once:
+ * user threads run. The allocation intentionally stays outside pthread_once:
  * npl_alloc_object may poll and collect, and running that inside the once
  * guard would invert the allocator/GC lock order. */
 NplVal npl_default_prompt_tag(void)
@@ -394,8 +401,8 @@ NplVal npl_default_prompt_begin(void)
     frame->return_ = escape;
     npl_gc_write_barrier(frame, escape);
     /* Capture the environment outside the root prompt: a root abort
-     * transfers here, so the default handler runs with the root params,
-     * handlers and prompt chain, after every wind has been exited. */
+ * transfers here, so the default handler runs with the root params,
+ * handlers and prompt chain, after every wind has been exited. */
     NplVal context = npl_capture_dynamic_context();
     frame = (NplPromptFrame *)npl_header(prompt);
     frame->root_context = context;
@@ -435,8 +442,8 @@ NplVal npl_default_prompt_finish_value(NplVal value)
     NplVal target = npl_prompt_take_return(CTX->default_prompt);
     if (npl_is_false(target)) return value;
     /* The root escape/return closure is CPS-shaped (values plus a trailing
-     * continuation); this packed completion delivers one value.  Identity
-     * means the ordinary root return, whose caller already owns delivery. */
+ * continuation); this packed completion delivers one value. Identity
+ * means the ordinary root return, whose caller already owns delivery. */
     if (target == frame->return_ || target == frame->escape)
         return value;
     NplVal argument = value;
@@ -452,7 +459,7 @@ NplVal npl_default_prompt_finish(NplVal value)
     return npl_apply(target, 1, &argument);
 }
 
-/* ---- T4-B0 root abort and completion ---- */
+/* ---- B0 root abort and completion ---- */
 
 static NplVal root_handler_done(NplVal environment, int64_t argc,
                                 NplVal *argv)
@@ -478,13 +485,13 @@ static NplVal root_abort_entry(NplVal environment, int64_t argc,
         exit(1);
     }
     /* Root the abort activation before allocating the handler completion,
-     * then re-read it: the argument list is the only owner of the abort
-     * objects across the allocation. */
+ * then re-read it: the argument list is the only owner of the abort
+ * objects across the allocation. */
     npl_gc_root(&environment);
     NplVal continuation = npl_make_closure(root_handler_done, environment, 1);
     NplRootAbort *abort = (NplRootAbort *)npl_header(environment);
     /* The root prompt is no longer active: a handler may install a fresh
-     * prompt with the same tag, as SRFI 226's default handler does. */
+ * prompt with the same tag, as SRFI 226's default handler does. */
     if (CTX->default_prompt == abort->prompt)
         CTX->default_prompt = npl_nil();
 
@@ -513,7 +520,7 @@ static NplVal root_abort_entry(NplVal environment, int64_t argc,
     return npl_nil();
 }
 
-/* The abort primitive returns a closure that performs the transfer.  It is
+/* The abort primitive returns a closure that performs the transfer. It is
  * applied in tail position so the transfer's tail request is not overwritten
  * by the caller's normal return continuation. */
 static NplVal root_abort_start(NplVal environment, int64_t argc, NplVal *argv)

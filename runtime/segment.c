@@ -1,11 +1,11 @@
 /*
- * segment.c — T4-A compiler-emitted continuation segments.
+ * segment.c — A compiler-emitted continuation segments.
  *
  * The CPS frontend wraps the local continuation closure at every non-direct
- * user procedure call boundary in a BOX_CONTINUATION_SEGMENT.  A segment is
+ * user procedure call boundary in a BOX_CONTINUATION_SEGMENT. A segment is
  * an immutable semantic frame: it holds the raw CPS closure, the parent
  * segment (the continuation that receives this frame's result) and the
- * nearest enclosing prompt at creation.  Segments are callable exactly like
+ * nearest enclosing prompt at creation. Segments are callable exactly like
  * the closure they wrap, so compiled code and the evaluator's native control
  * operators use one representation.
  *
@@ -98,9 +98,9 @@ NplVal npl_segment_depth(NplVal value)
     return npl_fixnum((int64_t)depth);
 }
 
-/* ---- continuation marks (T4-C) ---- */
+/* ---- continuation marks ---- */
 
-/* Keys compare by identity.  Fixnums and characters are immediate tagged
+/* Keys compare by identity. Fixnums and characters are immediate tagged
  * values, so equal printed names with distinct record/string identity stay
  * distinct; symbols are interned and compare by identity too. */
 static int mark_key_equal(NplVal left, NplVal right)
@@ -119,7 +119,7 @@ static int marks_contain(NplVal marks, NplVal key)
 }
 
 /* Replace the existing entry in place (same list length), or prepend when
- * the frame has no mark for key.  The tail of the old list is shared. */
+ * the frame has no mark for key. The tail of the old list is shared. */
 static NplVal mark_replace(NplVal marks, NplVal key, NplVal value)
 {
     NplVal entry = npl_car(marks);
@@ -247,7 +247,7 @@ NplVal npl_mark_scope_begin(NplVal key, NplVal value)
 }
 
 /* Non-tail evaluator mark: the body gets its own semantic frame, matching
- * the compiler's non-tail continuation segment.  A fresh id makes the frame
+ * the compiler's non-tail continuation segment. A fresh id makes the frame
  * distinct; the enclosing mark frame is restored on normal return. */
 NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value)
 {

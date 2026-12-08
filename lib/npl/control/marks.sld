@@ -1,9 +1,9 @@
-;; (npl control marks) — SRFI 226 continuation marks (T4-C).
+;; (npl control marks) — SRFI 226 continuation marks .
 ;;
 ;; Marks live on the semantic continuation frames introduced by the compiler
-;; (runtime/segment.c).  The runtime stores persistent copy-on-write metadata;
+;; (runtime/segment.c). The runtime stores persistent copy-on-write metadata;
 ;; this library owns the observable policy: delimiter filtering, nearest-first
-;; order, absent values, list/list*/iterator/first and opaque keys.  Compiled
+;; order, absent values, list/list*/iterator/first and opaque keys. Compiled
 ;; and evaluated code share the same frames, continuation objects and
 ;; violation type.
 (define-library (npl control marks)
@@ -23,9 +23,9 @@
                   call/cc call-with-current-continuation)
           (npl control))
   (begin
-    ;; The expander recognizes with-continuation-mark as a core form.  These
+    ;; The expander recognizes with-continuation-mark as a core form. These
     ;; definitions exist for export resolution and metadata; the fallback is
-    ;; only reached if a non-core expander fails to intercept the head.  The
+    ;; only reached if a non-core expander fails to intercept the head. The
     ;; frontend exports the core-syntax binding, not this placeholder macro.
     (define-syntax with-continuation-mark
       (syntax-rules ()
@@ -58,7 +58,7 @@
       "npl_continuation_splices")
 
     ;; A mark set is an immutable snapshot: the runtime's segments and their
-    ;; mark lists are persistent, so later marks cannot change it.  Queries
+    ;; mark lists are persistent, so later marks cannot change it. Queries
     ;; re-apply the requested delimiter to the captured frame chain.
     (define-record-type continuation-mark-set
       (make-mark-set segment scope prompts splices)
@@ -93,7 +93,7 @@
     (define (raise-missing-mark-prompt tag)
       (raise (make-continuation-violation tag)))
 
-    ;; One frame's marks for one key, or #f.  The runtime compares keys with
+    ;; One frame's marks for one key, or #f. The runtime compares keys with
     ;; identity, including for separately allocated numeric objects.
     (define (frame-mark marks key)
       (cond
@@ -108,7 +108,7 @@
         (else (frame-has-any? marks (cdr keys)))))
 
     ;; Frames with marks, nearest first, as (id . alist), up to (excluding)
-    ;; the frame just outside the delimiter prompt.  A missing delimiter
+    ;; the frame just outside the delimiter prompt. A missing delimiter
     ;; means the whole captured chain (the list*/iterator "if at all" rule).
     (define (collect-frames segment prompt bounded splices acc)
       (cond
@@ -129,7 +129,7 @@
         (else (frame-id-present? id (cdr frames)))))
 
     ;; The evaluator adapter can keep the marked frame in CTX->marks while
-    ;; helper activations change the actual segment chain.  Merge the actual
+    ;; helper activations change the actual segment chain. Merge the actual
     ;; chain first, then the scope chain, keeping nearest-first order and one
     ;; entry per semantic frame id.
     (define (merge-scope-frames actual scope)

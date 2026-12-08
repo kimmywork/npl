@@ -3,10 +3,10 @@
  *
  * T1 foundation: one NplThreadContext per native thread, one native TLS slot
  * pointing at it, and an explicit registry that the conservative collector can
- * enumerate.  TLS itself is not a GC root; the NplVal fields of a context are
+ * enumerate. TLS itself is not a GC root; the NplVal fields of a context are
  * registered as roots on the thread that owns them.
  *
- * Runtime C stays C99.  The one-time init and the registry use GCC/Clang
+ * Runtime C stays C99. The one-time init and the registry use GCC/Clang
  * __sync builtins, so no libpthread link flag is required for this increment;
  * pthread_self() is in libc on Darwin and on glibc >= 2.34 (the CI hosts).
  * T1.3 replaces the spinlock with the stop-the-world coordinator's mutex.
@@ -29,7 +29,7 @@
 /* One current context per OS thread. */
 NPL_TLS NplThreadContext *npl_tls_current_context = NULL;
 
-/* Process-wide registry, guarded by a spinlock (T1.3: coordinator lock).
+/* Process-wide registry, guarded by a spinlock .
  * No `volatile`: every access goes through __sync_ and __atomic_ builtins, which
  * supply the ordering. volatile would add no synchronisation. */
 static NplThreadContext *g_registry = NULL;
@@ -102,7 +102,7 @@ static NplThreadContext *attach_context(uintptr_t stack_bottom)
     init_context(context, stack_bottom);
 
     /* Publish the TLS pointer before registering roots: npl_gc_root resolves
-     * the current context through it. */
+ * the current context through it. */
     npl_tls_current_context = context;
     npl_stack_init_internal(stack_bottom);
     npl_gc_root(&context->current_wind);
@@ -128,7 +128,7 @@ static NplThreadContext *attach_context(uintptr_t stack_bottom)
     __sync_fetch_and_add(&g_thread_count, 1);
     unlock_registry();
     /* Coordinator lock is separate from the registry spinlock; take it
-     * outside the registry walk to avoid a lock-order inversion. */
+ * outside the registry walk to avoid a lock-order inversion. */
     npl_coordinator_attach_internal(context);
     return context;
 }
@@ -138,8 +138,8 @@ NplThreadContext *npl_current_context(void)
     NplThreadContext *context = npl_tls_current_context;
     if (context) return context;
     /* Implicit attach for C paths that reach the runtime before an explicit
-     * npl_thread_attach.  The bound is an approximation of this thread's
-     * oldest active frame; T1.3 records exact bounds at safepoints. */
+ * npl_thread_attach. The bound is an approximation of this thread's
+ * oldest active frame; T1.3 records exact bounds at safepoints. */
     uintptr_t marker = 0;
     return attach_context((uintptr_t)(void *)&marker + sizeof(marker));
 }
@@ -147,8 +147,8 @@ NplThreadContext *npl_current_context(void)
 NplThreadContext *npl_thread_attach(void)
 {
     /* An implicit attach (npl_current_context) may already have registered a
-     * context for this thread. Reuse it instead of replacing the TLS pointer
-     * and inserting a second registry entry that detach would leave behind. */
+ * context for this thread. Reuse it instead of replacing the TLS pointer
+ * and inserting a second registry entry that detach would leave behind. */
     if (npl_tls_current_context) return npl_tls_current_context;
     uintptr_t marker = 0;
     return attach_context((uintptr_t)(void *)&marker + sizeof(marker));
@@ -157,7 +157,7 @@ NplThreadContext *npl_thread_attach(void)
 NplThreadContext *npl_thread_init_internal(uintptr_t stack_bottom)
 {
     /* A lazy attach may already have created the primordial thread's context;
-     * reuse it, but publish the authoritative stack bound from main. */
+ * reuse it, but publish the authoritative stack bound from main. */
     if (npl_tls_current_context) {
         npl_tls_current_context->stack_bottom = stack_bottom;
         return npl_tls_current_context;
@@ -165,7 +165,7 @@ NplThreadContext *npl_thread_init_internal(uintptr_t stack_bottom)
     return attach_context(stack_bottom);
 }
 
-/* T2: a created thread knows the top of its own C stack (thread_entry's
+/* a created thread knows the top of its own C stack (thread_entry's
  * frame), which is the correct conservative-scan bound for that pthread. */
 NplThreadContext *npl_thread_attach_exact(uintptr_t stack_bottom)
 {
@@ -191,8 +191,8 @@ void npl_thread_detach(void)
     unlock_registry();
     npl_coordinator_detach_internal(context);
 
-    /* A detached foreign thread must not retain NPL values.  Clear the
-     * dynamic chains and release the per-thread root array. */
+    /* A detached foreign thread must not retain NPL values. Clear the
+ * dynamic chains and release the per-thread root array. */
     context->attached = 0;
     context->current_wind = npl_nil();
     context->current_handler = npl_nil();
@@ -228,8 +228,8 @@ void npl_thread_foreach(NplThreadVisitor visit, void *data)
 {
     if (!visit) return;
     /* The visitor marks GC candidates; it must not attach or detach threads.
-     * Concurrent attach/detach is serialized by the same lock, so the list is
-     * stable for the duration of the walk. */
+ * Concurrent attach/detach is serialized by the same lock, so the list is
+ * stable for the duration of the walk. */
     lock_registry();
     for (NplThreadContext *context = g_registry; context;
          context = context->next)
@@ -243,7 +243,7 @@ int npl_thread_count(void)
 }
 
 /* ---- Per-thread GC root stack ----
- * These used to be process-global in alloc.c.  The root stack is owned by the
+ * These used to be process-global in alloc.c. The root stack is owned by the
  * calling thread's context, so register/unregister and the longjmp
  * save/restore protocol all act on that one stack. */
 

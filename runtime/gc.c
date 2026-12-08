@@ -381,8 +381,8 @@ static int verify_due(void)
         const char *text = getenv("NPL_GC_VERIFY");
         char *end = NULL;
         /* strtol reports overflow only through errno; without this check an
-         * out-of-range NPL_GC_VERIFY clamps to LONG_MAX/LONG_MIN instead of
-         * being rejected. */
+ * out-of-range NPL_GC_VERIFY clamps to LONG_MAX/LONG_MIN instead of
+ * being rejected. */
         errno = 0;
         interval = text && *text ? strtol(text, &end, 10) : 0;
         if (errno != 0 || interval < 0 || (end && *end != '\0')) interval = 0;
@@ -404,11 +404,11 @@ static void collect(int minor)
     jmp_buf registers;
     int verify;
 
-    /* Only one collector at a time.  A losing collector retries at a
-     * safepoint, so it parks instead of blocking unparked on the mutex while
-     * the winner waits for all mutators to park.  Request the world stop
-     * BEFORE the heap lock: a mutator polls before it ever needs the heap
-     * lock, so that wait can never deadlock on the heap mutex. */
+    /* Only one collector at a time. A losing collector retries at a
+ * safepoint, so it parks instead of blocking unparked on the mutex while
+ * the winner waits for all mutators to park. Request the world stop
+ * BEFORE the heap lock: a mutator polls before it ever needs the heap
+ * lock, so that wait can never deadlock on the heap mutex. */
     while (!npl_try_collect_lock()) {
         npl_safepoint_poll();
         sched_yield();
@@ -428,7 +428,7 @@ static void collect(int minor)
     npl_gc_begin_internal(minor);
     npl_gc_mark_roots_internal();
     /* Every other mutator is parked with a published stack pointer and
-     * callee-saved register snapshot; scan those before draining. */
+ * callee-saved register snapshot; scan those before draining. */
     npl_gc_mark_parked_stacks();
 
     /* The collector's own callee-saved registers and C stack. */

@@ -1,10 +1,10 @@
 /*
- * atomic_test.c — T3 acceptance for SRFI 230.
+ * atomic_test.c — acceptance for SRFI 230.
  *
  * Exercises the C substrate directly: flag/box/fxbox/pair identity and old
  * value results, pair snapshots, checked arithmetic boundaries, a contended
  * fixnum counter history, pointer publication, a concurrent collector, and
- * the atomic-object GC edges/barriers.  Run under
+ * the atomic-object GC edges/barriers. Run under
  * NPL_GC_NURSERY_BYTES=65536 NPL_GC_VERIFY=100 as well; the verification
  * catches an old atomic object holding a young pointer without a barrier.
  */
@@ -181,9 +181,9 @@ static void check_fxboxes(void)
     CHECK(npl_atomic_fxbox_ref(box, ORDER_SEQ) == npl_fixnum(4),
           "fxbox xor/fetch! stored the bitwise xor");
 
-    /* Both boundaries accept zero and stay unchanged.  Overflow rejection
-     * (including "box unchanged") is exercised from NPL with guard, because
-     * the C substrate raises through the Scheme handler chain. */
+    /* Both boundaries accept zero and stay unchanged. Overflow rejection
+ * (including "box unchanged") is exercised from NPL with guard, because
+ * the C substrate raises through the Scheme handler chain. */
     (void)npl_atomic_fxbox_set(box, npl_fixnum(NPL_FIXNUM_MAX), ORDER_SEQ);
     CHECK(npl_atomic_fxbox_add_fetch(box, npl_fixnum(0), ORDER_SEQ) ==
           npl_fixnum(NPL_FIXNUM_MAX), "fxbox add 0 at max");
@@ -306,7 +306,7 @@ static void check_gc_edges(void)
     npl_gc_root(&pair);
 
     /* Promote the holders first, so every following pointer store is a true
-     * old-to-young store.  `young` and `second` are allocated afterwards. */
+ * old-to-young store. `young` and `second` are allocated afterwards. */
     npl_gc_collect();
     NplVal young = npl_cons(npl_fixnum(11), npl_fixnum(22));
     NplVal second = npl_cons(npl_fixnum(33), npl_fixnum(44));
@@ -345,8 +345,8 @@ static void check_gc_edges(void)
           "old pair failed CAS returns the young values");
 
     /* Drop the direct roots: only the remembered set now keeps `young`
-     * reachable from the old holders.  NPL_GC_VERIFY also checks the
-     * barrier independently. */
+ * reachable from the old holders. NPL_GC_VERIFY also checks the
+ * barrier independently. */
     swapped = npl_nil();
     previous = npl_nil();
     box_cas = npl_nil();
@@ -413,7 +413,7 @@ static void *counter_worker(void *argument)
 static void check_counter_contention(void)
 {
     /* Half the workers use the locked seq-cst path and half use the fast
-     * relaxed path, so a lost update between the two protocols is caught. */
+ * relaxed path, so a lost update between the two protocols is caught. */
     enum { WORKERS = 4, PER_WORKER = 5000 };
     g_counter_box = npl_atomic_fxbox_make(npl_fixnum(0));
     npl_gc_root(&g_counter_box);
@@ -537,7 +537,7 @@ static void check_publication(void)
           "publication reader start");
     gate_open(&gate);
     /* These workers allocate and can trigger a collection; the joining main
-     * thread has no poll site, so it must leave the mutator count first. */
+ * thread has no poll site, so it must leave the mutator count first. */
     npl_gc_exclude();
     pthread_join(writer_thread, NULL);
     pthread_join(reader_thread, NULL);
@@ -599,7 +599,7 @@ static void *swap_worker(void *argument)
             worker->ok = 0;
         }
         /* Keep result histories alive for a collection while the collector
-         * runs on the main thread below. */
+ * runs on the main thread below. */
         if (i % 32 == 0) npl_safepoint_poll();
     }
     npl_thread_detach();
@@ -625,14 +625,14 @@ static void check_concurrent_collector(void)
     CollectorWorker collector = { &stop, 0, 0 };
     pthread_t collector_thread;
     /* Let every worker leave gate_wait and enter a polling loop before the
-     * collector can stop the world.  The joining main thread has no poll
-     * site, so exclude it from the mutator count first. */
+ * collector can stop the world. The joining main thread has no poll
+ * site, so exclude it from the mutator count first. */
     gate_open(&gate);
     npl_gc_exclude();
     pthread_create(&collector_thread, NULL, collector_worker, &collector);
     /* Do not let a fast worker schedule stop the collector before its first
-     * collection; the positive-collection assertion must not be timing
-     * dependent. */
+ * collection; the positive-collection assertion must not be timing
+ * dependent. */
     while (__atomic_load_n(&collector.collections, __ATOMIC_ACQUIRE) == 0 &&
            !__atomic_load_n(&collector.failed, __ATOMIC_ACQUIRE))
         sched_yield();
@@ -671,7 +671,7 @@ static void check_failed_cas_result(void)
                                                  ORDER_SEQ);
     CHECK(old == first, "failed CAS returns the replaced observed value");
     /* The box no longer holds `first`; drop its direct root so the returned
-     * observed value must stay valid on its own. */
+ * observed value must stay valid on its own. */
     npl_gc_unroot(&first);
     (void)npl_atomic_box_set(box, second, ORDER_SEQ);
     npl_gc_collect();

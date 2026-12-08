@@ -1,4 +1,4 @@
-;; SRFI 226 prompt component (T4-A/T4-B prototype subset).
+;; SRFI 226 prompt component.
 (define-library (npl control prompts)
   (export &continuation
           make-continuation-violation continuation-violation?

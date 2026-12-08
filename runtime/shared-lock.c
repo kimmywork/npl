@@ -22,7 +22,12 @@
 #include <windows.h>
 #endif
 
+#define NPL_PORT_LOCK_STRIPES 64
+
 static pthread_mutex_t g_shared_lock;
+static pthread_mutex_t g_symbol_lock;
+static pthread_mutex_t g_ffi_lock;
+static pthread_mutex_t g_port_locks[NPL_PORT_LOCK_STRIPES];
 static pthread_once_t g_shared_once = PTHREAD_ONCE_INIT;
 /* Acceptance hook: counts entries into the bounded retry path, so a test
  * can prove the waiter reached the GC-blocked loop before cancelling it. */
@@ -39,6 +44,10 @@ static void init_shared_lock(void)
     pthread_mutexattr_init(&attr);
     pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&g_shared_lock, &attr);
+    pthread_mutex_init(&g_symbol_lock, &attr);
+    pthread_mutex_init(&g_ffi_lock, &attr);
+    for (int i = 0; i < NPL_PORT_LOCK_STRIPES; i++)
+        pthread_mutex_init(&g_port_locks[i], &attr);
     pthread_mutexattr_destroy(&attr);
 }
 
@@ -54,12 +63,14 @@ static void shared_lock_pause(void)
 #endif
 }
 
-void npl_shared_lock(void)
+static void acquire_mutex(pthread_mutex_t *mutex)
 {
     pthread_once(&g_shared_once, init_shared_lock);
     NplThreadContext *context = npl_ctx();
     for (int spins = 0; spins < 16; spins++) {
-        if (pthread_mutex_trylock(&g_shared_lock) == 0) {
+        if (pthread_mutex_trylock(mutex) == 0) {
+            if (context->shared_depth < 32)
+                context->held_locks[context->shared_depth] = (void *)mutex;
             context->shared_depth++;
             return;
         }
@@ -67,16 +78,18 @@ void npl_shared_lock(void)
         sched_yield();
     }
     /* Publish ONE blocking snapshot for STW GC, then keep every wait
-     * bounded: retry the lock between short sleeps instead of sleeping in
-     * pthread_mutex_lock until the holder finishes.  A cancelled waiter can
-     * therefore be terminated while another thread still holds the lock.
-     * npl_safepoint_poll skips the GC park for a blocked thread and the
-     * cooperative-termination landing in thread-entry.c calls
-     * npl_gc_block_end() if a poll longjmps out of here. */
+ * bounded: retry the lock between short sleeps instead of sleeping in
+ * pthread_mutex_lock until the holder finishes. A cancelled waiter can
+ * therefore be terminated while another thread still holds the lock.
+ * npl_safepoint_poll skips the GC park for a blocked thread and the
+ * cooperative-termination landing in thread-entry.c calls
+ * npl_gc_block_end() if a poll longjmps out of here. */
     npl_gc_block_begin();
     for (;;) {
         __atomic_fetch_add(&g_shared_lock_retries, 1, __ATOMIC_RELAXED);
-        if (pthread_mutex_trylock(&g_shared_lock) == 0) {
+        if (pthread_mutex_trylock(mutex) == 0) {
+            if (context->shared_depth < 32)
+                context->held_locks[context->shared_depth] = (void *)mutex;
             context->shared_depth++;
             break;
         }
@@ -86,14 +99,33 @@ void npl_shared_lock(void)
     npl_gc_block_end();
 }
 
+static pthread_mutex_t *port_stripe_mutex(NplVal port)
+{
+    uintptr_t h = (uintptr_t)port & ~(uintptr_t)7;
+    h ^= h >> 13;
+    return &g_port_locks[(h >> 5) & (NPL_PORT_LOCK_STRIPES - 1)];
+}
+
+void npl_shared_lock(void) { acquire_mutex(&g_shared_lock); }
+void npl_symbol_lock(void) { acquire_mutex(&g_symbol_lock); }
+void npl_ffi_lock(void)    { acquire_mutex(&g_ffi_lock); }
+void npl_port_lock(NplVal port) { acquire_mutex(port_stripe_mutex(port)); }
+
 void npl_shared_unlock(void)
 {
     NplThreadContext *context = npl_ctx();
     if (context->shared_depth > 0) {
         context->shared_depth--;
-        pthread_mutex_unlock(&g_shared_lock);
+        pthread_mutex_t *mutex = context->shared_depth < 32
+            ? (pthread_mutex_t *)context->held_locks[context->shared_depth]
+            : &g_shared_lock;
+        pthread_mutex_unlock(mutex);
     }
 }
+
+void npl_symbol_unlock(void) { npl_shared_unlock(); }
+void npl_ffi_unlock(void)    { npl_shared_unlock(); }
+void npl_port_unlock(NplVal port) { (void)port; npl_shared_unlock(); }
 
 int npl_shared_depth(void)
 {
@@ -106,8 +138,7 @@ void npl_shared_release_to(int depth)
 {
     NplThreadContext *context = npl_ctx();
     while (context->shared_depth > depth) {
-        context->shared_depth--;
-        pthread_mutex_unlock(&g_shared_lock);
+        npl_shared_unlock();
     }
 }
 
@@ -115,7 +146,7 @@ void npl_shared_release_all(void)
 {
     NplThreadContext *context = npl_ctx();
     /* Every longjmp landing calls this; release C scratch buffers whose
-     * owning frames were skipped by the unwind. */
+ * owning frames were skipped by the unwind. */
     npl_cleanup_release_all();
     npl_shared_release_to(0);
     (void)context;

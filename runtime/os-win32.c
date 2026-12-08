@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "npl.h"
+#include "thread.h"
 #include "os-win32.h"
 
 /* ---- UTF-8 / UTF-16 helpers ---- */

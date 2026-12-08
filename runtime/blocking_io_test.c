@@ -25,9 +25,15 @@ static int failures = 0;
 
 typedef struct {
     int read_fd;
+    NplVal port;
     volatile int entered;
     volatile int done;
 } Shared;
+
+static __attribute__((noinline)) NplVal make_register_root(void)
+{
+    return npl_cons(npl_fixnum(303), npl_fixnum(404));
+}
 
 static void *reader(void *argument)
 {
@@ -39,16 +45,26 @@ static void *reader(void *argument)
 
     NplVal port = npl_port_from_fd(shared->read_fd, 1, 0, 1);
     npl_gc_root(&port);
-    /* Not rooted: survives the collections only if the collector scans this
-     * parked thread's C stack. */
-    NplVal keep = npl_cons(npl_fixnum(101), npl_fixnum(202));
+    __atomic_store_n(&shared->port, port, __ATOMIC_RELEASE);
+    /* Stack-only root: survives only if the collector scans the C stack. */
+    volatile NplVal stack_keep = npl_cons(npl_fixnum(101), npl_fixnum(202));
+    /* Register-only root: address never taken, kept in a callee-saved
+ * register across npl_read_char() under -O2; survives only if
+ * npl_gc_block_begin() captures callee-saved registers in a live frame. */
+    NplVal reg_keep = make_register_root();
     __atomic_store_n(&shared->entered, 1, __ATOMIC_RELEASE);
 
     NplVal character = npl_read_char(port);   /* blocks until a byte arrives */
     (void)character;
 
-    if (npl_car(keep) != npl_fixnum(101)) failures++;
-    if (npl_cdr(keep) != npl_fixnum(202)) failures++;
+    /* Exercise GC exclusion / inclusion around the post-blocking boundary. */
+    npl_gc_exclude();
+    npl_gc_include();
+
+    if (npl_car(stack_keep) != npl_fixnum(101)) failures++;
+    if (npl_cdr(stack_keep) != npl_fixnum(202)) failures++;
+    if (npl_car(reg_keep) != npl_fixnum(303)) failures++;
+    if (npl_cdr(reg_keep) != npl_fixnum(404)) failures++;
     npl_gc_unroot(&port);
     __atomic_store_n(&shared->done, 1, __ATOMIC_RELEASE);
     npl_thread_detach();
@@ -60,12 +76,10 @@ static void *reader(void *argument)
  * waits instead of sleeping in pthread_mutex_lock until the I/O finishes. */
 static NplVal lock_waiter(NplVal environment, int64_t argc, NplVal *argv)
 {
-    (void)environment;
     (void)argc;
-    /* The shared-lock retry counter is the readiness signal: main waits
-     * until this thread has actually entered the GC-blocked retry loop. */
-    npl_shared_lock();
-    npl_shared_unlock();
+    /* Contend on the SAME port lock that the blocked reader holds. */
+    npl_port_lock(environment);
+    npl_port_unlock(environment);
     NplVal result = npl_fixnum(0);
     npl_tail_request_closure(argv[0], 1, &result);
     return npl_nil();
@@ -90,10 +104,10 @@ int main(void)
         fprintf(stderr, "FAIL: pipe\n");
         return 1;
     }
-    Shared shared = { fds[0], 0, 0 };
+    Shared shared = { fds[0], npl_nil(), 0, 0 };
     pthread_t thread;
     /* Baseline before the reader exists, so any park it performs is counted
-     * after this point. */
+ * after this point. */
     uint64_t parks_before = npl_gc_block_parks();
     if (pthread_create(&thread, NULL, reader, &shared) != 0) {
         fprintf(stderr, "FAIL: pthread_create\n");
@@ -101,8 +115,8 @@ int main(void)
     }
     while (!__atomic_load_n(&shared.entered, __ATOMIC_ACQUIRE)) usleep(1000);
     /* `entered` is published before npl_read_char, so it does not prove the
-     * reader reached fread. Wait for the reader to actually park in the
-     * GC-blocked state around fread instead of sleeping a fixed 50 ms. */
+ * reader reached fread. Wait for the reader to actually park in the
+ * GC-blocked state around fread instead of sleeping a fixed 50 ms. */
     int parked_waited = 0;
     while (npl_gc_block_parks() == parks_before) {
         if (++parked_waited > 60000) {
@@ -113,18 +127,28 @@ int main(void)
     }
     for (int i = 0; i < 30; i++) npl_gc_collect();
 
-    /* Start a thread that contends for the shared lock while the reader is
-     * still blocked in fread.  Terminating it must complete before the pipe
-     * is written to; the watchdog catches the unbounded mutex wait. */
-    NplVal thunk = npl_make_closure(lock_waiter, npl_nil(), 1);
+    /* check: while reader is blocked in fread() on its pipe port,
+ * symbol interning and an unrelated string port must progress without
+ * contending on the blocked pipe's lock. */
+    (void)npl_symbol("blocking-io-independent-symbol", 30);
+    NplVal other = npl_open_output_string();
+    npl_gc_root(&other);
+    (void)npl_write_char(npl_char('X'), other);
+    npl_gc_unroot(&other);
+
+    /* Start a thread that contends for the SAME port lock while the reader is
+ * still blocked in fread. Terminating it must complete before the pipe
+ * is written to; the watchdog catches the unbounded mutex wait. */
+    NplVal reader_port = __atomic_load_n(&shared.port, __ATOMIC_ACQUIRE);
+    NplVal thunk = npl_make_closure(lock_waiter, reader_port, 1);
     npl_gc_root(&thunk);
     NplVal waiter_thread = npl_thread_make_prim(thunk, npl_false());
     npl_gc_root(&waiter_thread);
     (void)npl_thread_start(waiter_thread);
     /* Baseline is taken after start so only a retry iteration entered by
-     * the waiter (main is idle in this wait loop) can advance the counter.
-     * Waiting for that iteration, rather than elapsed time, proves the
-     * cancellation poll runs in the GC-blocked retry loop itself. */
+ * the waiter (main is idle in this wait loop) can advance the counter.
+ * Waiting for that iteration, rather than elapsed time, proves the
+ * cancellation poll runs in the GC-blocked retry loop itself. */
     uint64_t retries_before = npl_shared_lock_retries();
     int waited = 0;
     while (npl_shared_lock_retries() == retries_before) {

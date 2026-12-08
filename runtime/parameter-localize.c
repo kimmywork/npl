@@ -2,9 +2,9 @@
  * parameter-localize.c — legacy parameter-chain cloning and localization
  * for thread creation and continuation transfer.
  *
- * T4-D split this out of dynamic-context.c: the wind/context transfer keeps
+ * D split this out of dynamic-context.c: the wind/context transfer keeps
  * the per-extent mapping and transfer state, while this file owns the
- * iterative clone and the (source . localized-copy) cache.  The chain
+ * iterative clone and the (source . localized-copy) cache. The chain
  * direction is head = innermost binding; a continuation re-entry must reuse
  * the same destination nodes so a setter in a before/after thunk is visible
  * to the continuation body.
@@ -23,7 +23,7 @@ static NplVal boxed(void *header)
 }
 
 /* A virtual thread keeps the SAME owner identity across carrier migration,
- * so migration itself needs no re-stamping.  The owner is per logical
+ * so migration itself needs no re-stamping. The owner is per logical
  * thread, not per carrier. */
 uintptr_t npl_binding_owner(void)
 {
@@ -45,7 +45,7 @@ static NplVal clone_parameter_bindings(NplVal source)
     NplVal *nodes = (NplVal *)malloc((size_t)length * sizeof(NplVal));
     if (!nodes) npl_runtime_oom_internal();
     /* The loop below allocates (and polls); a cancellation longjmp must not
-     * leak this C buffer. Register it with the cleanup stack. */
+ * leak this C buffer. Register it with the cleanup stack. */
     npl_cleanup_push(free, nodes);
     uint32_t index = 0;
     for (NplVal rest = source;

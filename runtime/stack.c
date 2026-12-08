@@ -7,14 +7,15 @@
  * entry through npl_direct_fallback, whose continuations live on the heap,
  * so deep non-tail recursion does not overflow the C stack.
  *
- * T1: npl_stack_limit is a native TLS slot owned by the generated executable
- * (QBE `export thread data`), declared extern here through npl.h.  The
+ * npl_stack_limit is a native TLS slot owned by the generated executable
+ * (QBE `export thread data`), declared extern here through npl.h. The
  * window bounds moved into the current thread's NplThreadContext, so each OS
- * thread has its own direct-frame window.  The generated guard reads the
+ * thread has its own direct-frame window. The generated guard reads the
  * slot directly with `thread $npl_stack_limit` — one IL instruction, no C
  * accessor call per entry.
  */
 
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
 #include "npl.h"
@@ -23,14 +24,15 @@
 #ifdef _WIN32
 #include "os-win32.h"
 #else
+#include <pthread.h>
 #include <sys/resource.h>
 #endif
 
 #define CTX npl_ctx()
 
-/* 0 before npl_runtime_init: no entry falls back.  The definition lives in
+/* 0 before npl_runtime_init: no entry falls back. The definition lives in
  * the generated executable (program.npl) or, for C-only harnesses, in
- * standalone-slots.c.  Every link mode and native package reaches the same
+ * standalone-slots.c. Every link mode and native package reaches the same
  * TLS slot through the extern declaration in npl.h. */
 
 #define NPL_STACK_FALLBACK_BYTES ((uintptr_t)8 << 20)
@@ -55,27 +57,60 @@
 /* base is an address near the top (oldest end) of the stack. */
 void npl_stack_init_internal(uintptr_t base)
 {
-#ifdef _WIN32
     uintptr_t low = 0, high = 0;
-    npl_win32_stack_bounds(&low, &high);
-    uintptr_t size = (high > low) ? (high - low) : NPL_STACK_FALLBACK_BYTES;
-    if (high > base) base = high;
-#else
-    struct rlimit limit;
     uintptr_t size = NPL_STACK_FALLBACK_BYTES;
-    if (getrlimit(RLIMIT_STACK, &limit) == 0 &&
-        limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur > 0)
-        size = (uintptr_t)limit.rlim_cur;
+#ifdef _WIN32
+    npl_win32_stack_bounds(&low, &high);
+    if (high > low) {
+        size = high - low;
+        if (high > base) base = high;
+    }
+#elif defined(__APPLE__)
+    void *addr = pthread_get_stackaddr_np(pthread_self());
+    size_t sz = pthread_get_stacksize_np(pthread_self());
+    if (addr != NULL && sz > 0) {
+        high = (uintptr_t)addr;
+        low = high > (uintptr_t)sz ? high - (uintptr_t)sz : 0;
+        size = (uintptr_t)sz;
+        if (high > base) base = high;
+    }
+#elif defined(__linux__)
+    pthread_attr_t attr;
+    if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+        void *addr = NULL;
+        size_t sz = 0;
+        size_t guard = 0;
+        if (pthread_attr_getstack(&attr, &addr, &sz) == 0 &&
+            addr != NULL && sz > 0) {
+            (void)pthread_attr_getguardsize(&attr, &guard);
+            low = (uintptr_t)addr;
+            high = low + (uintptr_t)sz;
+            /* Account for guard pages if they fall inside the reported span. */
+            if (guard > 0 && guard < (uintptr_t)sz / 2 &&
+                low + (uintptr_t)guard < base) {
+                low += (uintptr_t)guard;
+            }
+            size = high - low;
+            if (high > base) base = high;
+        }
+        pthread_attr_destroy(&attr);
+    }
+#endif
+#ifndef _WIN32
+    if (high <= low) {
+        struct rlimit limit;
+        if (getrlimit(RLIMIT_STACK, &limit) == 0 &&
+            limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur > 0)
+            size = (uintptr_t)limit.rlim_cur;
+    }
 #endif
     if (size > NPL_STACK_MAX_BYTES) size = NPL_STACK_MAX_BYTES;
     uintptr_t usable = size - size / 4;
     CTX->window_bytes = usable < NPL_DIRECT_STACK_BYTES ? usable
                                                        : NPL_DIRECT_STACK_BYTES;
     CTX->stack_floor = base > usable ? base - usable : 0;
-    /* Approximate native stack bounds for the safepoint/GC record.  T1.3
-     * replaces this with the platform's exact stack query at registration. */
     CTX->stack_high = base;
-    CTX->stack_low = base > size ? base - size : 0;
+    CTX->stack_low = (high > low) ? low : (base > size ? base - size : 0);
     NPL_STACK_LIMIT_SET(base > CTX->window_bytes
                             ? base - CTX->window_bytes : 0);
 }
@@ -112,8 +147,8 @@ NplVal npl_direct_fallback_rest(NplGenericFunction function,
                                 NplVal *argv)
 {
     /* The rest list keeps its elements alive while they are copied into
-     * the malloc'd buffer, which the collector does not scan; keep it on
-     * the scanned stack. */
+ * the malloc'd buffer, which the collector does not scan; keep it on
+ * the scanned stack. */
     volatile NplVal rest = argv[fixed];
     int64_t count = fixed;
     for (NplVal item = rest; is_pair(item); item = npl_pair_ptr(item)->cdr)

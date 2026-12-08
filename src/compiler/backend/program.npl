@@ -470,8 +470,9 @@
                            (path-dir path)
                            (cons path ()))))
     (let ((lowered
-            (lower-program
-              (expand-source-program raw-forms (path-dir path)))))
+            (arity-specialize-program
+              (lower-program
+                (expand-source-program raw-forms (path-dir path))))))
       (direct-calls-analyze! lowered)
       (let ((forms (control-program lowered)))
         (pass-register-globals forms)

@@ -37,6 +37,7 @@
   "frontend/control-handlers.npl"
   "frontend/control-capture.npl"
   "frontend/control-program.npl"
+  "frontend/arity-specialize.npl"
   "frontend/direct-calls.npl"
   "backend/state.npl"
   "backend/data.npl"

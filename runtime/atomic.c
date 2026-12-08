@@ -1,21 +1,21 @@
 /*
  * atomic.c — SRFI 230 atomic flags, boxes, fixnum boxes, pairs and fences.
  *
- * T3-A/B reference implementation: one dedicated atomic-domain mutex
- * serializes every public atomic operation, including fences.  This
+ * A/B reference implementation: one dedicated atomic-domain mutex
+ * serializes every public atomic operation, including fences. This
  * deliberately provides sequentially-consistent ordering for every requested
- * order and one total order across all object kinds.  It is a correctness
+ * order and one total order across all object kinds. It is a correctness
  * baseline, not a claim of lock-free operation.
  *
  * The critical section must not allocate managed objects, run Scheme
- * callbacks, poll, or raise.  Types, orders and arithmetic operands are
+ * callbacks, poll, or raise. Types, orders and arithmetic operands are
  * validated before the lock; arithmetic range failure is recorded inside and
- * raised after release, so an unwind can never skip an unlock.  A waiter
+ * raised after release, so an unwind can never skip an unlock. A waiter
  * loops on trylock with a safepoint poll, so a world stop never waits on a
  * thread blocked in pthread_mutex_lock.
  *
  * Lock order: atomic-domain lock -> heap lock (only through
- * npl_gc_write_barrier_atomic for pointer stores).  No path takes them in
+ * npl_gc_write_barrier_atomic for pointer stores). No path takes them in
  * the other order, and neither lock is held while polling.
  */
 #define _POSIX_C_SOURCE 200809L
@@ -35,7 +35,7 @@
 static pthread_mutex_t g_atomic_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* A plain pthread_mutex_lock waiter is not at a poll site, so the collector
- * could wait forever for it.  Trylock + poll keeps every waiter parkable;
+ * could wait forever for it. Trylock + poll keeps every waiter parkable;
  * the critical section itself never polls. */
 static void atomic_lock(void)
 {
@@ -63,7 +63,7 @@ static void require(NplVal value, uint32_t tag, const char *who)
         npl_primitive_error(who, "wrong type of argument", value);
 }
 
-/* Orders arrive as the NPL wrapper's validated fixnum code.  Revalidate here
+/* Orders arrive as the NPL wrapper's validated fixnum code. Revalidate here
  * so a direct C caller cannot pass an arbitrary value into an operation. */
 static int order_code(NplVal value, const char *who)
 {
@@ -83,11 +83,11 @@ static int64_t fixnum_argument(NplVal value, const char *who)
     return npl_fixnum_value(value);
 }
 
-/* T3-D: scalar operations with a weaker-than-sequentially-consistent order
- * use per-location C11-style atomics.  Sequentially consistent operations
+/* scalar operations with a weaker-than-sequentially-consistent order
+ * use per-location C11-style atomics. Sequentially consistent operations
  * stay in the common locked domain, as do pair operations and fences, so the
- * public default still has one total order across every object kind.  Set
- * NPL_ATOMIC_FORCE_LOCKED to compare against the T3-A/B reference path. */
+ * public default still has one total order across every object kind. Set
+ * NPL_ATOMIC_FORCE_LOCKED to compare against the A/B reference path. */
 static int fast_path_enabled(void)
 {
     static int cached = -1;
@@ -180,7 +180,7 @@ static NplAtomicPair *pair_argument(NplVal value, const char *who)
     return (NplAtomicPair *)npl_header(value);
 }
 
-/* Checked signed arithmetic in the NPL fixnum range.  SRFI 230 does not
+/* Checked signed arithmetic in the NPL fixnum range. SRFI 230 does not
  * specify overflow behavior; NPL rejects before changing the box. */
 static int add_checked(int64_t left, int64_t right, int64_t *result)
 {
@@ -203,7 +203,7 @@ static int in_fixnum_range(int64_t value)
     return value >= NPL_FIXNUM_MIN && value <= NPL_FIXNUM_MAX;
 }
 
-/* Root both observed fields before the result packet allocation.  A failed
+/* Root both observed fields before the result packet allocation. A failed
  * CAS still returns heap objects, so they must survive a collection here. */
 static NplVal two_values(NplVal first, NplVal second)
 {
@@ -618,8 +618,8 @@ NplVal npl_atomic_fence(NplVal order)
     (void)order_code(order, "atomic-fence");
     atomic_lock();
     /* The mutex supplies the inter-thread ordering for the locked baseline;
-     * the compiler barrier also keeps ordinary accesses on this side of the
-     * fence from moving across it while the specialized C99 path is absent. */
+ * the compiler barrier also keeps ordinary accesses on this side of the
+ * fence from moving across it while the specialized C99 path is absent. */
     __sync_synchronize();
     atomic_unlock();
     return npl_unspecified();

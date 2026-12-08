@@ -1,4 +1,4 @@
-;; (npl control) — SRFI 226 control-system prototype (T4-A/T4-B subset).
+;; (npl control) — SRFI 226 prompts, delimited continuations, and barriers.
 ;;
 ;; This library establishes the prompt/abort boundary and the two continuation
 ;; kinds on compiler-emitted continuation segments and runtime prompt frames:
@@ -13,8 +13,7 @@
 ;; call-in-continuation/call-in/return-to.  A composable invocation splices
 ;; the captured prefix's delimiter into the invoking prompt chain and keeps
 ;; its own one-shot return relation, so multi-shot activations are
-;; independent.  See docs/control.md and .agents/design/threads.md for the
-;; remaining T4-C boundary.
+;; independent.  See docs/control.md for user-facing documentation.
 (define-library (npl control)
   (export &continuation
           make-continuation-violation continuation-violation?
@@ -26,6 +25,7 @@
           call-with-current-continuation call/cc
           call-with-composable-continuation
           call-in-continuation call-in return-to
+          call-in-initial-continuation
           call-with-continuation-barrier
           continuation-prompt-available?
           continuation? non-composable-continuation?
@@ -33,6 +33,7 @@
           reset reset-at shift shift-at)
   (import (except (scheme base)
                   call/cc call-with-current-continuation)
+          (scheme case-lambda)
           (rename (only (scheme base)
                         call/cc call-with-current-continuation)
                   (call/cc core-call/cc)
@@ -97,6 +98,8 @@
       "npl_prompt_set_return")
     (define-c-primitive (%prompt-push! (value any)) any "npl_prompt_push")
     (define-c-primitive (%prompt-pop! (value any)) any "npl_prompt_pop")
+    (define-c-primitive (%prompt-swap-chain! (value any)) any
+      "npl_prompt_swap_chain")
     (define-c-primitive (%prompt-find (tag any)) any "npl_prompt_find")
     (define-c-primitive (%prompt-list-current) any "npl_prompt_list_current")
     (define-c-primitive (%prompt-list-from (origin any)) any
@@ -244,8 +247,7 @@
             (core-call/cc
               (lambda (escape)
                 (%prompt-set-escape! prompt escape)
-                (%prompt-set-return! prompt
-                                     (lambda vals (apply escape vals)))
+                (%prompt-set-return! prompt escape)
                 (%prompt-push! prompt)
                 (call-with-values
                   (lambda () (thunk))
@@ -253,31 +255,28 @@
                     (%prompt-pop! prompt)
                     (prompt-finish prompt vals))))))
           (lambda results
-            (cond
-              ((if (= (length results) 1)
-                   (abort-packet? (car results))
-                   #f)
-               (apply (%prompt-handler prompt)
-                      (abort-packet-arguments (car results))))
-              ((if (= (length results) 1)
-                   (transfer-packet? (car results))
-                   #f)
-               (let ((result-thunk
-                      ((transfer-packet-thunk (car results)))))
-                 (result-thunk)))
-              (else (apply values results)))))))
+            (let ((single (if (pair? results) (null? (cdr results)) #f)))
+              (cond
+                ((if single (abort-packet? (car results)) #f)
+                 (apply (%prompt-handler prompt)
+                        (abort-packet-arguments (car results))))
+                ((if single (transfer-packet? (car results)) #f)
+                 (let ((result-thunk
+                        ((transfer-packet-thunk (car results)))))
+                   (result-thunk)))
+                (else (apply values results))))))))
 
-    (define (call-with-continuation-prompt thunk . rest)
-      (let* ((tag (if (pair? rest) (car rest)
-                      default-prompt-tag))
-             (supplied-handler
-               (if (if (pair? rest) (pair? (cdr rest)) #f)
-                   (car (cdr rest))
-                   #f))
-             (handler (if supplied-handler
-                          supplied-handler
-                          (default-handler tag))))
-        (call-with-continuation-prompt-internal thunk tag handler #f)))
+    (define call-with-continuation-prompt
+      (case-lambda
+        ((thunk)
+         (call-with-continuation-prompt-internal
+           thunk default-prompt-tag (default-handler default-prompt-tag) #f))
+        ((thunk tag)
+         (call-with-continuation-prompt-internal
+           thunk tag (default-handler tag) #f))
+        ((thunk tag handler)
+         (call-with-continuation-prompt-internal
+           thunk tag (if handler handler (default-handler tag)) #f))))
 
     (define (abort-current-continuation tag . objects)
       (let ((prompt (%prompt-find tag)))
@@ -292,7 +291,7 @@
                       (lambda () (apply (default-handler tag) objects))
                       (lambda results
                         (apply (%prompt-return prompt) results)))
-                    ;; T4-B0: transfer to the captured root environment first,
+                    ;; Transfer to the captured root environment first,
                     ;; then run the handler there.  The root finisher unwinds
                     ;; to the program/thread/virtual-thread landing pad.
                     ((%root-abort prompt (default-handler tag)) objects))
@@ -434,6 +433,21 @@
                     ((prompt-tag-in-list? tag stack) #t)
                     (else #f)))))
           (if (%prompt-find tag) #t #f)))
+
+    ;; Execute `thunk` inside an isolated initial continuation boundary
+    ;; (isolated prompt chain + fresh barrier + default prompt tag).
+    (define (call-in-initial-continuation thunk)
+      (let ((saved '()))
+        (dynamic-wind
+          (lambda () (set! saved (%prompt-swap-chain! '())))
+          (lambda ()
+            (call-with-continuation-barrier
+              (lambda ()
+                (call-with-continuation-prompt
+                  thunk
+                  default-prompt-tag
+                  (default-handler default-prompt-tag)))))
+          (lambda () (%prompt-swap-chain! saved)))))
 
     (define-syntax unwind-protect
       (syntax-rules ()

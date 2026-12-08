@@ -1,5 +1,5 @@
 /*
- * shared_lock_test.c — T1.3 shared-object synchronization stress.
+ * shared_lock_test.c — shared-object synchronization stress.
  * Several mutators intern symbols, write through string ports and allocate
  * foreign blocks concurrently while collections are forced by a tiny
  * nursery. A trylock+poll shared lock must let every waiter park for a
@@ -58,8 +58,8 @@ static void intern_minor_gc_batch(void)
 static void check_minor_gc_interned_survival(void)
 {
     /* Intern ASCII symbols and keywords with no surviving stack references,
-     * trigger minor GC by filling the nursery, then re-intern by name and run
-     * a full GC to verify no dangling pointers remain in the intern tables. */
+ * trigger minor GC by filling the nursery, then re-intern by name and run
+ * a full GC to verify no dangling pointers remain in the intern tables. */
     intern_minor_gc_batch();
     for (int i = 0; i < 4096; i++)
         (void)npl_cons(npl_fixnum(i), npl_nil());

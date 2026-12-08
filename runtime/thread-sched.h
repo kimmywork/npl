@@ -4,7 +4,7 @@
  * Runtime C owns pthreads, stacks and the scheduler; (npl thread) is the
  * public NPL API. These heap objects carry NplVal fields (visited by the GC)
  * alongside native pthread state (never GC-scanned). See docs/reference/
- * srfi-18.html and .agents/design/threads.md.
+ * srfi-18.html and the runtime threading design.
  */
 #ifndef NPL_THREAD_SCHED_H
 #define NPL_THREAD_SCHED_H
@@ -33,7 +33,7 @@
 #define NPL_EXC_TERMINATED_THREAD 2
 #define NPL_EXC_UNCAUGHT 3
 
-/* T2b virtual-thread states. */
+/* virtual-thread states. */
 #define NPL_VTHREAD_NEW 0
 #define NPL_VTHREAD_RUNNABLE 1
 #define NPL_VTHREAD_RUNNING 2
@@ -56,9 +56,9 @@ typedef struct {
     NplVal owned_mutexes;      /* list of mutex objects */
     NplVal thunk;              /* procedure run on the new thread */
     NplVal parameters;         /* inherited legacy parameter binding chain */
-    /* T4-D creation-time inheritance: the ordinary parameterization (shared,
-     * including the creator's initial mapping) and a clone of the creator's
-     * inheritable thread-local cells. */
+    /* creation-time inheritance: the ordinary parameterization (shared,
+ * including the creator's initial mapping) and a clone of the creator's
+ * inheritable thread-local cells. */
     NplVal parameterization;
     NplVal thread_cells;
     /* Native state (not GC-scanned). */
@@ -76,7 +76,7 @@ typedef struct {
     NplThreadContext *context; /* owner context, for cancellation wakeups */
 } NplThread;
 
-/* T2b: a virtual thread is a one-shot scheduler continuation mounted on a
+/* a virtual thread is a one-shot scheduler continuation mounted on a
  * carrier pthread. All NplVal fields are GC-visited (gc.c case
  * BOX_VIRTUAL_THREAD); the suspended computation keeps no C stack frame.
  * The private CPS root (vthread_done) is a C closure bound to this record,
@@ -118,6 +118,11 @@ typedef struct NplVirtualThread {
     int carrier_index;         /* run queue that last mounted this vt */
     void *carrier_context;     /* NplThreadContext * that owns the bindings */
     struct NplVirtualThread *queue_next;
+    struct NplVirtualThread *join_waiters;     /* vthreads parked joining this vt */
+    struct NplVirtualThread *wait_join_target; /* armed join target for next park */
+    struct NplVirtualThread *wait_next;        /* intrusive join/timer waiter link */
+    struct timespec sleep_deadline;            /* armed timer deadline */
+    int sleep_armed;                           /* 1 if sleep_deadline is armed */
 } NplVirtualThread;
 
 typedef struct {
@@ -210,6 +215,7 @@ NplVal npl_thread_join(NplVal value, NplVal timeout, NplVal timeout_val,
 NplVal npl_thread_yield(void);
 NplVal npl_thread_sleep(NplVal timeout);
 NplVal npl_thread_terminate(NplVal value);
+NplVal npl_thread_wake(NplVal value);
 NplVal npl_mutex_make_prim(NplVal name);
 NplVal npl_condvar_make_prim(NplVal name);
 NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
@@ -235,17 +241,20 @@ void npl_sched_lock_leave(void);
 void npl_sched_remove_waiter(NplThread *self, int wait_kind,
                              void *wait_target);
 
-/* T2b virtual-thread substrate (virtual-thread.c). The public library
+/* virtual-thread substrate (virtual-thread.c). The public library
  * (npl thread virtual) wraps these; C harnesses call them directly. */
 NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters);
 NplVal npl_vthread_p(NplVal value);
 NplVal npl_vthread_name(NplVal value);
 NplVal npl_vthread_start(NplVal value);
 NplVal npl_vthread_join(NplVal value);
+NplVal npl_vthread_try_join(NplVal value, NplVal sentinel);
+NplVal npl_vthread_arm_join(NplVal target_val);
+NplVal npl_vthread_arm_sleep(NplVal timeout);
 NplVal npl_vthread_current(void);
 NplVal npl_vthread_current_parameters(void);
 NplVal npl_vthread_root(void);
-/* T4-B0: complete a virtual thread from the root abort path. */
+/* complete a virtual thread from the root abort path. */
 void npl_vthread_finish_root(NplVal value, NplVal result);
 NplVal npl_vthread_end_exception(NplVal value);
 int npl_vthread_park_count(NplVal value);

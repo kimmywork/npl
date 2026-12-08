@@ -5,6 +5,7 @@
  * exit. See port.h for the module split. */
 
 #include "port.h"
+#include "thread.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>

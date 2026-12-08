@@ -1,4 +1,4 @@
-;; SRFI 226 continuation component (T4-A/T4-B prototype subset).
+;; SRFI 226 continuation component.
 (define-library (npl control continuations)
   (export &continuation
           make-continuation-violation continuation-violation?
@@ -7,6 +7,7 @@
           call-with-current-continuation call/cc
           call-with-composable-continuation
           call-in-continuation call-in return-to
+          call-in-initial-continuation
           call-with-continuation-barrier
           continuation-prompt-available?
           dynamic-wind unwind-protect)

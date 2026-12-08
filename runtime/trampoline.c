@@ -1,8 +1,8 @@
 /* Proper tail calls (trampoline), CPS application, and escape-only
  * continuations. Split from control.c, which owns dynamic state.
  *
- * T1: the tail/escape/sync contexts point at C stack frames, so they are
- * per-thread fields of NplThreadContext (thread.h).  Their frame types moved
+ * the tail/escape/sync contexts point at C stack frames, so they are
+ * per-thread fields of NplThreadContext (thread.h). Their frame types moved
  * there too; the collector walks every registered context's chain. */
 
 #include "npl.h"
@@ -50,7 +50,7 @@ static void mark_context_tails(NplThreadContext *owner, void *data)
 void npl_control_mark_roots(void)
 {
     /* Every thread's active trampoline frames are roots; a collection on one
-     * thread must keep another thread's in-flight arguments alive. */
+ * thread must keep another thread's in-flight arguments alive. */
     npl_default_prompt_mark_roots();
     npl_thread_foreach(mark_context_tails, NULL);
 }
@@ -161,7 +161,7 @@ static int segment_frame_same(NplVal left, NplVal right)
 }
 
 /* A mark-scope update replaces CTX->current_segment with a copy that keeps
- * the frame id.  Compiled continuations still carry the original segment, so
+ * the frame id. Compiled continuations still carry the original segment, so
  * a tail call in an evaluated body must keep the marked copy rather than
  * adopt the unmarked object and lose the frame's marks. */
 static NplVal adopt_current_frame(NplVal incoming)
@@ -172,18 +172,18 @@ static NplVal adopt_current_frame(NplVal incoming)
                             npl_header(CTX->current_segment))->closure)
             return CTX->current_segment;
         /* Cleanup relays share the semantic frame, but their return closure
-         * must still run. Adopt marks without discarding that continuation. */
+ * must still run. Adopt marks without discarding that continuation. */
         return npl_segment_relay(closure, CTX->current_segment);
     }
     /* Evaluator-generated calls can pass a continuation segment that was
-     * created before the current mark scope (it is an ancestor of the
-     * current frame).  Entering the callee inside the same dynamic extent
-     * must not discard the marked copy of the nearer frame. */
+ * created before the current mark scope (it is an ancestor of the
+ * current frame). Entering the callee inside the same dynamic extent
+ * must not discard the marked copy of the nearer frame. */
     if (npl_is_ptr(incoming) && npl_is_ptr(CTX->current_segment) &&
         npl_header(incoming)->tag == BOX_CONTINUATION_SEGMENT &&
         npl_header(CTX->current_segment)->tag == BOX_CONTINUATION_SEGMENT) {
         /* Only a shallower segment can be a strict ancestor. In particular,
-         * two relays at the same depth need no parent-chain walk. */
+ * two relays at the same depth need no parent-chain walk. */
         uint64_t depth = ((NplContinuationSegment *)npl_header(incoming))->depth;
         NplVal frame = CTX->current_segment;
         while (((NplContinuationSegment *)npl_header(frame))->depth > depth) {
@@ -209,7 +209,7 @@ void npl_tail_request_closure(NplVal value, int64_t argc, NplVal *argv)
                npl_header(argv[argc - 1])->tag ==
                    BOX_CONTINUATION_SEGMENT) {
         /* A procedure call's trailing continuation establishes the frame
-         * that a capture inside the callee belongs to. */
+ * that a capture inside the callee belongs to. */
         CTX->current_segment = adopt_current_frame(argv[argc - 1]);
     }
     if (npl_is_ptr(value) && npl_header(value)->tag == BOX_PROMISE) {
@@ -236,11 +236,11 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
                       int64_t argc, NplVal *argv)
 {
     /* The stack scan must reach every compiled frame, including the caller
-     * of a nested trampoline (npl_call_sync), whose temporaries may be live
-     * only in its C frame. So a trampoline only extends the scanned range
-     * toward older frames (the stack grows down): it moves the bottom when
-     * none is set or when it runs below the current one, as a host program
-     * may first enter NPL from a frame older than npl_runtime_init's. */
+ * of a nested trampoline (npl_call_sync), whose temporaries may be live
+ * only in its C frame. So a trampoline only extends the scanned range
+ * toward older frames (the stack grows down): it moves the bottom when
+ * none is set or when it runs below the current one, as a host program
+ * may first enter NPL from a frame older than npl_runtime_init's. */
     uintptr_t stack_boundary = 0;
     uintptr_t here = (uintptr_t)(void *)&stack_boundary;
     uintptr_t saved_stack_bottom = npl_gc_stack_bottom_internal();
@@ -284,8 +284,8 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
     argv = context.arguments;
     if (setjmp(context.unwind) != 0) {
         /* A primitive error unwound to here: its handler call is pending.
-         * Release only locks, cleanup buffers, and GC roots acquired inside
-         * this trampoline so outer C callers keep their own frames intact. */
+ * Release only locks, cleanup buffers, and GC roots acquired inside
+ * this trampoline so outer C callers keep their own frames intact. */
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
         npl_gc_restore_root_count_internal(context.root_count);
@@ -298,7 +298,7 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
     }
     for (;;) {
         /* Safepoint at every CPS dispatch step: a collection may be waiting,
-         * and cancellation is observed at the same poll. */
+ * and cancellation is observed at the same poll. */
         npl_safepoint_poll();
         context.pending = 0;
         result = function(environment, argc, argv);
@@ -419,7 +419,7 @@ static NplVal escape_continuation(NplVal environment, int64_t argc,
 
 static void tail_buffers_release_to(NplTailBuffer *checkpoint);
 
-/* Retained for the runtime ABI.  The self-hosted compiler lowers call/cc
+/* Retained for the runtime ABI. The self-hosted compiler lowers call/cc
  * through control conversion, so no emitted program calls this entry point;
  * keep it for C extensions that link the runtime directly. */
 NplVal npl_call_cc(NplVal procedure)
@@ -538,7 +538,7 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     frame.saved_segment = CTX->current_segment;
 
     /* Allocate before the copy: the malloc'd buffer is not a GC root, but
-     * these locals are on the scanned C stack. */
+ * these locals are on the scanned C stack. */
     NplVal continuation = npl_make_closure(sync_return, npl_nil(), 1);
     NplVal sentinel = npl_make_closure(
         sync_raise_forward, npl_fixnum((int64_t)frame.id), 2);
