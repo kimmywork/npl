@@ -24,9 +24,10 @@
           (scheme case-lambda)
           (npl atomic)
           (only (npl control time) time?)
+          (only (npl thread)
+                current-thread thread? thread-start! thread-terminate!)
           (prefix (only (npl thread)
-                        current-thread thread? make-thread
-                        thread-start! thread-yield! thread-terminate!
+                        make-thread thread-yield!
                         thread-join! make-mutex mutex-lock! mutex-unlock!
                         join-timeout-exception? abandoned-mutex-exception?
                         terminated-thread-exception? uncaught-exception?
@@ -121,7 +122,7 @@
       (s18:mutex-unlock! istate-lock))
 
     (define (deliver-pending-interrupts!)
-      (let ((st (ensure-istate! (s18:current-thread))))
+      (let ((st (ensure-istate! (current-thread))))
         (when (= (atomic-fxbox-ref (istate-level st) (memory-order acquire)) 0)
           (let ((q (atomic-box-swap! (istate-queue st) '()
                                      (memory-order acquire-release))))
@@ -129,16 +130,16 @@
               (for-each (lambda (thunk) (thunk)) (reverse q)))))))
 
     (define (current-interrupt-level)
-      (let ((st (ensure-istate! (s18:current-thread))))
+      (let ((st (ensure-istate! (current-thread))))
         (atomic-fxbox-ref (istate-level st) (memory-order acquire))))
 
     (define (disable-interrupts!)
-      (let ((st (ensure-istate! (s18:current-thread))))
+      (let ((st (ensure-istate! (current-thread))))
         (atomic-fxbox+/fetch! (istate-level st) 1 (memory-order acquire-release))
         (values)))
 
     (define (enable-interrupts!)
-      (let* ((st (ensure-istate! (s18:current-thread)))
+      (let* ((st (ensure-istate! (current-thread)))
              (prev (atomic-fxbox-/fetch! (istate-level st) 1
                                          (memory-order acquire-release))))
         (when (<= prev 0)
@@ -149,7 +150,7 @@
         (values)))
 
     (define (thread-interrupt! target thunk)
-      (unless (s18:thread? target)
+      (unless (thread? target)
         (error "thread-interrupt!: expected a thread" target))
       (unless (procedure? thunk)
         (error "thread-interrupt!: expected a thunk" thunk))
@@ -162,7 +163,7 @@
                         (memory-order acquire-release))))
             (unless (eq? cur old) (push))))
         (%thread-wake target)
-        (when (eq? target (s18:current-thread))
+        (when (eq? target (current-thread))
           (deliver-pending-interrupts!))
         (values)))
 
@@ -175,15 +176,12 @@
       (unless (or (eq? timeout #f) (time? timeout))
         (error who "SRFI 226 timeout must be a time object or #f" timeout)))
 
-    (define (current-thread) (s18:current-thread))
-    (define (thread? obj) (s18:thread? obj))
-
     (define (make-thread thunk)
       (unless (procedure? thunk)
         (error "make-thread: expected a procedure" thunk))
       (let ((t (s18:make-thread
                  (lambda ()
-                   (let ((self (s18:current-thread)))
+                   (let ((self (current-thread)))
                      (dynamic-wind
                        (lambda () (values))
                        (lambda ()
@@ -196,19 +194,13 @@
         (ensure-istate! t)
         t))
 
-    (define (thread-start! t)
-      (s18:thread-start! t))
-
     (define (thread-yield!)
       (deliver-pending-interrupts!)
       (s18:thread-yield!)
       (deliver-pending-interrupts!))
 
-    (define (thread-terminate! t)
-      (s18:thread-terminate! t))
-
     (define (thread-schedule-terminate! t)
-      (s18:thread-terminate! t))
+      (thread-terminate! t))
 
     (define (unwrap-mv res)
       (if (mv-box? res)
