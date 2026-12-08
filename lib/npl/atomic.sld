@@ -1,15 +1,11 @@
-;; (npl atomic) — SRFI 230 atomic flags, boxes, fixnum boxes and pairs.
+;; (npl atomic) — SRFI 230 atomic flags, boxes, fixnum boxes, and pairs.
 ;;
-;; Optional memory-order arguments and the memory-order syntax stay NPL
-;; policy; runtime/atomic.c supplies the indivisible operations and their GC
-;; integration.  The T3 baseline serializes every operation, including
-;; fences, through one atomic-domain mutex.  It deliberately provides
-;; sequentially-consistent behavior for every requested order; it is not a
-;; lock-free implementation.
+;; Optional memory-order arguments and the memory-order syntax are NPL policy;
+;; runtime/atomic.c supplies the lock-free weak-order fast paths, locked
+;; sequentially-consistent/pair domain, and GC write barriers.
 ;;
-;; Fixnum boxes reject a result outside the signed 62-bit fixnum range before
-;; changing the box.  SRFI 230 does not specify overflow, so this is NPL's
-;; documented policy rather than a wrapping guarantee.
+;; Fixnum boxes reject results outside the signed 62-bit fixnum range before
+;; changing the box.
 (define-library (npl atomic)
   (export memory-order memory-order?
           relaxed acquire release acquire-release sequentially-consistent
@@ -25,7 +21,7 @@
           make-atomic-pair atomic-pair? atomic-pair-ref atomic-pair-set!
           atomic-pair-swap! atomic-pair-compare-and-swap!
           atomic-fence)
-  (import (scheme base))
+  (import (scheme base) (scheme case-lambda))
   (begin
     ;; memory-order checks the identifier's NAME, independently of any
     ;; lexical binding, and expands to the corresponding ordinary symbol.
@@ -76,8 +72,7 @@
         ((eq? object 'sequentially-consistent) #t)
         (else #f)))
 
-    ;; The C substrate receives a validated small integer.  All five orders
-    ;; currently select the same locked implementation.
+    ;; Validate and encode a memory-order symbol to its C integer code.
     (define (atomic-order-code order who)
       (cond
         ((eq? order 'relaxed) 0)
@@ -86,12 +81,6 @@
         ((eq? order 'acquire-release) 3)
         ((eq? order 'sequentially-consistent) 4)
         (else (error who "expected a memory order" order))))
-
-    (define (atomic-optional-order rest who)
-      (cond
-        ((null? rest) 4)
-        ((null? (cdr rest)) (atomic-order-code (car rest) who))
-        (else (error who "too many arguments"))))
 
     ;; ---- C primitive declarations (runtime/atomic.c) ----
     (define-c-primitive (%atomic-flag-make) any "npl_atomic_flag_make")
@@ -155,20 +144,26 @@
 
     (define-c-primitive (%atomic-fence (order any)) any "npl_atomic_fence")
 
-    ;; ---- public optional-argument surface ----
+    ;; ---- public optional-argument surface (case-lambda for fixed-arity specialization) ----
     (define (make-atomic-flag)
       (%atomic-flag-make))
 
     (define (atomic-flag? object)
       (%atomic-flag? object))
 
-    (define (atomic-flag-test-and-set! flag . rest)
-      (%atomic-flag-test-and-set!
-        flag (atomic-optional-order rest "atomic-flag-test-and-set!")))
+    (define atomic-flag-test-and-set!
+      (case-lambda
+        ((flag) (%atomic-flag-test-and-set! flag 4))
+        ((flag order)
+         (%atomic-flag-test-and-set!
+           flag (atomic-order-code order "atomic-flag-test-and-set!")))))
 
-    (define (atomic-flag-clear! flag . rest)
-      (%atomic-flag-clear!
-        flag (atomic-optional-order rest "atomic-flag-clear!")))
+    (define atomic-flag-clear!
+      (case-lambda
+        ((flag) (%atomic-flag-clear! flag 4))
+        ((flag order)
+         (%atomic-flag-clear!
+           flag (atomic-order-code order "atomic-flag-clear!")))))
 
     (define (make-atomic-box object)
       (%atomic-box-make object))
@@ -176,21 +171,34 @@
     (define (atomic-box? object)
       (%atomic-box? object))
 
-    (define (atomic-box-ref box . rest)
-      (%atomic-box-ref box (atomic-optional-order rest "atomic-box-ref")))
+    (define atomic-box-ref
+      (case-lambda
+        ((box) (%atomic-box-ref box 4))
+        ((box order)
+         (%atomic-box-ref box (atomic-order-code order "atomic-box-ref")))))
 
-    (define (atomic-box-set! box object . rest)
-      (%atomic-box-set! box object
-                        (atomic-optional-order rest "atomic-box-set!")))
+    (define atomic-box-set!
+      (case-lambda
+        ((box object) (%atomic-box-set! box object 4))
+        ((box object order)
+         (%atomic-box-set! box object
+                           (atomic-order-code order "atomic-box-set!")))))
 
-    (define (atomic-box-swap! box object . rest)
-      (%atomic-box-swap! box object
-                         (atomic-optional-order rest "atomic-box-swap!")))
+    (define atomic-box-swap!
+      (case-lambda
+        ((box object) (%atomic-box-swap! box object 4))
+        ((box object order)
+         (%atomic-box-swap! box object
+                            (atomic-order-code order "atomic-box-swap!")))))
 
-    (define (atomic-box-compare-and-swap! box expected desired . rest)
-      (%atomic-box-cas box expected desired
-                       (atomic-optional-order
-                         rest "atomic-box-compare-and-swap!")))
+    (define atomic-box-compare-and-swap!
+      (case-lambda
+        ((box expected desired)
+         (%atomic-box-cas box expected desired 4))
+        ((box expected desired order)
+         (%atomic-box-cas box expected desired
+                          (atomic-order-code
+                            order "atomic-box-compare-and-swap!")))))
 
     (define (make-atomic-fxbox object)
       (%atomic-fxbox-make object))
@@ -198,44 +206,69 @@
     (define (atomic-fxbox? object)
       (%atomic-fxbox? object))
 
-    (define (atomic-fxbox-ref box . rest)
-      (%atomic-fxbox-ref box (atomic-optional-order rest "atomic-fxbox-ref")))
+    (define atomic-fxbox-ref
+      (case-lambda
+        ((box) (%atomic-fxbox-ref box 4))
+        ((box order)
+         (%atomic-fxbox-ref box (atomic-order-code order "atomic-fxbox-ref")))))
 
-    (define (atomic-fxbox-set! box object . rest)
-      (%atomic-fxbox-set! box object
-                          (atomic-optional-order rest "atomic-fxbox-set!")))
+    (define atomic-fxbox-set!
+      (case-lambda
+        ((box object) (%atomic-fxbox-set! box object 4))
+        ((box object order)
+         (%atomic-fxbox-set! box object
+                             (atomic-order-code order "atomic-fxbox-set!")))))
 
-    (define (atomic-fxbox-swap! box object . rest)
-      (%atomic-fxbox-swap! box object
-                           (atomic-optional-order rest "atomic-fxbox-swap!")))
+    (define atomic-fxbox-swap!
+      (case-lambda
+        ((box object) (%atomic-fxbox-swap! box object 4))
+        ((box object order)
+         (%atomic-fxbox-swap! box object
+                              (atomic-order-code order "atomic-fxbox-swap!")))))
 
-    (define (atomic-fxbox-compare-and-swap! box expected desired . rest)
-      (%atomic-fxbox-cas box expected desired
-                         (atomic-optional-order
-                           rest "atomic-fxbox-compare-and-swap!")))
+    (define atomic-fxbox-compare-and-swap!
+      (case-lambda
+        ((box expected desired)
+         (%atomic-fxbox-cas box expected desired 4))
+        ((box expected desired order)
+         (%atomic-fxbox-cas box expected desired
+                            (atomic-order-code
+                              order "atomic-fxbox-compare-and-swap!")))))
 
-    (define (atomic-fxbox+/fetch! box object . rest)
-      (%atomic-fxbox-add box object
-                         (atomic-optional-order rest "atomic-fxbox+/fetch!")))
+    (define atomic-fxbox+/fetch!
+      (case-lambda
+        ((box object) (%atomic-fxbox-add box object 4))
+        ((box object order)
+         (%atomic-fxbox-add box object
+                            (atomic-order-code order "atomic-fxbox+/fetch!")))))
 
-    (define (atomic-fxbox-/fetch! box object . rest)
-      (%atomic-fxbox-sub box object
-                         (atomic-optional-order rest "atomic-fxbox-/fetch!")))
+    (define atomic-fxbox-/fetch!
+      (case-lambda
+        ((box object) (%atomic-fxbox-sub box object 4))
+        ((box object order)
+         (%atomic-fxbox-sub box object
+                            (atomic-order-code order "atomic-fxbox-/fetch!")))))
 
-    (define (atomic-fxbox-and/fetch! box object . rest)
-      (%atomic-fxbox-and box object
-                         (atomic-optional-order
-                           rest "atomic-fxbox-and/fetch!")))
+    (define atomic-fxbox-and/fetch!
+      (case-lambda
+        ((box object) (%atomic-fxbox-and box object 4))
+        ((box object order)
+         (%atomic-fxbox-and box object
+                            (atomic-order-code order "atomic-fxbox-and/fetch!")))))
 
-    (define (atomic-fxbox-ior/fetch! box object . rest)
-      (%atomic-fxbox-ior box object
-                         (atomic-optional-order
-                           rest "atomic-fxbox-ior/fetch!")))
+    (define atomic-fxbox-ior/fetch!
+      (case-lambda
+        ((box object) (%atomic-fxbox-ior box object 4))
+        ((box object order)
+         (%atomic-fxbox-ior box object
+                            (atomic-order-code order "atomic-fxbox-ior/fetch!")))))
 
-    (define (atomic-fxbox-xor/fetch! box object . rest)
-      (%atomic-fxbox-xor box object
-                         (atomic-optional-order
-                           rest "atomic-fxbox-xor/fetch!")))
+    (define atomic-fxbox-xor/fetch!
+      (case-lambda
+        ((box object) (%atomic-fxbox-xor box object 4))
+        ((box object order)
+         (%atomic-fxbox-xor box object
+                            (atomic-order-code order "atomic-fxbox-xor/fetch!")))))
 
     (define (make-atomic-pair first second)
       (%atomic-pair-make first second))
@@ -243,25 +276,36 @@
     (define (atomic-pair? object)
       (%atomic-pair? object))
 
-    (define (atomic-pair-ref pair . rest)
-      (%atomic-pair-ref pair
-                        (atomic-optional-order rest "atomic-pair-ref")))
+    (define atomic-pair-ref
+      (case-lambda
+        ((pair) (%atomic-pair-ref pair 4))
+        ((pair order)
+         (%atomic-pair-ref pair (atomic-order-code order "atomic-pair-ref")))))
 
-    (define (atomic-pair-set! pair first second . rest)
-      (%atomic-pair-set! pair first second
-                         (atomic-optional-order rest "atomic-pair-set!")))
+    (define atomic-pair-set!
+      (case-lambda
+        ((pair first second) (%atomic-pair-set! pair first second 4))
+        ((pair first second order)
+         (%atomic-pair-set! pair first second
+                            (atomic-order-code order "atomic-pair-set!")))))
 
-    (define (atomic-pair-swap! pair first second . rest)
-      (%atomic-pair-swap! pair first second
-                          (atomic-optional-order rest "atomic-pair-swap!")))
+    (define atomic-pair-swap!
+      (case-lambda
+        ((pair first second) (%atomic-pair-swap! pair first second 4))
+        ((pair first second order)
+         (%atomic-pair-swap! pair first second
+                             (atomic-order-code order "atomic-pair-swap!")))))
 
-    (define (atomic-pair-compare-and-swap! pair expected-first
-                                           expected-second desired-first
-                                           desired-second . rest)
-      (%atomic-pair-cas pair expected-first expected-second desired-first
-                        desired-second
-                        (atomic-optional-order
-                          rest "atomic-pair-compare-and-swap!")))
+    (define atomic-pair-compare-and-swap!
+      (case-lambda
+        ((pair expected-first expected-second desired-first desired-second)
+         (%atomic-pair-cas pair expected-first expected-second
+                           desired-first desired-second 4))
+        ((pair expected-first expected-second desired-first desired-second order)
+         (%atomic-pair-cas pair expected-first expected-second
+                           desired-first desired-second
+                           (atomic-order-code
+                             order "atomic-pair-compare-and-swap!")))))
 
     (define (atomic-fence order)
       (%atomic-fence (atomic-order-code order "atomic-fence")))))

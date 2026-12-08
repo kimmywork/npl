@@ -61,7 +61,7 @@ static double monotonic_seconds(void)
 static void deadline_from(double seconds, struct timespec *deadline)
 {
     /* Clamp, but do not turn a representable far-future absolute time into
-     * an already-expired deadline (seconds > 1e9 used to become 0). */
+ * an already-expired deadline (seconds > 1e9 used to become 0). */
     if (!(seconds >= 0)) seconds = 0;
     if (seconds > 1e9) seconds = 1e9;
     deadline->tv_sec = (time_t)seconds;
@@ -111,8 +111,8 @@ int npl_thread_timeout(NplVal timeout, struct timespec *deadline,
         return 1;
     }
     /* SRFI 18 accepts any real number: fixnum, flonum, exact rational or
-     * bignum. npl_real_double converts all of them; complex numbers are not
-     * valid timeouts. */
+ * bignum. npl_real_double converts all of them; complex numbers are not
+ * valid timeouts. */
     if (npl_number_p(timeout) == npl_true() && !npl_is_complex(timeout)) {
         relative_deadline(npl_real_double(timeout), deadline);
         return 1;
@@ -296,7 +296,7 @@ NplVal npl_mutex_state(NplVal value)
     require(value, BOX_MUTEX, "mutex-state");
     NplMutex *mutex = (NplMutex *)npl_header(value);
     /* Snapshot state and owner under the scheduler lock; all writers hold it.
-     * The symbol allocations happen after the lock is released. */
+ * The symbol allocations happen after the lock is released. */
     npl_sched_lock_enter();
     int state = mutex->state;
     NplVal owner = mutex->owner;
@@ -438,11 +438,11 @@ void npl_thread_finish_current(NplVal end_exception)
     NplThread *thread = (NplThread *)npl_header(object);
     if (!thread->has_native || thread->state == NPL_THREAD_TERMINATED) return;
     /* A blocking wait can reach here without a generated poll; consume the
-     * pending sweep too (idempotent). */
+ * pending sweep too (idempotent). */
     npl_cancel_consumed();
     /* Publish the exception BEFORE excluding this thread from the mutator
-     * count: npl_gc_exclude() stops the collector from scanning this stack,
-     * so a young exception object must already be reachable from the heap. */
+ * count: npl_gc_exclude() stops the collector from scanning this stack,
+ * so a young exception object must already be reachable from the heap. */
     if (!npl_is_false(end_exception)) {
         thread->end_exception = end_exception;
         npl_gc_write_barrier(thread, end_exception);
@@ -450,15 +450,15 @@ void npl_thread_finish_current(NplVal end_exception)
     npl_gc_exclude();
     npl_sched_lock_enter();
     /* An uncaught raise or cancellation can happen while this thread is
-     * waiting on a mutex / condition variable; retire its waiter entry before
-     * the state is published as terminated. */
+ * waiting on a mutex / condition variable; retire its waiter entry before
+ * the state is published as terminated. */
     npl_sched_remove_waiter(thread, thread->wait_kind,
                             thread->wait_target);
     npl_sched_abandon_mutexes(thread);
     npl_sched_finish(thread, 1);
     npl_sched_lock_leave();
     /* Only the thread whose thread_entry called setjmp owns this jmp_buf;
-     * longjmp unwinds to its own unified termination path. */
+ * longjmp unwinds to its own unified termination path. */
     longjmp(thread->terminate_jump, 1);
 }
 

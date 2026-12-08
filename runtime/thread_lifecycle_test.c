@@ -1,5 +1,5 @@
 /*
- * thread_lifecycle_test.c — T2 substrate acceptance: 1:1 pthread start/join,
+ * thread_lifecycle_test.c — substrate acceptance: 1:1 pthread start/join,
  * timeout with timeout-val, cooperative termination, mutex lock/unlock and
  * condition-variable signal/broadcast. C closures stand in for NPL thunks so
  * this harness needs no compiler or evaluator.

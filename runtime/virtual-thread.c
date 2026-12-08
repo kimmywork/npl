@@ -1,5 +1,5 @@
 /*
- * virtual-thread.c — T2b (JVM-style) virtual-thread substrate.
+ * virtual-thread.c — M:N virtual-thread substrate over carrier pthreads.
  *
  * M carrier pthreads each own a run queue; a virtual thread is handed to the
  * next carrier in round-robin order on every park, so cross-carrier migration
@@ -36,6 +36,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 #define CTX npl_ctx()
 
@@ -68,12 +73,20 @@ static int g_all_count;
 static int g_all_capacity;
 static VThreadQueue *g_queues;
 static int g_queues_count;      /* fixed once the first item is enqueued */
+static int g_total_queued;      /* total runnable virtual threads across queues */
+static int g_idle_carriers;     /* carriers currently sleeping in g_work_cond */
 static unsigned int g_next_carrier; /* round-robin for newly started threads */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_work_cond = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_join_cond = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_timer_cond = PTHREAD_COND_INITIALIZER;
+static NplVirtualThread *g_timer_head;
+static pthread_t g_timer_handle;
+static int g_timer_started;
 static int g_shutdown;
-static int g_carrier_count = 2;
+static int g_carrier_count = 0; /* 0 = derive from available CPUs */
 static int g_carrier_count_explicit;
+static int g_force_migrate;     /* 1 = deterministic round-robin migration */
 static pthread_t *g_carrier_handles;
 static pthread_once_t g_carrier_once = PTHREAD_ONCE_INIT;
 static int g_defer_start;       /* harness-only: batch before starting carriers */
@@ -83,9 +96,11 @@ static int g_defer_start;       /* harness-only: batch before starting carriers 
  * Work items are virtual-thread records (their `work` field holds the thunk).
  * The records are already in g_all / marked, so the helper queue needs no
  * separate GC root. A helper is a normal attached mutator; it parks with
- * npl_gc_block_begin/end while idle. The pool grows when all helpers are
- * busy, so a long blocking thunk cannot starve queued work. */
+ * npl_gc_block_begin/end while idle. The pool grows up to a bounded cap
+ * when all helpers are busy. */
 #define NPL_VTHREAD_HELPERS 2
+#define NPL_VTHREAD_DEFAULT_MAX_HELPERS 64
+static int g_helper_max = NPL_VTHREAD_DEFAULT_MAX_HELPERS;
 static NplVirtualThread *g_work_head;
 static NplVirtualThread *g_work_tail;
 static int g_helper_queued;     /* work items no helper has claimed yet */
@@ -134,20 +149,54 @@ static void registry_remove(NplVirtualThread *vt)
     }
 }
 
-/* Test/tuning override read once while the queues are created.  An explicit
- * npl_virtual_thread_set_carriers call takes precedence.  Called under
+static int detect_cpu_carriers(void)
+{
+    int cpus = 2;
+#ifdef _WIN32
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    if (info.dwNumberOfProcessors > 0) cpus = (int)info.dwNumberOfProcessors;
+#else
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    if (n > 0) cpus = (int)n;
+#endif
+    if (cpus < 2) cpus = 2;
+    /* Cap default carriers at 4 to avoid global queue-lock contention on
+ * high-core hosts; NPL_VTHREAD_CARRIERS overrides up to 256. */
+    if (cpus > 4) cpus = 4;
+    return cpus;
+}
+
+/* Test/tuning override read once while the queues are created. An explicit
+ * npl_virtual_thread_set_carriers call takes precedence. Called under
  * g_lock before the queue count is frozen. */
 static void carrier_count_from_environment(void)
 {
+    const char *migrate = getenv("NPL_VTHREAD_FORCE_MIGRATE");
+    if (migrate && migrate[0] == '1' && migrate[1] == '\0')
+        g_force_migrate = 1;
+    const char *max_h = getenv("NPL_VTHREAD_MAX_HELPERS");
+    if (max_h && *max_h) {
+        char *end = NULL;
+        errno = 0;
+        long cap = strtol(max_h, &end, 10);
+        if (errno == 0 && end != max_h && *end == '\0' &&
+            cap >= NPL_VTHREAD_HELPERS && cap <= 1024)
+            g_helper_max = (int)cap;
+    }
     if (g_carrier_count_explicit) return;
     const char *text = getenv("NPL_VTHREAD_CARRIERS");
-    if (!text || !*text) return;
-    char *end = NULL;
-    errno = 0;
-    long count = strtol(text, &end, 10);
-    if (errno == 0 && end != text && *end == '\0' &&
-        count > 0 && count <= 256)
-        g_carrier_count = (int)count;
+    if (text && *text) {
+        char *end = NULL;
+        errno = 0;
+        long count = strtol(text, &end, 10);
+        if (errno == 0 && end != text && *end == '\0' &&
+            count > 0 && count <= 256) {
+            g_carrier_count = (int)count;
+            return;
+        }
+    }
+    if (g_carrier_count <= 0) g_carrier_count = detect_cpu_carriers();
 }
 
 /* Called under g_lock. The queue count is frozen at the first enqueue so a
@@ -170,6 +219,7 @@ static void enqueue_to(NplVirtualThread *vt, int index)
     if (queue->tail) queue->tail->queue_next = vt;
     else queue->head = vt;
     queue->tail = vt;
+    g_total_queued++;
 }
 
 static NplVirtualThread *dequeue_from(int index)
@@ -180,7 +230,23 @@ static NplVirtualThread *dequeue_from(int index)
     queue->head = vt->queue_next;
     if (!queue->head) queue->tail = NULL;
     vt->queue_next = NULL;
+    g_total_queued--;
     return vt;
+}
+
+static NplVirtualThread *try_steal(int self_index)
+{
+    for (int offset = 1; offset < g_queues_count; offset++) {
+        int victim = (self_index + offset) % g_queues_count;
+        if (g_queues[victim].head) {
+            NplVirtualThread *vt = dequeue_from(victim);
+            if (vt) {
+                vt->carrier_index = self_index;
+                return vt;
+            }
+        }
+    }
+    return NULL;
 }
 
 static void helper_enqueue(NplVirtualThread *vt)
@@ -216,6 +282,23 @@ static NplVirtualThread *require_vthread(NplVal value, const char *who)
  * and npl_apply returns to the carrier loop. Neither longjmps, so no C frame
  * is skipped and the carrier pthread stays alive. */
 
+static int ts_less(struct timespec a, struct timespec b)
+{
+    return a.tv_sec < b.tv_sec ||
+           (a.tv_sec == b.tv_sec && a.tv_nsec < b.tv_nsec);
+}
+
+static void timer_insert_locked(NplVirtualThread *vt)
+{
+    NplVirtualThread **link = &g_timer_head;
+    while (*link && !ts_less(vt->sleep_deadline, (*link)->sleep_deadline))
+        link = &(*link)->wait_next;
+    vt->wait_next = *link;
+    *link = vt;
+    if (g_timer_head == vt)
+        pthread_cond_signal(&g_timer_cond);
+}
+
 static void finish_vt(NplVirtualThread *vt, NplVal result, NplVal exception)
 {
     pthread_mutex_lock(&g_lock);
@@ -223,8 +306,21 @@ static void finish_vt(NplVirtualThread *vt, NplVal result, NplVal exception)
     npl_vthread_set_field(vt, &vt->end_exception, exception);
     vt->state = NPL_VTHREAD_TERMINATED;
     vt->continuation = npl_nil();
+    /* wake any virtual threads parked directly on join_waiters. */
+    NplVirtualThread *waiter = vt->join_waiters;
+    vt->join_waiters = NULL;
+    int woke = 0;
+    while (waiter) {
+        NplVirtualThread *next = waiter->wait_next;
+        waiter->wait_next = NULL;
+        enqueue_to(waiter, waiter->carrier_index % g_queues_count);
+        woke = 1;
+        waiter = next;
+    }
+    if (woke && g_idle_carriers > 0)
+        pthread_cond_broadcast(&g_work_cond);
     registry_remove(vt);
-    pthread_cond_broadcast(&g_cond);
+    pthread_cond_broadcast(&g_join_cond);
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -264,7 +360,10 @@ static NplVal helper_done(NplVal environment, int64_t argc, NplVal *argv)
     npl_vthread_set_field(vt, &vt->work, npl_nil());
     pthread_mutex_lock(&g_lock);
     enqueue_to(vt, (vt->carrier_index + 1) % g_queues_count);
-    pthread_cond_broadcast(&g_cond);
+    if (g_idle_carriers > 0) {
+        if (g_force_migrate) pthread_cond_broadcast(&g_work_cond);
+        else pthread_cond_signal(&g_work_cond);
+    }
     pthread_mutex_unlock(&g_lock);
     return npl_nil();   /* ends the helper's trampoline */
 }
@@ -277,8 +376,8 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
         npl_primitive_error("make-virtual-thread", "expected a procedure",
                             thunk);
     /* Root incoming values and the new record across both allocations: a C
-     * caller outside npl_trampoline may sit above runtime_init_once's stack
-     * marker while another thread is collecting. */
+ * caller outside npl_trampoline may sit above runtime_init_once's stack
+ * marker while another thread is collecting. */
     npl_gc_root(&thunk);
     npl_gc_root(&name);
     npl_gc_root(&parameters);
@@ -318,14 +417,20 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
     vt->carrier_index = 0;
     vt->carrier_context = NULL;
     vt->queue_next = NULL;
+    vt->join_waiters = NULL;
+    vt->wait_join_target = NULL;
+    vt->wait_next = NULL;
+    vt->sleep_deadline.tv_sec = 0;
+    vt->sleep_deadline.tv_nsec = 0;
+    vt->sleep_armed = 0;
 
     NplVal value = boxed(vt);
     npl_gc_root(&value);
     NplVal root = npl_make_closure(vthread_done, value, 1);
     npl_vthread_set_field(vt, &vt->root, root);
-    /* T4-D creation-time inheritance.  Ordinary cells are shared when the
-     * creator is inside an explicit parameterization; thread-local cells are
-     * cloned (inheritable entries only). */
+    /* creation-time inheritance. Ordinary cells are shared when the
+ * creator is inside an explicit parameterization; thread-local cells are
+ * cloned (inheritable entries only). */
     NplVal parameterization = npl_parameterization_inherit();
     npl_gc_root(&parameterization);
     NplVal thread_cells =
@@ -346,7 +451,7 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
     npl_gc_unroot(&thunk);
 
     /* Registration happens at start, not creation: an unstarted virtual
-     * thread that the caller discards must not stay a permanent strong root. */
+ * thread that the caller discards must not stay a permanent strong root. */
     return value;
 }
 
@@ -433,16 +538,34 @@ void npl_vthread_park(NplVal continuation)
     pthread_mutex_lock(&g_lock);
     vt->state = NPL_VTHREAD_SUSPENDED;
     vt->park_count++;
-    /* Hand off to the next carrier: with M > 1 every yield migrates, so
-     * cross-carrier dynamic-state restoration is exercised on each resume. */
-    enqueue_to(vt, (vt->carrier_index + 1) % g_queues_count);
-    pthread_cond_broadcast(&g_cond);
+    if (vt->wait_join_target) {
+        NplVirtualThread *target = vt->wait_join_target;
+        vt->wait_join_target = NULL;
+        if (target->state == NPL_VTHREAD_TERMINATED) {
+            enqueue_to(vt, vt->carrier_index % g_queues_count);
+            if (g_idle_carriers > 0) pthread_cond_signal(&g_work_cond);
+        } else {
+            vt->wait_next = target->join_waiters;
+            target->join_waiters = vt;
+        }
+    } else if (vt->sleep_armed) {
+        vt->sleep_armed = 0;
+        timer_insert_locked(vt);
+    } else if (g_force_migrate) {
+        /* Deterministic migration test mode: hand off to the next carrier. */
+        enqueue_to(vt, (vt->carrier_index + 1) % g_queues_count);
+        if (g_idle_carriers > 0) pthread_cond_broadcast(&g_work_cond);
+    } else {
+        /* prefer local enqueue for cache locality; idle carriers steal. */
+        enqueue_to(vt, vt->carrier_index % g_queues_count);
+        if (g_idle_carriers > 0) pthread_cond_signal(&g_work_cond);
+    }
     pthread_mutex_unlock(&g_lock);
     CTX->logical_thread = NULL;
     /* Deliberately no npl_tail_request: the trampoline breaks. */
 }
 
-/* T2b final increment: park a virtual thread until a synchronous blocking
+/* final increment: park a virtual thread until a synchronous blocking
  * operation completes on a helper pthread. `work` is a 0-argument thunk;
  * `continuation` is the raw CPS continuation of the virtual thread. Outside a
  * virtual thread the work runs synchronously (no substrate involved). */
@@ -479,12 +602,13 @@ void npl_vthread_await(NplVal work, NplVal continuation)
     pthread_mutex_lock(&g_helper_lock);
     helper_enqueue(vt);
     /* Grow when more items are queued than helpers can still claim. A
-     * broadcast wakes all idle helpers but they are not decremented until
-     * they reacquire this lock, so comparing against g_helper_idle alone
-     * under-counts work queued in a burst. g_helper_queued counts items no
-     * helper has dequeued yet. */
-    if (g_helper_queued > g_helper_idle) helper_spawn();
-    pthread_cond_broadcast(&g_helper_cond);
+ * broadcast wakes all idle helpers but they are not decremented until
+ * they reacquire this lock, so comparing against g_helper_idle alone
+ * under-counts work queued in a burst. g_helper_queued counts items no
+ * helper has dequeued yet. */
+    if (g_helper_queued > g_helper_idle && g_helper_count < g_helper_max)
+        helper_spawn();
+    pthread_cond_signal(&g_helper_cond);
     pthread_mutex_unlock(&g_helper_lock);
     CTX->logical_thread = NULL;
     /* Deliberately no npl_tail_request: the carrier loop regains control. */
@@ -492,6 +616,7 @@ void npl_vthread_await(NplVal work, NplVal continuation)
 
 static void *carrier_entry(void *argument);
 static void *helper_entry(void *argument);
+static void *timer_entry(void *argument);
 
 /* Called with g_helper_lock held. Grows the pool so a queued work item is
  * never left without a helper while every existing helper is blocked. */
@@ -535,6 +660,8 @@ static void start_carriers(void)
         helper_spawn();
     pthread_mutex_unlock(&g_helper_lock);
     g_helpers_started = 1;
+    if (pthread_create(&g_timer_handle, NULL, timer_entry, NULL) == 0)
+        g_timer_started = 1;
 }
 
 NplVal npl_vthread_start(NplVal value)
@@ -542,7 +669,7 @@ NplVal npl_vthread_start(NplVal value)
     NplVirtualThread *vt = require_vthread(value, "virtual-thread-start!");
     int already = 0;
     /* Claim the NEW state under the lock: a concurrent second start must not
-     * enqueue the same record twice (self-loop / double resume). */
+ * enqueue the same record twice (self-loop / double resume). */
     pthread_mutex_lock(&g_lock);
     ensure_queues();
     if (vt->state != NPL_VTHREAD_NEW) {
@@ -552,7 +679,10 @@ NplVal npl_vthread_start(NplVal value)
         vt->state = NPL_VTHREAD_RUNNABLE;
         enqueue_to(vt, g_next_carrier % g_queues_count);
         g_next_carrier++;
-        pthread_cond_broadcast(&g_cond);
+        if (g_idle_carriers > 0) {
+            if (g_force_migrate) pthread_cond_broadcast(&g_work_cond);
+            else pthread_cond_signal(&g_work_cond);
+        }
     }
     pthread_mutex_unlock(&g_lock);
     if (already)
@@ -569,6 +699,7 @@ NplVal npl_vthread_start(NplVal value)
 void npl_virtual_thread_defer_start(void)
 {
     g_defer_start = 1;
+    g_force_migrate = 1;
 }
 
 void npl_virtual_thread_run(void)
@@ -582,28 +713,123 @@ NplVal npl_vthread_join(NplVal value)
     NplVirtualThread *vt = require_vthread(value, "virtual-thread-join!");
     npl_virtual_thread_run();
     /* The caller is a native thread or a helper worker (virtual callers go
-     * through virtual-thread-block! in the library). Publish a safe snapshot
-     * so a collection never waits on this wait. */
+ * through virtual-thread-block! in the library). Publish a safe snapshot
+ * so a collection never waits on this wait. */
     npl_gc_block_begin();
     pthread_mutex_lock(&g_lock);
     while (vt->state != NPL_VTHREAD_TERMINATED)
-        pthread_cond_wait(&g_cond, &g_lock);
+        pthread_cond_wait(&g_join_cond, &g_lock);
     NplVal result = vt->end_result;
     NplVal exc = vt->end_exception;
     pthread_mutex_unlock(&g_lock);
     npl_gc_block_end();
     /* Mirror native thread-join!: re-raise the target's uncaught exception
-     * instead of silently returning an unspecified end result. */
+ * instead of silently returning an unspecified end result. */
     if (!npl_is_false(exc)) npl_raise_record(exc);
     return result;
+}
+
+NplVal npl_vthread_try_join(NplVal value, NplVal sentinel)
+{
+    NplVirtualThread *vt = require_vthread(value, "virtual-thread-join!");
+    npl_virtual_thread_run();
+    pthread_mutex_lock(&g_lock);
+    if (vt->state != NPL_VTHREAD_TERMINATED) {
+        pthread_mutex_unlock(&g_lock);
+        return sentinel;
+    }
+    NplVal result = vt->end_result;
+    NplVal exc = vt->end_exception;
+    pthread_mutex_unlock(&g_lock);
+    if (!npl_is_false(exc)) npl_raise_record(exc);
+    return result;
+}
+
+NplVal npl_vthread_arm_join(NplVal target_val)
+{
+    NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
+    NplVirtualThread *target = require_vthread(target_val, "virtual-thread-join!");
+    if (vt) vt->wait_join_target = target;
+    return npl_unspecified();
+}
+
+NplVal npl_vthread_arm_sleep(NplVal timeout)
+{
+    struct timespec deadline;
+    int has_deadline = 0;
+    (void)npl_thread_timeout(timeout, &deadline, &has_deadline,
+                             "virtual-thread-sleep!");
+    if (!has_deadline)
+        npl_primitive_error("virtual-thread-sleep!",
+                            "timeout cannot be #f", timeout);
+    NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
+    if (vt) {
+        vt->sleep_deadline = deadline;
+        vt->sleep_armed = 1;
+    }
+    return npl_unspecified();
+}
+
+static void *timer_entry(void *argument)
+{
+    (void)argument;
+    /* Pure C timer thread: no NPL allocations or stack roots; exclude from
+ * STW GC while waiting on g_timer_cond. */
+    (void)npl_thread_attach();
+    npl_gc_exclude();
+    pthread_mutex_lock(&g_lock);
+    while (!g_shutdown) {
+        if (!g_timer_head) {
+            pthread_cond_wait(&g_timer_cond, &g_lock);
+            continue;
+        }
+        struct timespec mono_now;
+        clock_gettime(CLOCK_MONOTONIC, &mono_now);
+        if (!ts_less(mono_now, g_timer_head->sleep_deadline)) {
+            int woke = 0;
+            while (g_timer_head && !ts_less(mono_now, g_timer_head->sleep_deadline)) {
+                NplVirtualThread *vt = g_timer_head;
+                g_timer_head = vt->wait_next;
+                vt->wait_next = NULL;
+                enqueue_to(vt, vt->carrier_index % g_queues_count);
+                woke = 1;
+            }
+            if (woke && g_idle_carriers > 0)
+                pthread_cond_broadcast(&g_work_cond);
+            continue;
+        }
+        /* Convert remaining CLOCK_MONOTONIC interval to CLOCK_REALTIME for
+ * portable pthread_cond_timedwait (Linux/macOS/Windows winpthreads). */
+        int64_t rem_sec = (int64_t)g_timer_head->sleep_deadline.tv_sec -
+                          (int64_t)mono_now.tv_sec;
+        int64_t rem_nsec = (int64_t)g_timer_head->sleep_deadline.tv_nsec -
+                           (int64_t)mono_now.tv_nsec;
+        if (rem_nsec < 0) {
+            rem_sec--;
+            rem_nsec += 1000000000L;
+        }
+        struct timespec rt_now;
+        clock_gettime(CLOCK_REALTIME, &rt_now);
+        rt_now.tv_sec += (time_t)rem_sec;
+        rt_now.tv_nsec += (long)rem_nsec;
+        if (rt_now.tv_nsec >= 1000000000L) {
+            rt_now.tv_sec++;
+            rt_now.tv_nsec -= 1000000000L;
+        }
+        (void)pthread_cond_timedwait(&g_timer_cond, &g_lock, &rt_now);
+    }
+    pthread_mutex_unlock(&g_lock);
+    npl_gc_include();
+    npl_thread_detach();
+    return NULL;
 }
 
 void npl_virtual_thread_set_carriers(int count)
 {
     /* Only effective before any thread has been enqueued and before carriers
-     * start; otherwise queue indices already in flight would be invalid.
-     * Serialize with the first npl_vthread_start / start_carriers path, which
-     * reads these fields under g_lock. */
+ * start; otherwise queue indices already in flight would be invalid.
+ * Serialize with the first npl_vthread_start / start_carriers path, which
+ * reads these fields under g_lock. */
     pthread_mutex_lock(&g_lock);
     if (count > 0 && !g_queues && !g_carrier_handles) {
         g_carrier_count = count;
@@ -616,8 +842,17 @@ void npl_virtual_thread_shutdown(void)
 {
     pthread_mutex_lock(&g_lock);
     g_shutdown = 1;
-    pthread_cond_broadcast(&g_cond);
+    pthread_cond_broadcast(&g_work_cond);
+    pthread_cond_broadcast(&g_join_cond);
+    pthread_cond_broadcast(&g_timer_cond);
     pthread_mutex_unlock(&g_lock);
+    if (g_timer_started) {
+        npl_gc_exclude();
+        (void)pthread_join(g_timer_handle, NULL);
+        npl_gc_include();
+        g_timer_started = 0;
+        g_timer_head = NULL;
+    }
     pthread_mutex_lock(&g_helper_lock);
     g_helper_shutdown = 1;
     pthread_cond_broadcast(&g_helper_cond);
@@ -658,9 +893,9 @@ static void *helper_entry(void *argument)
     (void)argument;
     uintptr_t marker = 0;
     /* This frame is the top of the helper's C stack: the pthread start frames
-     * above it hold no NplVal, and the trampoline frames for the work thunk
-     * are below it. A hardcoded +4096 slack could point past the stack
-     * mapping into a guard page, so keep the exact bound from attach. */
+ * above it hold no NplVal, and the trampoline frames for the work thunk
+ * are below it. A hardcoded +4096 slack could point past the stack
+ * mapping into a guard page, so keep the exact bound from attach. */
     (void)npl_thread_attach_exact(
         (uintptr_t)(void *)&marker + sizeof(marker));
 
@@ -683,8 +918,8 @@ static void *helper_entry(void *argument)
             exit(1);
         }
         /* A raise inside the blocking thunk must terminate the virtual thread
-         * with an uncaught exception (and wake joiners), not exit the process.
-         * The helper's fresh context has an empty handler chain otherwise. */
+ * with an uncaught exception (and wake joiners), not exit the process.
+ * The helper's fresh context has an empty handler chain otherwise. */
         NplVal handler = npl_make_closure(npl_vthread_uncaught, boxed(vt), 2);
         npl_gc_root(&handler);
         CTX->current_handler = npl_nil();
@@ -692,12 +927,12 @@ static void *helper_entry(void *argument)
         npl_gc_unroot(&handler);
         NplVal done = npl_make_closure(helper_done, boxed(vt), 1);
         /* Root the completion closure for the whole trampoline run: it is
-         * the work thunk's trailing continuation and must survive any GC
-         * triggered by the concurrent collector. */
+ * the work thunk's trailing continuation and must survive any GC
+ * triggered by the concurrent collector. */
         npl_gc_root(&done);
         NplVal argv[1] = { done };
         /* The thunk runs on this helper's own trampoline/C stack. No carrier
-         * is blocked and the suspended virtual thread retains no C frame. */
+ * is blocked and the suspended virtual thread retains no C frame. */
         (void)npl_apply(vt->work, 1, argv);
         npl_gc_unroot(&done);
         CTX->current_handler = npl_nil();
@@ -719,28 +954,58 @@ static void *carrier_entry(void *argument)
     npl_vthread_clear_carrier_state();
 
     for (;;) {
-        /* An idle carrier has no virtual thread mounted, so parking it for
-         * GC is safe: its stack holds no suspended computation. */
-        npl_gc_block_begin();
+        /* Poll safepoint once per dispatch so a busy carrier never stalls STW. */
+        npl_safepoint_poll();
+
+        /* Fast path: claim runnable work without setjmp + g_coord_lock. */
         pthread_mutex_lock(&g_lock);
-        while (!g_queues[index].head && !g_shutdown)
-            pthread_cond_wait(&g_cond, &g_lock);
-        NplVirtualThread *vt = g_shutdown ? NULL : dequeue_from(index);
-        /* Claim the record under the lock: a joiner reads state under the
-         * same lock, so the transition must be atomic with the dequeue. */
+        NplVirtualThread *vt = NULL;
+        if (!g_shutdown) {
+            vt = dequeue_from(index);
+            if (!vt && !g_force_migrate) vt = try_steal(index);
+        }
         int first = 0;
         int invalid = 0;
-        if (vt) {
-            first = vt->state == NPL_VTHREAD_RUNNABLE &&
-                    vt->resume_count == 0 && vt->park_count == 0;
-            vt->state = NPL_VTHREAD_RUNNING;
-            invalid = !first && npl_is_nil(vt->continuation);
-            if (!invalid && !first &&
-                vt->carrier_context != (void *)npl_ctx())
-                vt->migration_count++;
+        if (vt || g_shutdown) {
+            if (vt) {
+                first = vt->state == NPL_VTHREAD_RUNNABLE &&
+                        vt->resume_count == 0 && vt->park_count == 0;
+                vt->state = NPL_VTHREAD_RUNNING;
+                invalid = !first && npl_is_nil(vt->continuation);
+                if (!invalid && !first &&
+                    vt->carrier_context != (void *)npl_ctx())
+                    vt->migration_count++;
+            }
+            pthread_mutex_unlock(&g_lock);
+        } else {
+            pthread_mutex_unlock(&g_lock);
+            /* Slow path: no runnable work — publish GC snapshot and sleep. */
+            npl_gc_block_begin();
+            pthread_mutex_lock(&g_lock);
+            g_idle_carriers++;
+            while (!g_shutdown &&
+                   (g_force_migrate ? !g_queues[index].head
+                                    : g_total_queued == 0))
+                pthread_cond_wait(&g_work_cond, &g_lock);
+            g_idle_carriers--;
+            if (!g_shutdown) {
+                vt = dequeue_from(index);
+                if (!vt && !g_force_migrate) vt = try_steal(index);
+            }
+            /* Claim the record under the lock: a joiner reads state under the
+ * same lock, so the transition must be atomic with the dequeue. */
+            if (vt) {
+                first = vt->state == NPL_VTHREAD_RUNNABLE &&
+                        vt->resume_count == 0 && vt->park_count == 0;
+                vt->state = NPL_VTHREAD_RUNNING;
+                invalid = !first && npl_is_nil(vt->continuation);
+                if (!invalid && !first &&
+                    vt->carrier_context != (void *)npl_ctx())
+                    vt->migration_count++;
+            }
+            pthread_mutex_unlock(&g_lock);
+            npl_gc_block_end();
         }
-        pthread_mutex_unlock(&g_lock);
-        npl_gc_block_end();
         if (!vt) break;
         if (invalid) {
             fprintf(stderr,
@@ -750,9 +1015,9 @@ static void *carrier_entry(void *argument)
         }
 
         /* A root abort may happen inside a synchronous library callback,
-         * where a tail call cannot leave the nested trampoline.  The mount
-         * landing pad unwinds that C stack; the root finisher has already
-         * published the virtual thread's result. */
+ * where a tail call cannot leave the nested trampoline. The mount
+ * landing pad unwinds that C stack; the root finisher has already
+ * published the virtual thread's result. */
         jmp_buf mount_jump;
         int saved_root_count = npl_gc_root_count_internal();
         uintptr_t saved_stack_bottom = npl_gc_stack_bottom_internal();
@@ -769,7 +1034,7 @@ static void *carrier_entry(void *argument)
                 vt->resume_count++;
                 npl_vthread_restore_state(vt);
                 /* A yield resumes with an unspecified value; an await resumes
-                 * with the helper's work result. */
+ * with the helper's work result. */
                 argv[0] = vt->resume_value;
                 vt->resume_value = npl_nil();
                 (void)npl_apply(token, 1, argv);
@@ -782,8 +1047,8 @@ static void *carrier_entry(void *argument)
         }
         CTX->mount_jump = NULL;
         /* npl_apply returned: either a yield (park saved the state) or the
-         * private root/uncaught handler finished the thread. Clear the
-         * carrier so the next virtual thread starts from its own state. */
+ * private root/uncaught handler finished the thread. Clear the
+ * carrier so the next virtual thread starts from its own state. */
         npl_vthread_clear_carrier_state();
     }
 

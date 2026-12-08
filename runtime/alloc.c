@@ -378,16 +378,16 @@ void *npl_alloc_object(size_t size)
 {
     if (!__atomic_load_n(&g_runtime_initialized, __ATOMIC_ACQUIRE)) {
         /* The initializer thread may allocate while init is still running;
-         * every other thread waits in pthread_once for full initialization. */
+ * every other thread waits in pthread_once for full initialization. */
         int valid = __atomic_load_n(&g_init_thread_valid, __ATOMIC_ACQUIRE);
         if (!(valid && pthread_equal(g_init_thread, pthread_self())))
             npl_runtime_init();
     }
     /* Poll before taking the heap lock: the collector waits for mutators to
-     * park while holding neither the heap nor the coordinator lock that a
-     * poll needs.  Collection triggers also run outside the heap lock. The
-     * counter loads are relaxed atomics: the writes happen under the heap
-     * lock, so a stale value only shifts a collection trigger slightly. */
+ * park while holding neither the heap nor the coordinator lock that a
+ * poll needs. Collection triggers also run outside the heap lock. The
+ * counter loads are relaxed atomics: the writes happen under the heap
+ * lock, so a stale value only shifts a collection trigger slightly. */
     npl_safepoint_poll();
     size = align_up(size, NPL_ALIGN);
     if (!__atomic_load_n(&g_gc_running, __ATOMIC_RELAXED)) {
@@ -441,8 +441,8 @@ static size_t env_bytes(const char *name, size_t fallback, int allow_zero)
     if (!text || !*text) return fallback;
     char *end = NULL;
     /* strtoull reports overflow only through errno; without this check a value
-     * above ULLONG_MAX clamps to ULLONG_MAX, and on a 64-bit target SIZE_MAX
-     * equals ULLONG_MAX so the `value > SIZE_MAX` test cannot catch it. */
+ * above ULLONG_MAX clamps to ULLONG_MAX, and on a 64-bit target SIZE_MAX
+ * equals ULLONG_MAX so the `value > SIZE_MAX` test cannot catch it. */
     errno = 0;
     unsigned long long value = strtoull(text, &end, 10);
     if (errno != 0 || *end != '\0' || (value == 0 && !allow_zero) ||
@@ -460,7 +460,7 @@ static void runtime_init_once(void)
         (uintptr_t)(void *)&marker + sizeof(marker));
     npl_stack_init_internal(context->stack_bottom);
     /* NPL_GC_THRESHOLD_BYTES: minimum heap size for a full collection;
-     * NPL_GC_NURSERY_BYTES: young bytes per minor collection, 0 = none. */
+ * NPL_GC_NURSERY_BYTES: young bytes per minor collection, 0 = none. */
     g_min_threshold = env_bytes("NPL_GC_THRESHOLD_BYTES",
                                 NPL_GC_MIN_THRESHOLD, 0);
     __atomic_store_n(&g_nursery_bytes,
@@ -469,19 +469,19 @@ static void runtime_init_once(void)
                      __ATOMIC_RELAXED);
     __atomic_store_n(&g_threshold, g_min_threshold, __ATOMIC_RELAXED);
     /* The thread's three dynamic-state roots are registered at attach; the
-     * control and io/port initializers add the process-wide roots on top. */
+ * control and io/port initializers add the process-wide roots on top. */
     npl_control_init();
     npl_io_init();
     /* Publish only now: a second thread that skipped the guard in
-     * npl_alloc_object must see a fully configured heap and roots. */
+ * npl_alloc_object must see a fully configured heap and roots. */
     __atomic_store_n(&g_runtime_initialized, 1, __ATOMIC_RELEASE);
 }
 
 void npl_runtime_init(void)
 {
     /* pthread_once replaces the T1.1 spin: one-time and safe against
-     * concurrent entry, with the wait delegated to libc rather than a busy
-     * loop.  T1.3's coordinator lock is separate from this guard. */
+ * concurrent entry, with the wait delegated to libc rather than a busy
+ * loop. T1.3's coordinator lock is separate from this guard. */
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, runtime_init_once);
 }
@@ -512,7 +512,7 @@ void npl_gc_mark_candidate_internal(NplVal value)
     NplAllocMeta *meta = find_managed_meta(npl_header(value));
     if (!meta || meta->marked) return;
     /* A minor collection neither marks nor traces old objects: their young
-     * children are reached through the remembered set. */
+ * children are reached through the remembered set. */
     if (g_minor && (((NplHeader *)meta_object(meta))->flags & NPL_FLAG_OLD))
         return;
     meta->marked = 1;
@@ -520,7 +520,7 @@ void npl_gc_mark_candidate_internal(NplVal value)
     g_mark_stack = meta;
 }
 
-/* Mark one thread's registered roots.  The collector calls this for every
+/* Mark one thread's registered roots. The collector calls this for every
  * context in the process-wide registry, so a collection triggered on one
  * thread still sees every other thread's root stack. */
 static void mark_thread_roots(NplThreadContext *context, void *data)
@@ -577,7 +577,7 @@ void npl_gc_write_barrier_value(NplVal holder, NplVal value)
     npl_gc_write_barrier(npl_header(holder), value);
 }
 
-/* Caller holds the heap lock.  Two mutators can pass an unlocked flag check
+/* Caller holds the heap lock. Two mutators can pass an unlocked flag check
  * for the same object; re-check here so it is enqueued at most once. */
 static void remember_locked(NplHeader *object)
 {
@@ -599,8 +599,8 @@ static void remember_locked(NplHeader *object)
 
 void npl_gc_remember_internal(NplHeader *object)
 {
-    /* Remembered-set writes are process-wide heap metadata.  The lock is
-     * only taken on the slow barrier path, never while a poll parks. */
+    /* Remembered-set writes are process-wide heap metadata. The lock is
+ * only taken on the slow barrier path, never while a poll parks. */
     npl_heap_lock();
     remember_locked(object);
     npl_heap_unlock();
@@ -608,7 +608,7 @@ void npl_gc_remember_internal(NplHeader *object)
 
 /* Multi-writer atomic stores cannot copy the inline barrier's unlocked
  * header-flag precheck: heap generation flags and the remembered set are
- * heap metadata.  Take the heap lock and decide under it.  The atomic-domain
+ * heap metadata. Take the heap lock and decide under it. The atomic-domain
  * lock (atomic.c) is always held before this one; no path takes them in the
  * other order or polls while either is held. */
 void npl_gc_write_barrier_atomic(void *object, NplVal value)
@@ -832,8 +832,8 @@ uintptr_t npl_gc_swap_stack_bottom(uintptr_t stack_bottom)
     uintptr_t previous = context->stack_bottom;
 #ifdef _WIN32
     /* On Windows, stack_high is the authoritative OS stack limit from
-     * GetCurrentThreadStackLimits. On Unix, stack_high is only the init
-     * marker and older host frames (e.g. trampoline re-entry) may lie above. */
+ * GetCurrentThreadStackLimits. On Unix, stack_high is only the init
+ * marker and older host frames (e.g. trampoline re-entry) may lie above. */
     if (context->stack_high && stack_bottom > context->stack_high)
         stack_bottom = context->stack_high;
 #endif

@@ -1,5 +1,5 @@
 /*
- * virtual_thread_test.c — T2b substrate acceptance.
+ * virtual_thread_test.c — substrate acceptance.
  *
  * Three virtual threads run on ONE carrier. Each suspends twice through the
  * one-shot scheduler continuation, so the carrier multiplexes them; each
@@ -52,7 +52,7 @@ static void *gc_worker(void *argument)
         npl_gc_collect();
         __sync_fetch_and_add(&g_gc_collections, 1);
         /* Leave a window for an idle carrier to clear its blocked state;
-         * a tight collect loop would starve npl_gc_block_end. */
+ * a tight collect loop would starve npl_gc_block_end. */
         usleep(1000);
     }
     npl_thread_detach();
@@ -99,7 +99,7 @@ static NplVal step(NplVal environment, int64_t argc, NplVal *argv)
     record(index);
 
     /* The virtual thread's own parameter binding must survive suspension and
-     * must not be visible to any other virtual thread. */
+ * must not be visible to any other virtual thread. */
     NplVal observed = npl_parameter_ref(g_param);
     if (!npl_is_fixnum(observed) ||
         npl_fixnum_value(observed) != 100 + index)
@@ -111,8 +111,8 @@ static NplVal step(NplVal environment, int64_t argc, NplVal *argv)
         fail("parameter binding chain grew across carrier migration");
 
     /* Churn the heap so a missing GC edge is not masked by a still-clean
-     * allocation region, then force a collection while the other virtual
-     * threads' tokens are suspended. */
+ * allocation region, then force a collection while the other virtual
+ * threads' tokens are suspended. */
     for (int i = 0; i < 32; i++)
         (void)npl_cons(npl_fixnum(i), environment);
     npl_gc_collect();
@@ -144,7 +144,7 @@ static NplVal async_work(NplVal environment, int64_t argc, NplVal *argv)
 {
     (void)argc;
     /* The thunk must run on a helper, never on a carrier with a mounted
-     * virtual thread; otherwise the carrier would be blocked by the work. */
+ * virtual thread; otherwise the carrier would be blocked by the work. */
     if (!npl_is_false(npl_vthread_current()))
         fail("blocking work ran on a carrier instead of a helper");
     for (int i = 0; i < 16; i++)
@@ -187,7 +187,7 @@ int main(int argc, char **argv)
     uintptr_t stack_marker = 0;
     npl_runtime_init();
     /* Cover main()'s frame: runtime_init_once recorded a marker deeper on
-     * the stack, while Phase 2 allocates while gc_worker is collecting. */
+ * the stack, while Phase 2 allocates while gc_worker is collecting. */
     (void)npl_gc_swap_stack_bottom(
         (uintptr_t)(void *)&stack_marker + sizeof(stack_marker));
 
@@ -205,12 +205,12 @@ int main(int argc, char **argv)
 
     npl_virtual_thread_set_carriers(carriers);
     /* Keep this harness deterministic: enqueue the whole batch before any
-     * carrier starts. Production virtual-thread-start! starts the scheduler
-     * immediately. */
+ * carrier starts. Production virtual-thread-start! starts the scheduler
+ * immediately. */
     npl_virtual_thread_defer_start();
     /* Enqueue the whole batch before any carrier starts: with one carrier
-     * this gives deterministic round-robin; with M carriers it spreads the
-     * initial batch across the per-carrier queues. */
+ * this gives deterministic round-robin; with M carriers it spreads the
+ * initial batch across the per-carrier queues. */
     for (int i = 0; i < NTHREADS; i++) npl_vthread_start(g_vts[i]);
 
     pthread_t collector;
@@ -229,8 +229,8 @@ int main(int argc, char **argv)
         if (npl_vthread_resume_count(g_vts[i]) != NSTEPS - 1)
             fail("one-shot resume count");
         /* With M > 1 every park hands the virtual thread to the next
-         * carrier, so every resume is a migration. With one carrier there
-         * is no migration at all. Both are deterministic. */
+ * carrier, so every resume is a migration. With one carrier there
+ * is no migration at all. Both are deterministic. */
         int expected_migrations = carriers > 1 ? NSTEPS - 1 : 0;
         if (npl_vthread_migration_count(g_vts[i]) != expected_migrations)
             fail("cross-carrier migration count");
@@ -249,7 +249,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < NTHREADS; i++)
         if (!seen[i]) fail("a virtual thread never ran");
     /* Ordering is only deterministic with a single carrier: with M carriers
-     * each queue progresses independently. */
+ * each queue progresses independently. */
     if (carriers == 1) {
         for (int i = 0; i < NTHREADS; i++)
             if (g_order[i] != i)
@@ -257,8 +257,8 @@ int main(int argc, char **argv)
     }
 
     /* Phase 2: await a synchronous blocking thunk on a helper worker. The
-     * collector thread is still running, so concurrent GC covers the helper
-     * trampolines and the suspended tokens too. */
+ * collector thread is still running, so concurrent GC covers the helper
+ * trampolines and the suspended tokens too. */
     g_order_count = 0;
     for (int i = 0; i < NTHREADS; i++) {
         g_progress[i] = 0;
@@ -286,7 +286,7 @@ int main(int argc, char **argv)
 
     __atomic_store_n(&g_gc_done, 1, __ATOMIC_RELEASE);
     /* pthread_join is an unwrapped C wait: keep GC excluded while blocked,
-     * otherwise the collector's world stop waits for this thread forever. */
+ * otherwise the collector's world stop waits for this thread forever. */
     npl_gc_exclude();
     (void)pthread_join(collector, NULL);
     npl_gc_include();

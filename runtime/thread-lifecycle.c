@@ -124,7 +124,7 @@ void npl_sched_remove_waiter(NplThread *self, int wait_kind,
  * npl_clone_parameter_bindings (dynamic-context.c) preserves chain direction
  * (head = innermost binding), so nested parameterize keeps the inner value;
  * the old head-to-tail/prepend loop reversed the chain and made an outer
- * shadowed binding win. Parameter objects stay shared (T1.3 COW). */
+ * shadowed binding win. Parameter objects stay shared . */
 
 /* ---- initial continuation and exception handler ---- */
 
@@ -163,7 +163,7 @@ static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
                      void *data, struct timespec *deadline, int has_deadline)
 {
     /* Publish the safe blocked snapshot before releasing exclusion. The
-     * thread stays parked for GC for the whole wait. */
+ * thread stays parked for GC for the whole wait. */
     npl_gc_block_begin();
     npl_sched_lock_enter();
     int timed_out = 0;
@@ -184,7 +184,7 @@ static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
                                             &wait_deadline);
             if (rc == ETIMEDOUT) {
                 /* A forward CLOCK_REALTIME jump can make the converted
-                 * deadline expire early; recheck the monotonic deadline. */
+ * deadline expire early; recheck the monotonic deadline. */
                 struct timespec check;
                 clock_gettime(CLOCK_MONOTONIC, &check);
                 if (check.tv_sec > deadline->tv_sec ||
@@ -201,7 +201,7 @@ static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
         done = ready(self, data);
     }
     /* Capture the wait fields before clearing them: a cancellation longjmps
-     * out of this function, so the waiter entry must be retired first. */
+ * out of this function, so the waiter entry must be retired first. */
     int cancelled = self->cancel_requested;
     int saved_wait_kind = self->wait_kind;
     void *saved_wait_target = self->wait_target;
@@ -225,17 +225,17 @@ static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
 NplVal npl_thread_make_prim(NplVal thunk, NplVal name)
 {
     /* The library-level make-thread must reject a non-procedure thunk here:
-     * the error is catchable and happens before the thread object exists.
-     * npl_thread_make itself is also used for the primordial thread object,
-     * whose thunk is nil, so validation belongs in this primitive. Parameter
-     * objects are procedures too (npl_procedure_p / npl_apply accept them). */
+ * the error is catchable and happens before the thread object exists.
+ * npl_thread_make itself is also used for the primordial thread object,
+ * whose thunk is nil, so validation belongs in this primitive. Parameter
+ * objects are procedures too (npl_procedure_p / npl_apply accept them). */
     if (npl_is_false(npl_procedure_p(thunk)))
         npl_primitive_error("make-thread", "expected a procedure", thunk);
     /* SRFI 18: the child inherits the dynamic environment from the creating
-     * thread AT make-thread time. Snapshot it now so later parent mutations
-     * between make-thread and thread-start! cannot leak into the child.
-     * T4-D adds the ordinary parameterization (shared unless it is the
-     * creator's private root) and a clone of inheritable thread locals. */
+ * thread AT make-thread time. Snapshot it now so later parent mutations
+ * between make-thread and thread-start! cannot leak into the child.
+ * D adds the ordinary parameterization (shared unless it is the
+ * creator's private root) and a clone of inheritable thread locals. */
     NplVal snapshot = npl_clone_parameter_bindings(
         npl_ctx()->current_parameters);
     npl_gc_root(&snapshot);
@@ -264,12 +264,12 @@ NplVal npl_thread_start(NplVal value)
 {
     NplThread *thread = require_thread(value, "thread-start!");
     /* Hold a root across the startup window: between pthread_create and the
-     * new thread publishing its own context root, no other root is
-     * guaranteed. npl_safepoint_poll in the handshake keeps this thread
-     * parkable while it waits. */
+ * new thread publishing its own context root, no other root is
+ * guaranteed. npl_safepoint_poll in the handshake keeps this thread
+ * parkable while it waits. */
     npl_gc_root(&value);
     /* Allocate the possible termination exception outside the scheduler lock:
-     * npl_thread_exception() polls at allocation entry. */
+ * npl_thread_exception() polls at allocation entry. */
     NplVal terminated_exception =
         npl_thread_exception(NPL_EXC_TERMINATED_THREAD, npl_unspecified());
     npl_gc_root(&terminated_exception);
@@ -295,12 +295,12 @@ NplVal npl_thread_start(NplVal value)
     thread->state = NPL_THREAD_RUNNABLE;
     thread->started = 1;
     /* Publish has_native before pthread_create: the worker may run user code
-     * (and observe a cancellation) before the creator returns from create. */
+ * (and observe a cancellation) before the creator returns from create. */
     thread->has_native = 1;
     /* Independent of the creator's root stack: after this point the worker
-     * may start before the creator finishes its registration handshake. No
-     * safepoint or allocating NPL operation separates this root publication
-     * from pthread_create. */
+ * may start before the creator finishes its registration handshake. No
+ * safepoint or allocating NPL operation separates this root publication
+ * from pthread_create. */
     npl_pending_thread_add(value);
     int rc = pthread_create(&thread->handle, NULL, npl_thread_entry,
                             (void *)npl_header(value));
@@ -396,8 +396,8 @@ NplVal npl_thread_terminate(NplVal value)
     NplThread *self = (NplThread *)npl_header(current);
     if (target == self) {
         /* Self-termination does not return. The primordial thread has no
-         * thread_entry setjmp target, so end the process: SRFI 18 terminates
-         * all threads when the primordial thread terminates. */
+ * thread_entry setjmp target, so end the process: SRFI 18 terminates
+ * all threads when the primordial thread terminates. */
         self->end_exception =
             npl_thread_exception(NPL_EXC_TERMINATED_THREAD, npl_unspecified());
         npl_gc_write_barrier(self, self->end_exception);
@@ -430,9 +430,9 @@ NplVal npl_thread_terminate(NplVal value)
     }
     if (!target->has_native) {
         /* The primordial thread has no generated poll sites, no context for
-         * npl_thread_request_cancel and no jump target, so a remote
-         * thread-terminate! would wait forever. SRFI 18: terminating the
-         * primordial thread terminates all threads. */
+ * npl_thread_request_cancel and no jump target, so a remote
+ * thread-terminate! would wait forever. SRFI 18: terminating the
+ * primordial thread terminates all threads. */
         target->end_exception = terminated_exception;
         npl_gc_write_barrier(target, terminated_exception);
         npl_sched_finish(target, 1);
@@ -444,9 +444,9 @@ NplVal npl_thread_terminate(NplVal value)
     target->cancel_requested = 1;
     target->wake = 1;
     /* Wake the coordinator's cancellation flag too, but ONLY once the worker
-     * has armed its terminate_jump. A request forwarded earlier would make a
-     * startup-time poll longjmp through a zeroed jmp_buf (UB). Before arming,
-     * thread_entry's post-setjmp replay delivers the request. */
+ * has armed its terminate_jump. A request forwarded earlier would make a
+ * startup-time poll longjmp through a zeroed jmp_buf (UB). Before arming,
+ * thread_entry's post-setjmp replay delivers the request. */
     if (target->armed && target->context)
         npl_thread_request_cancel((void *)target->context);
     npl_sched_wake_all();
@@ -457,6 +457,18 @@ NplVal npl_thread_terminate(NplVal value)
     self->wait_target = target;
     struct timespec unused;
     (void)wait_loop(self, terminated_ready, target, &unused, 0);
+    return npl_unspecified();
+}
+
+NplVal npl_thread_wake(NplVal value)
+{
+    NplThread *target = require_thread(value, "thread-interrupt!");
+    npl_sched_lock_enter();
+    if (target->state != NPL_THREAD_TERMINATED) {
+        target->wake = 1;
+        npl_sched_wake_all();
+    }
+    npl_sched_lock_leave();
     return npl_unspecified();
 }
 
@@ -509,48 +521,71 @@ NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
     NplThread *self = (NplThread *)npl_header(self_value);
 
     int abandoned = 0;
+    /* Allocate owned_cell only if needed, and waiter_cell lazily on contention
+ * so uncontended and short-spin locks do not churn nursery cons cells. */
+    NplVal owned_cell = not_owned ? npl_nil() : list_cell(value);
+    npl_gc_root(&owned_cell);
+    NplVal waiter_cell = npl_nil();
+    npl_gc_root(&waiter_cell);
+    int spins = 0;
     for (;;) {
-        /* Allocate cons cells outside the scheduler lock (see list_link). */
-        NplVal waiter_cell = list_cell(self_value);
-        NplVal owned_cell = list_cell(value);
         npl_sched_lock_enter();
         int free = mutex_free(self, mutex);
         if (!free) {
+            if (!has_deadline && spins < 16) {
+                npl_sched_lock_leave();
+                spins++;
+                npl_safepoint_poll();
+                sched_yield();
+                continue;
+            }
+            if (npl_is_nil(waiter_cell)) {
+                npl_sched_lock_leave();
+                waiter_cell = list_cell(self_value);
+                continue;
+            }
             /* Non-recursive: even the owner waits. */
-            if (!list_contains(mutex->waiters, self_value))
+            if (!list_contains(mutex->waiters, self_value)) {
                 list_link(&mutex->waiters, mutex, waiter_cell);
+                waiter_cell = npl_nil();
+            }
             npl_sched_lock_leave();
             /* Publish the descriptor only while a wait is active. wait_loop
-             * clears it on return, and an uncontended acquisition never sets
-             * it, so no stale wait_target (an untraced void*) can survive to
-             * a later cancellation's npl_sched_remove_waiter. */
+ * clears it on return, and an uncontended acquisition never sets
+ * it, so no stale wait_target (an untraced void*) can survive to
+ * a later cancellation's npl_sched_remove_waiter. */
             self->wait_kind = NPL_WAIT_MUTEX;
             self->wait_target = mutex;
             int result = wait_loop(self, mutex_free, mutex, &deadline,
                                    has_deadline);
             if (result == 0) {
                 /* Timed out: retire this thread's waiter entry under the lock
-                 * instead of leaving it on the mutex forever. */
+ * instead of leaving it on the mutex forever. */
                 npl_sched_lock_enter();
                 list_unlink(&mutex->waiters, mutex, self_value);
                 npl_sched_lock_leave();
+                npl_gc_unroot(&waiter_cell);
+                npl_gc_unroot(&owned_cell);
                 return npl_false();
             }
+            spins = 0;
             continue;
         }
         abandoned = mutex->state == NPL_MUTEX_UNLOCKED_ABANDONED;
         /* A termination race on an explicitly requested owner is resolved
-         * INSIDE the acquisition transaction: never clear a busy mutex's
-         * ownership just because the requested owner has terminated. */
+ * INSIDE the acquisition transaction: never clear a busy mutex's
+ * ownership just because the requested owner has terminated. */
         if (requested_owner &&
             requested_owner->state == NPL_THREAD_TERMINATED) {
             /* SRFI 18: an abandoned-mutex exception is raised only if the
-             * mutex was unlocked/abandoned BEFORE this state change. A
-             * terminated requested owner merely leaves it unlocked/abandoned
-             * and mutex-lock! returns #t. */
+ * mutex was unlocked/abandoned BEFORE this state change. A
+ * terminated requested owner merely leaves it unlocked/abandoned
+ * and mutex-lock! returns #t. */
             mutex->state = NPL_MUTEX_UNLOCKED_ABANDONED;
             mutex->owner = npl_false();
             npl_sched_lock_leave();
+            npl_gc_unroot(&waiter_cell);
+            npl_gc_unroot(&owned_cell);
             if (abandoned)
                 raise_object(npl_thread_exception(NPL_EXC_ABANDONED_MUTEX,
                                                   npl_unspecified()));
@@ -571,6 +606,8 @@ NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
         npl_sched_lock_leave();
         break;
     }
+    npl_gc_unroot(&waiter_cell);
+    npl_gc_unroot(&owned_cell);
     if (abandoned)
         raise_object(npl_thread_exception(NPL_EXC_ABANDONED_MUTEX,
                                           npl_unspecified()));
@@ -604,15 +641,15 @@ NplVal npl_mutex_unlock(NplVal value, NplVal condvar_value, NplVal timeout,
     npl_sched_lock_enter();
     self->wake = 0;
     /* A plain unlock is not a wait; clear any stale descriptor so a later
-     * cancellation cannot dereference an untraced, collected wait_target. */
+ * cancellation cannot dereference an untraced, collected wait_target. */
     if (!cv) {
         self->wait_kind = NPL_WAIT_NONE;
         self->wait_target = NULL;
     }
     /* Unlocking an unlocked mutex or one owned by any thread is not an error.
-     * Remove the mutex from its ACTUAL owner's list, not the caller's: a
-     * foreign unlock must not leave a stale entry in the previous owner's
-     * owned_mutexes (it would later abandon a mutex owned by someone else). */
+ * Remove the mutex from its ACTUAL owner's list, not the caller's: a
+ * foreign unlock must not leave a stale entry in the previous owner's
+ * owned_mutexes (it would later abandon a mutex owned by someone else). */
     NplVal previous_owner = mutex->owner;
     if (tagged(previous_owner, BOX_THREAD)) {
         NplThread *owner = (NplThread *)npl_header(previous_owner);
@@ -651,7 +688,7 @@ NplVal npl_condvar_signal(NplVal value)
         if (tagged(waiter, BOX_THREAD)) {
             ((NplThread *)npl_header(waiter))->wake = 1;
             /* Consume this waiter so a second signal wakes the NEXT one
-             * rather than setting wake=1 on an already-woken thread. */
+ * rather than setting wake=1 on an already-woken thread. */
             list_unlink(&cv->waiters, cv, waiter);
         }
     }

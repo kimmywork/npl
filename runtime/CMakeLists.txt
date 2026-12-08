@@ -362,3 +362,43 @@ target_compile_options(atomic_bench PRIVATE
   -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2)
 set_target_properties(atomic_bench PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+
+# P0 acceptance: late-loaded native package shares one registry, heap, and TLS
+# context across executable, runtime, and dlopen'd plugin (shared & static).
+if(NOT WIN32)
+  add_library(late_dlopen_plugin SHARED
+    ${RUNTIME_SRC_DIR}/late_dlopen_plugin.c
+  )
+  target_include_directories(late_dlopen_plugin PRIVATE ${RUNTIME_SRC_DIR})
+  target_compile_options(late_dlopen_plugin PRIVATE
+    -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2)
+  if(APPLE)
+    target_link_options(late_dlopen_plugin PRIVATE -undefined dynamic_lookup)
+  endif()
+  set_target_properties(late_dlopen_plugin PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+
+  add_executable(late_dlopen_test_shared
+    ${RUNTIME_SRC_DIR}/late_dlopen_test.c
+    ${RUNTIME_SRC_DIR}/standalone-slots.c
+  )
+  target_include_directories(late_dlopen_test_shared PRIVATE ${RUNTIME_SRC_DIR})
+  target_link_libraries(late_dlopen_test_shared PRIVATE npl_runtime_shared dl)
+  target_compile_options(late_dlopen_test_shared PRIVATE
+    -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2)
+  set_target_properties(late_dlopen_test_shared PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime
+    BUILD_RPATH "${CMAKE_BINARY_DIR}/runtime")
+
+  add_executable(late_dlopen_test_static
+    ${RUNTIME_SRC_DIR}/late_dlopen_test.c
+    ${RUNTIME_SRC_DIR}/standalone-slots.c
+  )
+  target_include_directories(late_dlopen_test_static PRIVATE ${RUNTIME_SRC_DIR})
+  target_link_libraries(late_dlopen_test_static PRIVATE npl_runtime dl)
+  target_link_options(late_dlopen_test_static PRIVATE -rdynamic)
+  target_compile_options(late_dlopen_test_static PRIVATE
+    -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2)
+  set_target_properties(late_dlopen_test_static PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+endif()

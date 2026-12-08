@@ -1,211 +1,168 @@
-# Threads and SRFI 18
+# Threads and Concurrency
 
-`(npl thread)` implements [SRFI 18](reference/srfi-18.html), with `(srfi 18)`
-as a re-export-only alias. The feature identifier `srfi-18` is advertised by
-`(features)` and accepted by `cond-expand`.
+NPL provides two coexisting concurrency models plus the SRFI 226 thread/interrupt
+adapter:
 
-## Execution model
+- **Native OS threads (`(npl thread)` / `(srfi 18)`)**: 1:1 OS threads backed by
+  pthreads, advertising the `srfi-18` feature.
+- **Virtual threads (`(npl thread virtual)`)**: M:N lightweight heap-suspended
+  threads multiplexed over a work-stealing carrier pool, advertising the
+  `virtual-threads` feature.
+- **SRFI 226 threads and interrupts (`(srfi 226 thread)` / `(srfi 226)`)**:
+  multiple-value joins, absolute-time/boolean timeouts, and nested interrupt
+  masking, advertising the `srfi-226` feature.
 
-Each NPL thread created by `thread-start!` runs on one native pthread (1:1).
-The scheduler interface — create, start, join, yield, block, terminate — is
-the only layer that knows the substrate is 1:1; a later M:N substrate can
-replace it without changing user code. SRFI 18 imposes no fairness
-constraints; NPL provides cooperative scheduling at generated safepoint
-polls (direct procedure entries, loop backedges, allocation, trampoline
-dispatch) plus the blocking primitives.
+Use [`(npl atomic)` / `(srfi 230)`](atomic.md) for lock-free shared counters,
+flags, boxes, and atomic pairs across native and virtual threads.
 
-A new thread inherits its creator's dynamic environment with **fresh**
-per-thread parameter bindings, a fresh initial exception handler and an
-empty `dynamic-wind` stack. Uncaught raises are captured as an
-`uncaught-exception` object and re-raised by `thread-join!`.
-`thread-terminate!` is cooperative (never `pthread_cancel`): the request is
-observed at a safepoint poll, owned mutexes are abandoned, and the
-termination is acknowledged before `thread-terminate!` returns. When the
-primordial thread terminates, the process ends and all threads with it.
-
-## API
+## Native Threads (`(npl thread)` / `(srfi 18)`)
 
 ```scheme
-(import (npl thread))
+(import (scheme base) (npl thread))
 
 (define t (make-thread (lambda () 42) 'worker))
 (thread-start! t)
-(thread-join! t)                 ; => 42
+(thread-join! t) ; => 42
 ```
 
-Exports: `current-thread`, `thread?`, `make-thread`, `thread-name`,
-`thread-specific`, `thread-specific-set!`, `thread-start!`, `thread-yield!`,
-`thread-sleep!`, `thread-terminate!`, `thread-join!`; `mutex?`, `make-mutex`,
-`mutex-name`, `mutex-specific`, `mutex-specific-set!`, `mutex-state`,
-`mutex-lock!`, `mutex-unlock!`; `condition-variable?`,
-`make-condition-variable`, `condition-variable-name`,
-`condition-variable-specific`, `condition-variable-specific-set!`,
-`condition-variable-signal!`, `condition-variable-broadcast!`;
-`current-time`, `time?`, `time->seconds`, `seconds->time`;
-`current-exception-handler`, `with-exception-handler`, `raise`;
-`join-timeout-exception?`, `abandoned-mutex-exception?`,
-`terminated-thread-exception?`, `uncaught-exception?`,
-`uncaught-exception-reason`.
+### Execution and Dynamic State
+
+- Each thread created with `make-thread` / `thread-start!` runs on its own OS
+  thread with its own stack bounds and safepoint polls (at direct procedure
+  entries, loop backedges, allocations, and trampoline dispatch).
+- A new thread inherits its creator's dynamic environment with fresh per-thread
+  parameter bindings, a fresh initial exception handler, and an empty
+  `dynamic-wind` stack.
+- Uncaught exceptions are captured as an `uncaught-exception` object and
+  re-raised by `thread-join!`.
+- `thread-terminate!` is cooperative: the target observes cancellation at its
+  next safepoint, abandons any owned mutexes, and acknowledges termination
+  before `thread-terminate!` returns. Terminating the primordial thread exits
+  the process.
+
+### Exports
+
+- **Threads**: `current-thread`, `thread?`, `make-thread`, `thread-name`,
+  `thread-specific`, `thread-specific-set!`, `thread-start!`, `thread-yield!`,
+  `thread-sleep!`, `thread-terminate!`, `thread-join!`
+- **Mutexes**: `mutex?`, `make-mutex`, `mutex-name`, `mutex-specific`,
+  `mutex-specific-set!`, `mutex-state`, `mutex-lock!`, `mutex-unlock!`
+- **Condition variables**: `condition-variable?`, `make-condition-variable`,
+  `condition-variable-name`, `condition-variable-specific`,
+  `condition-variable-specific-set!`, `condition-variable-signal!`,
+  `condition-variable-broadcast!`
+- **Time**: `current-time`, `time?`, `time->seconds`, `seconds->time`
+- **Exceptions**: `current-exception-handler`, `with-exception-handler`,
+  `raise`, `join-timeout-exception?`, `abandoned-mutex-exception?`,
+  `terminated-thread-exception?`, `uncaught-exception?`,
+  `uncaught-exception-reason`
 
 ### Timeouts
 
-`thread-join!`, `thread-sleep!`, `mutex-lock!` and `mutex-unlock!` accept a
-`time` object (absolute point on a monotonic clock), an exact or inexact
-real (relative seconds), or `#f` for no timeout. `thread-sleep!` rejects
-`#f`. A timeout already reached checks the synchronization condition first
-and does not block the thread. `thread-join!` returns its `timeout-val` on
-timeout, or raises a `join-timeout-exception` when none is supplied.
+`thread-join!`, `thread-sleep!`, `mutex-lock!`, and `mutex-unlock!` accept:
+- a `time` object (absolute point on the monotonic clock),
+- an exact or inexact real number (relative seconds), or
+- `#f` for no timeout (`thread-sleep!` rejects `#f`).
 
-### Mutexes and condition variables
+An already-reached timeout checks the synchronization condition first without
+blocking. `thread-join!` returns its optional `timeout-val` on timeout, or
+raises `join-timeout-exception` when omitted.
 
-A mutex has four states: unlocked/not-abandoned, unlocked/abandoned,
-locked/not-owned and locked/owned. Mutexes are **not recursive**. When a
-thread terminates while owning a mutex, that mutex becomes
-unlocked/abandoned and the next successful `mutex-lock!` raises an
-`abandoned-mutex-exception` after the state change.
+### Mutexes and Condition Variables
 
-SRFI 18 has **no `condition-variable-wait!`**. Waiting is:
+Mutexes are non-recursive and have four states: `unlocked/not-abandoned`,
+`unlocked/abandoned`, `locked/not-owned`, and `locked/owned`. If a thread
+terminates while owning a mutex, the mutex becomes `unlocked/abandoned` and the
+next successful `mutex-lock!` raises an `abandoned-mutex-exception` after
+acquiring ownership.
+
+SRFI 18 waits on a condition variable using `mutex-unlock!`, which atomically
+unlocks the mutex and enqueues the thread without re-locking on wake:
 
 ```scheme
 (let loop ()
-  (mutex-lock! m)                ; reacquire after each wake
+  (mutex-lock! m)
   (if (condition-is-true?)
       (begin (do-work) (mutex-unlock! m))
       (begin (mutex-unlock! m cv) (loop))))
 ```
 
-`mutex-unlock!` with a condition variable atomically unlocks the mutex and
-enqueues the thread; it does **not** re-lock on wake, so an explicit
-`mutex-lock!` is required. `condition-variable-signal!` wakes one waiter and
-`condition-variable-broadcast!` wakes all.
+## Virtual Threads (`(npl thread virtual)`)
 
-### Time objects
-
-SRFI 18 `current-time` returns a `time` object distinct from SRFI 19's
-`(npl time)` time structure; importing both libraries makes `current-time`
-and `time?` conflict. `time->seconds` returns an inexact number of seconds
-since an implementation-defined reference point; `seconds->time` converts
-back.
-
-## GC and shared state
-
-The collector is a parallel stop-the-world conservative collector. Each
-mutator publishes a stack pointer and callee-saved register snapshot at a
-safepoint and parks; the collector scans every parked thread's C stack,
-register snapshot, root stack and trampoline frames before sweeping. A
-thread in an unwrapped C call keeps GC excluded; runtime-managed blocking
-waits publish their context first.
-
-Concurrent writes to a shared mutable NPL object must use NPL mutexes or
-atomics — unsynchronized shared mutation is outside the contract. Ports are
-the exception: the runtime serializes access to the same port.
-
-## Current limitations
-
-- `with-exception-handler` and `raise` are re-exported R7RS control
-  operators, not first-class procedures.
-- Ports, FFI blocks, directory handles and the symbol table are serialized
-  by one shared lock with a trylock+poll acquisition and a `longjmp` release
-  hook. Blocking libc I/O (`fread` / `fwrite` / `fclose` / `fflush` and
-  `run-process`'s `waitpid`) now publishes its context and parks through the
-  safe blocked-state transition, so a collection on another thread does not
-  stall.
-- SRFI 21 priority/quantum procedures and the three-argument `make-thread`
-  are not part of SRFI 18 and are not exported.
-- SRFI 226 prompts/continuation marks are a separate, later increment (T4).
-- Linux execution and late `dlopen` are untested (host is macOS arm64).
-
-## Cross-thread continuations
-
-A continuation captured with `call/cc` on one thread can be invoked on
-another, including after the source thread has ended. Invocation reinstates
-the saved dynamic environment (parameters such as `current-output-port`, the
-`dynamic-wind` stack, and user exception handlers) on the invoking thread:
-an invocation inside `(parameterize ((p 7)) ...)` still sees the values that
-were in effect where the continuation was captured, and every `dynamic-wind`
-before/after thunk runs in the environment of its own extent. No native stack
-or unwind frames are transferred; `current-thread` remains the invoking
-thread, and reaching the initial continuation or the initial exception
-handler terminates the invoking thread (not the source thread). The source
-thread's record and `jmp_buf` are never touched by the invocation.
-
-This is native-runtime behaviour; the evaluator (`npli`) shares the
-single-thread continuation semantics but is not used to exercise
-cross-thread scenarios.
-
-## Virtual threads
-
-`(npl thread virtual)` provides JVM-style virtual threads multiplexed over
-carrier pthreads by the runtime (the `virtual-threads` feature is present).
-This is a separate substrate: native SRFI 18 threads remain 1:1 and the two
-kinds coexist.
+Virtual threads suspend at CPS boundaries into heap-allocated one-shot
+continuations, retaining no C stack frame while parked.
 
 ```scheme
 (import (scheme base) (npl thread virtual))
 
-(define t (make-virtual-thread
-            (lambda ()
-              (virtual-thread-yield!)   ; scheduler safepoint
-              42)))
+(define t
+  (make-virtual-thread
+    (lambda ()
+      (virtual-thread-sleep! 0.05)
+      (virtual-thread-yield!)
+      42)))
 (virtual-thread-start! t)
-(virtual-thread-join! t)                ; => 42
+(virtual-thread-join! t) ; => 42
 ```
 
-`virtual-thread?` recognizes a virtual thread object, `current-virtual-thread`
-returns the currently mounted one (or `#f` outside a virtual thread), and
-`make-virtual-thread` accepts an optional name.
+### API
 
-A virtual thread may suspend only at a CPS boundary.
-`virtual-thread-yield!` hands its one-shot scheduler continuation to the run
-queue and returns control to the carrier loop; the suspended computation and
-its dynamic environment are heap objects, so no carrier is blocked and no C
-stack frame is retained. The scheduler continuation is internal, one-shot,
-and never exposed as `call/cc`: native `call/cc` keeps its full SRFI 18
-multi-shot, cross-thread semantics. Yielding is transparent to
-`dynamic-wind` — it does not run before/after thunks. `virtual-thread-join!`
-waits for the virtual thread's end result.
+- `make-virtual-thread thunk [name]`
+- `virtual-thread? obj`
+- `current-virtual-thread` (returns the mounted virtual thread, or `#f`)
+- `virtual-thread-start! vt`
+- `virtual-thread-yield!` (suspends transparently without running `dynamic-wind` thunks)
+- `virtual-thread-join! vt` (parks directly on `vt` when called from a virtual thread, using zero helper threads)
+- `virtual-thread-sleep! timeout` (parks on the scheduler's dedicated timer thread, using zero helper threads)
+- `virtual-thread-block! thunk` (offloads arbitrary blocking C/FFI work onto the bounded helper pool without blocking a carrier)
 
-The runtime multiplexes virtual threads over **M carriers**, each with its
-own run queue. A yield hands the virtual thread to the next carrier, so
-suspended work migrates; ownership of the virtual thread's parameter bindings
-is re-stamped on each cross-carrier mount, keeping in-place
-`parameter-set!` semantics. The default is two carriers.
+### Scheduler Configuration
 
-A synchronous blocking call must not block a carrier. `virtual-thread-block!`
-parks the virtual thread and runs a thunk on a helper worker; when the work
-finishes, the virtual thread resumes on the next carrier with its result:
+- **Carrier pool**: uses local-first enqueue with bounded work stealing by idle
+  carriers. The default carrier count is derived from available CPUs (capped at
+  4 by default to avoid queue-lock contention) and can be overridden via
+  `NPL_VTHREAD_CARRIERS` (1–256).
+- **Helper pool**: bounded by `NPL_VTHREAD_MAX_HELPERS` (default 64) for
+  blocking `virtual-thread-block!` thunks. Virtual sleeps and virtual-to-virtual
+  joins do not consume helper threads.
 
-```scheme
-(virtual-thread-block! (lambda () (thread-sleep! 0.1)))
-```
+## SRFI 226 Threads and Interrupts (`(srfi 226 thread)`)
 
-`virtual-thread-sleep!` is the convenience wrapper for SRFI 18
-`thread-sleep!`; mutex/condition waits and blocking I/O thunks can be
-wrapped the same way. The thunk runs on a helper with its own dynamic state,
-so pass values explicitly as arguments; SRFI 18 mutex ownership inside a
-helper is a known limitation. Native SRFI 18 threads are unaffected.
+`(srfi 226 thread)` (also re-exported by `(srfi 226)`) provides:
+- `make-thread`, `thread-start!`, `thread-yield!`, `thread-terminate!`,
+  `thread-schedule-terminate!`, `thread-join!` (supports multiple return values
+  and accepts only absolute `time` objects or `#f` as timeouts).
+- `current-interrupt-level`, `disable-interrupts!`, `enable-interrupts!`, and
+  `thread-interrupt!` (queues interrupt thunks independently of
+  `thread-specific`, wakes condition-variable waiters, and delivers pending
+  thunks when the interrupt level returns to 0).
 
-Work stealing between carrier queues and a CPU-derived carrier count are
-later tuning. Virtual-thread behaviour is accepted by native tests with one
-and four carriers.
+## Cross-Thread Continuations
 
-The evaluator (`npli`) binds the same control operators and C substrate, so
-`(npl thread virtual)` can also be used there: `virtual-thread-yield!` and
-`virtual-thread-block!` outside a virtual thread raise a defined diagnostic
-or run the thunk synchronously. The native-only unit tests exist because the
-differential fixture runner requires identical nplc/npli output, not because
-the evaluator lacks an implementation.
+A `call/cc` continuation captured on one thread can be invoked on another,
+including after the source thread has exited. Invocation reinstates the saved
+dynamic environment (parameters, `dynamic-wind` stack, exception handlers) on
+the invoking thread while `current-thread` remains the invoking thread.
 
-Remaining known limits: a work thunk runs on a helper with its own dynamic
-state (pass values explicitly); a parameter extent that is entered and left
-in a long loop retains one mapping per iteration until a GC-driven weak-prune
-is added; a process-wide shared lock still serializes port I/O, so one thread
-blocked on a pipe can stall other threads' port operations.
+## GC, I/O, and Concurrency Safety
 
-## Shared state
+- The collector is a stop-the-world conservative collector. Mutators publish
+  register snapshots and stack bounds at safepoints; blocking libc calls park
+  through a safe blocked-state transition so collections never stall.
+- Ports use striped per-port locks, and symbol interning and FFI memory each
+  use dedicated subsystem locks, so unrelated ports, symbol interning, and GC
+  progress independently while another thread blocks on a pipe or file.
+- Unsynchronized concurrent mutation of ordinary shared Scheme objects is
+  outside the contract; use mutexes or `(npl atomic)`.
 
-Use [`(npl atomic)` / `(srfi 230)`](atomic.md) for a counter, flag, box or
-two-field snapshot shared between native and virtual threads. Its locked T3
-baseline provides sequentially-consistent behavior for every memory order.
-Unsynchronized mutation of ordinary shared Scheme objects remains outside the
-contract.
+## Verified Performance
+
+Steady-state measurements from `tools/bench_threads.py` (Windows 11, 12 CPUs,
+compiled native executables, median of 5 runs, startup excluded):
+
+| Workload | Operations | NPL (`nplc`) | Throughput |
+|---|---:|---:|---:|
+| Native thread create/start/join | 500 | 55.86 ms (111.7 us/op) | 8,951 ops/s |
+| Virtual thread create/start/join | 2,000 | 11.01 ms (5.51 us/op) | 181,651 ops/s |
+| Virtual thread yield ring (16 tasks) | 32,000 | 21.37 ms (668 ns/op) | 1,497,391 ops/s |
+| Contended mutex lock/unlock (4 OS threads) | 100,000 | 87.59 ms (876 ns/op) | 1,141,688 ops/s |

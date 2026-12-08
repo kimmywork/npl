@@ -24,7 +24,7 @@
           join-timeout-exception? abandoned-mutex-exception?
           terminated-thread-exception? uncaught-exception?
           uncaught-exception-reason)
-  (import (scheme base))
+  (import (scheme base) (scheme case-lambda))
   (begin
     ;; ---- C primitive declarations (runtime/thread-sched.c,
     ;;      runtime/thread-lifecycle.c) ----
@@ -100,37 +100,39 @@
                           (timeout any) (count any)) any
       "npl_mutex_unlock")
 
-    ;; ---- public surface with optional arguments ----
+    ;; ---- public surface with optional arguments (case-lambda for fixed-arity specialization) ----
     ;; An omitted name is the unspecified value, not #f: an explicitly
     ;; supplied #f is a valid Scheme object and must be preserved.
-    (define (make-thread thunk . maybe-name)
-      (%thread-make thunk
-                    (if (null? maybe-name) (if #f #f) (car maybe-name))))
+    (define make-thread
+      (case-lambda
+        ((thunk) (%thread-make thunk (if #f #f)))
+        ((thunk name) (%thread-make thunk name))))
 
-    (define (make-mutex . maybe-name)
-      (%mutex-make (if (null? maybe-name) (if #f #f) (car maybe-name))))
+    (define make-mutex
+      (case-lambda
+        (() (%mutex-make (if #f #f)))
+        ((name) (%mutex-make name))))
 
-    (define (make-condition-variable . maybe-name)
-      (%condition-variable-make
-        (if (null? maybe-name) (if #f #f) (car maybe-name))))
+    (define make-condition-variable
+      (case-lambda
+        (() (%condition-variable-make (if #f #f)))
+        ((name) (%condition-variable-make name))))
 
-    (define (thread-join! thread . rest)
-      (let ((count (length rest)))
-        (%thread-join thread
-                      (if (>= count 1) (car rest) #f)
-                      (if (>= count 2) (cadr rest) #f)
-                      count)))
+    (define thread-join!
+      (case-lambda
+        ((thread) (%thread-join thread #f #f 0))
+        ((thread timeout) (%thread-join thread timeout #f 1))
+        ((thread timeout timeout-val)
+         (%thread-join thread timeout timeout-val 2))))
 
-    (define (mutex-lock! mutex . rest)
-      (let ((count (length rest)))
-        (%mutex-lock mutex
-                     (if (>= count 1) (car rest) #f)
-                     (if (>= count 2) (cadr rest) #f)
-                     count)))
+    (define mutex-lock!
+      (case-lambda
+        ((mutex) (%mutex-lock mutex #f #f 0))
+        ((mutex timeout) (%mutex-lock mutex timeout #f 1))
+        ((mutex timeout thread) (%mutex-lock mutex timeout thread 2))))
 
-    (define (mutex-unlock! mutex . rest)
-      (let ((count (length rest)))
-        (%mutex-unlock mutex
-                       (if (>= count 1) (car rest) #f)
-                       (if (>= count 2) (cadr rest) #f)
-                       count)))))
+    (define mutex-unlock!
+      (case-lambda
+        ((mutex) (%mutex-unlock mutex #f #f 0))
+        ((mutex condition) (%mutex-unlock mutex condition #f 1))
+        ((mutex condition timeout) (%mutex-unlock mutex condition timeout 2))))))

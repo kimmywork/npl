@@ -1,9 +1,9 @@
 /* Runtime control, dynamic state, and tail-call machinery.
  *
- * T1: the wind/handler/parameter chains are per-thread, held in the current
- * NplThreadContext.  The three chains are registered as GC roots once, at
+ * the wind/handler/parameter chains are per-thread, held in the current
+ * NplThreadContext. The three chains are registered as GC roots once, at
  * thread attach (thread.c), so every thread's dynamic state is visible to a
- * collection.  Parameter *objects* stay process-wide; their bindings below
+ * collection. Parameter *objects* stay process-wide; their bindings below
  * are not. */
 
 #include "npl.h"
@@ -337,10 +337,10 @@ void npl_raise(NplVal value, NplVal continuation, int64_t continuable)
 {
     if (npl_is_nil(CTX->current_handler)) {
         /* A continuation captured on the primordial thread has an empty
-         * handler chain. Invoked on a worker, its uncaught raise must reach
-         * the INVOKING worker's initial handler (which terminates that
-         * thread with an uncaught-exception), not exit the whole process.
-         * The primordial fallback stays when no initial handler exists. */
+ * handler chain. Invoked on a worker, its uncaught raise must reach
+ * the INVOKING worker's initial handler (which terminates that
+ * thread with an uncaught-exception), not exit the whole process.
+ * The primordial fallback stays when no initial handler exists. */
         if (!npl_is_nil(CTX->initial_handler)) {
             CTX->current_handler = CTX->initial_handler;
         } else {
@@ -357,10 +357,10 @@ void npl_raise(NplVal value, NplVal continuation, int64_t continuable)
     NplVal frame_value = CTX->current_handler;
     NplHandlerFrame *frame = (NplHandlerFrame *)npl_header(frame_value);
     /* SRFI 18: the bottom frame of a captured handler chain is the source
-     * thread's initial uncaught handler. Resolve it against the invoking
-     * thread's own initial handler instead of carrying the source thread's
-     * termination path. User frames are kept by identity, so a later
-     * npl_handler_pop still validates. */
+ * thread's initial uncaught handler. Resolve it against the invoking
+ * thread's own initial handler instead of carrying the source thread's
+ * termination path. User frames are kept by identity, so a later
+ * npl_handler_pop still validates. */
     if ((frame->header.flags & NPL_FLAG_INITIAL_HANDLER) &&
         frame_value != CTX->initial_handler &&
         !npl_is_nil(CTX->initial_handler)) {
@@ -416,8 +416,8 @@ NplVal npl_wind_push(NplVal before, NplVal after)
     frame->before = before;
     frame->after = after;
     /* SRFI 18: record the environment in effect in this extent, so a wind
-     * transfer can reinstall it for each before/after thunk. pending_extent_key
-     * was published by npl_parameters_enter in the before thunk. */
+ * transfer can reinstall it for each before/after thunk. pending_extent_key
+ * was published by npl_parameters_enter in the before thunk. */
     frame->handler = CTX->current_handler;
     frame->parameters = CTX->current_parameters;
     frame->prompts = CTX->current_prompts;

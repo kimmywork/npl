@@ -31,7 +31,7 @@ int main(void)
     CHECK(npl_thread_p(npl_fixnum(1)) == npl_false(),
           "thread? rejects a fixnum");
     /* Use a heap object (not a fixnum) so a dropped GC visit of the field is
-     * observable: an immediate cannot prove the collector traced it. */
+ * observable: an immediate cannot prove the collector traced it. */
     NplVal specific = npl_cons(npl_fixnum(77), npl_fixnum(78));
     (void)npl_thread_specific_set(thread, specific);
     CHECK(npl_thread_specific(thread) == specific,
@@ -86,7 +86,7 @@ int main(void)
           "terminated-thread-exception? rejects another kind");
 
     /* A collection must keep the rooted thread object and all NplVal fields
-     * of the new box types alive. */
+ * of the new box types alive. */
     npl_gc_collect();
     CHECK(npl_thread_p(thread) == npl_true(), "thread survives collection");
     CHECK(npl_is_ptr(npl_thread_specific(thread)) &&

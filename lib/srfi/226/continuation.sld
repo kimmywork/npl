@@ -7,6 +7,7 @@
           call-with-current-continuation call/cc
           call-with-composable-continuation
           call-in-continuation call-in return-to
+          call-in-initial-continuation
           call-with-continuation-barrier
           continuation-prompt-available?
           dynamic-wind unwind-protect)

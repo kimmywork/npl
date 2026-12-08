@@ -1,18 +1,18 @@
 /*
- * parameter.c — T4-D parameter objects, parameterizations, and SRFI 226
+ * parameter.c — parameter objects, parameterizations, and SRFI 226
  * thread-local cells.
  *
  * The representation deliberately keeps two structures:
  *
- *   - `bindings` is the SRFI 18/SRFI 39 per-thread copy-on-write binding
- *     chain used by `(scheme base)` parameters.  Its behaviour is unchanged.
- *   - `cells` holds this mapping's explicit ordinary overrides. `previous`
- *     resolves unbound parameters through the enclosing mapping. Captures
- *     retain the `mapping` owner rather than copying its current list head,
- *     so future parameters resolve to the same lazily installed default cell.
+ * - `bindings` is the SRFI 18/SRFI 39 per-thread copy-on-write binding
+ * chain used by `(scheme base)` parameters. Its behaviour is unchanged.
+ * - `cells` holds this mapping's explicit ordinary overrides. `previous`
+ * resolves unbound parameters through the enclosing mapping. Captures
+ * retain the `mapping` owner rather than copying its current list head,
+ * so future parameters resolve to the same lazily installed default cell.
  *
  * Thread parameters and the `(srfi 226 thread-local)` component use a
- * per-logical-thread association list of cells.  That state follows the
+ * per-logical-thread association list of cells. That state follows the
  * virtual-thread record, not a foreign continuation: invoking a continuation
  * on another thread selects the invoking thread's cell.
  */
@@ -134,7 +134,7 @@ NplVal npl_parameterization_current(void)
 NplVal npl_parameterization_inherit(void)
 {
     /* Ordinary cells are shared at creation, including the initial mapping.
-     * Thread-local cells are cloned separately by the thread constructor. */
+ * Thread-local cells are cloned separately by the thread constructor. */
     return npl_parameterization_current();
 }
 
@@ -176,7 +176,7 @@ NplVal npl_parameterization_capture(void)
     return snapshot;
 }
 
-/* Install a parameterization and return the previous one.  The caller
+/* Install a parameterization and return the previous one. The caller
  * restores the returned object on exit (call-with-parameterization). */
 NplVal npl_parameterization_enter(NplVal value)
 {
@@ -190,7 +190,7 @@ NplVal npl_parameterization_enter(NplVal value)
     NplVal old_thread_cells = npl_parameterization_restore_thread_cells(parameterization, 1);
     npl_gc_root(&old_thread_cells);
     /* This private token restores the actual caller state, not the legacy
-     * chain stored in a mapping shared with the creator of this thread. */
+ * chain stored in a mapping shared with the creator of this thread. */
     NplVal saved = npl_parameterization_make(
         old_bindings, npl_nil(), old, 0);
     NplParameterization *record = (NplParameterization *)npl_header(saved);
@@ -266,7 +266,7 @@ NplVal npl_make_parameter(NplVal converter, NplVal value)
 }
 
 /* Resolve (or lazily create) the cell of an ordinary parameter in the
- * current parameterization.  Publication uses a compare-and-swap on the
+ * current parameterization. Publication uses a compare-and-swap on the
  * parameterization's cell list; allocation happens outside any lock, and a
  * losing inserter retries against the winner's list. */
 static NplVal ordinary_parameter_cell(NplVal parameter_value, NplVal initial,
@@ -337,13 +337,13 @@ NplVal npl_thread_cell_ref(NplVal key, NplVal initial)
     cell = npl_parameter_cell_new(initial);
     npl_gc_root(&cell);
     /* (key active . default): a parameterize changes only the active cell.
-     * Snapshots taken before the first lookup still denote the default. */
+ * Snapshots taken before the first lookup still denote the default. */
     NplVal entry = npl_cons(key, npl_cons(cell, cell));
     npl_gc_root(&entry);
     NplVal fresh = npl_cons(entry, CTX->thread_local_cells);
     npl_gc_root(&fresh);
     /* The thread-local cell list is itself a GC root field of the context,
-     * so assigning the new head publishes the cell. */
+ * so assigning the new head publishes the cell. */
     CTX->thread_local_cells = fresh;
     npl_gc_unroot(&fresh);
     npl_gc_unroot(&entry);
@@ -428,7 +428,7 @@ static int thread_key_inheritable(NplVal key)
 }
 
 /* Clone the inheritable part of a logical thread's cell table for a new
- * thread.  Non-inheritable locals are absent, so the child's first access
+ * thread. Non-inheritable locals are absent, so the child's first access
  * installs their initial value. */
 NplVal npl_thread_cells_snapshot(NplVal cells)
 {
@@ -483,9 +483,9 @@ NplVal npl_parameter_ref(NplVal parameter_value)
     return parameter->value;
 }
 
-/* T1.3 parameter copy-on-write.  A binding created by this thread's
+/* parameter copy-on-write. A binding created by this thread's
  * parameterize (owner == this logical thread) is mutated in place,
- * preserving continuation-reentry behaviour.  A binding owned by another
+ * preserving continuation-reentry behaviour. A binding owned by another
  * thread is shadowed with a fresh thread-owned copy instead of being
  * written, and the shared default is never mutated. */
 static NplVal new_parameter_binding(NplVal parameter, NplVal value)
@@ -505,9 +505,9 @@ static NplVal new_parameter_binding(NplVal parameter, NplVal value)
     CTX->current_parameters = boxed_binding;
     npl_gc_unroot(&cell);
     /* A set! at the top level of an installed parameterization must extend
-     * that snapshot's legacy chain, not just the thread chain.  The update is
-     * a CAS so two continuations installing the same snapshot cannot publish
-     * inconsistent heads. */
+ * that snapshot's legacy chain, not just the thread chain. The update is
+ * a CAS so two continuations installing the same snapshot cannot publish
+ * inconsistent heads. */
     NplVal snapshot = CTX->current_parameterization;
     if (npl_is_ptr(snapshot) &&
         npl_header(snapshot)->tag == BOX_PARAMETERIZATION) {

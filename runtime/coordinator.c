@@ -2,22 +2,22 @@
  * coordinator.c — T1.3 stop-the-world coordination.
  *
  * A collection asks every mutator to publish its callee-saved registers and
- * the low end of its scanable C stack, then park.  Only after all active
+ * the low end of its scanable C stack, then park. Only after all active
  * mutators are parked does the collector scan their stacks, register
  * snapshots, root stacks and trampoline frames; nobody resumes until the
- * sweep is done.  Generated code polls with npl_safepoint_poll() (one global
+ * sweep is done. Generated code polls with npl_safepoint_poll() (one global
  * load and a branch on the common path).
  *
- * Lock order (design/threads.md "GC and lock order"):
- *   - g_coord_lock: coordinator state, park/acknowledge, blocking transitions.
- *   - g_heap_lock:  allocator metadata, mark/sweep, remembered set.
- *   - g_collect_lock: serializes collectors.
+ * Lock order :
+ * - g_coord_lock: coordinator state, park/acknowledge, blocking transitions.
+ * - g_heap_lock: allocator metadata, mark/sweep, remembered set.
+ * - g_collect_lock: serializes collectors.
  * The collector never waits for mutators to park while holding g_heap_lock:
- * a poll happens before any heap lock is taken.  Root registration and
+ * a poll happens before any heap lock is taken. Root registration and
  * remembered-set writes are serialized by g_heap_lock; root stacks are
  * per-thread and need no lock of their own.
  *
- * A monotonically increasing epoch identifies each world stop.  A thread
+ * A monotonically increasing epoch identifies each world stop. A thread
  * parked at a poll records the epoch it parked for; a thread blocked in a
  * runtime-managed wait publishes its snapshot once and is treated as parked
  * for every later epoch, so start_world never waits on a long sleep.
@@ -59,9 +59,13 @@ uint64_t npl_gc_block_parks(void)
 
 static void refresh_stop_flag(void)
 {
+    /* Release store pairs with the generated relaxed 64-bit load
+ * (`=l loadl $npl_gc_stop_requested`) at direct entries and loop
+ * backedges: once a mutator observes a non-zero flag, it enters
+ * npl_safepoint_poll() and acquires g_coord_lock. */
     __atomic_store_n(NPL_GC_STOP_PTR(),
                      (g_stop_requested || g_cancel_pending > 0) ? 1 : 0,
-                     __ATOMIC_RELAXED);
+                     __ATOMIC_RELEASE);
 }
 
 static pthread_mutex_t g_heap_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -72,7 +76,7 @@ void npl_heap_unlock(void) { pthread_mutex_unlock(&g_heap_lock); }
 
 /* A second collector must not block on the collect mutex while the first is
  * waiting for mutators to park: a blocked (unparked) collector would deadlock
- * the world stop.  The caller retries at a safepoint instead, so it parks
+ * the world stop. The caller retries at a safepoint instead, so it parks
  * when the first collector raises the stop flag. */
 int npl_try_collect_lock(void)
 {
@@ -86,8 +90,8 @@ void npl_coordinator_attach_internal(NplThreadContext *context)
     (void)context;
     pthread_mutex_lock(&g_coord_lock);
     /* A world stop may already be active: admitting an unparked mutator now
-     * would let it enter managed execution during the collection (the
-     * collector does not recheck the count). Wait for the stop to clear. */
+ * would let it enter managed execution during the collection (the
+ * collector does not recheck the count). Wait for the stop to clear. */
     while (g_stop_requested)
         pthread_cond_wait(&g_resume_cond, &g_coord_lock);
     g_active_mutators++;
@@ -98,8 +102,8 @@ void npl_coordinator_detach_internal(NplThreadContext *context)
 {
     pthread_mutex_lock(&g_coord_lock);
     /* A thread detaching with an unconsumed cancellation must release its
-     * contribution, or npl_gc_stop_requested stays set for the whole
-     * process and every poll takes the slow path forever. */
+ * contribution, or npl_gc_stop_requested stays set for the whole
+ * process and every poll takes the slow path forever. */
     if (context->cancel_owed) {
         context->cancel_owed = 0;
         if (g_cancel_pending > 0) g_cancel_pending--;
@@ -118,7 +122,7 @@ void npl_coordinator_detach_internal(NplThreadContext *context)
 }
 
 /* setjmp materializes the caller's callee-saved registers into addressable
- * memory.  The jmp_buf lives in the context, so the collector can scan it
+ * memory. The jmp_buf lives in the context, so the collector can scan it
  * after this helper returns. */
 static void capture_registers(NplThreadContext *context)
 {
@@ -145,32 +149,32 @@ static void mark_parked(NplThreadContext *context)
 void npl_safepoint_poll(void)
 {
     NplThreadContext *context = npl_ctx();
-    /* Cancellation is observed at the same polls as a world stop.  T2 wires
-     * the raise; here the observation is latched for the scheduler. The
-     * request is exchanged atomically with npl_thread_request_cancel's
-     * store, which happens under g_coord_lock. */
+    /* Cancellation is observed at the same polls as a world stop. T2 wires
+ * the raise; here the observation is latched for the scheduler. The
+ * request is exchanged atomically with npl_thread_request_cancel's
+ * store, which happens under g_coord_lock. */
     if (__atomic_exchange_n(&context->cancellation_requested, 0,
                             __ATOMIC_ACQ_REL)) {
         context->cancel_observed = 1;
         /* Consume the poll sweep before terminating; only the target thread
-         * has this flag, so the counter returns to zero exactly once. */
+ * has this flag, so the counter returns to zero exactly once. */
         npl_cancel_consumed();
         /* T2 wires the cooperative termination here; it may longjmp out of
-         * the thread (and excludes this thread from the mutator count first).
-         * No coordinator lock is held here. */
+ * the thread (and excludes this thread from the mutator count first).
+ * No coordinator lock is held here. */
         npl_safepoint_cancelled();
     }
     if (!__atomic_load_n(NPL_GC_STOP_PTR(), __ATOMIC_RELAXED))
         return;
 
     /* marker lives in this frame, which stays live across the condvar wait,
-     * so the published stack range includes every older NPL C frame. */
+ * so the published stack range includes every older NPL C frame. */
     uintptr_t marker = (uintptr_t)(void *)&context;
     pthread_mutex_lock(&g_coord_lock);
     /* A wrapped blocking call already published a snapshot and is counted in
-     * g_blocked_mutators for every epoch. It must not also park here: that
-     * would satisfy the stop quorum with a thread the collector already
-     * excluded, and the poll's epilogue would clear the published snapshot. */
+ * g_blocked_mutators for every epoch. It must not also park here: that
+ * would satisfy the stop quorum with a thread the collector already
+ * excluded, and the poll's epilogue would clear the published snapshot. */
     if (!g_stop_requested || context->blocked || context->gc_excluded) {
         pthread_mutex_unlock(&g_coord_lock);
         return;
@@ -194,15 +198,15 @@ void npl_gc_stop_world(void)
     g_stop_requested = 1;
     refresh_stop_flag();
     __sync_synchronize();
-    /* The collector is active but does not park.  Blocked mutators are
-     * already published and count as parked for every epoch.  Recompute the
-     * expectation on every wake: a mutator may detach (or become blocked)
-     * while we wait, and npl_coordinator_detach_internal broadcasts this
-     * condvar so the collector observes the smaller set. */
+    /* The collector is active but does not park. Blocked mutators are
+ * already published and count as parked for every epoch. Recompute the
+ * expectation on every wake: a mutator may detach (or become blocked)
+ * while we wait, and npl_coordinator_detach_internal broadcasts this
+ * condvar so the collector observes the smaller set. */
     for (;;) {
         /* Only subtract this collector when it contributes to
-         * g_active_mutators. A collector inside an unwrapped, GC-excluded
-         * region has already been removed from that count. */
+ * g_active_mutators. A collector inside an unwrapped, GC-excluded
+ * region has already been removed from that count. */
         NplThreadContext *collector = npl_ctx();
         int collector_counted =
             collector->attached && !collector->gc_excluded;
@@ -221,9 +225,9 @@ void npl_gc_start_world(void)
     g_stop_requested = 0;
     refresh_stop_flag();
     __sync_synchronize();
-    /* No wait: a long blocking wait must not delay the resume.  The next
-     * stop uses a fresh epoch, so a mutator that has not yet acknowledged
-     * this resume cannot be mistaken for parked in the new epoch. */
+    /* No wait: a long blocking wait must not delay the resume. The next
+ * stop uses a fresh epoch, so a mutator that has not yet acknowledged
+ * this resume cannot be mistaken for parked in the new epoch. */
     pthread_cond_broadcast(&g_resume_cond);
     pthread_mutex_unlock(&g_coord_lock);
 }
@@ -274,14 +278,14 @@ void npl_gc_include(void)
     NplThreadContext *context = npl_ctx();
     pthread_mutex_lock(&g_coord_lock);
     /* An already-included mutator is counted in g_active_mutators and not
-     * parked for STW; waiting on g_resume_cond while g_stop_requested is set
-     * would deadlock npl_gc_stop_world(). */
+ * parked for STW; waiting on g_resume_cond while g_stop_requested is set
+ * would deadlock npl_gc_stop_world(). */
     if (!context->gc_excluded) {
         pthread_mutex_unlock(&g_coord_lock);
         return;
     }
     /* A returning thread waits for an active collection before it touches
-     * the heap or invalidates its snapshot. */
+ * the heap or invalidates its snapshot. */
     while (g_stop_requested)
         pthread_cond_wait(&g_resume_cond, &g_coord_lock);
     context->gc_excluded = 0;
@@ -329,8 +333,8 @@ void npl_gc_block_end(void)
     NplThreadContext *context = npl_ctx();
     pthread_mutex_lock(&g_coord_lock);
     /* An unblocked mutator is not exempt from STW; waiting on g_resume_cond
-     * here would deadlock npl_gc_stop_world(). Nested blocked regions remain
-     * parked until the outermost block_end. */
+ * here would deadlock npl_gc_stop_world(). Nested blocked regions remain
+ * parked until the outermost block_end. */
     if (context->blocked_depth == 0 && !context->blocked) {
         pthread_mutex_unlock(&g_coord_lock);
         return;
@@ -341,7 +345,7 @@ void npl_gc_block_end(void)
         return;
     }
     /* A returning thread waits for an active collection before touching
-     * managed state.  Its snapshot stays valid until then. */
+ * managed state. Its snapshot stays valid until then. */
     while (g_stop_requested)
         pthread_cond_wait(&g_resume_cond, &g_coord_lock);
     if (context->blocked_depth > 0)
@@ -367,8 +371,8 @@ void npl_thread_request_cancel(void *target)
     pthread_mutex_lock(&g_coord_lock);
     __atomic_store_n(&context->cancellation_requested, 1, __ATOMIC_RELEASE);
     /* Only one contribution per context: duplicate termination requests must
-     * not leak g_cancel_pending increments. A fresh context owes nothing, so
-     * an unrelated uncaught raise cannot consume another thread's sweep. */
+ * not leak g_cancel_pending increments. A fresh context owes nothing, so
+ * an unrelated uncaught raise cannot consume another thread's sweep. */
     if (!context->cancel_owed) {
         context->cancel_owed = 1;
         g_cancel_pending++;

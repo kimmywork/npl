@@ -112,7 +112,7 @@ static NplVal intern_characters(NplVal key)
  * allocates nothing. */
 NplVal npl_symbol(const char *bytes, uint32_t length)
 {
-    npl_shared_lock();
+    npl_symbol_lock();
     NplVal result = npl_nil();
     int ascii = 1;
     for (uint32_t i = 0; i < length; i++)
@@ -134,7 +134,7 @@ NplVal npl_symbol(const char *bytes, uint32_t length)
                                           BOX_STRING);
         result = intern_characters(key);
     }
-    npl_shared_unlock();
+    npl_symbol_unlock();
     return result;
 }
 
@@ -143,7 +143,7 @@ NplVal npl_symbol(const char *bytes, uint32_t length)
  * stable; the caller's slot is redirected to the canonical symbol. */
 NplVal npl_intern_static_symbol(NplVal symbol)
 {
-    npl_shared_lock();
+    npl_symbol_lock();
     NplVal *slot = symbol_find_slot(symbol_box(symbol));
     NplVal result = *slot;
     if (result == 0) {   /* empty slot */
@@ -153,7 +153,7 @@ NplVal npl_intern_static_symbol(NplVal symbol)
             record_young_interned(symbol);
         result = symbol;
     }
-    npl_shared_unlock();
+    npl_symbol_unlock();
     return result;
 }
 
@@ -161,9 +161,9 @@ NplVal npl_string_to_symbol(NplVal string)
 {
     if (!npl_is_ptr(string) || npl_header(string)->tag != BOX_STRING)
         npl_primitive_error("string->symbol", "expected a string", string);
-    npl_shared_lock();
+    npl_symbol_lock();
     NplVal result = intern_characters(string);
-    npl_shared_unlock();
+    npl_symbol_unlock();
     return result;
 }
 
@@ -245,7 +245,7 @@ static NplVal intern_keyword_characters(NplVal key)
 
 NplVal npl_keyword(const char *bytes, uint32_t length)
 {
-    npl_shared_lock();
+    npl_symbol_lock();
     NplVal result = npl_nil();
     int ascii = 1;
     for (uint32_t i = 0; i < length; i++)
@@ -266,7 +266,7 @@ NplVal npl_keyword(const char *bytes, uint32_t length)
                                           BOX_STRING);
         result = intern_keyword_characters(key);
     }
-    npl_shared_unlock();
+    npl_symbol_unlock();
     return result;
 }
 
@@ -274,15 +274,15 @@ NplVal npl_string_to_keyword(NplVal string)
 {
     if (!npl_is_ptr(string) || npl_header(string)->tag != BOX_STRING)
         npl_primitive_error("string->keyword", "expected a string", string);
-    npl_shared_lock();
+    npl_symbol_lock();
     NplVal result = intern_keyword_characters(string);
-    npl_shared_unlock();
+    npl_symbol_unlock();
     return result;
 }
 
 NplVal npl_intern_static_keyword(NplVal keyword)
 {
-    npl_shared_lock();
+    npl_symbol_lock();
     NplVal *slot = keyword_find_slot(symbol_box(keyword));
     NplVal result = *slot;
     if (result == 0) {
@@ -292,7 +292,7 @@ NplVal npl_intern_static_keyword(NplVal keyword)
             record_young_interned(keyword);
         result = keyword;
     }
-    npl_shared_unlock();
+    npl_symbol_unlock();
     return result;
 }
 

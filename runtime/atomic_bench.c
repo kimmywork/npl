@@ -1,10 +1,10 @@
 /*
- * atomic_bench.c — small T3-D benchmark probe for the SRFI 230 substrate.
+ * atomic_bench.c — small D benchmark probe for the SRFI 230 substrate.
  *
  * This is a C probe, not the repository benchmark runner: it measures the
- * locked reference path and the T3-D scalar fast paths on one process.  Run
+ * locked reference path and the D scalar fast paths on one process. Run
  * with NPL_ATOMIC_FORCE_LOCKED=1 to compare the same weak-order workloads
- * against the common locked domain.  No managed allocation happens in the
+ * against the common locked domain. No managed allocation happens in the
  * timed loops, so these are pure operation costs.
  */
 #define _POSIX_C_SOURCE 200809L

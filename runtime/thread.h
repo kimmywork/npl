@@ -1,15 +1,15 @@
 /*
- * thread.h — per-thread runtime context (T1 foundation).
+ * thread.h — per-thread runtime context .
  *
- * Each native thread that enters NPL owns one NplThreadContext.  The current
+ * Each native thread that enters NPL owns one NplThreadContext. The current
  * context lives in native TLS (NPL_TLS, a checked C99 compiler extension);
  * an explicit process-wide registry lets the collector enumerate every
- * context.  TLS storage is not automatically a GC root: the NplVal fields
+ * context. TLS storage is not automatically a GC root: the NplVal fields
  * below are registered as roots on their owning thread at attach time.
  *
  * The QBE-generated executable owns the `npl_stack_limit` TLS slot
  * (program.npl emits `export thread data`), and the runtime reaches that one
- * slot through the extern declaration in npl.h.  Native packages and the
+ * slot through the extern declaration in npl.h. Native packages and the
  * shared runtime never define an independent copy.
  *
  * Runtime C stays C99: NPL_TLS is __thread, not C11 _Thread_local.
@@ -33,7 +33,7 @@ typedef struct NplCleanupFrame {
 } NplCleanupFrame;
 
 /* ---- Trampoline / escape / synchronous-call frames ----
- * These used to be file-static in trampoline.c.  They are per-thread because
+ * These used to be file-static in trampoline.c. They are per-thread because
  * they point at C stack frames and describe one thread's control state. */
 
 typedef struct NplTailContext {
@@ -51,8 +51,8 @@ typedef struct NplTailContext {
     int escape_depth;
     /* npl_stack_limit (stack.c) when the trampoline started. */
     uintptr_t stack_limit;
-    /* T4-A: the caller's current segment, restored when the trampoline
-     * returns or a primitive error unwinds to it. */
+    /* the caller's current segment, restored when the trampoline
+ * returns or a primitive error unwinds to it. */
     NplVal saved_segment;
 } NplTailContext;
 
@@ -89,7 +89,7 @@ typedef struct NplSyncFrame {
 
 /* ---- Per-thread context ----
  * Classification of the remaining runtime statics is recorded in
- * .agents/design/threads.md ("Mutable-global audit").  This struct holds the
+ * the runtime threading design ("Mutable-global audit"). This struct holds the
  * thread-local class; heap metadata, symbol interning, ports, command line,
  * and the EOF singleton stay process-wide. */
 
@@ -116,33 +116,33 @@ typedef struct NplThreadContext {
     NplVal current_handler;
     NplVal current_parameters;
     /* Frames key published by parameters_enter for the next wind_push,
-     * and the thread's initial uncaught handler; both are GC roots. */
+ * and the thread's initial uncaught handler; both are GC roots. */
     NplVal pending_extent_key;
     NplVal initial_handler;
-    /* T4-D: current ordinary SRFI 226 parameter-to-cell mapping (mirrors the
-     * installed parameterization) and this logical thread's inheritable
-     * thread-local cells (thread parameters and (srfi 226 thread-local)). */
+    /* current ordinary SRFI 226 parameter-to-cell mapping (mirrors the
+ * installed parameterization) and this logical thread's inheritable
+ * thread-local cells (thread parameters and (srfi 226 thread-local)). */
     NplVal parameter_cells;
     NplVal thread_local_cells;
-    /* T4-A: runtime prompt frame chain, same-thread one-shot overrides and
-     * the current compiler-emitted continuation segment. */
+    /* runtime prompt frame chain, same-thread one-shot overrides and
+ * the current compiler-emitted continuation segment. */
     NplVal current_prompts;
     NplVal prompt_overrides;
-    /* T4-B0: activation-local prompt splices and the installed
-     * parameterization snapshot. */
+    /* activation-local prompt splices and the installed
+ * parameterization snapshot. */
     NplVal prompt_splices;
     NplVal current_parameterization;
     NplVal default_prompt;
     NplVal current_segment;
-    /* T4-C: effective mark-scope frame while an evaluated body carries
-     * marks (nil outside the evaluator adapter). */
+    /* effective mark-scope frame while an evaluated body carries
+ * marks (nil outside the evaluator adapter). */
     NplVal marks;
     uint64_t next_segment_id;
     uint64_t next_wind_id;
 
-    /* Root completion protocol.  program_jump is non-NULL while generated
-     * main runs the program body through npl_program_run; mount_jump is the
-     * carrier landing pad for a virtual-thread root abort. */
+    /* Root completion protocol. program_jump is non-NULL while generated
+ * main runs the program body through npl_program_run; mount_jump is the
+ * carrier landing pad for a virtual-thread root abort. */
     jmp_buf *program_jump;
     NplVal program_result;
     jmp_buf *mount_jump;
@@ -160,44 +160,45 @@ typedef struct NplThreadContext {
     jmp_buf *read_recovery;
     char read_error_message[NPL_READ_ERROR_SIZE];
 
-    /* Safepoint / stop-the-world state (T1.3).  At a poll a mutator publishes
-     * a callee-saved register snapshot and the low end of its scanable C
-     * stack, then parks.  The collector scans [saved_stack_pointer,
-     * stack_bottom) and the jmp_buf of every parked context. */
+    /* Safepoint / stop-the-world state . At a poll a mutator publishes
+ * a callee-saved register snapshot and the low end of its scanable C
+ * stack, then parks. The collector scans [saved_stack_pointer,
+ * stack_bottom) and the jmp_buf of every parked context. */
     jmp_buf registers;
     uintptr_t saved_stack_pointer;
     int snapshot_valid;
     int parked;
     /* A thread in arbitrary C code is not safe to scan: an unwrapped call
-     * keeps GC excluded (not counted as an active mutator).  A wrapped
-     * blocking call publishes its snapshot first and stays parked. */
+ * keeps GC excluded (not counted as an active mutator). A wrapped
+ * blocking call publishes its snapshot first and stays parked. */
     int gc_excluded;
     int blocked;
     int blocked_depth;
     /* Only blocked contexts that are still counted in g_active_mutators
-     * contribute to g_blocked_mutators; an excluded mutator must not reduce
-     * the stop-world expectation twice. */
+ * contribute to g_blocked_mutators; an excluded mutator must not reduce
+ * the stop-world expectation twice. */
     int blocked_counted;
     int cancellation_requested;
     int cancel_observed;            /* latched at a safepoint; T2 raises */
     int cancel_owed;                /* this context owns one g_cancel_pending contribution */
-    int shared_depth;               /* recursive shared-object lock depth */
+    int shared_depth;               /* recursive lock stack depth */
+    void *held_locks[32];           /* LIFO pthread_mutex_t* for longjmp unwind */
     uint64_t parked_epoch;          /* world-stop generation this park is for */
 
-    /* T2: the current thread object, registered as a GC root at attach. */
+    /* the current thread object, registered as a GC root at attach. */
     NplVal current_thread_object;
-    /* T2b: logical thread currently mounted on this carrier. */
+    /* logical thread currently mounted on this carrier. */
     void *logical_thread;
     /* C-side scratch buffers that must be freed when a cancellation or
-     * primitive-error longjmp skips their function. Frames are heap allocated
-     * so they survive the unwind; npl_shared_release_all releases them. */
+ * primitive-error longjmp skips their function. Frames are heap allocated
+ * so they survive the unwind; npl_shared_release_all releases them. */
     struct NplCleanupFrame *cleanup;
     int cleanup_depth;
 } NplThreadContext;
 
-/* The current context lives in one native TLS slot.  npl_ctx() is the hot
+/* The current context lives in one native TLS slot. npl_ctx() is the hot
  * path: one TLS read and a branch, with no cross-translation-unit call, so
- * the trampoline and control loops keep their old direct-access cost.  The
+ * the trampoline and control loops keep their old direct-access cost. The
  * slow path attaches the calling thread on first use; foreign threads should
  * prefer the explicit npl_thread_attach/npl_thread_detach pair. */
 extern NPL_TLS NplThreadContext *npl_tls_current_context;
@@ -225,7 +226,7 @@ int npl_thread_count(void);
  * Registers the dynamic-state roots and publishes the GC stack bound. */
 NplThreadContext *npl_thread_init_internal(uintptr_t stack_bottom);
 
-/* Attach a thread whose C stack top is known (T2 thread_entry). */
+/* Attach a thread whose C stack top is known . */
 NplThreadContext *npl_thread_attach_exact(uintptr_t stack_bottom);
 
 /* coordinator.c hooks, called by thread.c on attach/detach. */

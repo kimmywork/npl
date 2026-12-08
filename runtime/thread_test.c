@@ -1,9 +1,9 @@
 /*
- * thread_test.c — T1 acceptance for the native TLS current context.
+ * thread_test.c — acceptance for the native TLS current context.
  *
  * Checks that the generated executable's TLS slot, the per-thread dynamic
  * chains, and the process-wide registry behave as the thread design requires,
- * and that a collection enumerates every registered thread's roots.  It links
+ * and that a collection enumerates every registered thread's roots. It links
  * libnpl_runtime.a directly, so standalone-slots.c supplies the two data
  * slots that a generated program would otherwise define.
  */
@@ -47,14 +47,13 @@ static void *worker(void *argument)
     context->current_parameters = worker->dynamic_value;
     context->current_wind = worker->dynamic_value;
 
-    /* Stay registered while the main thread collects.  A runtime-managed
-     * blocking wait publishes its roots and machine context first and stays
-     * parked, so a world stop never waits on this spin (T1.3 safe blocked
-     * transition). */
+    /* Stay registered while the main thread collects. A runtime-managed
+ * blocking wait publishes its roots and machine context first and stays
+ * parked, so a world stop never waits on this spin . */
     npl_gc_block_begin();
     /* Only after the blocked-state publication is complete may the main
-     * thread collect; otherwise the world stop would wait for a thread that
-     * spins without a poll site. */
+ * thread collect; otherwise the world stop would wait for a thread that
+ * spins without a poll site. */
     __sync_fetch_and_add(&ready, 1);
     while (!__atomic_load_n(worker->release, __ATOMIC_ACQUIRE)) {
         /* spin: the snapshot published above stays valid while parked */
@@ -74,6 +73,53 @@ static void *worker(void *argument)
     return NULL;
 }
 
+static void *small_stack_worker(void *argument)
+{
+    int *ok = (int *)argument;
+    NplThreadContext *context = npl_thread_attach();
+    if (!context) {
+        *ok = 0;
+        return NULL;
+    }
+    uintptr_t marker = 0;
+    uintptr_t sp = (uintptr_t)(void *)&marker;
+    int bounds_ok = (context->stack_low > 0 &&
+                     sp >= context->stack_low &&
+                     context->stack_floor >= context->stack_low &&
+                     context->window_bytes > 0 &&
+                     npl_stack_limit >= context->stack_floor);
+#ifdef _WIN32
+    bounds_ok = bounds_ok &&
+                (context->stack_high > context->stack_low &&
+                 sp <= context->stack_high &&
+                 context->stack_floor < context->stack_high &&
+                 npl_stack_limit < context->stack_high);
+#endif
+    *ok = bounds_ok ? 1 : 0;
+    npl_thread_detach();
+    return NULL;
+}
+
+static void check_small_stack_worker(void)
+{
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    (void)pthread_attr_setstacksize(&attr, (size_t)128 * 1024);
+    int ok = 0;
+    pthread_t t;
+    if (pthread_create(&t, &attr, small_stack_worker, &ok) != 0) {
+        fprintf(stderr, "FAIL: small-stack pthread_create\n");
+        failures++;
+        pthread_attr_destroy(&attr);
+        return;
+    }
+    pthread_attr_destroy(&attr);
+    npl_gc_block_begin();
+    pthread_join(t, NULL);
+    npl_gc_block_end();
+    CHECK(ok == 1, "small-stack worker derives valid stack bounds and limit");
+}
+
 int main(void)
 {
     npl_runtime_init();
@@ -86,7 +132,7 @@ int main(void)
     CHECK(main_limit != 0, "stack limit initialized");
 
     /* A rooted heap object must survive a collection that walks every
-     * registered context's root stack. */
+ * registered context's root stack. */
     NplVal pair = npl_cons(npl_fixnum(11), npl_fixnum(22));
     npl_gc_root(&pair);
 
@@ -101,7 +147,7 @@ int main(void)
     }
 
     /* Wait until both workers are registered AND have published their
-     * blocked snapshot, then collect on the main thread while they are live. */
+ * blocked snapshot, then collect on the main thread while they are live. */
     while (__atomic_load_n(&ready, __ATOMIC_ACQUIRE) < 2) {
         /* spin */
     }
@@ -118,6 +164,7 @@ int main(void)
     CHECK(npl_thread_count() == 1, "detached workers unregistered");
     CHECK(npl_current_context() == main_context, "main context unchanged");
     npl_gc_unroot(&pair);
+    check_small_stack_worker();
 
     if (failures) {
         fprintf(stderr, "thread context: %d failure(s)\n", failures);

@@ -67,13 +67,11 @@ void npl_parameter_extents_prune(NplHeader *header)
     NplVal *link = &frames->data[0];
     while (npl_is_ptr(*link) && npl_header(*link)->tag == BOX_PAIR) {
         NplPair *node = npl_pair_ptr(*link);
-        NplVal rest = node->car;
-        for (int i = 0; i < 6; i++) rest = npl_cdr(rest);
-        NplVal owner = npl_car(rest);
+        NplVal owner = ((NplVector *)npl_header(node->car))->data[6];
         int dead = 0;
         if (npl_is_ptr(owner) && npl_header(owner)->tag == BOX_THREAD) {
             /* Termination can publish after GC exclusion. Do not take the
-             * scheduler mutex while the collector owns the heap lock. */
+ * scheduler mutex while the collector owns the heap lock. */
             dead = __atomic_load_n(&((NplThread *)npl_header(owner))->state,
                                    __ATOMIC_ACQUIRE) == NPL_THREAD_TERMINATED;
         } else if (npl_is_ptr(owner) && npl_header(owner)->tag == BOX_VIRTUAL_THREAD) {
@@ -93,24 +91,21 @@ static NplVal extent_lookup(NplVal key)
     for (; npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
          rest = npl_cdr(rest)) {
         NplVal entry = npl_car(rest);
-        if (npl_car(entry) == owner) return entry;
+        if (((NplVector *)npl_header(entry))->data[0] == owner) return entry;
     }
     return npl_nil();
 }
 
 static NplVal extent_field(NplVal entry, int index)
 {
-    NplVal rest = entry;
-    for (int i = 0; i < index && npl_is_ptr(rest) &&
-                    npl_header(rest)->tag == BOX_PAIR; i++)
-        rest = npl_cdr(rest);
-    return npl_car(rest);
+    return ((NplVector *)npl_header(entry))->data[index];
 }
 
 static void extent_set_field(NplVal entry, int index, NplVal value)
 {
-    for (int i = 0; i < index; i++) entry = npl_cdr(entry);
-    npl_set_car(entry, value);
+    NplVector *vec = (NplVector *)npl_header(entry);
+    vec->data[index] = value;
+    npl_gc_write_barrier(vec, value);
 }
 
 static NplVal extent_local(NplVal entry) { return extent_field(entry, 1); }
@@ -129,16 +124,12 @@ static void extent_register(NplVal key, NplVal local, NplVal baseline,
                             NplVal parameterization, NplVal outer,
                             NplVal thread_changes)
 {
-    NplVal entry = npl_cons(
+    NplVal fields[7] = {
         npl_fixnum((int64_t)npl_binding_owner()),
-        npl_cons(
-            local,
-            npl_cons(
-                baseline,
-                npl_cons(
-                    parameterization,
-                    npl_cons(outer, npl_cons(thread_changes,
-                        npl_cons(extent_owner(), npl_nil())))))));
+        local, baseline, parameterization, outer, thread_changes,
+        extent_owner()
+    };
+    NplVal entry = npl_make_vector(7, fields);
     npl_gc_root(&entry);
     NplVector *frames = require_parameter_vector(key);
     __atomic_fetch_or(&frames->header.flags, NPL_FLAG_PARAMETER_EXTENT,
@@ -275,15 +266,15 @@ NplVal npl_parameters_enter(NplVal parameters_value, NplVal values_value,
     }
     if (!parameters->length) return npl_nil();
     /* npl_wind_push runs in the before thunk's continuation (control.npl);
-     * publish the extent key for it. A transfer never pushes a frame and
-     * discards this at the start of its next step. */
+ * publish the extent key for it. A transfer never pushes a frame and
+ * discards this at the start of its next step. */
     CTX->pending_extent_key = frames_value;
 
     NplVal entry = extent_lookup(frames_value);
     if (!npl_is_nil(entry)) {
         /* Re-entry, or a transfer that already localized this extent: reuse
-         * the extent's chain, parameterization and thread cells so in-place
-         * mutations survive. */
+ * the extent's chain, parameterization and thread cells so in-place
+ * mutations survive. */
         extent_install(entry, 1);
         return npl_nil();
     }
@@ -372,7 +363,7 @@ NplVal npl_parameters_leave(NplVal frames_value)
     NplVal entry = extent_lookup(frames_value);
     if (!npl_is_nil(entry)) extent_install(entry, 0);
     /* No mapping means the environment was installed by a wind transfer,
-     * which already restored the enclosing environment for this step. */
+ * which already restored the enclosing environment for this step. */
     return npl_nil();
 }
 
@@ -425,9 +416,9 @@ static void install_frame_environment(NplWindTransition *transition,
 {
     if (npl_is_nil(transition->context)) return;
     CTX->current_handler = frame->handler;
-    /* T4-B0: a before/after thunk runs in the extent's own prompt and
-     * segment environment.  Without this an outer after thunk still sees a
-     * prompt that the transfer has already left. */
+    /* a before/after thunk runs in the extent's own prompt and
+ * segment environment. Without this an outer after thunk still sees a
+ * prompt that the transfer has already left. */
     CTX->current_prompts = frame->prompts;
     CTX->prompt_splices = frame->prompt_splices;
     CTX->current_parameterization = frame->parameterization;
@@ -442,7 +433,7 @@ static void install_frame_environment(NplWindTransition *transition,
 
     NplVal entry = npl_is_nil(key) ? npl_nil() : extent_lookup(key);
     /* Same-owner call-with-parameterization re-entry: reinstall the
-     * snapshot's thread-parameter cells even without an extent key. */
+ * snapshot's thread-parameter cells even without an extent key. */
     if (npl_is_nil(key) &&
         npl_is_ptr(frame->parameterization) &&
         npl_header(frame->parameterization)->tag == BOX_PARAMETERIZATION) {
@@ -453,8 +444,8 @@ static void install_frame_environment(NplWindTransition *transition,
 
     NplVal baseline;
     /* Reuse the transfer's (src . copy) cache: a binding shared with the
-     * destination chain must stay the SAME node, so a parameter-set! in this
-     * before/after thunk is visible to the continuation body. */
+ * destination chain must stay the SAME node, so a parameter-set! in this
+ * before/after thunk is visible to the continuation body. */
     NplVal local = npl_parameter_localize_chain(
         frame->parameters, &transition->cache, transition, 0, 0,
         count, &baseline);
@@ -462,18 +453,18 @@ static void install_frame_environment(NplWindTransition *transition,
     if (npl_is_nil(key)) return;
     if (!npl_is_nil(entry)) {
         /* The cache may have reparented these nodes. Keep this extent's
-         * topology consistent while retaining its existing mutable cells. */
+ * topology consistent while retaining its existing mutable cells. */
         extent_set_field(entry, 1, local);
         extent_set_field(entry, 2, baseline);
         extent_install(entry, 1);
         return;
     }
 
-    /* First entry on this thread for a captured parameterize extent.  The
-     * extent's ordinary cells are shared from the source parameterization,
-     * while thread parameters use this thread's current cell: a foreign
-     * continuation must not replace the invoking logical thread's local
-     * value.  The old and new cell are therefore the same here. */
+    /* First entry on this thread for a captured parameterize extent. The
+ * extent's ordinary cells are shared from the source parameterization,
+ * while thread parameters use this thread's current cell: a foreign
+ * continuation must not replace the invoking logical thread's local
+ * value. The old and new cell are therefore the same here. */
     NplVal parameterization = frame->parameterization;
     NplVal outer = CTX->current_parameterization;
     NplVal thread_changes = npl_nil();
@@ -499,7 +490,7 @@ static void install_frame_environment(NplWindTransition *transition,
     extent_install(extent_lookup(key), 1);
 }
 
-/* A composable graft carries the invoking continuation's prompt chain.  It is
+/* A composable graft carries the invoking continuation's prompt chain. It is
  * installed after the captured environment has been reinstated, so the
  * captured prefix continues into the caller's prompts without replacing the
  * captured winds/parameters/handlers. */
@@ -516,7 +507,7 @@ static void schedule_wind_transition(NplVal transition_value)
     NplWindTransition *transition =
         (NplWindTransition *)npl_header(transition_value);
     /* A before thunk may publish a pending extent key; a transfer never
-     * pushes a wind frame, so discard anything left from the last step. */
+ * pushes a wind frame, so discard anything left from the last step. */
     CTX->pending_extent_key = npl_nil();
 
     if (!npl_is_nil(transition->entering)) {
@@ -677,8 +668,8 @@ static void transfer_with_context(NplVal context_value,
     if (!npl_is_nil(target))
         (void)require_wind_frame(target, "continuation");
     /* Build ONE localized destination chain and record (src . copy) for
-     * every binding. install_frame_environment later reuses these copies for
-     * the wind frames, so shared bindings are not cloned twice. */
+ * every binding. install_frame_environment later reuses these copies for
+ * the wind frames, so shared bindings are not cloned twice. */
     NplVal cache = npl_nil();
     seed_extent_cache(target, &cache);
     NplVal ignored_baseline;
