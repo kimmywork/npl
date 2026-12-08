@@ -1,5 +1,5 @@
 /* docs/ffi.md example: C functions declared with define-c-primitive in
- * main.npl and linked next to the runtime archive. */
+ * main.scm and linked next to the runtime archive. */
 #include "npl.h"
 
 /* (clamp x lo hi) on fixnums. */

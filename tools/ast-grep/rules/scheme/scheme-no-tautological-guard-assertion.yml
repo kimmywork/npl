@@ -6,14 +6,13 @@ note: >-
   A negative test must distinguish "raised" from "returned normally". When the
   handler clause and the body's trailing expression are the same literal the
   assertion passes even if the implementation never raises (PR #5
-  src/compiler/tests/srfi-128.npl:16, where comparator-check-type returned #t and
+  src/compiler/tests/srfi-128.scm:16, where comparator-check-type returned #t and
   the handler also returned #t). Keep the handler value and make the body's final
   expression a different value, e.g. handler #t with body #f.
   This rule only catches the "same literal in both branches" shape; other
   tautological expectations need review.
 files:
-  - src/compiler/tests/**/*.npl
-  - tests/**/*.npl
+  - src/compiler/tests/**/*.scm
   - tests/**/*.scm
 rule:
   pattern: (guard ($E ($COND $VAL)) $BODY $VAL)

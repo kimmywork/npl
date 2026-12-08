@@ -1,7 +1,7 @@
 ; Safe primitives raise catchable R7RS error objects (.agents/archive/plan-r7rs.md
 ; "Primitive Errors"). Only catchability and error-object? are shared with
 ; Guile; message and irritant text is compared between native and npli by
-; src/compiler/tests/primitive-errors.npl.
+; src/compiler/tests/primitive-errors.scm.
 (define (report name value) (write (list name value)) (newline))
 (define (kind thunk)
   (guard (e ((error-object? e) 'error-object) (#t 'other))

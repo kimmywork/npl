@@ -34,8 +34,8 @@ tail -1 "$WORK/out"
 if [ "$NATIVE" = 1 ]; then
     echo "=== native (nplc)"
     python3 "$ROOT/tests/chibi/native_adapt.py" "$WORK/r7rs-tests.scm" \
-        "$WORK/native.npl"
-    (cd "$WORK" && "$ROOT/build/bin/nplc" native.npl -o native)
+        "$WORK/native.scm"
+    (cd "$WORK" && "$ROOT/build/bin/nplc" native.scm -o native)
     # (scheme eval) environments load the standard library relative to the
     # working directory.
     (cd "$ROOT" && "$WORK/native" > "$WORK/native.out" \

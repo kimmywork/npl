@@ -5,7 +5,7 @@ message: "Loop accumulator is rebuilt with append/string-append/array-append; ac
 note: >-
   append/string-append/array-append copy their left argument, so rebuilding an
   accumulator every iteration is quadratic in time and allocation (PR #3
-  lib/npl/data/stream.sld:258 pending queue; src/compiler/reader/datum.npl:127
+  lib/npl/data/stream.sld:258 pending queue; src/compiler/reader/datum.scm:127
   array literal rows, ~1.25 billion cells for 50k rows; PR #5
   lib/npl/data/bitvector/core.scm:579 bitvector->string, ~500 billion chars for a
   million bits; lib/npl/sort.sld:59). Accumulate with cons/rev-into and build the
@@ -15,7 +15,7 @@ note: >-
 files:
   - lib/**/*.sld
   - lib/**/*.scm
-  - src/**/*.npl
+  - src/**/*.scm
 ignores:
   - src/compiler/tests/**
   - tests/**

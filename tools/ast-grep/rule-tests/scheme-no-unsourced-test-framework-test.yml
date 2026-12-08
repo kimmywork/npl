@@ -4,7 +4,7 @@ valid:
     (import (scheme base) (npl test))
     (test-assert "x" (= 1 1))
   - |
-    (include "framework.npl")
+    (include "framework.scm")
     (test-equal "x" 1 1)
   - |
     (import (scheme base) (npl thread) (npl test))

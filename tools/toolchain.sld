@@ -1,5 +1,5 @@
 ; Toolchain checks expressed in NPL.  Each function returns #t/#f and prints
-; its own evidence; tools/run-tests.npl treats them like any other suite.
+; its own evidence; tools/run-tests.scm treats them like any other suite.
 (define-library (tools toolchain)
   (export check-gc check-runtime-threads check-current-fixed-point
           check-numeric-reference check-core-consistency
@@ -178,7 +178,7 @@
       (let ((build (string-append root "/build"))
             (runtime (string-append root "/build/runtime/libnpl_runtime.a"))
             (qbe (string-append root "/build/qbe/qbe"))
-            (source (string-append root "/src/compiler/main.npl"))
+            (source (string-append root "/src/compiler/main.scm"))
             (stdlib (string-append root "/lib"))
             (seed (string-append root "/bootstrap/current.ssa"))
             (work (make-temporary-directory)))
@@ -364,7 +364,7 @@
               (let* ((pair (split-tab (car rest)))
                      (diagnostic (car pair))
                      (form (cdr pair))
-                     (invalid (string-append work "/invalid.npl"))
+                     (invalid (string-append work "/invalid.scm"))
                      (binary (string-append work "/invalid"))
                      (native-out (string-append work "/native.out"))
                      (native-err (string-append work "/native.err"))
@@ -445,7 +445,7 @@
 
     (define (check-driver root)
       (let* ((nplc (string-append root "/build/bin/nplc"))
-             (source (string-append root "/src/compiler/tests/driver-hello.npl"))
+             (source (string-append root "/src/compiler/tests/driver-hello.scm"))
              (extension (string-append root "/src/compiler/tests/c-extension"))
              (runtime (string-append root "/build/lib/npl/libnpl_runtime.a"))
              (version (trim-newline
@@ -479,7 +479,7 @@
               (check "version"
                      (string=? (trim-newline (read-text-file version-out))
                                (string-append "nplc " version))))
-            (let* ((spaced-source (path-join space "source program.npl"))
+            (let* ((spaced-source (path-join space "source program.scm"))
                    (spaced-output (path-join space "native program")))
               (write-text spaced-source (read-text-file source))
               (with-tempdir tmp
@@ -498,7 +498,7 @@
                     space
                     (lambda ()
                       (check "default output"
-                             (= (run-command nplc "source program.npl") 0))))))
+                             (= (run-command nplc "source program.scm") 0))))))
               (let ((stem-out (path-join work "stem.out")))
                 (check "default stem status"
                        (= (run-process* (list (path-join space "source program")) #f stem-out
@@ -556,7 +556,7 @@
                 (with-tempdir tmp
                   (lambda ()
                     (check "extension link"
-                           (= (run-command nplc (path-join extension "main.npl")
+                           (= (run-command nplc (path-join extension "main.scm")
                                            "-L" lib-dir "-l" "democlamp" "-o"
                                            (path-join work "extension"))
                               0))))
@@ -579,7 +579,7 @@
                 (with-tempdir tmp
                   (lambda ()
                     (check "typed link"
-                           (= (run-command nplc (path-join extension "typed.npl")
+                           (= (run-command nplc (path-join extension "typed.scm")
                                            "-L" typed-lib "-l" "demotyped" "-o"
                                            (path-join work "typed"))
                               0))))
@@ -609,7 +609,7 @@
                   (check "compile error status"
                          (not (= (run-process*
                                    (list nplc (path-join root
-                                                         "src/compiler/tests/contracts/library-unknown-import.npl")
+                                                         "src/compiler/tests/contracts/library-unknown-import.scm")
                                          "-o" rejected)
                                    #f (path-join work "rejected.out") rejected-err)
                                  0)))))

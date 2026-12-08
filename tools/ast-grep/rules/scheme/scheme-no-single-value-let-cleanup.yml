@@ -12,7 +12,7 @@ note: >-
 files:
   - lib/**/*.scm
   - lib/**/*.sld
-  - src/**/*.npl
+  - src/**/*.scm
 rule:
   any:
     - pattern: (let (($RESULT $CALL)) (begin $CLEANUP $RESULT))

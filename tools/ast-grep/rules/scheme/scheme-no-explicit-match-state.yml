@@ -7,7 +7,7 @@ note: >-
   variables after an unquote-splicing are lost. Let match-one supply the
   updated state through sk.
 files:
-  - src/compiler/frontend/derived-match.npl
+  - src/compiler/frontend/derived-match.scm
 rule:
   all:
     - pattern: (match-quasiquote $$$ARGS i)

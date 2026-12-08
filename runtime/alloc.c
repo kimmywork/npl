@@ -571,7 +571,7 @@ void npl_gc_drain_internal(void)
 
 
 /* The write barrier for compiled code, which stores into a field inline
- * (compiler backend/inline.npl): holder is a tagged heap value. */
+ * (compiler backend/inline.scm): holder is a tagged heap value. */
 void npl_gc_write_barrier_value(NplVal holder, NplVal value)
 {
     npl_gc_write_barrier(npl_header(holder), value);

@@ -1,4 +1,4 @@
-; R7RS and extension fixtures run by tools/run-tests.npl.  Paths are relative
+; R7RS and extension fixtures run by tools/run-tests.scm.  Paths are relative
 ; to tests/fixtures; adding a fixture here is the only list to update.
 (fixtures
   "integer-arithmetic" "rational-arithmetic" "radix-exact"

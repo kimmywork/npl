@@ -7,11 +7,11 @@ note: >-
   C-preprocessor significant character: backslash (line splice, already covered by
   scheme-no-raw-stub-comment-name), control bytes and newlines, and '?' because
   ??/ is the C99 trigraph for a line splice (PR #15
-  src/compiler/backend/c-stubs.npl:64, with -Wpedantic -Werror in
+  src/compiler/backend/c-stubs.scm:64, with -Wpedantic -Werror in
   tools/check_full_compiler.sh). c-stub-literal-byte keeps the exact name for the
   diagnostic string and is intentionally not covered.
 files:
-  - src/compiler/backend/c-stubs.npl
+  - src/compiler/backend/c-stubs.scm
 rule:
   kind: string
   regex: '\?'

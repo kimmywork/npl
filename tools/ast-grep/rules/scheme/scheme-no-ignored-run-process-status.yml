@@ -10,7 +10,6 @@ note: >-
 files:
   - tools/**/*.sld
   - tools/**/*.scm
-  - tools/**/*.npl
 rule:
   kind: list
   all:

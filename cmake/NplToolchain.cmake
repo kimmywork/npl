@@ -36,8 +36,8 @@ add_custom_target(nplc ALL DEPENDS ${NPLC_BIN})
 
 if(WIN32)
   file(GLOB_RECURSE NPLI_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_SOURCE_DIR}/src/repl/*.npl
-    ${CMAKE_SOURCE_DIR}/src/compiler/*.npl
+    ${CMAKE_SOURCE_DIR}/src/repl/*.scm
+    ${CMAKE_SOURCE_DIR}/src/compiler/*.scm
     ${CMAKE_SOURCE_DIR}/lib/*.sld
     ${CMAKE_SOURCE_DIR}/lib/*.scm)
 
@@ -94,7 +94,7 @@ if(WIN32)
   # Build npli.exe (REPL and script runner) on Windows against the shared
   # runtime DLL and core native package DLL so npli -l <ext>.dll and
   # (npl native) share one runtime instance (GC, roots, threads, symbols).
-  set(NPLI_WIN_WRAPPER ${CMAKE_BINARY_DIR}/repl-win.npl)
+  set(NPLI_WIN_WRAPPER ${CMAKE_BINARY_DIR}/repl-win.scm)
   file(WRITE ${NPLI_WIN_WRAPPER}
     "(import (scheme base)\n"
     "        (scheme read)\n"
@@ -108,7 +108,7 @@ if(WIN32)
     "        (npl internal repl-io)\n"
     "        (only (npl internal primitive) read-file))\n"
     "(define REPL-STDLIB \"${CMAKE_SOURCE_DIR}/lib\")\n"
-    "(include \"${CMAKE_SOURCE_DIR}/src/repl/main.npl\")\n")
+    "(include \"${CMAKE_SOURCE_DIR}/src/repl/main.scm\")\n")
   add_custom_command(
     OUTPUT ${NPLI_BIN} ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll
     DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES}
@@ -124,12 +124,12 @@ if(WIN32)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_time.dll
             ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll
-    COMMENT "npli: nplc src/repl/main.npl (Windows shared DLL runtime)"
+    COMMENT "npli: nplc src/repl/main.scm (Windows shared DLL runtime)"
     VERBATIM)
   # Build-time define-c-struct layouts for core Windows native packages so
   # npli.exe can import (npl time) without invoking clang at runtime.
   set(NPL_STRUCT_CACHE ${CMAKE_BINARY_DIR}/lib/npl/native/c-struct-layouts.meta)
-  set(NPL_STRUCT_CACHE_WIN_SRC ${CMAKE_BINARY_DIR}/c-struct-cache-win.npl)
+  set(NPL_STRUCT_CACHE_WIN_SRC ${CMAKE_BINARY_DIR}/c-struct-cache-win.scm)
   file(WRITE ${NPL_STRUCT_CACHE_WIN_SRC}
     "(import (scheme base)\n"
     "        (npl time))\n"
@@ -168,12 +168,12 @@ set(NPL_STRUCT_CACHE ${CMAKE_BINARY_DIR}/lib/npl/native/c-struct-layouts.meta)
 add_custom_command(
   OUTPUT ${NPL_STRUCT_CACHE}
   DEPENDS ${NPLC_BIN}
-          ${CMAKE_SOURCE_DIR}/tools/c-struct-cache.npl
+          ${CMAKE_SOURCE_DIR}/tools/c-struct-cache.scm
           ${CMAKE_SOURCE_DIR}/lib/npl/time.sld
           ${CMAKE_SOURCE_DIR}/lib/npl/unix.sld
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/lib/npl/native
   COMMAND ${NPLC_BIN} --emit=c-structs -o ${NPL_STRUCT_CACHE}
-          ${CMAKE_SOURCE_DIR}/tools/c-struct-cache.npl
+          ${CMAKE_SOURCE_DIR}/tools/c-struct-cache.scm
   COMMENT "nplc: define-c-struct layout cache"
   VERBATIM)
 add_custom_target(npl_c_struct_layouts ALL DEPENDS ${NPL_STRUCT_CACHE})
@@ -214,8 +214,8 @@ add_dependencies(nplc npl_tree_layout)
 
 # npli is compiled from NPL sources by nplc; rebuild when any of them change.
 file(GLOB_RECURSE NPLI_SOURCES CONFIGURE_DEPENDS
-  ${CMAKE_SOURCE_DIR}/src/repl/*.npl
-  ${CMAKE_SOURCE_DIR}/src/compiler/*.npl
+  ${CMAKE_SOURCE_DIR}/src/repl/*.scm
+  ${CMAKE_SOURCE_DIR}/src/compiler/*.scm
   ${CMAKE_SOURCE_DIR}/lib/*.sld
   ${CMAKE_SOURCE_DIR}/lib/*.scm)
 add_custom_command(
@@ -224,7 +224,7 @@ add_custom_command(
           npl_time_shared npl_unix_shared
   COMMAND ${CMAKE_COMMAND} -E env NPL_SKIP_NPLC_BUILD=1
           bash ${CMAKE_SOURCE_DIR}/tools/build_npli.sh ${NPLI_BIN}
-  COMMENT "npli: nplc src/repl/main.npl"
+  COMMENT "npli: nplc src/repl/main.scm"
   VERBATIM)
 add_custom_target(npli ALL DEPENDS ${NPLI_BIN})
 # The gate builds only nplc and npli, so npli also pulls in every native

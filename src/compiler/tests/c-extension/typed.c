@@ -1,4 +1,4 @@
-/* Plain C functions for the define-c-function tests (typed.npl): no npl.h,
+/* Plain C functions for the define-c-function tests (typed.scm): no npl.h,
  * only C types, as an existing C library would be. */
 #include <stdbool.h>
 #include <stddef.h>

@@ -9,4 +9,4 @@ FIXTURE=${1:?fixture directory required}
 if [ ! -x "$ROOT/build/bin/npli" ]; then
     "$ROOT/tools/build_toolchain.sh" >/dev/null
 fi
-exec "$ROOT/build/bin/npli" "$ROOT/tools/expect-runner.npl" "$FIXTURE"
+exec "$ROOT/build/bin/npli" "$ROOT/tools/expect-runner.scm" "$FIXTURE"

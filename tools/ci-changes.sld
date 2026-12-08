@@ -60,11 +60,11 @@
         ((ci-any-exact? path
            '("bootstrap/current.ssa" "CMakeLists.txt" "VERSION"
              ".github/workflows/ci.yml"
-             "tools/ci-changes.sld" "tools/ci-changes.npl"
-             "tools/ci-changes-tests.npl"
-             "tools/run-tests.npl" "tools/run_tests.sh"
+             "tools/ci-changes.sld" "tools/ci-changes.scm"
+             "tools/ci-changes-tests.scm"
+             "tools/run-tests.scm" "tools/run_tests.sh"
              "tools/toolchain.sld" "tools/utf8_locale.sh"
-             "tools/CMakeLists.txt" "tools/c-struct-cache.npl"))
+             "tools/CMakeLists.txt" "tools/c-struct-cache.scm"))
          #t)
         (else #f)))
 
@@ -108,8 +108,8 @@
               ((if (string-prefix? "tools/libraries/" path)
                    #t
                    (ci-any-exact? path
-                     '("tools/libraries.sld" "tools/libraries-tests.npl"
-                       "tools/export-origins.npl")))
+                     '("tools/libraries.sld" "tools/libraries-tests.scm"
+                       "tools/export-origins.scm")))
                (ci-add-flags '("libraries") enabled))
               ((string=? path "tools/check_full_compiler.sh")
                (ci-add-flags '("compiler") enabled))
@@ -122,7 +122,7 @@
               ((string=? path "tools/repl-suites.sld")
                (ci-add-flags '("repl") enabled))
               ((ci-any-exact? path
-                 '("tools/expect-runner.npl" "tools/run_r7rs_fixture.sh"))
+                 '("tools/expect-runner.scm" "tools/run_r7rs_fixture.sh"))
                (ci-add-flags '("fixtures" "repl") enabled))
               ; Unknown path: fail-safe to full verification.
               (else

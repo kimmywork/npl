@@ -1,5 +1,5 @@
 name=reader-brackets
-native=native.npl
+native=native.scm
 repl=repl.in
 repl-body=behavior.scm
 oracle=none

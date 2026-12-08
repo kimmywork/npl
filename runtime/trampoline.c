@@ -463,7 +463,7 @@ NplVal npl_call_cc(NplVal procedure)
  * npl_call_sync applies a registered function in value position: it supplies
  * the continuation itself and runs a nested trampoline. Compiled code uses it
  * only for library procedures that neither capture continuations nor call
- * user code (the public numeric aliases, compiler backend/numeric.npl).
+ * user code (the public numeric aliases, compiler backend/numeric.scm).
  *
  * A raise inside the callee must not run the caller's handler on the nested
  * trampoline: a handler that escapes (guard) would resume the caller's code

@@ -579,7 +579,7 @@ def benchmark_one(name, impl, spec, workdir, runs, warmup, timeout, bins, env):
     if not src:
         return None
     if impl == "npl":
-        src_path = os.path.join(workdir, f"{name}.npl")
+        src_path = os.path.join(workdir, f"{name}.scm")
         exe_path = os.path.join(workdir, f"{name}.exe" if IS_WIN else name)
         with open(src_path, "w", encoding="utf-8") as f:
             f.write(src)

@@ -13,7 +13,6 @@ customLanguages:
       x86_64-apple-darwin: .cache/ast-grep/scheme-macos-x86_64.dylib
       aarch64-apple-darwin: .cache/ast-grep/scheme-macos-arm64.dylib
     extensions:
-      - npl
       - sld
       - scm
     expandoChar: $

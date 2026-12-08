@@ -1,13 +1,13 @@
 # Verification
 
-The gate is driven by `tools/run-tests.npl`; `tools/run_tests.sh` is a
+The gate is driven by `tools/run-tests.scm`; `tools/run_tests.sh` is a
 compatibility wrapper that builds `nplc`/`npli`, sets the UTF-8 locale and
 native-package path, then runs the NPL runner.
 
 ```bash
 tools/run_tests.sh --skip-current-fixed-point   # no seed relay
 tools/run_tests.sh                              # includes the seed relay
-tools/run-tests.npl --skip-current-fixed-point  # direct npli invocation
+tools/run-tests.scm --skip-current-fixed-point  # direct npli invocation
 ```
 
 Runner options:
@@ -42,10 +42,10 @@ chain and stage0 were removed, and their freeze commits are recorded in
 | Property tests | `tests/property/` | deterministic generated inputs | `(npl test property)` |
 | Numeric oracle | `tests/numeric/` | exact numeric substrate against Guile | `(tools toolchain)` |
 | Upstream suite | `tests/chibi/` | independent chibi R7RS suite | `run_chibi_suite.sh` |
-| Library metadata | `(tools libraries)` | exports, imports, cycles, layering, alias re-exports, final export origins | `tools/run-tests.npl` |
-| Native link modes | `(tools link-modes)` | static/shared artifacts, dependencies, size and import footprint | `tools/run-tests.npl` |
-| Toolchain checks (NPL) | `(tools toolchain)` | current fixed point, GC, numeric oracle, driver, install, core consistency | `tools/run-tests.npl` |
-| Library test coverage | `(tools libraries)` | every exported name of the data libraries appears in a test | `tools/run-tests.npl` |
+| Library metadata | `(tools libraries)` | exports, imports, cycles, layering, alias re-exports, final export origins | `tools/run-tests.scm` |
+| Native link modes | `(tools link-modes)` | static/shared artifacts, dependencies, size and import footprint | `tools/run-tests.scm` |
+| Toolchain checks (NPL) | `(tools toolchain)` | current fixed point, GC, numeric oracle, driver, install, core consistency | `tools/run-tests.scm` |
+| Library test coverage | `(tools libraries)` | every exported name of the data libraries appears in a test | `tools/run-tests.scm` |
 | Toolchain checks (legacy) | `tools/check_*.sh` | full compiler, relay | shell adapters (remaining migration debt) |
 
 `tests/fixtures/` now contains both R7RS cases and NPL extension cases
@@ -57,7 +57,7 @@ manifest and `fixture.meta` describe the behavior, not an R7RS-only claim.
 
 `(npl test)` is an SRFI 64-compatible framework; `(srfi 64)` is an alias.
 The implementation is `lib/npl/test/core.scm`. Historical suites include
-`src/compiler/tests/framework.npl`, which includes the same core, so both
+`src/compiler/tests/framework.scm`, which includes the same core, so both
 import styles share one implementation.
 
 ```scheme
@@ -87,7 +87,7 @@ FAILED <suite> <failures>/<total>
 ```
 
 New suites can import `(npl test)` and call `finish-tests`; the old
-`(include "framework.npl")` form remains valid.
+`(include "framework.scm")` form remains valid.
 
 The implementation follows SRFI 64's immediate model. A later layer can add
 SRFI 269-style first-class `test`/`suite` definitions for filtering and
@@ -123,7 +123,7 @@ input. Failures report the generated values. `test-property-expect-fail`,
 `test-property-skip`, `test-property-error`, and
 `test-property-error-type` cover the other SRFI 252 outcomes.
 
-Add a property suite as `tests/property/<name>.npl`; the runner discovers it
+Add a property suite as `tests/property/<name>.scm`; the runner discovers it
 with `glob`.
 
 ## Expect fixtures
@@ -134,7 +134,7 @@ expect)` compiles and runs the native source, feeds the REPL transcript, runs
 the Guile oracle when requested, and compares all three surfaces.
 
 The implementation is `lib/npl/test/expect.sld`; the CLI is
-`tools/expect-runner.npl`. `tools/run_r7rs_fixture.sh` is a thin wrapper.
+`tools/expect-runner.scm`. `tools/run_r7rs_fixture.sh` is a thin wrapper.
 
 ### `fixture.meta`
 
@@ -154,7 +154,7 @@ The implementation is `lib/npl/test/expect.sld`; the CLI is
 
 ### Adding a fixture
 
-1. Create `tests/fixtures/<name>/` with `behavior.scm`, `native.npl`,
+1. Create `tests/fixtures/<name>/` with `behavior.scm`, `native.scm`,
    `repl.in`, `guile.scm` (unless `oracle=none`), `expected.out`,
    `expected.err`, and `fixture.meta`.
 2. Add `<name>` to `tests/fixtures/manifest.scm`. This is the only list to
@@ -195,7 +195,7 @@ table was removed.
    exception" for those and "rename one definition" for anything else.
    Listed overlaps are printed as notes. A listed name that no longer
    conflicts fails as stale, so the list only shrinks.
-   `npli tools/export-origins.npl` runs it standalone. The compiler reports
+   `npli tools/export-origins.scm` runs it standalone. The compiler reports
    a co-import of two such definitions as `conflicting imported binding:
    NAME (from (LIB A) and (LIB B))`.
 2. **Duplicate definitions** (`check-duplicate-definitions`). Every
@@ -212,7 +212,7 @@ table was removed.
 3. **Library test coverage** (`check-library-test-coverage`). Only test code
    counts: `tests/unit`, `tests/fixtures` (expect), `tests/property` (PBT),
    `src/compiler/tests` (without the negative fixtures), the evaluator's
-   `core-tests.npl`, and the gate's `report` forms in `tools/run-tests.npl`.
+   `core-tests.scm`, and the gate's `report` forms in `tools/run-tests.scm`.
    A local export is covered when it appears inside an assertion
    (`test-*`, `check*`, `assert`, `report`, fixture `write`). The target is
    80% of each library's local exports. Libraries still below it are listed
@@ -221,7 +221,7 @@ table was removed.
    gap becomes covered (remove it), or when the overall ratio falls below
    the recorded one. The uncovered-library ratio must stay below 30%.
 
-`tools/libraries-tests.npl` (run by npli in the gate) builds small library
+`tools/libraries-tests.scm` (run by npli in the gate) builds small library
 trees and shows each rule above firing, including the stale-exception and
 re-export cases.
 
@@ -244,7 +244,7 @@ over the bootstrap relay); each is a candidate for the same NPL helper API.
 ## Compiler suites and contracts
 
 `check_full_compiler.sh` remains the compiler acceptance adapter. It builds a
-compiler from `bootstrap/current.ssa` and runs `src/compiler/tests/*.npl`
+compiler from `bootstrap/current.ssa` and runs `src/compiler/tests/*.scm`
 through `(npl test)`, plus negative programs under `contracts/`,
 `reader-errors/`, and `macro-errors/`, SSA probes, and C-extension checks.
 

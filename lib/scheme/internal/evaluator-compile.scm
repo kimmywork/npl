@@ -1,5 +1,5 @@
 ; Closure compiler for npli (.agents/archive/design/design-evaluator.md). Each core form of the
-; shared frontend (tags in src/compiler/frontend/forms.npl) becomes, once, a
+; shared frontend (tags in src/compiler/frontend/forms.scm) becomes, once, a
 ; native procedure of the run-time frame. Locals are lexical addresses into
 ; frames #(parent value ...); globals are cells of the environment's table.
 ; Procedures, control operators, primitives, and errors are the native ones,
@@ -8,7 +8,7 @@
 ; Control conversion copies an if's continuation into both branches, so the
 ; code here avoids compound tests and non-tail one-armed ifs: either would
 ; duplicate the rest of the procedure (see src/compiler/frontend/
-; c-primitives.npl).
+; c-primitives.scm).
 
 (define EVAL-UNSPECIFIED (if #f #f))
 

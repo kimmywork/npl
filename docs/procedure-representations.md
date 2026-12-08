@@ -84,7 +84,7 @@ is safe.
   invoked successfully by the Scheme wrapper but rejected by the
   `BOX_CLOSURE`-only guard, even though SRFI 226 requires a procedure rather
   than a closure. The same defect class was present in five more guards.
-- `primitive-errors.npl` asserts `"application: not a procedure"` for applying
+- `primitive-errors.scm` asserts `"application: not a procedure"` for applying
   a non-procedure. All three application paths (`npl_tail_request_closure`,
   `npl_apply`, and `npl_apply_sync`) now accept every procedure representation
   and report `"application: not a procedure"` uniformly.

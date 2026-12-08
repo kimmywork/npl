@@ -3,7 +3,7 @@
  *
  * Generated NPL programs define `npl_stack_limit` (a QBE `thread data` TLS
  * slot), `npl_opaque_zero`, and the `npl_gc_stop_requested` world-stop flag
- * (plain QBE `data` slots) themselves; see src/compiler/backend/program.npl.
+ * (plain QBE `data` slots) themselves; see src/compiler/backend/program.scm.
  * The runtime declares all three extern, so a C program that links
  * libnpl_runtime.a directly without any generated IL — gc_stress,
  * numeric_stress, thread_test, safepoint_test — must supply them. All

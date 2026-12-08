@@ -152,7 +152,7 @@ exercises the shared native/`npli`/Guile fixtures, and checks the runtime and
 GC. The former frozen bootstrap chain is no longer built or checked; its
 artifacts and freeze commits are recorded in `docs/bootstrap.md`. The
 orchestrator is
-`tools/run-tests.npl`; fixture tests use `(npl test expect)`, unit tests use
+`tools/run-tests.scm`; fixture tests use `(npl test expect)`, unit tests use
 `(npl test)` / `(srfi 64)`, and property tests use `(npl test property)` /
 `(srfi 252)`. See [Verification](docs/testing.md) for stage details and
 fixture rules.

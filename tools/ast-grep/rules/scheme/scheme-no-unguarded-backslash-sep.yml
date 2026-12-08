@@ -7,12 +7,12 @@ note: >-
   backslash checks behind (npl_platform_feature \"windows\"),
   (platform-feature? 'windows), or (cond-expand (windows ...)).
 files:
-  - src/**/*.npl
+  - src/**/*.scm
   - lib/**/*.sld
   - lib/**/*.scm
 ignores:
-  - src/compiler/reader/lexer.npl
-  - src/compiler/backend/c-stubs.npl
+  - src/compiler/reader/lexer.scm
+  - src/compiler/backend/c-stubs.scm
   - src/compiler/tests/**
   - tests/**
 rule:

@@ -70,7 +70,7 @@ Then start the REPL:
 The prompt is `> `. To compile a program to a native executable:
 
 ```sh
-./build/bin/nplc hello.npl -o hello
+./build/bin/nplc hello.scm -o hello
 ./hello
 ```
 

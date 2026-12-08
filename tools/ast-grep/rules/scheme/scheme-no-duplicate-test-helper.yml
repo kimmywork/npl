@@ -16,17 +16,15 @@ note: >-
   raise-predicate has to be composed into a value, test-caught to inspect the
   condition, and test-equal for value equality.
   A helper whose semantics genuinely differ must take a distinct name (for
-  example error-irritants-any in runtime-errors.npl, which also reports
+  example error-irritants-any in runtime-errors.scm, which also reports
   non-error-object conditions, or raises-error-object? in
-  src/evaluator/core-tests.npl, which only counts error objects).
+  src/evaluator/core-tests.scm, which only counts error objects).
   tests/fixtures/** is deliberately not covered: those behavior.scm files are
   cross-implementation differential fixtures compared against a Guile oracle, so
   they must stay portable and standalone.
 files:
-  - src/compiler/tests/**/*.npl
   - src/compiler/tests/**/*.scm
-  - src/evaluator/**/*.npl
-  - tests/unit/**/*.npl
+  - src/evaluator/**/*.scm
   - tests/unit/**/*.scm
 rule:
   kind: list

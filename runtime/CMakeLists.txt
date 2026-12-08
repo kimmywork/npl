@@ -143,7 +143,7 @@ target_compile_options(npl_runtime_shared_objects PRIVATE
 )
 # The old NPL_RUNTIME_SHARED C macro selected who defined npl_stack_limit /
 # npl_opaque_zero.  The executable now owns both slots in every link mode
-# (program.npl); on Windows, npl_runtime_slots.o binds those executable-owned
+# (program.scm); on Windows, npl_runtime_slots.o binds those executable-owned
 # slots into libnpl_runtime.dll before main() runs.
 set_target_properties(npl_runtime_shared_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -181,7 +181,7 @@ else()
   target_link_libraries(npl_runtime_shared PUBLIC m)
   if(APPLE)
     # The generated executable owns the npl_stack_limit TLS slot and the
-    # npl_opaque_zero data slot (program.npl emits them).  The shared runtime
+    # npl_opaque_zero data slot (program.scm emits them).  The shared runtime
     # declares both extern and resolves them through the loader; every native
     # package reaches the same slots, never independent copies.
     target_link_options(npl_runtime_shared PRIVATE -undefined dynamic_lookup)

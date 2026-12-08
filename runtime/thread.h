@@ -8,7 +8,7 @@
  * below are registered as roots on their owning thread at attach time.
  *
  * The QBE-generated executable owns the `npl_stack_limit` TLS slot
- * (program.npl emits `export thread data`), and the runtime reaches that one
+ * (program.scm emits `export thread data`), and the runtime reaches that one
  * slot through the extern declaration in npl.h. Native packages and the
  * shared runtime never define an independent copy.
  *

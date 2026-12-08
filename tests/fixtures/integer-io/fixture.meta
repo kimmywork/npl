@@ -1,5 +1,5 @@
 name=r7rs-integer-io
-native=native.npl
+native=native.scm
 repl=repl.in
 guile=guile.scm
 expected-out=expected.out

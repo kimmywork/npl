@@ -265,7 +265,7 @@ NplVal npl_parameters_enter(NplVal parameters_value, NplVal values_value,
         exit(1);
     }
     if (!parameters->length) return npl_nil();
-    /* npl_wind_push runs in the before thunk's continuation (control.npl);
+    /* npl_wind_push runs in the before thunk's continuation (control.scm);
  * publish the extent key for it. A transfer never pushes a frame and
  * discards this at the start of its next step. */
     CTX->pending_extent_key = frames_value;

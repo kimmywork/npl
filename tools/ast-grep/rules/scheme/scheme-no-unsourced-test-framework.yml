@@ -1,11 +1,11 @@
 id: scheme-no-unsourced-test-framework
 language: scheme
 severity: error
-message: "This file calls a test-* framework form but never sources the framework; add (import (npl test)) or (include \"framework.npl\")."
+message: "This file calls a test-* framework form but never sources the framework; add (import (npl test)) or (include \"framework.scm\")."
 note: >-
   A suite that calls test-assert/test-equal/test-error/... must get those from
   lib/npl/test/core.scm, either through (import (npl test)) or through the
-  historical (include "framework.npl"). Defining a look-alike locally, or
+  historical (include "framework.scm"). Defining a look-alike locally, or
   relying on an implicit binding, silently diverges from the shared framework
   and its runner accounting.
   Deliberately NOT required of every test file: the native-only suites in
@@ -15,11 +15,9 @@ note: >-
   tests/chibi/chibi-test.sld implements chibi's own (chibi test) API rather than
   NPL's.
 files:
-  - src/compiler/tests/**/*.npl
   - src/compiler/tests/**/*.scm
-  - src/evaluator/**/*.npl
+  - src/evaluator/**/*.scm
   - src/repl/**/*.scm
-  - tests/**/*.npl
   - tests/**/*.scm
   - tests/**/*.sld
 ignores:
@@ -45,6 +43,6 @@ rule:
                   kind: symbol
                   nthChild: 2
                   regex: ^test$
-              # (include "framework.npl") / (include ".../test/core.scm")
+              # (include "framework.scm") / (include ".../test/core.scm")
               - kind: string
-                regex: (framework\.npl|test/core\.scm)
+                regex: (framework\.scm|test/core\.scm)
