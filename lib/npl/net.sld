@@ -64,9 +64,38 @@
       (id listener-id))
 
     (define-record-type <tcp-socket>
-      (make-tcp-socket id)
+      (%make-tcp-socket id rbuf rpos rlen)
       tcp-socket?
-      (id tcp-socket-id))
+      (id tcp-socket-id)
+      (rbuf tcp-socket-rbuf tcp-socket-rbuf-set!)
+      (rpos tcp-socket-rpos tcp-socket-rpos-set!)
+      (rlen tcp-socket-rlen tcp-socket-rlen-set!))
+
+    (define (make-tcp-socket id)
+      (%make-tcp-socket id #f 0 0))
+
+    (define RBUF-SIZE 8192)
+
+    (define (tcp-ensure-rbuf! sock)
+      (or (tcp-socket-rbuf sock)
+          (let ((bv (make-bytevector RBUF-SIZE)))
+            (tcp-socket-rbuf-set! sock bv)
+            bv)))
+
+    (define (raw-recv-blocking id bv start len)
+      (let loop ()
+        (let ((res (%net-recv id bv start len)))
+          (if (eq? res 'would-block)
+              (let ((w (wait-io id IO-READ #f)))
+                (if (< w 0) 0 (loop)))
+              res))))
+
+    (define (tcp-fill-buf! sock)
+      (let* ((buf (tcp-ensure-rbuf! sock))
+             (n (raw-recv-blocking (tcp-socket-id sock) buf 0 RBUF-SIZE)))
+        (tcp-socket-rpos-set! sock 0)
+        (tcp-socket-rlen-set! sock n)
+        n))
 
     (define-record-type <udp-socket>
       (make-udp-socket id)
@@ -147,8 +176,8 @@
            (%net-shutdown (socket-id-of sock "socket-shutdown") code)))))
 
     ;; Read up to `count` bytes (or into provided bytevector slice).
-    ;; Returns bytevector (or eof-object on clean EOF) when called with count,
-    ;; or number of bytes read (0 on EOF) when called with (sock bv start len).
+    ;; Drains any buffered bytes from <tcp-socket> first so mixed
+    ;; socket-read-line / socket-read / socket-read-exact stay byte-accurate.
     (define socket-read
       (case-lambda
         ((sock count)
@@ -159,15 +188,15 @@
              ((= n count) bv)
              (else (bytevector-copy bv 0 n)))))
         ((sock bv start len)
-         (let ((id (socket-id-of sock "socket-read")))
-           (let loop ()
-             (let ((res (%net-recv id bv start len)))
-               (if (eq? res 'would-block)
-                   (let ((w (wait-io id IO-READ #f)))
-                     (if (< w 0)
-                         0
-                         (loop)))
-                   res)))))))
+         (if (and (tcp-socket? sock)
+                  (< (tcp-socket-rpos sock) (tcp-socket-rlen sock)))
+             (let* ((rpos (tcp-socket-rpos sock))
+                    (avail (- (tcp-socket-rlen sock) rpos))
+                    (take (if (< len avail) len avail)))
+               (bytevector-copy! bv start (tcp-socket-rbuf sock) rpos (+ rpos take))
+               (tcp-socket-rpos-set! sock (+ rpos take))
+               take)
+             (raw-recv-blocking (socket-id-of sock "socket-read") bv start len)))))
 
     (define socket-write
       (case-lambda
@@ -208,30 +237,79 @@
                         (error "socket-read-exact: unexpected EOF" offset count))
                     (loop (+ offset n))))))))
 
-    ;; Read one CRLF- or LF-terminated line (strips trailing \r\n or \n).
-    ;; Returns eof-object if EOF before any bytes are read.
+    ;; Buffered CRLF- or LF-terminated line reader.
+    ;; Scans the 8KB socket read buffer directly (1 recv per chunk, zero consing).
+    (define (find-lf bv start end)
+      (let loop ((i start))
+        (cond
+          ((>= i end) #f)
+          ((= (bytevector-u8-ref bv i) 10) i)
+          (else (loop (+ i 1))))))
+
+    (define (strip-cr bv start end)
+      (if (and (> end start) (= (bytevector-u8-ref bv (- end 1)) 13))
+          (- end 1)
+          end))
+
     (define socket-read-line
       (case-lambda
         ((sock) (socket-read-line sock 65536))
         ((sock max-len)
-         (let ((one (make-bytevector 1)))
-           (let loop ((acc '()) (len 0))
-             (if (> len max-len)
-                 (error "socket-read-line: line exceeds max-len" max-len)
-                 (let ((n (socket-read sock one 0 1)))
-                   (cond
-                     ((= n 0)
-                      (if (null? acc)
-                          (eof-object)
-                          (utf8->string (apply bytevector (reverse acc)))))
-                     ((= (bytevector-u8-ref one 0) 10) ; \n
-                      (let ((bytes (if (and (pair? acc) (= (car acc) 13))
-                                       (reverse (cdr acc))
-                                       (reverse acc))))
-                        (utf8->string (apply bytevector bytes))))
-                     (else
-                      (loop (cons (bytevector-u8-ref one 0) acc)
-                            (+ len 1)))))))))))
+         (unless (tcp-socket? sock)
+           (error "socket-read-line: expected a tcp-socket" sock))
+         (let ((rpos (tcp-socket-rpos sock))
+               (rlen (tcp-socket-rlen sock)))
+           ;; Fast path: buffer already has a complete line
+           (let ((nl (and (< rpos rlen)
+                          (find-lf (tcp-socket-rbuf sock) rpos rlen))))
+             (if nl
+                 (let* ((buf (tcp-socket-rbuf sock))
+                        (end (strip-cr buf rpos nl)))
+                   (tcp-socket-rpos-set! sock (+ nl 1))
+                   (utf8->string (bytevector-copy buf rpos end)))
+                 ;; Slow path: fill buffer (and stitch chunks only if line wraps)
+                 (let ((out #f) (total 0))
+                   (let loop ()
+                     (let ((pos (tcp-socket-rpos sock))
+                           (len (tcp-socket-rlen sock)))
+                       (cond
+                         ((< pos len)
+                          (let* ((buf (tcp-socket-rbuf sock))
+                                 (found (find-lf buf pos len)))
+                            (if found
+                                (let ((seg-len (- found pos)))
+                                  (when (> (+ total seg-len) max-len)
+                                    (error "socket-read-line: line exceeds max-len" max-len))
+                                  (tcp-socket-rpos-set! sock (+ found 1))
+                                  (if (not out)
+                                      (utf8->string
+                                        (bytevector-copy buf pos (strip-cr buf pos found)))
+                                      (begin
+                                        (write-bytevector buf out pos found)
+                                        (let* ((full (get-output-bytevector out))
+                                               (flen (bytevector-length full))
+                                               (end (strip-cr full 0 flen)))
+                                          (utf8->string
+                                            (if (= end flen) full (bytevector-copy full 0 end)))))))
+                                (begin
+                                  (when (> (+ total (- len pos)) max-len)
+                                    (error "socket-read-line: line exceeds max-len" max-len))
+                                  (unless out (set! out (open-output-bytevector)))
+                                  (write-bytevector buf out pos len)
+                                  (set! total (+ total (- len pos)))
+                                  (tcp-socket-rpos-set! sock len)
+                                  (loop)))))
+                         (else
+                          (let ((n (tcp-fill-buf! sock)))
+                            (if (= n 0)
+                                (if (not out)
+                                    (eof-object)
+                                    (let* ((full (get-output-bytevector out))
+                                           (flen (bytevector-length full))
+                                           (end (strip-cr full 0 flen)))
+                                      (utf8->string
+                                        (if (= end flen) full (bytevector-copy full 0 end)))))
+                                (loop))))))))))))))
 
     ;; UDP API
     (define udp-open

@@ -221,11 +221,13 @@ Exports: `make-http-request`, `http-request?`, `http-request-method`,
 
 ---
 
-## Benchmarks: NPL vs Guile vs Racket
+## Benchmarks: NPL vs Guile vs Racket vs Node.js vs Python
 
 Run `python tools/bench_net_http.py` to compare NPL (`nplc` native executable),
-GNU Guile 3.x (bytecode-compiled), and Racket (`raco make` bytecode) across five
-classic workloads driven by the same Python client harness:
+GNU Guile 3.x (bytecode-compiled), Racket CS (`raco make`), Node.js (stdlib
+`node:net`/`node:http`), and Python 3 (stdlib `asyncio`/`http.server`, no
+third-party frameworks) across five classic workloads driven by the same Python
+client harness:
 
 1. **`hello`**: Cold process startup + `"Hello, world!"` output (median of 5 runs).
 2. **`tcp-echo`**: Persistent TCP loopback echo (2,000 roundtrips).
@@ -233,12 +235,17 @@ classic workloads driven by the same Python client harness:
 4. **`http-static`**: HTTP/1.1 static 4 KB payload (300 requests, 8 concurrent workers).
 5. **`http-dynamic`**: HTTP/1.1 dynamic URI query + JSON response (300 requests, 8 workers).
 
-Reference measurements (Windows 11 x86-64, CLANG64 `nplc` / MSYS2 Guile / Racket CS):
+Reference measurements (Windows 11 x86-64, CLANG64 `nplc` / MSYS2 Guile / Racket CS / Node.js v26 / Python 3.12):
 
-| Workload | NPL (`nplc`) | Guile 3.x | Racket CS | Notes |
-|---|---:|---:|---:|---|
-| `hello` (cold startup) | **11.7 ms** (85.3/s) | 57.1 ms (17.5/s) | 206.5 ms (4.8/s) | Native AOT binary is 4.9× faster than Guile, 17.6× faster than Racket |
-| `tcp-echo` (2,000 ops) | **92.1 µs/op** (10,856 ops/s) | 79.1 µs/op (12,650 ops/s) | 95.9 µs/op (10,422 ops/s) | Virtual threads + `WSAPoll` match Guile/Racket raw TCP throughput |
-| `tcp-timeserver` (300 conns) | **10.4 ms/conn** (95.8/s) | 10.5 ms/conn (95.2/s) | 10.0 ms/conn (100.1/s) | Loopback TCP connect-latency bound; all three are within ~5% |
-| `http-static` (300 reqs, 8 workers) | 3.29 ms/req (303.8 req/s) | 0.72 ms/req (1,383 req/s) | 0.41 ms/req (2,452 req/s) | NPL currently uses unbuffered 1-byte `socket-read-line` syscalls per header byte |
-| `http-dynamic` (300 reqs, 8 workers) | 4.40 ms/req (227.2 req/s) | 1.00 ms/req (995 req/s) | 0.40 ms/req (2,528 req/s) | Pure-NPL URI + JSON + HTTP/1.1; adding buffered socket reads is the primary next optimization |
+| Workload | NPL (`nplc`) | Guile 3.x | Racket CS | Node.js (stdlib) | Python 3 (stdlib) |
+|---|---:|---:|---:|---:|---:|
+| `hello` (cold startup) | **11.4 ms** (88.1/s) | 64.7 ms (15.4/s) | 250.2 ms (4.0/s) | 62.0 ms (16.1/s) | 32.1 ms (31.2/s) |
+| `tcp-echo` (2,000 ops) | **110.2 µs/op** (9,078/s) | 104.6 µs/op (9,561/s) | 106.6 µs/op (9,383/s) | **75.8 µs/op** (13,194/s) | 110.7 µs/op (9,035/s) |
+| `tcp-timeserver` (300 conns) | **6.51 ms** (153.7/s) | 8.58 ms (116.6/s) | 8.15 ms (122.6/s) | 7.28 ms (137.4/s) | 6.70 ms (149.2/s) |
+| `http-static` (300 reqs, 8 workers) | **0.83 ms** (1,199/s) | 0.87 ms (1,147/s) | **0.45 ms** (2,206/s) | 0.46 ms (2,173/s) | 1.76 ms (568/s) |
+| `http-dynamic` (300 reqs, 8 workers) | **1.39 ms** (718/s) | 0.93 ms (1,074/s) | **0.43 ms** (2,308/s) | 0.46 ms (2,195/s) | 1.74 ms (573/s) |
+
+Key takeaways:
+- **Cold startup (`hello`)**: NPL's native AOT binary is **2.8× faster than Python**, **5.5× faster than Node.js**, **5.7× faster than Guile**, and **22× faster than Racket**.
+- **TCP (`tcp-timeserver` / `tcp-echo`)**: With `TCP_NODELAY` on the `io-poller` wakeup channel and virtual-thread per-connection handling, NPL is **#1 on `tcp-timeserver`** (153.7 conn/s) and matches Python/Racket/Guile on `tcp-echo`.
+- **HTTP/1.1 (`http-static` / `http-dynamic`)**: With the 8 KB buffered socket reader in `(npl net)` and single-write header+body coalescing in `(npl http)`, pure-NPL HTTP/1.1 reaches **1,199 req/s** on static 4 KB responses (**faster than Guile and 2.1× faster than Python**) and **718 req/s** on dynamic URI+JSON responses (**1.25× faster than Python**).

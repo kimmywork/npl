@@ -88,26 +88,32 @@
         ((500) "Internal Server Error")
         (else "OK")))
 
-    ;; ---- Header Helpers (case-insensitive) ----
+    ;; ---- Header Helpers (allocation-free ASCII case-insensitive compare) ----
+
+    (define (ci-string=? a b)
+      (let ((la (string-length a)))
+        (and (= la (string-length b))
+             (let loop ((i 0))
+               (or (= i la)
+                   (and (char-ci=? (string-ref a i) (string-ref b i))
+                        (loop (+ i 1))))))))
 
     (define (http-header-ref headers name)
-      (let ((target (string-downcase name)))
-        (let loop ((xs headers))
-          (cond
-            ((null? xs) #f)
-            ((string=? (string-downcase (caar xs)) target) (cdar xs))
-            (else (loop (cdr xs)))))))
+      (let loop ((xs headers))
+        (cond
+          ((null? xs) #f)
+          ((ci-string=? (caar xs) name) (cdar xs))
+          (else (loop (cdr xs))))))
 
     (define (http-header-set headers name value)
-      (let ((target (string-downcase name)))
-        (let loop ((xs headers) (acc '()) (found #f))
-          (cond
-            ((null? xs)
-             (reverse (if found acc (cons (cons name value) acc))))
-            ((string=? (string-downcase (caar xs)) target)
-             (loop (cdr xs) (cons (cons name value) acc) #t))
-            (else
-             (loop (cdr xs) (cons (car xs) acc) found))))))
+      (let loop ((xs headers) (acc '()) (found #f))
+        (cond
+          ((null? xs)
+           (reverse (if found acc (cons (cons name value) acc))))
+          ((ci-string=? (caar xs) name)
+           (loop (cdr xs) (cons (cons name value) acc) #t))
+          (else
+           (loop (cdr xs) (cons (car xs) acc) found)))))
 
     (define (string-trim s)
       (let ((len (string-length s)))
@@ -198,12 +204,13 @@
 
     (define (write-headers-and-body sock start-line headers body)
       (let* ((body-bv (ensure-bv body))
+             (blen (bytevector-length body-bv))
              (te (http-header-ref headers "transfer-encoding"))
-             (chunked? (and te (string=? (string-downcase (string-trim te)) "chunked")))
+             (chunked? (and te (ci-string=? (string-trim te) "chunked")))
              (hdrs (if (or chunked? (http-header-ref headers "content-length"))
                        headers
                        (http-header-set headers "Content-Length"
-                                        (number->string (bytevector-length body-bv)))))
+                                        (number->string blen))))
              (out (open-output-string)))
         (write-string start-line out)
         (write-string "\r\n" out)
@@ -215,18 +222,29 @@
             (write-string "\r\n" out))
           hdrs)
         (write-string "\r\n" out)
-        (socket-write-all sock (get-output-string out))
-        (if chunked?
-            (begin
-              (when (> (bytevector-length body-bv) 0)
-                (socket-write-all
-                  sock
-                  (string-append (number->string (bytevector-length body-bv) 16) "\r\n"))
-                (socket-write-all sock body-bv)
-                (socket-write-all sock "\r\n"))
-              (socket-write-all sock "0\r\n\r\n"))
-            (when (> (bytevector-length body-bv) 0)
-              (socket-write-all sock body-bv)))))
+        (let ((hdr-bv (string->utf8 (get-output-string out))))
+          (cond
+            (chunked?
+             (socket-write-all sock hdr-bv)
+             (when (> blen 0)
+               (socket-write-all
+                 sock
+                 (string-append (number->string blen 16) "\r\n"))
+               (socket-write-all sock body-bv)
+               (socket-write-all sock "\r\n"))
+             (socket-write-all sock "0\r\n\r\n"))
+            ((= blen 0)
+             (socket-write-all sock hdr-bv))
+            ((<= blen 65536)
+             ;; Coalesce headers + body into one send() syscall
+             (let* ((hlen (bytevector-length hdr-bv))
+                    (pkt (make-bytevector (+ hlen blen))))
+               (bytevector-copy! pkt 0 hdr-bv 0 hlen)
+               (bytevector-copy! pkt hlen body-bv 0 blen)
+               (socket-write-all sock pkt)))
+            (else
+             (socket-write-all sock hdr-bv)
+             (socket-write-all sock body-bv))))))
 
     ;; ---- HTTP/1.1 Client ----
 

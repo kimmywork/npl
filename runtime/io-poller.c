@@ -330,6 +330,11 @@ static int init_win_wakeup(void)
     u_long nb = 1;
     ioctlsocket(g_wake_rd, FIONBIO, &nb);
     ioctlsocket(g_wake_wr, FIONBIO, &nb);
+    int nodelay = 1;
+    (void)setsockopt(g_wake_wr, IPPROTO_TCP, TCP_NODELAY,
+                     (const char *)&nodelay, sizeof(nodelay));
+    (void)setsockopt(g_wake_rd, IPPROTO_TCP, TCP_NODELAY,
+                     (const char *)&nodelay, sizeof(nodelay));
     return 0;
 }
 #endif

@@ -36,6 +36,8 @@ DEFAULT_NPLC = os.path.join(
 DEFAULT_GUILE = r"D:\msys64\usr\bin\guile.exe" if IS_WIN else "guile"
 DEFAULT_RACKET = r"D:\Tools\Racket\racket.exe" if IS_WIN else "racket"
 DEFAULT_RACO = r"D:\Tools\Racket\raco.exe" if IS_WIN else "raco"
+DEFAULT_NODE = "node"
+DEFAULT_PYTHON = sys.executable
 
 STATIC_BODY = ("NPL static benchmark payload line 0123456789abcdef\n" * 84).encode("utf-8")
 
@@ -85,6 +87,16 @@ def build_program(impl, name, code, workdir, bins, env):
         if res.returncode != 0:
             raise RuntimeError(f"raco make failed: {res.stderr or res.stdout}")
         return [bins["racket"], src]
+    elif impl == "node":
+        src = os.path.join(workdir, f"{name}.mjs")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        return [bins["node"], src]
+    elif impl == "python":
+        src = os.path.join(workdir, f"{name}.py")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        return [bins["python"], src]
     raise ValueError(impl)
 
 
@@ -123,6 +135,8 @@ HELLO_SOURCES = {
     "npl": '(import (scheme base) (scheme write))\n(display "Hello, world!\\n")\n',
     "guile": '(display "Hello, world!\\n")\n',
     "racket": '#lang racket/base\n(displayln "Hello, world!")\n',
+    "node": 'process.stdout.write("Hello, world!\\n");\n',
+    "python": 'print("Hello, world!")\n',
 }
 
 TCP_ECHO_SOURCES = {
@@ -192,6 +206,45 @@ TCP_ECHO_SOURCES = {
       (close-output-port out)))
   (loop))
 """,
+    "node": """
+import net from 'node:net';
+const srv = net.createServer((sock) => {
+  sock.setNoDelay(true);
+  let buf = '';
+  sock.on('data', (chunk) => {
+    buf += chunk.toString('utf8');
+    let idx;
+    while ((idx = buf.indexOf('\\n')) !== -1) {
+      const line = buf.slice(0, idx + 1);
+      buf = buf.slice(idx + 1);
+      sock.write(line);
+    }
+  });
+});
+srv.listen(0, '127.0.0.1', () => {
+  process.stdout.write(`READY ${srv.address().port}\\n`);
+});
+""",
+    "python": """
+import asyncio
+async def handle(reader, writer):
+    try:
+        while True:
+            line = await reader.readline()
+            if not line:
+                break
+            writer.write(line)
+            await writer.drain()
+    finally:
+        writer.close()
+async def main():
+    srv = await asyncio.start_server(handle, '127.0.0.1', 0)
+    port = srv.sockets[0].getsockname()[1]
+    print(f'READY {port}', flush=True)
+    async with srv:
+        await srv.serve_forever()
+asyncio.run(main())
+""",
 }
 
 TCP_TIMESERVER_SOURCES = {
@@ -246,6 +299,29 @@ TCP_TIMESERVER_SOURCES = {
       (close-input-port in)
       (close-output-port out)))
   (loop))
+""",
+    "node": """
+import net from 'node:net';
+const srv = net.createServer((sock) => {
+  sock.end(`${Math.floor(Date.now() / 1000)}\\n`);
+});
+srv.listen(0, '127.0.0.1', () => {
+  process.stdout.write(`READY ${srv.address().port}\\n`);
+});
+""",
+    "python": """
+import asyncio, time
+async def handle(reader, writer):
+    writer.write(f'{int(time.time())}\\n'.encode('ascii'))
+    await writer.drain()
+    writer.close()
+async def main():
+    srv = await asyncio.start_server(handle, '127.0.0.1', 0)
+    port = srv.sockets[0].getsockname()[1]
+    print(f'READY {port}', flush=True)
+    async with srv:
+        await srv.serve_forever()
+asyncio.run(main())
 """,
 }
 
@@ -325,6 +401,36 @@ def make_http_static_sources(static_file_path):
       (close-input-port in)
       (close-output-port out)))
   (loop))
+""",
+        "node": f"""
+import http from 'node:http';
+import fs from 'node:fs';
+const payload = fs.readFileSync("{sf_racket}");
+const srv = http.createServer((req, res) => {{
+  res.writeHead(200, {{ 'Content-Type': 'text/plain', 'Content-Length': payload.length }});
+  res.end(payload);
+}});
+srv.listen(0, '127.0.0.1', () => {{
+  process.stdout.write(`READY ${{srv.address().port}}\\n`);
+}});
+""",
+        "python": f"""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+with open("{sf_racket}", "rb") as f:
+    PAYLOAD = f.read()
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *args): pass
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(PAYLOAD)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(PAYLOAD)
+srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+print(f"READY {{srv.server_address[1]}}", flush=True)
+srv.serve_forever()
 """,
     }
 
@@ -425,6 +531,42 @@ HTTP_DYNAMIC_SOURCES = {
       (close-output-port out)))
   (loop))
 """,
+    "node": """
+import http from 'node:http';
+const srv = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://127.0.0.1');
+  const name = u.searchParams.get('name') ?? 'anon';
+  const n = Number.parseInt(u.searchParams.get('n') ?? '0', 10) || 0;
+  const body = Buffer.from(JSON.stringify({ greeting: `hello ${name}`, n, square: n * n }));
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length });
+  res.end(body);
+});
+srv.listen(0, '127.0.0.1', () => {
+  process.stdout.write(`READY ${srv.address().port}\\n`);
+});
+""",
+    "python": """
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *args): pass
+    def do_GET(self):
+        q = parse_qs(urlparse(self.path).query)
+        name = q.get("name", ["anon"])[0]
+        n = int(q.get("n", ["0"])[0])
+        body = json.dumps({"greeting": f"hello {name}", "n": n, "square": n * n}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+print(f"READY {srv.server_address[1]}", flush=True)
+srv.serve_forever()
+""",
 }
 
 
@@ -512,11 +654,16 @@ def main():
     parser.add_argument("--guile", default=DEFAULT_GUILE)
     parser.add_argument("--racket", default=DEFAULT_RACKET)
     parser.add_argument("--raco", default=DEFAULT_RACO)
+    parser.add_argument("--node", default=DEFAULT_NODE)
+    parser.add_argument("--python", default=DEFAULT_PYTHON)
     parser.add_argument("--impl", default="")
     parser.add_argument("--json-out", default="")
     args = parser.parse_args()
 
-    bins = {"nplc": args.nplc, "guile": args.guile, "racket": args.racket, "raco": args.raco}
+    bins = {
+        "nplc": args.nplc, "guile": args.guile, "racket": args.racket,
+        "raco": args.raco, "node": args.node, "python": args.python,
+    }
     env = os.environ.copy()
     if IS_WIN:
         env["PATH"] = r"D:\msys64\clang64\bin;" + env.get("PATH", "")
@@ -531,6 +678,10 @@ def main():
             os.path.exists(bins["raco"]) or shutil.which(bins["raco"])
         ):
             impls.append("racket")
+        if os.path.exists(bins["node"]) or shutil.which(bins["node"]):
+            impls.append("node")
+        if os.path.exists(bins["python"]) or shutil.which(bins["python"]):
+            impls.append("python")
 
     results = {"meta": {"platform": platform.platform(), "cpus": os.cpu_count()}, "workloads": {}}
 
