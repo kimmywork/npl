@@ -184,6 +184,10 @@
         (atomic-flag-clear! waiting (memory-order relaxed))
         (thread-yield!)
         (spin)))
+    ;; Acquiring `m` guarantees `worker` has atomically released `m` and
+    ;; entered the `cv` wait under the scheduler lock before `thread-interrupt!`.
+    (mutex-lock! m)
+    (mutex-unlock! m)
     (thread-interrupt! worker
       (lambda () (atomic-flag-test-and-set! woke (memory-order release))))
     (let ((spec (thread-join! worker))
