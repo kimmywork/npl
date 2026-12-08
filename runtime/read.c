@@ -303,12 +303,8 @@ NplVal npl_read_token_datum(NplDatumReader *reader, int first)
         int code = npl_reader_peek(reader);
         if (code == '|') {
             (void)npl_reader_get(reader);
-            if (!barred) {
-                push_unbarred_chunk(reader, buffer, unbarred);
-                barred = 1;
-            } else {
-                push_unbarred_chunk(reader, buffer, unbarred);
-            }
+            push_unbarred_chunk(reader, buffer, unbarred);
+            barred = 1;
             read_bar_symbol_part(reader, buffer);
         } else if (npl_datum_delimiter(code)) {
             break;

@@ -322,12 +322,11 @@ static int win32_getenv_utf8(const wchar_t *name, char *buf, size_t cap)
     if (n == 0 || n > MAX_PATH) return 0;
     char *u = wide_to_utf8(wbuf);
     if (!u) return 0;
-    if (u[0] == '\0') {
+    if (u[0] == '\0' || cap == 0 || strlen(u) >= cap) {
         free(u);
         return 0;
     }
-    strncpy(buf, u, cap - 1);
-    buf[cap - 1] = '\0';
+    memcpy(buf, u, strlen(u) + 1);
     free(u);
     return 1;
 }

@@ -149,6 +149,8 @@ NplVal npl_intern_static_symbol(NplVal symbol)
     if (result == 0) {   /* empty slot */
         *slot = symbol;
         g_symbol_count++;
+        if (!(npl_header(symbol)->flags & NPL_FLAG_LITERAL))
+            record_young_interned(symbol);
         result = symbol;
     }
     npl_shared_unlock();
@@ -286,6 +288,8 @@ NplVal npl_intern_static_keyword(NplVal keyword)
     if (result == 0) {
         *slot = keyword;
         g_keyword_count++;
+        if (!(npl_header(keyword)->flags & NPL_FLAG_LITERAL))
+            record_young_interned(keyword);
         result = keyword;
     }
     npl_shared_unlock();
