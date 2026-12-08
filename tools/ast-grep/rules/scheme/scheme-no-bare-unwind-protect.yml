@@ -1,0 +1,28 @@
+id: scheme-no-bare-unwind-protect
+language: scheme
+severity: error
+message: "unwind-protect must wrap its protected expression in call-with-continuation-barrier (SRFI 226)."
+note: >-
+  Second-pass audit P1 (lib/npl/control.sld): expanding unwind-protect to a
+  bare dynamic-wind allows re-entering a continuation captured inside the
+  protected body, running cleanup expressions multiple times instead of
+  raising &continuation.
+files:
+  - lib/**/*.sld
+  - lib/**/*.scm
+rule:
+  kind: list
+  all:
+    - has:
+        kind: symbol
+        regex: ^define-syntax$
+        nthChild: 1
+    - has:
+        kind: symbol
+        regex: ^unwind-protect$
+        nthChild: 2
+    - not:
+        has:
+          kind: symbol
+          regex: ^call-with-continuation-barrier$
+          stopBy: end

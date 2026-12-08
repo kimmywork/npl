@@ -284,10 +284,11 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
     argv = context.arguments;
     if (setjmp(context.unwind) != 0) {
         /* A primitive error unwound to here: its handler call is pending.
-         * Release only locks and cleanup buffers acquired inside this
-         * trampoline so outer C callers keep their own frames intact. */
+         * Release only locks, cleanup buffers, and GC roots acquired inside
+         * this trampoline so outer C callers keep their own frames intact. */
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
+        npl_gc_restore_root_count_internal(context.root_count);
         NPL_STACK_LIMIT_SET(context.stack_limit);
         CTX->current_segment = context.saved_segment;
         function = context.function;
@@ -427,6 +428,7 @@ NplVal npl_call_cc(NplVal procedure)
     frame->saved_stack_limit = NPL_STACK_LIMIT_GET();
     int saved_shared = npl_shared_depth();
     int saved_cleanup = npl_cleanup_depth();
+    size_t saved_roots = npl_gc_root_count_internal();
 
     NplVal result;
     if (setjmp(frame->jump) == 0) {
@@ -438,6 +440,7 @@ NplVal npl_call_cc(NplVal procedure)
         tail_buffers_release_to(frame->saved_tail_buffers);
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
+        npl_gc_restore_root_count_internal(saved_roots);
         result = frame->value;
         NPL_STACK_LIMIT_SET(frame->saved_stack_limit);
     }

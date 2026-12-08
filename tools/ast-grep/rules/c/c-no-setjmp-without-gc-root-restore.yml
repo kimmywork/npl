@@ -1,0 +1,39 @@
+id: c-no-setjmp-without-gc-root-restore
+language: c
+severity: error
+message: "A function with a setjmp() landing in runtime/ must restore the GC root count with npl_gc_restore_root_count_internal()."
+note: >-
+  Second-pass audit P0 (runtime/thread-entry.c npl_thread_entry): a longjmp
+  unwinds C frames that called npl_gc_root(&local), leaving dead stack pointers
+  in context->roots[]. Any subsequent allocation after the setjmp landing can
+  trigger GC and dereference those dead stack slots. Save
+  npl_gc_root_count_internal() before setjmp and restore it via
+  npl_gc_restore_root_count_internal() on the landing path.
+files:
+  - runtime/**/*.c
+ignores:
+  - runtime/*_test.c
+  - runtime/*_stress.c
+rule:
+  kind: function_definition
+  all:
+    - has:
+        kind: call_expression
+        all:
+          - has:
+              field: function
+              kind: identifier
+              regex: ^setjmp$
+          - not:
+              has:
+                field: arguments
+                regex: registers
+        stopBy: end
+    - not:
+        has:
+          kind: call_expression
+          has:
+            field: function
+            kind: identifier
+            regex: ^npl_gc_restore_root_count_internal$
+          stopBy: end

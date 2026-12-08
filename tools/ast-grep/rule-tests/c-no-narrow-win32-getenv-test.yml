@@ -1,0 +1,11 @@
+id: c-no-narrow-win32-getenv
+valid:
+  - |
+    DWORD ok(wchar_t *buf, DWORD cap) {
+        return GetEnvironmentVariableW(L"TEMP", buf, cap);
+    }
+invalid:
+  - |
+    const char *bad(void) {
+        return getenv("TEMP");
+    }

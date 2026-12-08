@@ -387,8 +387,16 @@
 (define (mapping-partition predicate mapping)
   (assume (procedure? predicate))
   (assume (mapping? mapping))
-  (values (mapping-filter predicate mapping)
-      (mapping-remove predicate mapping)))
+  (let* ((comp (mapping-key-comparator mapping))
+         (result
+           (mapping-fold
+             (lambda (key value acc)
+               (if (predicate key value)
+                   (cons (mapping-set (car acc) key value) (cdr acc))
+                   (cons (car acc) (mapping-set (cdr acc) key value))))
+             (cons (make-empty-mapping comp) (make-empty-mapping comp))
+             mapping)))
+    (values (car result) (cdr result))))
 
 (define (mapping-partition! . args) (apply mapping-partition args))
 

@@ -1,0 +1,18 @@
+id: c-no-setjmp-without-gc-root-restore
+valid:
+  - |
+    void safe_landing(jmp_buf buf) {
+        size_t saved = npl_gc_root_count_internal();
+        if (setjmp(buf) == 0) {
+            run_body();
+        }
+        npl_gc_restore_root_count_internal(saved);
+    }
+invalid:
+  - |
+    void unsafe_landing(jmp_buf buf) {
+        if (setjmp(buf) == 0) {
+            run_body();
+        }
+        npl_alloc_object(16);
+    }

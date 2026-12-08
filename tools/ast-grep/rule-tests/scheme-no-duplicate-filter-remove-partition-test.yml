@@ -1,0 +1,13 @@
+id: scheme-no-duplicate-filter-remove-partition
+valid:
+  - |
+    (define (set-partition pred s)
+      (let ((yes (set)) (no (set)))
+        (values yes no)))
+invalid:
+  - |
+    (define (set-partition pred s)
+      (values (set-filter pred s) (set-remove pred s)))
+  - |
+    (define (bag-partition pred b)
+      (values (bag-filter pred b) (bag-remove pred b)))

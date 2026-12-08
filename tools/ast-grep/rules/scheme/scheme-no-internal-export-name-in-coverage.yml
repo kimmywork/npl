@@ -1,0 +1,22 @@
+id: scheme-no-internal-export-name-in-coverage
+language: scheme
+severity: error
+message: "Do not map export-internal-name as the covered export list; check definitions against export-internal-name and emit export-external-name."
+note: >-
+  Audit P1 (tools/libraries/coverage.scm coverage-local-exports): for
+  (rename internal external) exports, mapping export-internal-name causes
+  coverage to search test files for private internal names (e.g. char-ci-equal)
+  instead of the public exported names (char-ci=?).
+files:
+  - tools/libraries/coverage.scm
+rule:
+  kind: list
+  all:
+    - has:
+        kind: symbol
+        regex: ^map$
+        nthChild: 1
+    - has:
+        kind: symbol
+        regex: ^export-internal-name$
+        nthChild: 2

@@ -1,0 +1,10 @@
+id: scheme-no-internal-export-name-in-coverage
+valid:
+  - |
+    (if (member (export-internal-name spec) defs)
+        (cons (export-external-name spec) out)
+        out)
+invalid:
+  - |
+    (let ((exports (map export-internal-name (car parsed))))
+      exports)
