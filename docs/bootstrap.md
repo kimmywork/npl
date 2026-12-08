@@ -21,17 +21,27 @@ under `bootstrap/`. They are not the mechanical relocation commits.
 
 ## Recovery
 
+Extract into a scratch directory outside the checkout so the live `runtime/`
+and other current sources are never overwritten (a `tar -x` at the repository
+root would also leave stale files behind, producing a mixed tree):
+
 ```bash
+REPO=/path/to/npl          # the checkout
+RESTORE=$(mktemp -d)       # outside the checkout, e.g. /tmp/tmp.XXXXXXXX
+cd "$RESTORE"
+
 # Canonical QBE seed and frozen compiler sources (both last changed at 95837e1):
-git archive 95837e1 bootstrap/bootstrap.ssa bootstrap/compiler | tar -x
+git -C "$REPO" archive 95837e1 bootstrap/bootstrap.ssa bootstrap/compiler | tar -x
 
 # Frozen runtime: source tree at 43d2a14 ...
-git archive 43d2a14 runtime | tar -x
-# ... or the exact materialized copy (frozen build config included):
-git archive fec54fb bootstrap/runtime | tar -x
+git -C "$REPO" archive 43d2a14 runtime | tar -x
+# ... or the exact materialized copy, including the frozen build config. Use
+# e08bee1 (not fec54fb): e08bee1 is where error.c took its final form.
+git -C "$REPO" archive e08bee1 bootstrap/runtime | tar -x
 
-# Frozen stage0 (last content change before the move):
-git archive fec54fb stage0 | tar -x
+# Frozen stage0 as a complete tree (including tools/), plus the check script
+# that the stage0 runner calls. Archive the post-move commit so paths line up:
+git -C "$REPO" archive 63912b8 bootstrap/stage0 bootstrap/tools/check_bootstrap.sh | tar -x
 ```
 
 ## Notes on the lineage
@@ -48,4 +58,5 @@ git archive fec54fb stage0 | tar -x
   rewrote a doc path in `error.c`.
 - `bootstrap/stage0/` was a pure rename of `stage0/` at `63912b8`; its source
   files are byte-identical at `fec54fb`. Only the `tools/` scripts were
-  path-adjusted during the move, so `fec54fb` is the last content freeze.
+  path-adjusted during the move, so `fec54fb` is the last content freeze,
+  while `63912b8` is where the complete tree (including `tools/`) lives.
