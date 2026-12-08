@@ -61,6 +61,13 @@ static void *worker(void *argument)
     for (int i = 0; i < ITERS; i++) {
         /* Explicit poll plus the poll inside every npl_alloc_object. */
         npl_safepoint_poll();
+        /* Redundant include/block_end on an already-included, unblocked
+         * mutator must be a no-op and never wait on g_resume_cond during an
+         * active world stop (regression for thread_entry normal-exit hang). */
+        if ((i & 63) == 0) {
+            npl_gc_include();
+            npl_gc_block_end();
+        }
         NplVal garbage = npl_cons(npl_fixnum(i), stack_only);
         if (npl_car(stack_only) != npl_fixnum(1000 + worker->id)) {
             __sync_fetch_and_add(&g_stack_failures, 1);

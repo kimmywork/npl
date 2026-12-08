@@ -29,7 +29,7 @@ check.
 |---|---|---|---|---|---|
 | `npl_tail_request_closure` | unwrapped in a loop to `->procedure` | `segment->closure` adopted | `npl_force` | `npl_parameter_dispatch` | `BOX_CLOSURE` |
 | `npl_apply` | unwrapped in a loop to `->procedure` | `segment->closure` adopted | — | `npl_parameter_dispatch` | `BOX_CLOSURE` |
-| `npl_apply_sync` | not handled | not handled | — | not handled | `BOX_CLOSURE` |
+| `npl_apply_sync` | via `sync_apply_entry` → `npl_tail_request_closure` | via `sync_apply_entry` → `npl_tail_request_closure` | — | via `sync_apply_entry` → `npl_tail_request_closure` | `npl_procedure_p` / `BOX_CONTINUATION_SEGMENT` |
 
 ### `npl_tail_request_closure` and `npl_apply`
 
@@ -45,18 +45,17 @@ already been rejected by the time it is raised.
 
 `npl_apply_sync` must return a value synchronously — `runtime/hashtable.c` uses
 it for a user-supplied `table->hash` (1 argument) and `table->equivalence`
-(2 arguments). It therefore cannot reuse the tail-request dispatch:
+(2 arguments). `npl_call_sync` already creates a `sync_return` continuation and
+runs a full CPS trampoline, so:
 
-- `npl_parameter_dispatch` returns `void` and tail-requests its continuation.
-- `parameter_convert` needs a continuation argument.
-- A parameter called with 0 user arguments returns `npl_parameter_ref`
-  synchronously, but `table->hash` passes 1 and `table->equivalence` passes 2,
-  so neither reaches that case.
-
-No synchronous parameter path exists, so `npl_apply_sync` accepts closures only
-and reports `"application: not a closure"`. Supporting parameters there would
-need new runtime machinery (a synchronous `parameter_convert`), not a guard
-change.
+- Closures take the direct fast path (`npl_call_sync(closure->function, ...)`).
+- Non-closure procedures (`BOX_PARAMETER`, `BOX_CONTINUATION`) and
+  `BOX_CONTINUATION_SEGMENT` dispatch through `sync_apply_entry`, which
+  delegates to `npl_tail_request_closure` with `sync_return` as the trailing
+  continuation. That handles `npl_parameter_dispatch` (including CPS
+  `parameter_convert`), continuation unwrapping, and segment adoption
+  uniformly.
+- Non-procedures are rejected upfront with `"application: not a procedure"`.
 
 ## Guard rule
 
@@ -86,6 +85,6 @@ is safe.
   `BOX_CLOSURE`-only guard, even though SRFI 226 requires a procedure rather
   than a closure. The same defect class was present in five more guards.
 - `primitive-errors.npl` asserts `"application: not a procedure"` for applying
-  a non-procedure, which reaches `npl_apply` / `npl_tail_request_closure`, not
-  `npl_apply_sync`. That is why the two tail-request paths keep the "procedure"
-  wording while `npl_apply_sync` says "closure".
+  a non-procedure. All three application paths (`npl_tail_request_closure`,
+  `npl_apply`, and `npl_apply_sync`) now accept every procedure representation
+  and report `"application: not a procedure"` uniformly.

@@ -337,7 +337,6 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
     npl_vthread_set_field(vt, &vt->thread_cells, thread_cells);
     npl_gc_unroot(&thread_cells);
     npl_gc_unroot(&parameterization);
-    npl_gc_unroot(&value);
     npl_gc_write_barrier(vt, parameters);
     npl_gc_write_barrier(vt, vt->name);
     npl_gc_write_barrier(vt, thunk);
