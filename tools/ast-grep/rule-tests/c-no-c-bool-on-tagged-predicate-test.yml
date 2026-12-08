@@ -6,6 +6,12 @@ valid:
         if (npl_number_p(x) != npl_true()) return npl_false();
         return npl_is_inexact(x) ? npl_true() : npl_number_p(x);
     }
+  - |
+    void g(NplVal v) { for (; !npl_is_false(npl_is_pair_p(v)); ) { } }
+  - |
+    void h(NplVal v) { do { } while (!npl_is_false(npl_is_pair_p(v))); }
+  - |
+    void i(NplVal v) { for (; npl_is_pair_p(v) == npl_true(); ) { } }
 invalid:
   - |
     NplVal f(NplVal x) {
@@ -21,3 +27,9 @@ invalid:
     NplVal f(NplVal x, NplVal y) {
         return npl_number_p(x) ? x : y;
     }
+  - |
+    void g(NplVal v) { for (; npl_is_pair_p(v); ) { } }
+  - |
+    void h(NplVal v) { do { } while (npl_is_pair_p(v)); }
+  - |
+    void i(NplVal v) { if (npl_is_pair_p(v) && npl_is_ptr(v)) { } }

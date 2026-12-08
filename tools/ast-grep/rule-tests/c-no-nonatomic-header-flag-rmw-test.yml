@@ -1,0 +1,19 @@
+id: c-no-nonatomic-header-flag-rmw
+valid:
+  - |
+    void f(NplHeader *header) {
+        __atomic_fetch_or(&header->flags, NPL_FLAG_OLD, __ATOMIC_RELAXED);
+    }
+  - |
+    void g(NplHeader *header) {
+        header->flags = NPL_FLAG_OLD;
+    }
+invalid:
+  - |
+    void f(NplHeader *header) {
+        header->flags |= NPL_FLAG_OLD;
+    }
+  - |
+    void g(NplHeader *header) {
+        header->flags &= ~NPL_FLAG_OLD;
+    }

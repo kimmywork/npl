@@ -5,7 +5,7 @@
 ; real pthread scheduling and virtual-thread carriers.  It asserts normalized
 ; results, never a scheduling trace.
 (import (scheme base) (scheme write) (scheme process-context)
-        (npl atomic) (npl thread) (npl thread virtual))
+        (npl atomic) (npl thread) (npl thread virtual) (npl test))
 
 (define failures 0)
 (define (check name expected actual)
@@ -14,9 +14,6 @@
       (begin (display name) (display " FAIL expected ")
              (write expected) (display " got ") (write actual) (newline)
              (set! failures (+ failures 1)))))
-
-(define (caught thunk)
-  (guard (condition (#t #t)) (thunk) #f))
 
 ; ---- one contended fixnum counter: exact total and old-value permutation ----
 (define counter (make-atomic-fxbox 0))
@@ -171,7 +168,7 @@
 (define edge (make-atomic-fxbox maximum))
 (check 'overflow-caught
        #t
-       (caught (lambda () (atomic-fxbox+/fetch! edge 1))))
+       (test-raises? (lambda () (atomic-fxbox+/fetch! edge 1))))
 (check 'overflow-unchanged maximum (atomic-fxbox-ref edge))
 
 (if (= failures 0)

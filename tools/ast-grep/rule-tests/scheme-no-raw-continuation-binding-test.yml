@@ -1,0 +1,13 @@
+id: scheme-no-raw-continuation-binding
+valid:
+  - |
+    (cons 214
+      (cons (cons (cons (control-symbol name) (control-segment continuation)) ())
+        ()))
+invalid:
+  - |
+    (cons 214
+      (cons (cons (cons (control-symbol name) continuation) ())
+        ()))
+  - |
+    (core-single-let (cons (control-symbol name) continuation) (emit body))

@@ -1,0 +1,33 @@
+id: scheme-no-shadowed-record-accessor
+language: scheme
+severity: warning
+message: "define-record-type accessor name is also bound by a top-level define in the same body; rename the accessor."
+note: >-
+  The generated accessor and the other binding share a name, so internal accessor
+  calls can silently resolve to the wrong binding (PR #5 lib/npl/data/set.sld:28
+  set-comparator, reached through set-element-comparator, set-copy and
+  set-union; lib/npl/data/bag.sld:31 bag-comparator). The compiler
+  duplicate-definition gate in src/compiler/backend/program.npl only inspects
+  fun-def?/var-def? forms, so define-record-type accessors are invisible to it.
+  Give the accessor a distinct name (set-key-comparator, bag-key-comparator).
+  Warning severity: the enclosing "same body" scope is a proximity heuristic, not
+  a scope analysis.
+files:
+  - lib/**/*.sld
+  - lib/**/*.scm
+  - src/**/*.npl
+ignores:
+  - src/compiler/tests/**
+  - tests/**
+rule:
+  pattern: ($FIELD $ACC)
+  inside:
+    all:
+      - pattern: (define-record-type $$$)
+      - inside:
+          kind: list
+          has:
+            pattern: (define $ACC $$$)
+            stopBy: end
+          stopBy: end
+    stopBy: end

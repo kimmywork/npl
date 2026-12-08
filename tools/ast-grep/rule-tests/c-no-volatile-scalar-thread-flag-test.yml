@@ -1,0 +1,11 @@
+id: c-no-volatile-scalar-thread-flag
+valid:
+  - |
+    static int g_ready = 0;
+    static volatile NplVal g_anchor = 0;
+    static _Atomic int g_stop = 0;
+invalid:
+  - |
+    static volatile int g_ready = 0;
+  - |
+    static volatile uint64_t g_next_thread_id = 1;

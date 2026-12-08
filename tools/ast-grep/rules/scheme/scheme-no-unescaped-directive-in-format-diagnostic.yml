@@ -1,0 +1,28 @@
+id: scheme-no-unescaped-directive-in-format-diagnostic
+language: scheme
+severity: warning
+message: "Escape formatting directives in diagnostics built with format inside error; interpolate values with ~a/~s/~S only."
+note: >-
+  An unescaped directive in a diagnostic re-applies the formatter to the value it
+  is diagnosing, so the formatter recurses forever before error executes (PR #10
+  lib/npl/format/core.scm:201: the ~F error branch called format-fixed with the
+  same #t again). Write the directive itself as ~~X. The letter class here
+  excludes a/A/s/S (legitimate value interpolation) and requires a non-~ prefix so
+  an already escaped ~~F is not reported.
+files:
+  - lib/**/*.scm
+  - lib/**/*.sld
+  - src/**/*.npl
+ignores:
+  - src/compiler/tests/**
+  - tests/**
+rule:
+  kind: string
+  regex: "[^~]~[B-RT-Zb-rt-z&?%]"
+  inside:
+    kind: list
+    stopBy: end
+    has:
+      kind: symbol
+      nthChild: 1
+      regex: ^error$

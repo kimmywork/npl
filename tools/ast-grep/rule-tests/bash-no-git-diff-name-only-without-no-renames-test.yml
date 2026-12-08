@@ -1,0 +1,9 @@
+id: bash-no-git-diff-name-only-without-no-renames
+valid:
+  - |
+    git diff --name-only --no-renames "$BASE"
+  - |
+    git diff --stat "$BASE"
+invalid:
+  - |
+    git diff --name-only "$BASE"

@@ -1,0 +1,15 @@
+id: scheme-no-internal-layer-import
+valid:
+  - |
+    (define-library (npl internal hash)
+      (import (npl internal primitive)))
+  - |
+    (define-library (npl internal hash)
+      (import (npl internal primitive) (only (npl internal primitive) car cdr)))
+invalid:
+  - |
+    (define-library (npl internal hash)
+      (import (npl internal primitive) (scheme base)))
+  - |
+    (define-library (npl internal hash)
+      (import (npl internal primitive) (only (npl hash) hash)))

@@ -1,0 +1,29 @@
+id: c-no-nonatomic-header-flag-rmw
+language: c
+severity: warning
+message: "NplHeader.flags is read by the write barrier with __atomic_load_n; mutate it with __atomic_fetch_or/__atomic_fetch_and (or under the heap lock, with a comment)."
+note: >-
+  Audit P0 (PR #15 docs/audit-report.md section 2.A): the write barrier's
+  NplHeader.flags reads and writes were made atomic in runtime/npl.h and
+  runtime/alloc.c. A plain |= / &= / ^= races with the barrier's atomic load, so
+  a remembered-set bit can be lost.
+  Warning severity: the remaining hits are believed to run under the heap lock,
+  and each needs an explicit justification.
+files:
+  - runtime/**/*.c
+ignores:
+  - runtime/*_test.c
+  - runtime/*_stress.c
+rule:
+  kind: assignment_expression
+  all:
+    - has:
+        field: left
+        kind: field_expression
+        has:
+          field: field
+          kind: field_identifier
+          regex: ^flags$
+    - has:
+        field: operator
+        regex: '^(\|=|&=|\^=)$'

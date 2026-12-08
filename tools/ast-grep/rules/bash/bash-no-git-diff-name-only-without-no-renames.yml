@@ -1,0 +1,19 @@
+id: bash-no-git-diff-name-only-without-no-renames
+language: bash
+severity: error
+message: "Use `git diff --name-only --no-renames` when the path list drives a gate."
+note: >-
+  With rename detection on, `git diff --name-only` reports only the destination
+  path, so moving a source file into an excluded area disables every check. In
+  tools/ci_changes.sh (PR #13) moving runtime/virtual-thread.c to docs/ reached
+  the documentation exclusion and left every gate disabled while runtime source
+  had been removed.
+files:
+  - tools/**/*.sh
+  - tools/**/*.bash
+rule:
+  kind: command
+  all:
+    - regex: "git diff[^\\n]*--name-only"
+    - not:
+        regex: "--no-renames"

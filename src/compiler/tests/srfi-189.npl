@@ -8,9 +8,6 @@
 
 (include "framework.npl")
 
-(define (test-list name thunk expected)
-  (test-identity name (lambda () (equal? (thunk) expected)) #t))
-
 (define (main)
   (test-identity "just" (lambda () (just? (just 1))) #t)
   (test-identity "nothing" (lambda () (nothing? (nothing))) #t)
@@ -26,7 +23,7 @@
                 (maybe-ref (two-values->maybe (lambda () (values 42 #t)))
                            (lambda () 0)))
               42)
-  (test-list "maybe->list" (lambda () (maybe->list (just 1 2))) '(1 2))
+  (test-equal "maybe->list" (lambda () (maybe->list (just 1 2))) '(1 2))
   (test-equal "maybe->truth" (lambda () (maybe->truth (just 1))) 1)
   (test-identity "truth->maybe" (lambda () (just? (truth->maybe #t))) #t)
   (test-equal "maybe-map" (lambda () (maybe-ref/default (maybe-map (lambda (x) (+ x 1)) (just 41)) 0)) 42)
@@ -42,14 +39,14 @@
   (test-identity "either=" (lambda () (either= = (right 1) (right 1))) #t)
   (test-equal "either-join" (lambda () (either-ref (either-join (right (right 42))) (lambda () 0))) 42)
   (test-equal "either-bind" (lambda () (either-ref (either-bind (right 2) (lambda (x) (right (+ x 40)))) (lambda () 0))) 42)
-  (test-list "either->list Left" (lambda () (either->list (left 'failure))) '())
+  (test-equal "either->list Left" (lambda () (either->list (left 'failure))) '())
   (test-equal "maybe-join invalid payload"
               (lambda () (guard (e (#t 42)) (maybe-join (just 7))))
               42)
   (test-equal "either-join invalid payload"
               (lambda () (guard (e (#t 42)) (either-join (right 7))))
               42)
-  (test-list "either->list" (lambda () (either->list (right 1 2))) '(1 2))
+  (test-equal "either->list" (lambda () (either->list (right 1 2))) '(1 2))
   (test-equal "either-map" (lambda () (either-ref/default (either-map (lambda (x) (+ x 1)) (right 41)) 0)) 42)
   (test-equal "either-fold" (lambda () (either-fold + 0 (right 42))) 42)
   (test-identity "either-and" (lambda () (right? (either-and (right 1) (right 2)))) #t)
@@ -58,6 +55,6 @@
   (test-equal "maybe->either" (lambda () (either-ref/default (maybe->either (just 42) 'missing) 0)) 42)
   (test-equal "either->maybe" (lambda () (maybe-ref (either->maybe (right 42)) (lambda () 0))) 42)
   (test-equal "option maybe-if" (lambda () (option:maybe-if (just 42) 42 0)) 42)
-  (test-list "alias maybe->list" (lambda () (s:maybe->list (s:just 1 2))) '(1 2))
+  (test-equal "alias maybe->list" (lambda () (s:maybe->list (s:just 1 2))) '(1 2))
   (finish-tests "srfi-189"))
 (main)

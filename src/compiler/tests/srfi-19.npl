@@ -6,11 +6,6 @@
 
 (include "framework.npl")
 
-(define (raises? thunk)
-  (guard (condition (#t #t))
-    (thunk)
-    #f))
-
 (define (main)
   (test-identity "time-utc predicate"
                  (lambda () (time-utc? (current-time)))
@@ -276,14 +271,14 @@
                  #t)
   (test-identity "time type mismatch raises"
                  (lambda ()
-                   (raises? (lambda ()
+                   (test-raises? (lambda ()
                               (time-difference
                                 (make-time 'time-utc 0 0)
                                 (make-time 'time-monotonic 0 0)))))
                  #t)
   (test-identity "duration type required"
                  (lambda ()
-                   (raises? (lambda ()
+                   (test-raises? (lambda ()
                               (add-duration
                                 (make-time 'time-utc 0 0)
                                 (make-time 'time-utc 0 0)))))

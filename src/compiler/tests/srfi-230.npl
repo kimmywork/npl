@@ -8,11 +8,6 @@
 
 (include "framework.npl")
 
-(define (caught thunk)
-  (guard (condition (#t condition))
-    (thunk)
-    #f))
-
 (define (two-values thunk)
   (call-with-values thunk list))
 
@@ -91,12 +86,12 @@
   (test-assert "fxbox maximum overflow is rejected before the store"
                (let* ((maximum 2305843009213693951)
                       (box (make-atomic-fxbox maximum)))
-                 (and (caught (lambda () (atomic-fxbox+/fetch! box 1)))
+                 (and (test-caught (lambda () (atomic-fxbox+/fetch! box 1)))
                       (= (atomic-fxbox-ref box) maximum))))
   (test-assert "fxbox minimum overflow is rejected before the store"
                (let* ((minimum -2305843009213693952)
                       (box (make-atomic-fxbox minimum)))
-                 (and (caught (lambda () (atomic-fxbox-/fetch! box 1)))
+                 (and (test-caught (lambda () (atomic-fxbox-/fetch! box 1)))
                       (= (atomic-fxbox-ref box) minimum))))
 
   ;; ---- pairs ----

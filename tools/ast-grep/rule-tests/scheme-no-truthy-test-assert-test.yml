@@ -1,0 +1,28 @@
+id: scheme-no-truthy-test-assert
+valid:
+  - |
+    (test-assert "leave restores the caller's exact chain" (= (p) 4))
+  - |
+    (test-assert "parameter?" (and (parameter? p) (not (parameter? 1))))
+  - |
+    (test-assert "immediate lookup sees the call frame"
+                 (equal? (call-with-immediate-continuation-mark key values) '(mark)))
+  - |
+    (test-assert (string? (car parts)))
+  # "did not raise" smoke test: the boolean is nested, so it is a real assertion
+  - |
+    (test-assert "thread-yield!" (begin (thread-yield!) #t))
+invalid:
+  - |
+    (test-assert "leave restores the caller's exact chain" (p))
+  - |
+    (test-assert "immediate lookup sees the call frame"
+                 (with-continuation-mark key 'mark
+                   (call-with-immediate-continuation-mark key values)))
+  - |
+    (test-assert "default delimiter includes an outer mark" (current-marks))
+  # bare boolean as the whole expression cannot fail
+  - |
+    (test-assert "snapshot survives" #t)
+  - |
+    (test-assert #t)

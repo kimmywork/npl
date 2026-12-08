@@ -31,11 +31,6 @@
 (define (current-marks) (marks-of (current-continuation-marks)))
 (define (marks-double x) (* x 2))
 
-(define (caught thunk)
-  (guard (condition (#t condition))
-    (thunk)
-    #f))
-
 (define (main)
   (test-assert "mark set predicate"
                (and (continuation-mark-set? (current-continuation-marks))
@@ -106,21 +101,24 @@
                            (loop (+ n 1))))))))
   (test-assert "immediate lookup sees the call frame"
                (with-continuation-mark key 'mark
-                 (call-with-immediate-continuation-mark key values)))
+                 (equal? (call-with-immediate-continuation-mark key values)
+                         'mark)))
   (test-assert "immediate lookup does not look outward"
                (let ((tag (make-continuation-prompt-tag)))
                  (with-continuation-mark key 'mark
                    (call-with-continuation-prompt
                      (lambda ()
-                       (call-with-immediate-continuation-mark
-                         key values 'default))
+                       (equal? (call-with-immediate-continuation-mark
+                                 key values 'default)
+                               'default))
                      tag))))
   (test-assert "default delimiter includes an outer mark"
                (let ((tag (make-continuation-prompt-tag)))
                  (with-continuation-mark key 'outer
                    (call-with-continuation-prompt
                      (lambda ()
-                       (with-continuation-mark key 'inner (current-marks)))
+                       (with-continuation-mark key 'inner
+                         (equal? (current-marks) '(inner outer))))
                      tag))))
   (test-assert "explicit delimiter excludes an outer mark"
                (let ((tag (make-continuation-prompt-tag)))
@@ -133,7 +131,7 @@
   (test-assert "missing delimiter raises a continuation violation"
                (let ((tag (make-continuation-prompt-tag)))
                  (continuation-violation?
-                   (caught (lambda () (current-continuation-marks tag))))))
+                   (test-caught (lambda () (current-continuation-marks tag))))))
   (test-assert "captured snapshot ignores later writes"
                (let ((tag (make-continuation-prompt-tag))
                      (saved #f))
@@ -194,7 +192,9 @@
                (with-continuation-mark key 'values
                  (call-with-values
                    (lambda () (values 1 2))
-                   (lambda (a b) (list a b (current-marks))))))
+                   (lambda (a b)
+                     (equal? (list a b (current-marks))
+                             '(1 2 (values)))))))
   (test-assert "direct call boundary keeps the mark"
                (with-continuation-mark key 'direct
                  (and (= (marks-double 3) 6)

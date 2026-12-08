@@ -7,9 +7,6 @@
 
 (include "framework.npl")
 
-(define (test-list name thunk expected)
-  (test-identity name (lambda () (equal? (thunk) expected)) #t))
-
 (define (main)
   (define literal #2A((1 2) (3 4)))
   (define made (make-array '#(0) 2 3))
@@ -26,7 +23,7 @@
   (test-equal "array-rank literal"
               (lambda () (array-rank literal))
               2)
-  (test-list "array-dimensions literal"
+  (test-equal "array-dimensions literal"
              (lambda () (array-dimensions literal))
              '(2 2))
   (test-equal "array-ref literal"
@@ -44,7 +41,7 @@
                      (array-set! literal 0 0 0)
                      #f))
                  #t)
-  (test-list "make-array dimensions"
+  (test-equal "make-array dimensions"
              (lambda () (array-dimensions made))
              '(2 3))
   (test-equal "make-array fill"
@@ -74,13 +71,13 @@
                    (equal? (array-ref (vector (vector 1 2)) 0)
                            '#(1 2)))
                  #t)
-  (test-list "empty rows keep their shape"
+  (test-equal "empty rows keep their shape"
              (lambda () (array-dimensions #2A(() ())))
              '(2 0))
-  (test-list "empty literal keeps its rank"
+  (test-equal "empty literal keeps its rank"
              (lambda () (array-dimensions #2A()))
              '(0 0))
-  (test-list "empty rank-3 literal keeps its rank"
+  (test-equal "empty rank-3 literal keeps its rank"
              (lambda () (array-dimensions #3A(() ())))
              '(2 0 0))
   (test-equal "tag-like vectors are rank 1"
@@ -92,13 +89,13 @@
                      (read (open-input-string "#2A(#1=(1 . #1#))"))
                      #f))
                  #t)
-  (test-list "zero-length dimensions are retained"
+  (test-equal "zero-length dimensions are retained"
              (lambda () (array-dimensions (make-array '#(0) 0 3)))
              '(0 3))
   (test-equal "zero-length rank"
               (lambda () (array-rank (make-array '#(0) 0 3)))
               2)
-  (test-list "array-dimensions string"
+  (test-equal "array-dimensions string"
              (lambda () (array-dimensions "abc"))
              '(3))
   (test-identity "shared array bounds are checked"
@@ -119,7 +116,7 @@
                        (copy (make-array view 2)))
                   (array-ref copy 1)))
               7)
-  (test-list "runtime reader empty rows"
+  (test-equal "runtime reader empty rows"
              (lambda ()
                (array-dimensions
                 (read (open-input-string "#2A(() ())"))))
@@ -136,7 +133,7 @@
   (test-equal "make-array from prototype"
               (lambda () (array-ref (make-array (au8 7) 2) 1))
               7)
-  (test-list "read #2A through the runtime reader"
+  (test-equal "read #2A through the runtime reader"
              (lambda () (array-dimensions (read (open-input-string "#2A((1 2) (3 4))"))))
              '(2 2))
   (test-identity "datum labels still read"

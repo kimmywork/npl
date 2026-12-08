@@ -1,0 +1,14 @@
+id: scheme-no-lock-held-across-thread-join
+valid:
+  - |
+    (mutex-lock! (prompt-lock origin))
+    (define redirect (prompt-return origin))
+    (mutex-unlock! (prompt-lock origin))
+    (thread-join! helper)
+  - |
+    (let ((result (thread-join! helper))) result)
+invalid:
+  - |
+    (let ((result (thread-join! helper)))
+      (mutex-lock! (prompt-lock origin))
+      result)

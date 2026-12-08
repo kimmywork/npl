@@ -1,0 +1,44 @@
+id: scheme-no-hand-rolled-assert-harness
+language: scheme
+severity: warning
+message: "This suite hand-rolls its own assertion harness (failures counter + PASS/FAIL printing); use (npl test) instead."
+note: >-
+  16 suites under tests/unit/ define their own `failures` counter, print
+  PASS/FAIL themselves and `(exit 1)`, instead of using the shared SRFI 64
+  framework in lib/npl/test/core.scm. That is a parallel implementation of a
+  facility that already exists, and it loses the framework's failure accounting:
+  a suite that forgets to increment the counter, or prints PASS before
+  evaluating, passes silently -- the "fake gate" class the audit report calls
+  out as P0.
+  Warning rather than error because these suites are native-only and were
+  written against a deliberately minimal import set; migrating them is a
+  separate change. New suites should use (npl test).
+files:
+  - src/compiler/tests/**/*.npl
+  - src/compiler/tests/**/*.scm
+  - src/evaluator/**/*.npl
+  - tests/unit/**/*.npl
+  - tests/unit/**/*.scm
+rule:
+  kind: list
+  all:
+    - has:
+        kind: symbol
+        nthChild: 1
+        regex: ^define$
+    # (define failures 0) -- a variable, so nthChild 2 is a symbol
+    - has:
+        kind: symbol
+        nthChild: 2
+        regex: ^failures$
+    - inside:
+        kind: program
+        stopBy: end
+        not:
+          has:
+            stopBy: end
+            kind: list
+            has:
+              kind: symbol
+              nthChild: 2
+              regex: ^test$

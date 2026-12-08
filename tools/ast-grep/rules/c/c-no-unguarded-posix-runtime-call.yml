@@ -9,6 +9,10 @@ note: >-
   dlopen, dlsym, mkdtemp, realpath, readlink).
 files:
   - runtime/**/*.c
+  - lib/**/*.c
+ignores:
+  # (npl unix) is the POSIX library: its whole purpose is to call POSIX APIs.
+  - lib/npl/unix/**
 rule:
   kind: call_expression
   has:

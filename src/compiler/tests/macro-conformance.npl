@@ -4,9 +4,6 @@
 
 (include "framework.npl")
 
-(define (test-list name thunk expected)
-  (test-identity name (lambda () (equal? (thunk) expected)) #t))
-
 ; M1: a macro that expands to one define must introduce a body binding.
 (define-syntax define-one
   (syntax-rules ()
@@ -98,13 +95,13 @@
   (test-identity "macro single procedure define in body"
                  (lambda () (equal? (single-procedure-body) 'inner))
                  #t)
-  (test-list "depth-0 variable in repeated template"
+  (test-equal "depth-0 variable in repeated template"
               (lambda () (map-call - (1 2 3)))
               '(-1 -2 -3))
-  (test-list "depth-0 variable with quote template"
+  (test-equal "depth-0 variable with quote template"
               (lambda () (quote-with tag (1 2)))
               '((tag 1) (tag 2)))
-  (test-list "top-level macro definitions are hygienic"
+  (test-equal "top-level macro definitions are hygienic"
               (lambda () (list (first-getter) (second-getter)))
               '(1 2))
   (test-equal "later internal macro in earlier lambda body"
@@ -129,7 +126,7 @@
   (test-equal "keyword literal in pattern"
               (lambda () (keyword-pattern #:tag 7))
               7)
-  (test-list "keyword literal in template"
+  (test-equal "keyword literal in template"
              (lambda () (keyword-template 5))
              '(#:tag 5))
   (finish-tests "macro-conformance"))

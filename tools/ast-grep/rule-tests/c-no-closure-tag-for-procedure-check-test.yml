@@ -1,0 +1,19 @@
+id: c-no-closure-tag-for-procedure-check
+valid:
+  - |
+    void f(NplVal converter) {
+        if (!npl_is_nil(converter) && npl_is_false(npl_procedure_p(converter)))
+            npl_primitive_error("make-parameter", "expected a procedure", converter);
+    }
+  - |
+    void g(NplVal value) {
+        if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_BYTEVECTOR)
+            npl_primitive_error("read", "expected a bytevector", value);
+    }
+invalid:
+  - |
+    void f(NplVal converter) {
+        if (!npl_is_nil(converter) &&
+            (!npl_is_ptr(converter) || npl_header(converter)->tag != BOX_CLOSURE))
+            npl_primitive_error("make-parameter", "expected a procedure", converter);
+    }

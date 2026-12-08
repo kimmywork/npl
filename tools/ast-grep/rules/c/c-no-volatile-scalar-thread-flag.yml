@@ -1,0 +1,37 @@
+id: c-no-volatile-scalar-thread-flag
+language: c
+severity: warning
+message: "volatile does not synchronize cross-thread flags; use C99 __atomic builtins or a mutex."
+note: >-
+  volatile gives neither atomicity nor ordering, so a stop/ready/failure flag or
+  counter shared between threads is a data race (PR #8: runtime/alloc.c:107,
+  runtime/coordinator.c:53, runtime/npl.h:669, runtime/blocking_io_test.c:22,
+  runtime/thread_test.c; PR #9: runtime/atomic_test.c:447). volatile NplVal
+  locals are exempt: they are deliberate conservative-stack-scan anchors
+  (runtime/numeric.c, runtime/stack.c), not synchronization.
+files:
+  - runtime/**/*.c
+  - runtime/**/*.h
+ignores:
+  - runtime/atomic.c
+rule:
+  kind: declaration
+  all:
+    - has:
+        kind: type_qualifier
+        regex: ^volatile$
+    # tree-sitter-c parses size_t/uint64_t as primitive_type, but a typedef'd
+    # scalar can also arrive as type_identifier, so both kinds are accepted.
+    # NplVal is excluded because a volatile NplVal is a deliberate
+    # conservative-stack-scan anchor, not synchronization.
+    - any:
+        - has:
+            kind: primitive_type
+            regex: ^(int|unsigned|long|short|char|_Bool|size_t|u?int(8|16|32|64)_t|u?intptr_t|ptrdiff_t)$
+        - has:
+            kind: type_identifier
+            regex: ^(u?int(8|16|32|64)_t|size_t|u?intptr_t|ptrdiff_t)$
+    - not:
+        has:
+          kind: type_identifier
+          regex: ^NplVal$

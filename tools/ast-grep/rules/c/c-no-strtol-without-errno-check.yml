@@ -1,0 +1,28 @@
+id: c-no-strtol-without-errno-check
+language: c
+severity: error
+message: "Validate strtol/strtoll results: set errno = 0 before the call and check errno, the end pointer, and the range."
+note: >-
+  Without errno = 0 and an errno check, overflow (LONG_MAX/LONG_MIN) and empty or
+  whitespace-only input are silently accepted, so the code relies on platform
+  range coincidences (PR #9 runtime/virtual-thread.c carrier_count_from_environment,
+  where the review asked for an explicit errno = 0 plus end-pointer validation).
+files:
+  - runtime/**/*.c
+  - lib/**/*.c
+ignores:
+  - runtime/*_test.c
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: identifier
+    regex: ^(strtol|strtoll|strtoul|strtoull|atoi|atol|atoll)$
+  inside:
+    kind: function_definition
+    stopBy: end
+    not:
+      has:
+        kind: identifier
+        regex: ^errno$
+        stopBy: end

@@ -1,0 +1,68 @@
+id: c-no-ctx-field-read-across-allocation
+language: c
+severity: warning
+message: "Do not hold a CTX-> field in a C local across a managed allocation; root it and re-read the context slot after allocating."
+note: >-
+  A managed allocation can move young objects and update CTX-> slots, but a
+  by-value C local is not GC-rooted and is never updated. Storing the stale local
+  into the new object writes a pre-move nursery address (PR #9
+  runtime/control.c make_parameterization: bindings = CTX->current_parameters
+  was passed by value, then npl_alloc_object could collect, then
+  parameterization->bindings = bindings stored the stale pointer, P1). The house
+  pattern is root -> allocate -> re-read, as runtime/prompt.c root_abort_entry
+  does. Warning severity because "the allocation happens after the read" is not
+  structurally expressible, so each hit needs review.
+files:
+  - runtime/**/*.c
+ignores:
+  - runtime/*_test.c
+  - runtime/*_stress.c
+rule:
+  any:
+    # `x = CTX->field;`
+    - kind: assignment_expression
+      all:
+        - has:
+            field: left
+            kind: identifier
+        - has:
+            field: right
+            kind: field_expression
+            has:
+              field: argument
+              any:
+                - pattern: CTX
+                - pattern: npl_ctx()
+    # `NplVal x = CTX->field;` is an init_declarator, not an assignment
+    - kind: init_declarator
+      all:
+        - has:
+            field: declarator
+            kind: identifier
+        - has:
+            field: value
+            kind: field_expression
+            has:
+              field: argument
+              any:
+                - pattern: CTX
+                - pattern: npl_ctx()
+  inside:
+    kind: function_definition
+    stopBy: end
+    all:
+      - has:
+          kind: call_expression
+          stopBy: end
+          has:
+            field: function
+            kind: identifier
+            regex: ^npl_(alloc_object|make_closure|cons|make_values|make_vector|make_string|clone_parameter_bindings|make_parameterization)$
+      - not:
+          has:
+            kind: call_expression
+            stopBy: end
+            has:
+              field: function
+              kind: identifier
+              regex: ^npl_gc_root$

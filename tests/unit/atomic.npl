@@ -6,6 +6,7 @@
 ; exports for the library coverage ratchet.
 (import (scheme base) (scheme write) (scheme process-context)
         (npl atomic)
+        (npl test)
         (rename (only (npl atomic) memory-order) (memory-order order)))
 
 (define failures 0)
@@ -15,9 +16,6 @@
       (begin (display name) (display " FAIL expected ")
              (write expected) (display " got ") (write actual) (newline)
              (set! failures (+ failures 1)))))
-
-(define (caught thunk)
-  (guard (condition (#t #t)) (thunk) #f))
 
 (define (two-values thunk)
   (call-with-values thunk list))
@@ -62,7 +60,7 @@
        (begin (atomic-flag-clear! flag (order release)) #t))
 (check 'atomic-flag-clear-state #f (atomic-flag-test-and-set! flag))
 (check 'atomic-flag-extra-argument-error #t
-       (caught (lambda ()
+       (test-raises? (lambda ()
                  (atomic-flag-clear! flag (memory-order release) 'extra))))
 
 ; ---- arbitrary-value boxes ----
@@ -93,11 +91,11 @@
        (equal? (make-atomic-box (list 1 2))
                (make-atomic-box (list 1 2))))
 (check 'atomic-box-wrong-type #t
-       (caught (lambda () (atomic-box-ref 'not-a-box))))
+       (test-raises? (lambda () (atomic-box-ref 'not-a-box))))
 (check 'atomic-box-bad-order #t
-       (caught (lambda () (atomic-box-ref box 'not-an-order))))
+       (test-raises? (lambda () (atomic-box-ref box 'not-an-order))))
 (check 'atomic-box-extra-argument #t
-       (caught (lambda () (atomic-box-ref box (memory-order relaxed) 1))))
+       (test-raises? (lambda () (atomic-box-ref box (memory-order relaxed) 1))))
 
 ; ---- fixnum boxes ----
 (define fx (make-atomic-fxbox 10))
@@ -120,7 +118,7 @@
 (check 'atomic-fxbox-xor 14 (atomic-fxbox-xor/fetch! fx 3))
 (check 'atomic-fxbox-final 13 (atomic-fxbox-ref fx))
 (check 'atomic-fxbox-make-validates #t
-       (caught (lambda () (make-atomic-fxbox 'not-a-fixnum))))
+       (test-raises? (lambda () (make-atomic-fxbox 'not-a-fixnum))))
 
 ; NPL policy: reject before changing the box at both fixnum boundaries.
 (define max-fx 2305843009213693951)
@@ -128,7 +126,7 @@
 (define high (make-atomic-fxbox max-fx))
 (check 'fxbox-max-accepted max-fx (atomic-fxbox-ref high))
 (check 'fxbox-max-overflow #t
-       (caught (lambda () (atomic-fxbox+/fetch! high 1))))
+       (test-raises? (lambda () (atomic-fxbox+/fetch! high 1))))
 (check 'fxbox-max-unchanged max-fx (atomic-fxbox-ref high))
 (check 'fxbox-max-sub-ok max-fx
        (atomic-fxbox-/fetch! high 1))
@@ -136,7 +134,7 @@
 (define low (make-atomic-fxbox min-fx))
 (check 'fxbox-min-accepted min-fx (atomic-fxbox-ref low))
 (check 'fxbox-min-overflow #t
-       (caught (lambda () (atomic-fxbox-/fetch! low 1))))
+       (test-raises? (lambda () (atomic-fxbox-/fetch! low 1))))
 (check 'fxbox-min-unchanged min-fx (atomic-fxbox-ref low))
 
 ; ---- pairs ----
@@ -170,7 +168,7 @@
 (check 'atomic-pair-after-cas
        '(g h) (two-values (lambda () (atomic-pair-ref pair))))
 (check 'atomic-pair-cas-extra-argument #t
-       (caught (lambda ()
+       (test-raises? (lambda ()
                  (atomic-pair-compare-and-swap!
                    pair 'g 'h 'i 'j (memory-order relaxed) 'extra))))
 
@@ -184,7 +182,7 @@
          (atomic-fence (memory-order sequentially-consistent))
          #t))
 (check 'atomic-fence-invalid #t
-       (caught (lambda () (atomic-fence 'bogus))))
+       (test-raises? (lambda () (atomic-fence 'bogus))))
 
 (if (= failures 0)
     (begin (display "atomic: PASS") (newline) (exit 0))

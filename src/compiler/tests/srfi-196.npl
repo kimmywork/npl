@@ -7,9 +7,6 @@
 
 (include "framework.npl")
 
-(define (test-list name thunk expected)
-  (test-identity name (lambda () (equal? (thunk) expected)) #t))
-
 (define r (numeric-range 0 5))
 
 (define (main)
@@ -19,35 +16,35 @@
   (test-equal "range first/last"
               (lambda () (+ (range-first r) (range-last r)))
               4)
-  (test-list "range to list" (lambda () (range->list r)) '(0 1 2 3 4))
-  (test-list "range to vector"
+  (test-equal "range to list" (lambda () (range->list r)) '(0 1 2 3 4))
+  (test-equal "range to vector"
              (lambda () (vector->list (range->vector r)))
              '(0 1 2 3 4))
   (test-identity "range equality"
                  (lambda () (range=? = r (numeric-range 0 5)))
                  #t)
-  (test-list "range map" (lambda () (range->list (range-map (lambda (x) (* x x)) r)))
+  (test-equal "range map" (lambda () (range->list (range-map (lambda (x) (* x x)) r)))
              '(0 1 4 9 16))
-  (test-list "range reverse" (lambda () (range->list (range-reverse r)))
+  (test-equal "range reverse" (lambda () (range->list (range-reverse r)))
              '(4 3 2 1 0))
-  (test-list "range take/drop"
+  (test-equal "range take/drop"
              (lambda () (append (range->list (range-take r 2))
                                 (range->list (range-drop r 2))))
              '(0 1 2 3 4))
   (test-equal "range count" (lambda () (range-count odd? r)) 2)
   (test-equal "range fold" (lambda () (range-fold + 0 r)) 10)
-  (test-list "range fold-right" (lambda () (range-fold-right xcons '() r))
+  (test-equal "range fold-right" (lambda () (range-fold-right xcons '() r))
              '(0 1 2 3 4))
   (test-identity "range any" (lambda () (range-any odd? r)) #t)
   (test-identity "range every" (lambda () (range-every (lambda (x) (< x 5)) r)) #t)
-  (test-list "range filter" (lambda () (range->list (range-filter odd? r)))
+  (test-equal "range filter" (lambda () (range->list (range-filter odd? r)))
              '(1 3))
-  (test-list "range remove" (lambda () (range->list (range-remove odd? r)))
+  (test-equal "range remove" (lambda () (range->list (range-remove odd? r)))
              '(0 2 4))
   (test-equal "range-first after drop"
               (lambda () (range-first (range-drop (numeric-range 0 5) 2)))
               2)
-  (test-list "range-reverse after drop"
+  (test-equal "range-reverse after drop"
              (lambda () (range->list (range-reverse (range-drop (numeric-range 0 5) 2))))
              '(4 3 2))
   (test-identity "range-split-at preserves offset"
@@ -68,19 +65,19 @@
   (test-equal "range take-while"
               (lambda () (range-length (range-take-while (lambda (x) (< x 3)) r)))
               3)
-  (test-list "range append"
+  (test-equal "range append"
              (lambda () (range->list (range-append (numeric-range 0 2)
                                                    (numeric-range 5 7))))
              '(0 1 5 6))
-  (test-list "vector range"
+  (test-equal "vector range"
              (lambda () (range->list (vector-range #(a b c))))
              '(a b c))
-  (test-list "string range"
+  (test-equal "string range"
              (lambda () (range->string (string-range "abc")))
              "abc")
-  (test-list "iota range" (lambda () (range->list (iota-range 3 10 2)))
+  (test-equal "iota range" (lambda () (range->list (iota-range 3 10 2)))
              '(10 12 14))
-  (test-list "alias range" (lambda () (s:range->list (s:iota-range 2)))
+  (test-equal "alias range" (lambda () (s:range->list (s:iota-range 2)))
              '(0 1))
   (finish-tests "srfi-196"))
 (main)

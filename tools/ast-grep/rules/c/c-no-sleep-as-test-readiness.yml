@@ -1,0 +1,41 @@
+id: c-no-sleep-as-test-readiness
+language: c
+severity: error
+message: "Do not use a fixed multi-millisecond sleep as a cross-thread readiness barrier; publish an atomic flag or a progress counter and wait for it in a bounded loop."
+note: >-
+  Elapsed time does not establish that a background thread reached the state under
+  test, so the assertion can pass without the fix, or the thread can be terminated
+  before it ever contends (PR #15 runtime/blocking_io_test.c:130, where a 50 ms
+  sleep preceded terminating the waiter; the accepted fix waits on the
+  npl_shared_lock_retries() progress counter). Sub-10ms sleeps inside a bounded
+  polling loop are allowed; nanosleep with a struct argument is not covered.
+files:
+  - runtime/*_test.c
+  - runtime/*_stress.c
+rule:
+  kind: call_expression
+  any:
+    # usleep/nanosleep-style: microseconds, flag >= 10 ms
+    - all:
+        - has:
+            field: function
+            kind: identifier
+            regex: ^usleep$
+        - has:
+            field: arguments
+            has:
+              kind: number_literal
+              regex: '^([1-9][0-9]{4,})$'
+              stopBy: end
+    # sleep()/Sleep() take seconds, so any positive value is a coarse barrier
+    - all:
+        - has:
+            field: function
+            kind: identifier
+            regex: ^(sleep|Sleep)$
+        - has:
+            field: arguments
+            has:
+              kind: number_literal
+              regex: '^([1-9][0-9]*)$'
+              stopBy: end

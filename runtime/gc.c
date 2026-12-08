@@ -12,6 +12,7 @@
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -379,8 +380,12 @@ static int verify_due(void)
     if (interval < 0) {
         const char *text = getenv("NPL_GC_VERIFY");
         char *end = NULL;
+        /* strtol reports overflow only through errno; without this check an
+         * out-of-range NPL_GC_VERIFY clamps to LONG_MAX/LONG_MIN instead of
+         * being rejected. */
+        errno = 0;
         interval = text && *text ? strtol(text, &end, 10) : 0;
-        if (interval < 0 || (end && *end != '\0')) interval = 0;
+        if (errno != 0 || interval < 0 || (end && *end != '\0')) interval = 0;
         npl_gc_set_poison_internal(interval > 0);
     }
     return interval > 0 && ++count % interval == 0;

@@ -12,11 +12,6 @@
 
 (define-c-primitive (%prompt-override-total) any "npl_prompt_override_total")
 
-(define (caught thunk)
-  (guard (condition (#t condition))
-    (thunk)
-    #f))
-
 (define (main)
   (test-assert "continuation prompt tag predicate"
                (let ((tag (make-continuation-prompt-tag 'tag)))
@@ -62,7 +57,7 @@
                     27)))
   (test-assert "missing prompt raises a continuation violation"
                (let ((tag (make-continuation-prompt-tag)))
-                 (let ((object (caught
+                 (let ((object (test-caught
                                  (lambda ()
                                    (abort-current-continuation tag)))))
                    (and (continuation-violation? object)
@@ -250,14 +245,14 @@
                        '(1 2)))
   (test-assert "continuation barrier rejects inward jumps"
                (continuation-violation?
-                 (caught
+                 (test-caught
                    (lambda ()
                      ((call-with-continuation-barrier
                         (lambda () (call/cc values))))))))
   (test-assert "composable capture across a barrier raises"
                (let ((tag (make-continuation-prompt-tag)))
                  (continuation-violation?
-                   (caught
+                   (test-caught
                      (lambda ()
                        (call-with-continuation-prompt
                          (lambda ()
@@ -572,7 +567,7 @@
                              'captured)))))
                    tag)
                  (continuation-violation?
-                   (caught
+                   (test-caught
                      (lambda ()
                        (call-in-continuation saved values 1))))))
   (test-assert "composable call-in keeps the invoking prompt chain"

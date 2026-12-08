@@ -17,10 +17,14 @@
 #define ITERS 20000
 #define COLLECTS 200
 
-static volatile int g_failures = 0;
-static volatile int g_stack_failures = 0;
-static volatile int g_root_failures = 0;
-static volatile int g_ready = 0;
+/* No `volatile`: these are shared across WORKERS concurrent pthreads, and
+ * volatile supplies neither atomicity nor ordering. Every access below goes
+ * through __sync_ and __atomic_ builtins instead. A plain `g_failures++` from
+ * several workers can lose an increment, which would mask a real failure. */
+static int g_failures = 0;
+static int g_stack_failures = 0;
+static int g_root_failures = 0;
+static int g_ready = 0;
 /* A parameter shared by every worker; each thread's parameter-set! must not
  * change the shared default seen by the primordial thread (T1.3 COW). */
 static NplVal g_shared_parameter;
@@ -49,7 +53,7 @@ static void *worker(void *argument)
                             npl_fixnum(3000 + worker->id));
     if (npl_parameter_ref(g_shared_parameter) !=
         npl_fixnum(3000 + worker->id))
-        g_failures++;
+        __sync_fetch_and_add(&g_failures, 1);
     /* Signal readiness only after the published bound covers stack_only;
      * npl_thread_count() becomes visible earlier than this. */
     __sync_fetch_and_add(&g_ready, 1);
@@ -59,12 +63,12 @@ static void *worker(void *argument)
         npl_safepoint_poll();
         NplVal garbage = npl_cons(npl_fixnum(i), stack_only);
         if (npl_car(stack_only) != npl_fixnum(1000 + worker->id)) {
-            g_stack_failures++;
-            g_failures++;
+            __sync_fetch_and_add(&g_stack_failures, 1);
+            __sync_fetch_and_add(&g_failures, 1);
         }
         if (npl_car(rooted) != npl_fixnum(2000 + worker->id)) {
-            g_root_failures++;
-            g_failures++;
+            __sync_fetch_and_add(&g_root_failures, 1);
+            __sync_fetch_and_add(&g_failures, 1);
         }
         (void)garbage;
     }
@@ -90,7 +94,7 @@ int main(void)
     }
     /* Start collecting only when every mutator has registered AND published
      * its stack bound, so the first collection already scans their stacks. */
-    while (g_ready < WORKERS) {
+    while (__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE) < WORKERS) {
         /* A worker may need a collection to publish its bound; stay at a
          * poll site so a world stop cannot wait forever on this spin. */
         npl_safepoint_poll();
@@ -105,18 +109,18 @@ int main(void)
         pthread_join(threads[i], NULL);
     npl_gc_include();
     if (npl_thread_count() != 1)
-        g_failures++;
+        __sync_fetch_and_add(&g_failures, 1);
     /* The primordial thread never called parameter-set!, so it must still
      * see the shared default: no worker's update leaked across threads. */
     if (npl_parameter_ref(g_shared_parameter) != npl_fixnum(7))
-        g_failures++;
+        __sync_fetch_and_add(&g_failures, 1);
     npl_gc_unroot(&g_shared_parameter);
 
     /* Cooperative cancellation is observed at a poll. */
     npl_thread_request_cancel((void *)npl_current_context());
     npl_safepoint_poll();
     if (!npl_thread_cancel_pending())
-        g_failures++;
+        __sync_fetch_and_add(&g_failures, 1);
 
     /* Exclusion and safe blocked-state transitions roundtrip, then collect
      * once more so the coordinator's counts are exercised after them. */

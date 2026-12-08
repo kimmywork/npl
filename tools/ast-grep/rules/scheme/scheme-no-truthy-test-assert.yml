@@ -1,0 +1,57 @@
+id: scheme-no-truthy-test-assert
+language: scheme
+severity: error
+message: "test-assert passes for any non-#f value; compare against the expected result (test-equal/test-eqv) or wrap the expression in a real predicate."
+note: >-
+  %test-assert in lib/npl/test/core.scm only fails when the thunk returns #f, so
+  an expression that yields a length, symbol, list or number passes for every
+  result (PR #9 src/compiler/tests/control-parameters.npl:97 across four review
+  rounds; PR #14 src/compiler/tests/control-marks.npl:79-197). AGENTS.md forbids
+  tautological assertions. Write (= (p) 4) or (equal? (f) 'expected) instead.
+  Two shapes are reported: a bare boolean literal as the whole asserted
+  expression (cannot fail), and an expression containing no comparison, no
+  predicate and no boolean (passes for any non-#f result). A nested boolean is
+  deliberately allowed so the common "did not raise" smoke test
+  (test-assert "n" (begin (op) #t)) stays valid. The rule cannot tell whether a
+  predicate is in the *result* position, so a comparison in a nested test
+  position can mask a real defect.
+files:
+  - src/compiler/tests/**/*.npl
+  - tests/**/*.npl
+  - tests/**/*.scm
+  - src/repl/tests/**/*.scm
+ignores:
+  - lib/npl/test/core.scm
+  # The SRFI 64 framework self-test deliberately drives pass/fail/skip counts
+  # with bare #t/#f assertions; those are the behaviour under test.
+  - tests/unit/framework.npl
+rule:
+  kind: list
+  all:
+    - has:
+        kind: symbol
+        nthChild: 1
+        regex: ^test-assert$
+    - any:
+        # (a) the whole asserted expression is a bare boolean literal, so the
+        #     assertion cannot fail: (test-assert #t) / (test-assert "n" #t).
+        #     Positional so the legitimate smoke-test idiom
+        #     (test-assert "n" (begin (op) #t)) is NOT flagged.
+        - any:
+            - has:
+                kind: boolean
+                nthChild: 2
+            - has:
+                kind: boolean
+                nthChild: 3
+        # (b) the expression yields a value with no comparison, no predicate and
+        #     no boolean anywhere, so any non-#f result passes.
+        - not:
+            any:
+              - has:
+                  kind: boolean
+                  stopBy: end
+              - has:
+                  kind: symbol
+                  regex: '^(=|!=|<|>|<=|>=|eq\?|eqv\?|equal\?|string=\?|char=\?|vector=\?|bytevector=\?|memq|member|assq|assv|not|and|or)$|\?$'
+                  stopBy: end

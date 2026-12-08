@@ -6,11 +6,6 @@
 
 (include "framework.npl")
 
-(define (caught thunk)
-  (guard (condition (#t condition))
-    (thunk)
-    #f))
-
 (define (main)
   (test-assert "parameter?"
                (let ((p (make-parameter 1)))
@@ -51,7 +46,7 @@
                  (parameterize ((p 2))
                    (set! saved (current-parameterization)))
                  (let ((condition
-                        (caught
+                        (test-caught
                           (lambda ()
                             (call-with-parameterization
                               saved

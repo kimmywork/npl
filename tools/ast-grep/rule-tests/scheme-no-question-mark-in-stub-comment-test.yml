@@ -1,0 +1,12 @@
+id: scheme-no-question-mark-in-stub-comment
+valid:
+  - |
+    (define (c-stub-comment-byte byte)
+      (cond ((= byte 92) "_") ((= byte 63) "_") ((< byte 127) (int->string byte)) (else "_")))
+  - |
+    (define (c-stub-literal-byte byte)
+      (cond ((= byte 92) "_") ((< byte 127) (int->string byte)) (else "?")))
+invalid:
+  - |
+    (define (c-stub-comment-byte byte)
+      (cond ((= byte 92) "_") ((< byte 127) (int->string byte)) (else "?")))

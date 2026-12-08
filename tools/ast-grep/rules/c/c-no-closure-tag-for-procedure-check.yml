@@ -1,0 +1,52 @@
+id: c-no-closure-tag-for-procedure-check
+language: c
+severity: error
+message: "A guard that reports a procedure error must accept every procedure representation, or report a closure error instead."
+note: >-
+  npl_procedure_p accepts BOX_CLOSURE, BOX_PARAMETER and BOX_CONTINUATION
+  (runtime/value.c:766-775: "Closures (including continuations) and parameter
+  objects are procedures"). A guard that tests only BOX_CLOSURE while reporting
+  "not a procedure" rejects parameter objects and continuations, so its message
+  and its acceptance set disagree (PR #14 runtime/parameter.c:287-290, where a
+  parameter procedure passed as a make-parameter converter was rejected even
+  though the Scheme wrapper invoked it successfully; SRFI 226 requires a
+  procedure, not a closure).
+  This rule does NOT fire when the enclosing function already references
+  BOX_PARAMETER or BOX_CONTINUATION, because such a function has a dispatch
+  chain above the guard and BOX_CLOSURE is then the correct final stage. That is
+  the case for npl_tail_request_closure and npl_apply in runtime/trampoline.c:
+  they unwrap BOX_CONTINUATION in a loop, adopt BOX_CONTINUATION_SEGMENT, force
+  BOX_PROMISE and dispatch BOX_PARAMETER before the final closure test, so
+  nothing but a closure can legitimately reach it. Widening those guards to
+  npl_procedure_p would type-confuse a raw continuation as an NplClosure.
+  npl_apply_sync is different: it dispatches nothing, because it must return a
+  value synchronously while npl_parameter_dispatch is a void tail request and
+  parameter_convert needs a continuation, so no synchronous parameter path
+  exists. It therefore reports a closure error rather than claiming a procedure
+  check it cannot honour.
+files:
+  - runtime/**/*.c
+ignores:
+  - runtime/value.c
+  - runtime/gc.c
+  - runtime/write.c
+rule:
+  pattern: npl_header($X)->tag != BOX_CLOSURE
+  inside:
+    kind: if_statement
+    has:
+      kind: string_literal
+      regex: procedure
+      stopBy: end
+    stopBy: end
+  not:
+    inside:
+      kind: function_definition
+      stopBy: end
+      has:
+        stopBy: end
+        any:
+          - kind: identifier
+            regex: ^BOX_PARAMETER$
+          - kind: identifier
+            regex: ^BOX_CONTINUATION$

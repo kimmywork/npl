@@ -1,0 +1,31 @@
+id: scheme-no-quadratic-loop-accumulator
+language: scheme
+severity: warning
+message: "Loop accumulator is rebuilt with append/string-append/array-append; accumulate with cons and build once."
+note: >-
+  append/string-append/array-append copy their left argument, so rebuilding an
+  accumulator every iteration is quadratic in time and allocation (PR #3
+  lib/npl/data/stream.sld:258 pending queue; src/compiler/reader/datum.npl:127
+  array literal rows, ~1.25 billion cells for 50k rows; PR #5
+  lib/npl/data/bitvector/core.scm:579 bitvector->string, ~500 billion chars for a
+  million bits; lib/npl/sort.sld:59). Accumulate with cons/rev-into and build the
+  result once (list->string, apply string-append, reverse).
+  Warning severity: an append in the loop's terminating branch, or an append of a
+  freshly built small list, is legitimate and needs review.
+files:
+  - lib/**/*.sld
+  - lib/**/*.scm
+  - src/**/*.npl
+ignores:
+  - src/compiler/tests/**
+  - tests/**
+rule:
+  any:
+    - pattern: (let $LOOP (($$$B) ($ACC $INIT)) $$$BODY)
+    - pattern: (let $LOOP (($ACC $INIT) $$$B) $$$BODY)
+  has:
+    any:
+      - pattern: (append $ACC $$$REST)
+      - pattern: (string-append $ACC $$$REST)
+      - pattern: (array-append $ACC $$$REST)
+    stopBy: end

@@ -1,0 +1,26 @@
+id: scheme-no-single-value-let-cleanup
+language: scheme
+severity: error
+message: "Sequencing cleanup with a single-value let initializer drops zero and multiple results; collect with call-with-values."
+note: >-
+  (let ((r (body))) (cleanup) r) forces exactly one value: the native compiler
+  inserts npl_expect_one for the computed call, so a body returning (values) or
+  (values 1 2) raises instead of reaching the enclosing call-with-values consumer
+  (PR #14 lib/scheme/internal/evaluator-compile.scm:683, Major). Use a
+  call-with-values consumer that forwards every result, as
+  evaluator-compile.scm now does.
+files:
+  - lib/**/*.scm
+  - lib/**/*.sld
+  - src/**/*.npl
+rule:
+  any:
+    - pattern: (let (($RESULT $CALL)) (begin $CLEANUP $RESULT))
+    - pattern: (let (($RESULT $CALL)) $CLEANUP $RESULT)
+  has:
+    kind: symbol
+    regex: '[-_](leave|end|pop|restore|unwind|uninstall|release)$'
+    stopBy: end
+fix: |
+  (call-with-values (lambda () $CALL)
+    (lambda results $CLEANUP (apply values results)))

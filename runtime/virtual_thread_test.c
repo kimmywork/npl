@@ -25,15 +25,18 @@
 #define NTHREADS 3
 #define NSTEPS 4
 
-static volatile int failures;
+/* Incremented from concurrent threads via __sync_fetch_and_add. */
+static int failures;
 static NplVal g_vts[NTHREADS];
 static NplVal g_param;
 static int g_progress[NTHREADS];
 static int g_order[NTHREADS * NSTEPS];
 static int g_order_count;
 static pthread_mutex_t g_order_lock = PTHREAD_MUTEX_INITIALIZER;
-static volatile int g_gc_done;
-static volatile int g_gc_collections;
+/* Shared between the collector thread and main: volatile would give neither
+ * atomicity nor ordering, so both use __atomic_* builtins below. */
+static int g_gc_done;
+static int g_gc_collections;
 
 /* A second mutator forces full collections continuously while the carrier
  * multiplexes virtual threads. Suspended tokens then have no live C frame
@@ -44,7 +47,8 @@ static void *gc_worker(void *argument)
     uintptr_t marker = 0;
     (void)npl_thread_attach_exact(
         (uintptr_t)(void *)&marker + sizeof(marker));
-    while (!g_gc_done && g_gc_collections < 1000) {
+    while (!__atomic_load_n(&g_gc_done, __ATOMIC_ACQUIRE) &&
+           __atomic_load_n(&g_gc_collections, __ATOMIC_RELAXED) < 1000) {
         npl_gc_collect();
         __sync_fetch_and_add(&g_gc_collections, 1);
         /* Leave a window for an idle carrier to clear its blocked state;
@@ -280,13 +284,14 @@ int main(int argc, char **argv)
             fail("async migration count");
     }
 
-    g_gc_done = 1;
+    __atomic_store_n(&g_gc_done, 1, __ATOMIC_RELEASE);
     /* pthread_join is an unwrapped C wait: keep GC excluded while blocked,
      * otherwise the collector's world stop waits for this thread forever. */
     npl_gc_exclude();
     (void)pthread_join(collector, NULL);
     npl_gc_include();
-    if (g_gc_collections == 0) fail("no concurrent collections ran");
+    if (__atomic_load_n(&g_gc_collections, __ATOMIC_RELAXED) == 0)
+        fail("no concurrent collections ran");
 
     npl_virtual_thread_shutdown();
     if (failures) {

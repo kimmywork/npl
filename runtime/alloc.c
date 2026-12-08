@@ -30,6 +30,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #ifdef _WIN32
 #include "os-win32.h"
@@ -439,8 +440,13 @@ static size_t env_bytes(const char *name, size_t fallback, int allow_zero)
     const char *text = getenv(name);
     if (!text || !*text) return fallback;
     char *end = NULL;
+    /* strtoull reports overflow only through errno; without this check a value
+     * above ULLONG_MAX clamps to ULLONG_MAX, and on a 64-bit target SIZE_MAX
+     * equals ULLONG_MAX so the `value > SIZE_MAX` test cannot catch it. */
+    errno = 0;
     unsigned long long value = strtoull(text, &end, 10);
-    if (*end != '\0' || (value == 0 && !allow_zero) || value > SIZE_MAX)
+    if (errno != 0 || *end != '\0' || (value == 0 && !allow_zero) ||
+        value > SIZE_MAX)
         return fallback;
     return (size_t)value;
 }

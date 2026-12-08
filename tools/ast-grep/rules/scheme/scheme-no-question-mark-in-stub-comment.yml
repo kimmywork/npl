@@ -1,0 +1,20 @@
+id: scheme-no-question-mark-in-stub-comment
+language: scheme
+severity: error
+message: "c-stub-comment-byte must not emit '?'; under -std=c99 '??/' is the trigraph for a line splice and swallows the next generated prototype."
+note: >-
+  The generated-comment sanitizer's output alphabet must exclude every
+  C-preprocessor significant character: backslash (line splice, already covered by
+  scheme-no-raw-stub-comment-name), control bytes and newlines, and '?' because
+  ??/ is the C99 trigraph for a line splice (PR #15
+  src/compiler/backend/c-stubs.npl:64, with -Wpedantic -Werror in
+  tools/check_full_compiler.sh). c-stub-literal-byte keeps the exact name for the
+  diagnostic string and is intentionally not covered.
+files:
+  - src/compiler/backend/c-stubs.npl
+rule:
+  kind: string
+  regex: '\?'
+  inside:
+    pattern: (define (c-stub-comment-byte $BYTE) $$$BODY)
+    stopBy: end

@@ -19,11 +19,6 @@
   (call-with-output-file path
     (lambda (port) (display text port))))
 
-(define (raises? thunk)
-  (guard (condition (#t #t))
-    (thunk)
-    #f))
-
 (define (error-name thunk)
   (guard (condition
           ((posix-error? condition) (posix-error-name condition))
@@ -191,13 +186,13 @@
                        (lambda ()
                          (let ((handle (open-directory root)))
                            (close-directory handle)
-                           (raises? (lambda () (read-directory handle)))))
+                           (test-raises? (lambda () (read-directory handle)))))
                        #t)
         (test-identity "directory double close raises"
                        (lambda ()
                          (let ((handle (open-directory root)))
                            (close-directory handle)
-                           (raises? (lambda () (close-directory handle)))))
+                           (test-raises? (lambda () (close-directory handle)))))
                        #t)
         (test-identity "closed directory handle stays closed"
                        (lambda ()
@@ -208,10 +203,10 @@
                                  (close-directory old)
                                  (let ((new (open-directory root)))
                                    (let ((stale-read
-                                           (raises?
+                                           (test-raises?
                                              (lambda () (read-directory old))))
                                          (stale-close
-                                           (raises?
+                                           (test-raises?
                                              (lambda () (close-directory old))))
                                          (fresh
                                            (if (eof-object?
@@ -228,22 +223,22 @@
         (let ((foreign (foreign-alloc 64)))
           (test-identity "read-directory rejects a foreign pointer"
                          (lambda ()
-                           (raises? (lambda () (read-directory foreign))))
+                           (test-raises? (lambda () (read-directory foreign))))
                          #t)
           (test-identity "close-directory rejects a foreign pointer"
                          (lambda ()
-                           (raises? (lambda () (close-directory foreign))))
+                           (test-raises? (lambda () (close-directory foreign))))
                          #t)
           (test-identity "foreign pointer is still owned after close-directory"
                          (lambda () (foreign-free foreign) #t)
                          #t))
         (test-identity "read-directory rejects a null pointer"
                        (lambda ()
-                         (raises? (lambda () (read-directory (null-pointer)))))
+                         (test-raises? (lambda () (read-directory (null-pointer)))))
                        #t)
         (test-identity "close-directory rejects a vector"
                        (lambda ()
-                         (raises? (lambda () (close-directory (vector 1)))))
+                         (test-raises? (lambda () (close-directory (vector 1)))))
                        #t)
         ; R29: (npl process) and (npl unix) share delete-directory, which
         ; raises posix errors.
@@ -365,15 +360,15 @@
         ; Numeric arguments are validated before any C call (R3).
         (test-identity "set-file-mode rejects a symbol"
                        (lambda ()
-                         (raises? (lambda () (set-file-mode renamed 'abc))))
+                         (test-raises? (lambda () (set-file-mode renamed 'abc))))
                        #t)
         (test-identity "set-file-mode rejects an out-of-range mode"
                        (lambda ()
-                         (raises? (lambda () (set-file-mode renamed #o10000))))
+                         (test-raises? (lambda () (set-file-mode renamed #o10000))))
                        #t)
         (test-identity "create-directory rejects a string mode"
                        (lambda ()
-                         (raises? (lambda ()
+                         (test-raises? (lambda ()
                                     (create-directory
                                       (string-append root "/bad-dir") "rwx"))))
                        #t)
@@ -382,13 +377,13 @@
                        #f)
         (test-identity "create-fifo rejects a negative mode"
                        (lambda ()
-                         (raises? (lambda ()
+                         (test-raises? (lambda ()
                                     (create-fifo
                                       (string-append root "/bad-fifo") -1))))
                        #t)
         (test-identity "truncate-file rejects a symbol"
                        (lambda ()
-                         (raises? (lambda () (truncate-file renamed 'x))))
+                         (test-raises? (lambda () (truncate-file renamed 'x))))
                        #t)
         ; R24: a length above the fixnum range is refused or exact.
         (test-identity "truncate-file 2^61 is refused or exact"
@@ -402,21 +397,21 @@
                        #t)
         (test-identity "truncate-file rejects a negative length"
                        (lambda ()
-                         (raises? (lambda () (truncate-file renamed -1))))
+                         (test-raises? (lambda () (truncate-file renamed -1))))
                        #t)
         (test-identity "set-file-owner rejects a symbol"
                        (lambda ()
-                         (raises? (lambda ()
+                         (test-raises? (lambda ()
                                     (set-file-owner renamed 'x 'y))))
                        #t)
         (test-identity "set-file-times rejects a bad time"
                        (lambda ()
-                         (raises? (lambda ()
+                         (test-raises? (lambda ()
                                     (set-file-times renamed 'x time/now))))
                        #t)
         (test-identity "set-file-times rejects a bad nanosecond"
                        (lambda ()
-                         (raises? (lambda ()
+                         (test-raises? (lambda ()
                                     (set-file-times
                                       renamed
                                       (make-time 'time-utc 1000000000 0)
@@ -424,11 +419,11 @@
                        #t)
         (test-identity "set-umask! rejects a symbol"
                        (lambda ()
-                         (raises? (lambda () (set-umask! 'x))))
+                         (test-raises? (lambda () (set-umask! 'x))))
                        #t)
         (test-identity "nice rejects a symbol"
                        (lambda ()
-                         (raises? (lambda () (nice 'x))))
+                         (test-raises? (lambda () (nice 'x))))
                        #t)
         (test-identity "user-effective-uid"
                        (lambda () (integer? (user-effective-uid)))
@@ -517,7 +512,7 @@
                        #t)
         (test-identity "temp file in missing directory raises"
                        (lambda ()
-                         (raises? (lambda ()
+                         (test-raises? (lambda ()
                                     (create-temp-file
                                       (string-append root "/missing/prefix")))))
                        #t)
@@ -556,12 +551,12 @@
                        #f)
         (test-identity "set-file-times needs two times"
                        (lambda ()
-                         (raises? (lambda ()
+                         (test-raises? (lambda ()
                                     (set-file-times renamed time/now))))
                        #t)
         (test-identity "set-file-times rejects a high second"
                        (lambda ()
-                         (raises?
+                         (test-raises?
                            (lambda ()
                              (set-file-times
                                renamed
@@ -570,7 +565,7 @@
                        #t)
         (test-identity "set-file-times rejects a low second"
                        (lambda ()
-                         (raises?
+                         (test-raises?
                            (lambda ()
                              (set-file-times
                                renamed
@@ -630,7 +625,7 @@
                        #t)
         (test-identity "set-file-times rejects a huge second"
                        (lambda ()
-                         (raises?
+                         (test-raises?
                            (lambda ()
                              (set-file-times
                                renamed
@@ -702,19 +697,19 @@
                        #t)
         (test-identity "open-file rejects negative flags"
                        (lambda ()
-                         (raises? (lambda ()
+                         (test-raises? (lambda ()
                                     (open-file (string-append root "/io.txt")
                                                binary-input -1))))
                        #t)
         (test-identity "open-file rejects bignum flags"
                        (lambda ()
-                         (raises? (lambda ()
+                         (test-raises? (lambda ()
                                     (open-file (string-append root "/io.txt")
                                                binary-input (expt 2 70)))))
                        #t)
         (test-identity "open-file rejects unknown flags"
                        (lambda ()
-                         (raises? (lambda ()
+                         (test-raises? (lambda ()
                                     (open-file (string-append root "/io.txt")
                                                binary-input 32))))
                        #t)

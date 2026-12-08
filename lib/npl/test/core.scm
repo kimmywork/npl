@@ -340,3 +340,26 @@
            (lambda () #f)
            (lambda () body ...)
            (lambda () cleanup)))))))
+
+; ---- Shared condition helpers -------------------------------------------
+; These were redefined privately in ~26 suites. Prefer `test-error` for a
+; plain "this must raise" assertion; use these only when the condition itself
+; has to be inspected, or when a raise-predicate is composed into a value
+; (for example into a differential fixture's reported output).
+
+; #t when the thunk raises, #f when it returns normally.
+(define (test-raises? thunk)
+  (guard (condition (#t #t))
+    (thunk)
+    #f))
+
+; The raised condition, or #f when the thunk returns normally.
+(define (test-caught thunk)
+  (guard (condition (#t condition))
+    (thunk)
+    #f))
+; NOTE: a message/irritants extractor is deliberately NOT defined here.
+; error-object? is not bound in the importless default environment that the
+; historical (include "framework.npl") suites compile in, so core.scm may only
+; rely on `guard`. Suites that need to inspect an error object import
+; (scheme base) and keep a local helper.
