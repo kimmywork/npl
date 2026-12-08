@@ -199,6 +199,6 @@ fails on the previous seed ([testing](testing.md)).
 - Do not implement language or library policy in C; C is for runtime
   mechanisms, OS and libc wrappers, and FFI boundaries (AGENTS.md
   "NPL-first implementation").
-- Do not make `bootstrap/bootstrap.ssa` or `bootstrap/compiler/` compatible
-  with the current runtime; they are frozen together with
-  `bootstrap/runtime/`.
+- The former frozen bootstrap artifacts (`bootstrap/bootstrap.ssa`,
+  `bootstrap/compiler/`, `bootstrap/runtime/`) were removed; see
+  `docs/bootstrap.md` for their freeze commits and recovery commands.

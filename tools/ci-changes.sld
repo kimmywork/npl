@@ -43,13 +43,11 @@
       (cond
         ((ci-any-prefix? path
            '("docs/" "bench/" "tools/ast-grep/"
-             "bootstrap/stage0/" "bootstrap/compiler/"
-             "bootstrap/runtime/" "tools/linux/"))
+             "tools/linux/"))
          #t)
         ((string-suffix? ".md" path) #t)
         ((ci-any-exact? path
            '("LICENSE" ".gitignore" "sgconfig.yml"
-             "bootstrap/bootstrap.ssa"
              "tools/bench.py" "tools/gen_unicode.py"
              "tools/r7rs_inventory.py"))
          #t)

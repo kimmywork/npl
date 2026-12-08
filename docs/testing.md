@@ -28,18 +28,9 @@ number of failures. Legacy shell checks are called as adapters; fixture and
 property discovery is already NPL-native. `NPL_TEST_LC_ALL` overrides the
 UTF-8 locale used for Guile comparisons.
 
-The main gate intentionally excludes the frozen bootstrap chain
-(`bootstrap/bootstrap.ssa`, `bootstrap/compiler/`, `bootstrap/runtime/`) and
-stage0. Run those separately:
-
-```bash
-bootstrap/stage0/tools/run.sh
-```
-
-That script owns the stage0 reader/QBE/core/R7RS checks, the permanent
-bootstrap fixed point, and the stage0 property tests. Keeping it outside the
-main gate lets the evolving compiler and libraries move without treating
-frozen recovery artifacts as current behavior.
+The main gate no longer includes a frozen bootstrap chain: the permanent
+chain and stage0 were removed, and their freeze commits are recorded in
+`docs/bootstrap.md`.
 
 ## Test layers
 
@@ -56,7 +47,6 @@ frozen recovery artifacts as current behavior.
 | Toolchain checks (NPL) | `(tools toolchain)` | current fixed point, GC, numeric oracle, driver, install, core consistency | `tools/run-tests.npl` |
 | Library test coverage | `(tools libraries)` | every exported name of the data libraries appears in a test | `tools/run-tests.npl` |
 | Toolchain checks (legacy) | `tools/check_*.sh` | full compiler, relay | shell adapters (remaining migration debt) |
-| Frozen bootstrap | `bootstrap/stage0/tools/`, `bootstrap/tools/` | stage0, permanent bootstrap chain | separate script |
 
 `tests/fixtures/` now contains both R7RS cases and NPL extension cases
 (`native-packages`, `native-zlib`, `unix`, `time`, `match-extensions`,
