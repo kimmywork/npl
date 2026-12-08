@@ -133,13 +133,14 @@
     ;; chain first, then the scope chain, keeping nearest-first order and one
     ;; entry per semantic frame id.
     (define (merge-scope-frames actual scope)
-      (if (null? scope)
-          actual
-          (merge-scope-frames
-            (if (frame-id-present? (car (car scope)) actual)
-                actual
-                (append actual (cons (car scope) '())))
-            (cdr scope))))
+      (let loop ((rest scope) (extra '()))
+        (cond
+          ((null? rest)
+           (if (null? extra) actual (append actual (reverse extra))))
+          ((frame-id-present? (car (car rest)) actual)
+           (loop (cdr rest) extra))
+          (else
+           (loop (cdr rest) (cons (car rest) extra))))))
 
     (define (mark-set-frames mark-set tag)
       (let ((prompt (find-prompt-by-tag tag (mark-set-prompts mark-set)))
@@ -229,6 +230,14 @@
             (cons (if entry (cdr entry) obj)
                   (mark-vector-values marks (cdr keys) obj)))))
 
+    (define (mark-first-frame frames key obj)
+      (if (null? frames)
+          obj
+          (let ((entry (frame-mark (cdr (car frames)) key)))
+            (if entry
+                (cdr entry)
+                (mark-first-frame (cdr frames) key obj)))))
+
     ;; (first mark-set key) / (first mark-set key obj [tag])
     (define (continuation-mark-set-first mark-set key . rest)
       (let* ((obj (if (pair? rest) (car rest) #f))
@@ -236,8 +245,9 @@
                     (if (if (pair? rest) (pair? (cdr rest)) #f)
                         (car (cdr rest))
                         #f)))
-             (values (continuation-mark-set->list mark-set key tag)))
-        (if (null? values) obj (car values))))
+             (marks (require-mark-set mark-set tag
+                                      "continuation-mark-set-first")))
+        (mark-first-frame (mark-set-frames marks tag) key obj)))
 
     ;; The reference's functional iterator: each step returns (values item
     ;; next) and past-the-end returns #f plus a raising iterator.

@@ -171,8 +171,16 @@
       (set-filter (lambda (element) (not (predicate element))) set-value))
     (define (set-remove! predicate set-value) (set-remove predicate set-value))
 
-    (define (set-partition predicate set)
-      (values (set-filter predicate set) (set-remove predicate set)))
+    (define (set-partition predicate set-value)
+      (let ((yes (set (set-key-comparator set-value)))
+            (no (set (set-key-comparator set-value))))
+        (set-for-each
+          (lambda (element)
+            (if (predicate element)
+                (set-adjoin! yes element)
+                (set-adjoin! no element)))
+          set-value)
+        (values yes no)))
     (define (set-partition! predicate set-value) (set-partition predicate set-value))
 
     (define (set-copy set)

@@ -101,7 +101,9 @@ NplVal npl_keyword_parse(NplVal spec, NplVal args)
     NplVal full_spec = spec;
     NplVal *initial = (NplVal *)calloc((size_t)count, sizeof(NplVal));
     if (count && !initial) npl_runtime_oom_internal();
+    if (initial) npl_cleanup_push(free, initial);
     NplVal result = npl_make_vector(count, initial);
+    if (initial) npl_cleanup_pop();
     free(initial);
     NplVal other_keys = npl_nil();
     npl_gc_root(&spec);

@@ -1,0 +1,19 @@
+id: scheme-no-bare-unwind-protect
+valid:
+  - |
+    (define-syntax unwind-protect
+      (syntax-rules ()
+        ((_ protected cleanup ...)
+         (dynamic-wind
+           (lambda () (values))
+           (lambda () (call-with-continuation-barrier (lambda () protected)))
+           (lambda () cleanup ...)))))
+invalid:
+  - |
+    (define-syntax unwind-protect
+      (syntax-rules ()
+        ((_ protected cleanup ...)
+         (dynamic-wind
+           (lambda () (values))
+           (lambda () protected)
+           (lambda () cleanup ...)))))

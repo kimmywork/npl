@@ -210,11 +210,18 @@
               (#t (test-record! name #f "raised an exception")))
         (test-record! name (= (thunk) expected) "values differ"))))
 
-(define (%test-error name thunk)
+(define (%test-error name error-type thunk)
   (if (not (test-skip-pending? name))
-      (guard (condition (#t (test-record! name #t "")))
-        (thunk)
-        (test-record! name #f "expected an error"))))
+      (if (not error-type)
+          (test-record! name #f "invalid error-type")
+          (guard (condition
+                  (#t (if (eq? error-type #t)
+                          (test-record! name #t "")
+                          (if (error-type condition)
+                              (test-record! name #t "")
+                              (test-record! name #f "raised unexpected error type")))))
+            (thunk)
+            (test-record! name #f "expected an error")))))
 
 (define (%test-group name thunk)
   (let ((saved-name TEST-NAME)
@@ -315,9 +322,9 @@
 
 (define-syntax test-error
   (syntax-rules ()
-    ((_ expr) (%test-error 'test-error (lambda () expr)))
-    ((_ name expr) (%test-error name (lambda () expr)))
-    ((_ name error-type expr) (%test-error name (lambda () expr)))))
+    ((_ expr) (%test-error 'test-error #t (lambda () expr)))
+    ((_ name expr) (%test-error name #t (lambda () expr)))
+    ((_ name error-type expr) (%test-error name error-type (lambda () expr)))))
 
 (define-syntax test-expect-fail
   (syntax-rules ()

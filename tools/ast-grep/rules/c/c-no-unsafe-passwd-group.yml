@@ -1,0 +1,19 @@
+id: c-no-unsafe-passwd-group
+language: c
+severity: error
+message: "Do not call non-thread-safe getpwuid/getpwnam/getgrgid/getgrnam; use the reentrant *_r variants."
+note: >-
+  getpwuid, getpwnam, getgrgid, and getgrnam return pointers to process-global
+  static libc buffers. Under concurrent SRFI 18 threads (especially across GC
+  safepoints/allocations), concurrent calls corrupt or race on the returned
+  struct. Use getpwuid_r, getpwnam_r, getgrgid_r, or getgrnam_r with a
+  caller-owned buffer protected by npl_cleanup_push.
+files:
+  - runtime/**/*.c
+  - lib/**/native/*.c
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: identifier
+    regex: ^(getpwuid|getpwnam|getgrgid|getgrnam)$

@@ -60,7 +60,7 @@
 ; Recognize the declaration by its hygienic transformer, including renamed
 ; imports. Only expand definition templates here; initializers and procedure
 ; bodies still expand in their ordinary environments.
-(define (fluid-definition-rules? rules)
+(define (fluid-definition-rules-all? rules)
   (if (null? rules) #t
       (let ((template (car (cdr (car rules)))))
         (and (raw-form? template "begin")
@@ -68,7 +68,10 @@
              (raw-form? (car (cdr template)) "define")
              (raw-form? (car (cdr (cdr template))) "%fluid-bind")
              (null? (cdr (cdr (cdr template))))
-             (fluid-definition-rules? (cdr rules))))))
+             (fluid-definition-rules-all? (cdr rules))))))
+
+(define (fluid-definition-rules? rules)
+  (and (pair? rules) (fluid-definition-rules-all? rules)))
 
 (define (prepare-fluid-definitions forms value-env macro-env)
   (if (null? forms) ()

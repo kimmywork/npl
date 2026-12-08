@@ -6,7 +6,7 @@
           (only (npl string) string-prefix? string-suffix?))
   (begin
     (define CI-ALL-SUITES
-      '("libraries" "runtime" "toolchain" "repl"
+      '("libraries" "runtime" "toolchain" "fixed_point" "repl"
         "compiler" "fixtures" "unit_property"))
 
     (define (ci-any-prefix? path prefixes)
@@ -32,12 +32,10 @@
                       (cons (car rest) out))))))
 
     (define (ci-ast-lint-path? path)
-      (if (ci-any-prefix? path '("runtime/" "src/" "lib/" "tools/ast-grep/"))
+      (if (ci-any-prefix? path '("runtime/" "src/" "lib/" "tools/"))
           #t
           (ci-any-exact? path
-            '("sgconfig.yml" ".github/workflows/ci.yml"
-              "tools/ci-changes.sld" "tools/ci-changes.npl"
-              "tools/ci-changes-tests.npl"))))
+            '("sgconfig.yml" ".github/workflows/ci.yml"))))
 
     (define (ci-non-gate-path? path)
       (cond
@@ -120,7 +118,7 @@
                    "tools/check_current_fixed_point.sh"
                    "tools/update_current_ssa.sh"
                    "tools/link-modes.sld"))
-               (ci-add-flags '("toolchain") enabled))
+               (ci-add-flags '("toolchain" "fixed_point") enabled))
               ((string=? path "tools/repl-suites.sld")
                (ci-add-flags '("repl") enabled))
               ((ci-any-exact? path
@@ -144,6 +142,7 @@
               (cons "libraries" (ci-flag-enabled? "libraries" enabled))
               (cons "runtime" (ci-flag-enabled? "runtime" enabled))
               (cons "toolchain" (ci-flag-enabled? "toolchain" enabled))
+              (cons "fixed_point" (ci-flag-enabled? "fixed_point" enabled))
               (cons "repl" (ci-flag-enabled? "repl" enabled))
               (cons "compiler" (ci-flag-enabled? "compiler" enabled))
               (cons "fixtures" (ci-flag-enabled? "fixtures" enabled))

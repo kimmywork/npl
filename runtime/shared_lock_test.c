@@ -44,6 +44,39 @@ static void *worker(void *argument)
     return NULL;
 }
 
+static void intern_minor_gc_batch(void)
+{
+    for (int i = 0; i < 256; i++) {
+        char text[40];
+        snprintf(text, sizeof text, "minor-sym-%d", i);
+        (void)npl_symbol(text, (uint32_t)strlen(text));
+        snprintf(text, sizeof text, "minor-kw-%d", i);
+        (void)npl_keyword(text, (uint32_t)strlen(text));
+    }
+}
+
+static void check_minor_gc_interned_survival(void)
+{
+    /* Intern ASCII symbols and keywords with no surviving stack references,
+     * trigger minor GC by filling the nursery, then re-intern by name and run
+     * a full GC to verify no dangling pointers remain in the intern tables. */
+    intern_minor_gc_batch();
+    for (int i = 0; i < 4096; i++)
+        (void)npl_cons(npl_fixnum(i), npl_nil());
+    for (int i = 0; i < 256; i++) {
+        char text[40];
+        snprintf(text, sizeof text, "minor-sym-%d", i);
+        NplVal sym = npl_symbol(text, (uint32_t)strlen(text));
+        if (!npl_is_ptr(sym) || npl_header(sym)->tag != BOX_SYMBOL)
+            __sync_fetch_and_add(&failures, 1);
+        snprintf(text, sizeof text, "minor-kw-%d", i);
+        NplVal kw = npl_keyword(text, (uint32_t)strlen(text));
+        if (!npl_is_ptr(kw) || npl_header(kw)->tag != BOX_KEYWORD)
+            __sync_fetch_and_add(&failures, 1);
+    }
+    npl_gc_collect();
+}
+
 int main(void)
 {
 #ifndef _WIN32
@@ -61,6 +94,7 @@ int main(void)
     for (int i = 0; i < WORKERS; i++) pthread_join(threads[i], NULL);
     npl_gc_include();
     npl_gc_collect();
+    check_minor_gc_interned_survival();
     if (failures) {
         fprintf(stderr, "shared lock stress: %d failure(s)\n", failures);
         return 1;

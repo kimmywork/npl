@@ -26,14 +26,15 @@
       (run-process* arguments #f output #f))
 
     (define (dependencies path)
-      (let ((output (string-append path ".deps")))
-        (capture-status
-          (if (platform-feature? 'darwin)
-              (list "otool" "-L" path)
-              (list "ldd" path))
-          output)
-        (let ((text (if (file-exists? output) (read-file output) "")))
-          text)))
+      (let* ((output (string-append path ".deps"))
+             (status (capture-status
+                       (if (platform-feature? 'darwin)
+                           (list "otool" "-L" path)
+                           (list "ldd" path))
+                       output)))
+        (if (= status 0)
+            (if (file-exists? output) (read-file output) "")
+            (error "link-modes: dependency inspection failed" path status))))
 
     (define (compile nplc mode source output)
       (= (run-status

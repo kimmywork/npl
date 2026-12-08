@@ -116,14 +116,14 @@
       (list-sort! less? items))
 
     (define (vector-sort less? vector . rest)
-      (list->vector
-       (values-of
-        (merge-sort less?
-                    (decorate-vector vector #f
-                      (if (pair? rest) (car rest) 0)
-                      (if (and (pair? rest) (pair? (cdr rest)))
-                          (car (cdr rest))
-                          (vector-length vector)))))))
+      (let* ((start (if (pair? rest) (car rest) 0))
+             (end (if (and (pair? rest) (pair? (cdr rest)))
+                      (car (cdr rest))
+                      (vector-length vector))))
+        (vector-range "vector-sort" vector start end)
+        (list->vector
+         (values-of
+          (merge-sort less? (decorate-vector vector #f start end))))))
 
     (define (vector-stable-sort less? vector . rest)
       (apply vector-sort less? vector rest))
@@ -139,10 +139,11 @@
     (define (vector-sort! less? vector . rest)
       (let* ((start (if (pair? rest) (car rest) 0))
              (end (if (and (pair? rest) (pair? (cdr rest)))
-                      (car (cdr rest)) (vector-length vector)))
-             (sorted (merge-sort
-                      less? (decorate-vector vector #f start end))))
-        (write-sorted-values! vector start (values-of sorted))))
+                      (car (cdr rest)) (vector-length vector))))
+        (vector-range "vector-sort!" vector start end)
+        (let ((sorted (merge-sort
+                       less? (decorate-vector vector #f start end))))
+          (write-sorted-values! vector start (values-of sorted)))))
 
     (define (vector-stable-sort! less? vector . rest)
       (apply vector-sort! less? vector rest))
@@ -175,10 +176,12 @@
                             (pair? (cdr (cdr rest)))
                             (pair? (cdr (cdr (cdr rest)))))
                        (car (cdr (cdr (cdr rest))))
-                       (vector-length right)))
-             (llist (decorate-vector left #f lstart lend))
-             (rlist (decorate-vector right #f rstart rend)))
-        (list->vector (values-of (merge-two less? llist rlist)))))
+                       (vector-length right))))
+        (vector-range "vector-merge" left lstart lend)
+        (vector-range "vector-merge" right rstart rend)
+        (let ((llist (decorate-vector left #f lstart lend))
+              (rlist (decorate-vector right #f rstart rend)))
+          (list->vector (values-of (merge-two less? llist rlist))))))
 
     (define (vector-merge! less? target left right . rest)
       (let* ((start (if (pair? rest) (car rest) 0))
@@ -196,11 +199,15 @@
                             (pair? (cdr (cdr (cdr rest))))
                             (pair? (cdr (cdr (cdr (cdr rest))))))
                        (car (cdr (cdr (cdr (cdr rest)))))
-                       (vector-length right)))
-             (merged (merge-two
-                      less? (decorate-vector left #f lstart lend)
-                      (decorate-vector right #f rstart rend))))
-        (write-sorted-values! target start (values-of merged))))
+                       (vector-length right))))
+        (vector-range "vector-merge!" left lstart lend)
+        (vector-range "vector-merge!" right rstart rend)
+        (vector-range "vector-merge!" target start
+                      (+ start (- lend lstart) (- rend rstart)))
+        (let ((merged (merge-two
+                       less? (decorate-vector left #f lstart lend)
+                       (decorate-vector right #f rstart rend))))
+          (write-sorted-values! target start (values-of merged)))))
 
     (define (list-delete-neighbor-dups same? items)
       (if (null? items)
@@ -304,21 +311,26 @@
                                                    (- upper-index 1))))
                  (mean lower upper))))))
 
-    ; The linear-update variant may leave the vector sorted.
+    ; Linear-update median via expected-O(N) quickselect in place.
     (define (vector-find-median! less? vector knil . rest)
       (let ((mean (if (pair? rest) (car rest)
-                      (lambda (left right) (/ (+ left right) 2)))))
-        (vector-sort! less? vector)
-        (let ((length (vector-length vector)))
-          (cond ((zero? length) knil)
-                ((odd? length) (vector-ref vector (quotient length 2)))
-                (else (mean (vector-ref vector (- (quotient length 2) 1))
-                            (vector-ref vector (quotient length 2))))))))
+                      (lambda (left right) (/ (+ left right) 2))))
+            (length (vector-length vector)))
+        (cond ((zero? length) knil)
+              ((odd? length)
+               (vector-select-range! less? vector 0 length (quotient length 2)))
+              (else
+               (let* ((upper-index (quotient length 2))
+                      (upper (vector-select-range! less? vector 0 length upper-index))
+                      (lower (vector-select-range! less? vector 0 upper-index
+                                                   (- upper-index 1))))
+                 (mean lower upper))))))
 
     (define (vector-select! less? vector k . rest)
       (let* ((start (if (pair? rest) (car rest) 0))
              (end (if (and (pair? rest) (pair? (cdr rest)))
                       (car (cdr rest)) (vector-length vector))))
+        (vector-range "vector-select!" vector start end)
         (if (if (exact-integer? k) (if (<= 0 k) (< k (- end start)) #f) #f)
             (vector-select-range! less? vector start end k)
             (error "vector-select!" "index out of range" k))))
@@ -327,6 +339,7 @@
       (let* ((start (if (pair? rest) (car rest) 0))
              (end (if (and (pair? rest) (pair? (cdr rest)))
                       (car (cdr rest)) (vector-length vector))))
+        (vector-range "vector-separate!" vector start end)
         (if (if (exact-integer? k) (if (<= 0 k) (<= k (- end start)) #f) #f)
             (if (if (> k 0) (< k (- end start)) #f)
                 (vector-select-range! less? vector start end (- k 1)))

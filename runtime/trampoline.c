@@ -284,10 +284,11 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
     argv = context.arguments;
     if (setjmp(context.unwind) != 0) {
         /* A primitive error unwound to here: its handler call is pending.
-         * Release only locks and cleanup buffers acquired inside this
-         * trampoline so outer C callers keep their own frames intact. */
+         * Release only locks, cleanup buffers, and GC roots acquired inside
+         * this trampoline so outer C callers keep their own frames intact. */
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
+        npl_gc_restore_root_count_internal(context.root_count);
         NPL_STACK_LIMIT_SET(context.stack_limit);
         CTX->current_segment = context.saved_segment;
         function = context.function;
@@ -365,22 +366,31 @@ NplVal npl_apply(NplVal value, int64_t argc, NplVal *argv)
     return npl_trampoline(closure->function, closure->environment, argc, argv);
 }
 
+/* Entry bridge for npl_call_sync so non-closure procedures (parameters,
+ * continuations, continuation segments) reuse npl_tail_request_closure's full
+ * CPS dispatch while still returning synchronously through sync_return. */
+static NplVal sync_apply_entry(NplVal procedure, int64_t argc, NplVal *argv)
+{
+    npl_tail_request_closure(procedure, argc, argv);
+    return npl_nil();
+}
+
 /* (procedure argument ...) from C, returning its value: hash table
  * equality and hash procedures (hashtable.c). */
 NplVal npl_apply_sync(NplVal value, int64_t argc, NplVal *argv)
 {
-    /* Closures only, and the message says so. This must return a value
-     * synchronously, but npl_parameter_dispatch is a void tail request and
-     * parameter_convert needs a continuation argument, so there is no
-     * synchronous parameter path to dispatch to; hashtable.c calls this with
-     * 1 and 2 arguments, neither of which reaches npl_parameter_dispatch's
-     * argc == 1 synchronous case. See docs/procedure-representations.md. */
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE)
-        npl_primitive_error("application", "not a closure", value);
-    NplClosure *closure = (NplClosure *)npl_header(value);
-    if (!closure_accepts_arity(closure, argc + 1))
-        report_closure_arity("npl_apply_sync", closure, argc + 1);
-    return npl_call_sync(closure->function, closure->environment, argc, argv);
+    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_CLOSURE) {
+        NplClosure *closure = (NplClosure *)npl_header(value);
+        if (!closure_accepts_arity(closure, argc + 1))
+            report_closure_arity("npl_apply_sync", closure, argc + 1);
+        return npl_call_sync(closure->function, closure->environment,
+                             argc, argv);
+    }
+    if (npl_is_false(npl_procedure_p(value)) &&
+        (!npl_is_ptr(value) ||
+         npl_header(value)->tag != BOX_CONTINUATION_SEGMENT))
+        npl_primitive_error("application", "not a procedure", value);
+    return npl_call_sync(sync_apply_entry, value, argc, argv);
 }
 
 /* ---- Escape-only continuations ----
@@ -427,6 +437,7 @@ NplVal npl_call_cc(NplVal procedure)
     frame->saved_stack_limit = NPL_STACK_LIMIT_GET();
     int saved_shared = npl_shared_depth();
     int saved_cleanup = npl_cleanup_depth();
+    size_t saved_roots = npl_gc_root_count_internal();
 
     NplVal result;
     if (setjmp(frame->jump) == 0) {
@@ -438,6 +449,7 @@ NplVal npl_call_cc(NplVal procedure)
         tail_buffers_release_to(frame->saved_tail_buffers);
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
+        npl_gc_restore_root_count_internal(saved_roots);
         result = frame->value;
         NPL_STACK_LIMIT_SET(frame->saved_stack_limit);
     }

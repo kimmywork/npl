@@ -13,7 +13,9 @@
 (define FUNC-ARITIES (cell (npl_make_hash_table 3 #f #f 0)))
 (define GLOBS (cell (npl_make_hash_table 3 #f #f 0)))
 (define SYMS (cell ()))
+(define SYMS-TABLE (cell (npl_make_hash_table 3 #f #f 0)))
 (define KEYWORDS (cell ()))
+(define KEYWORDS-TABLE (cell (npl_make_hash_table 3 #f #f 0)))
 (define STATIC-CLOSURES (cell (npl_make_hash_table 3 #f #f 0)))
 
 (define (new-tmp)

@@ -19,6 +19,8 @@ typedef struct {
 
 NplReadBuffer *npl_read_buffer_new(void);
 void npl_read_buffer_push(NplReadBuffer *buffer, int code);
+void npl_read_buffer_push_bytes(NplReadBuffer *buffer, const char *bytes,
+                                size_t length);
 void npl_read_buffer_finish(NplReadBuffer *buffer);
 
 #endif /* NPL_READ_BUFFER_H */

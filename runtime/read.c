@@ -259,17 +259,43 @@ static NplVal keyword_from_bytes(NplDatumReader *reader, const char *data,
     return keyword;
 }
 
+static void push_unbarred_chunk(NplDatumReader *reader, NplReadBuffer *buffer,
+                                NplReadBuffer *chunk)
+{
+    if (chunk->length == 0) return;
+    if (reader->fold_case) {
+        NplVal text = npl_string_from_utf8(
+            (const uint8_t *)chunk->data, chunk->length, BOX_STRING);
+        npl_gc_root(&text);
+        NplVal folded = npl_string_full_case(text, npl_fixnum(2));
+        npl_gc_unroot(&text);
+        const NplString *box = (const NplString *)npl_header(folded);
+        if (box->header.flags & NPL_FLAG_WIDE) {
+            const uint32_t *chars = (const uint32_t *)box->data;
+            for (uint32_t i = 0; i < box->length; i++)
+                npl_read_buffer_push(buffer, (int)chars[i]);
+        } else {
+            npl_read_buffer_push_bytes(buffer, box->data, box->length);
+        }
+    } else {
+        npl_read_buffer_push_bytes(buffer, chunk->data, chunk->length);
+    }
+    chunk->length = 0;
+}
+
 NplVal npl_read_token_datum(NplDatumReader *reader, int first)
 {
     NplReadBuffer *buffer = npl_read_buffer_new();
+    NplReadBuffer *unbarred = npl_read_buffer_new();
     int barred = 0;
     if (first == '|') {
         barred = 1;
         read_bar_symbol_part(reader, buffer);
     } else {
         if (first == '\\')
-            npl_read_error("backslash is not a valid identifier character");
-        npl_read_buffer_push(buffer, first);
+            read_buffer_error(unbarred,
+                "backslash is not a valid identifier character");
+        npl_read_buffer_push(unbarred, first);
     }
     /* A |...| part may continue the token, and vice versa (abc|d e|f). */
     for (;;) {
@@ -277,24 +303,30 @@ NplVal npl_read_token_datum(NplDatumReader *reader, int first)
         int code = npl_reader_peek(reader);
         if (code == '|') {
             (void)npl_reader_get(reader);
+            push_unbarred_chunk(reader, buffer, unbarred);
             barred = 1;
             read_bar_symbol_part(reader, buffer);
         } else if (npl_datum_delimiter(code)) {
             break;
         } else {
-            if (code == '\\' && !barred)
-                read_buffer_error(buffer,
+            if (code == '\\')
+                read_buffer_error(unbarred,
                     "backslash is not a valid identifier character");
-            npl_read_buffer_push(buffer, npl_reader_get(reader));
+            npl_read_buffer_push(unbarred, npl_reader_get(reader));
         }
     }
-    npl_read_buffer_push(buffer, 0);
     if (barred) {
+        push_unbarred_chunk(reader, buffer, unbarred);
+        npl_read_buffer_finish(unbarred);
+        npl_read_buffer_push(buffer, 0);
         NplVal symbol = npl_symbol(buffer->data,
                                    (uint32_t)(buffer->length - 1));
         npl_read_buffer_finish(buffer);
         return symbol;
     }
+    npl_read_buffer_push_bytes(buffer, unbarred->data, unbarred->length);
+    npl_read_buffer_finish(unbarred);
+    npl_read_buffer_push(buffer, 0);
 
     /* SRFI 88 trailing-colon keywords are opt-in; #:foo is always on. */
     if (reader->keyword_colon && buffer->length > 2 &&
@@ -423,10 +455,12 @@ static NplVal bytevector_from_list(NplVal list)
     for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest)) count++;
     NplVal *items = count ? (NplVal *)malloc(count * sizeof(NplVal)) : NULL;
     if (count && !items) npl_runtime_oom_internal();
+    if (items) npl_cleanup_push(free, items);
     size_t index = 0;
     for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest))
         items[index++] = npl_car(rest);
     NplVal value = npl_make_bytevector((int64_t)count, items);
+    if (items) npl_cleanup_pop();
     free(items);
     return value;
 }
@@ -662,6 +696,14 @@ static NplVal read_hash_keyword_datum(NplDatumReader *reader)
     return keyword;
 }
 
+static NplVal require_proper_list_datum(NplVal list, const char *what)
+{
+    for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest))
+        if (!npl_is_ptr(rest) || npl_header(rest)->tag != BOX_PAIR)
+            npl_read_error(what);
+    return list;
+}
+
 static NplVal read_hash_datum(NplDatumReader *reader)
 {
     int code = npl_reader_get(reader);
@@ -683,17 +725,22 @@ static NplVal read_hash_datum(NplDatumReader *reader)
         }
         return read_label_after_digits(reader, rank, next);
     }
-    if (code == 't' || code == 'f') {
-        /* #t #f #true #false (R7RS 2.1). */
-        const char *rest = code == 't' ? "rue" : "alse";
+    if (code == 't' || code == 'f' ||
+        (reader->fold_case && (code == 'T' || code == 'F'))) {
+        /* #t #f #true #false (R7RS 2.1; case-insensitive under #!fold-case). */
+        int is_true = (code == 't' || code == 'T');
+        const char *rest = is_true ? "rue" : "alse";
         if (!npl_datum_delimiter(npl_reader_peek(reader))) {
-            for (const char *p = rest; *p; p++)
-                if (npl_reader_get(reader) != *p)
+            for (const char *p = rest; *p; p++) {
+                int ch = npl_reader_get(reader);
+                if (reader->fold_case && ch >= 'A' && ch <= 'Z') ch += 32;
+                if (ch != *p)
                     npl_read_error("invalid boolean literal");
+            }
             if (!npl_datum_delimiter(npl_reader_peek(reader)))
                 npl_read_error("invalid boolean literal");
         }
-        return code == 't' ? npl_true() : npl_false();
+        return is_true ? npl_true() : npl_false();
     }
     if (code == 'b' || code == 'B' || code == 'o' || code == 'O' ||
         code == 'd' || code == 'D' || code == 'x' || code == 'X' ||
@@ -701,11 +748,15 @@ static NplVal read_hash_datum(NplDatumReader *reader)
         return read_hash_radix_datum(reader, code);
     if (code == '\\') return read_character_datum(reader);
     if (code == ':') return read_hash_keyword_datum(reader);
-    if (code == '(') return npl_list_to_vector(npl_read_list_datum(reader, '('));
-    if (code == 'u') {
+    if (code == '(')
+        return npl_list_to_vector(require_proper_list_datum(
+            npl_read_list_datum(reader, '('), "dotted vector is not allowed"));
+    if (code == 'u' || (reader->fold_case && code == 'U')) {
         if (npl_reader_get(reader) != '8' || npl_reader_get(reader) != '(')
             npl_read_error("malformed bytevector");
-        return bytevector_from_list(npl_read_list_datum(reader, '('));
+        return bytevector_from_list(require_proper_list_datum(
+            npl_read_list_datum(reader, '('),
+            "dotted bytevector is not allowed"));
     }
     npl_read_error("unknown # syntax");
     return npl_nil();

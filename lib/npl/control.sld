@@ -440,7 +440,9 @@
         ((_ protected cleanup ...)
          (dynamic-wind
            (lambda () (values))
-           (lambda () protected)
+           (lambda ()
+             (call-with-continuation-barrier
+               (lambda () protected)))
            (lambda () cleanup ...)))))
 
     (define-syntax reset

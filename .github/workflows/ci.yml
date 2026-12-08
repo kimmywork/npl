@@ -26,6 +26,7 @@ jobs:
       libraries: ${{ steps.classify.outputs.libraries }}
       runtime: ${{ steps.classify.outputs.runtime }}
       toolchain: ${{ steps.classify.outputs.toolchain }}
+      fixed_point: ${{ steps.classify.outputs.fixed_point }}
       repl: ${{ steps.classify.outputs.repl }}
       compiler: ${{ steps.classify.outputs.compiler }}
       fixtures: ${{ steps.classify.outputs.fixtures }}
@@ -297,6 +298,31 @@ jobs:
       - name: Run unit and property suites
         run: ./tools/run_tests.sh --suite unit --suite property
 
+  fixed-point:
+    name: Bootstrap fixed-point
+    needs: [build-toolchain]
+    if: needs.build-toolchain.outputs.fixed_point == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NPL_NO_BUILD: "1"
+      NPL_TEST_LC_ALL: C.UTF-8
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Download toolchain
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+
+      - name: Extract build tree
+        run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
+
+      - name: Verify current.ssa fixed point
+        run: ./tools/check_current_fixed_point.sh
+
   ast-grep-lint:
     name: AST lint (C & Scheme)
     needs: [build-toolchain]
@@ -331,6 +357,7 @@ jobs:
       - libraries
       - runtime
       - toolchain
+      - fixed-point
       - repl
       - compiler
       - fixtures
@@ -347,6 +374,7 @@ jobs:
           RES_LIBRARIES: ${{ needs.libraries.result }}
           RES_RUNTIME: ${{ needs.runtime.result }}
           RES_TOOLCHAIN: ${{ needs.toolchain.result }}
+          RES_FIXED_POINT: ${{ needs.fixed-point.result }}
           RES_REPL: ${{ needs.repl.result }}
           RES_COMPILER: ${{ needs.compiler.result }}
           RES_FIXTURES: ${{ needs.fixtures.result }}
@@ -359,6 +387,7 @@ jobs:
             "libraries:$RES_LIBRARIES" \
             "runtime:$RES_RUNTIME" \
             "toolchain:$RES_TOOLCHAIN" \
+            "fixed-point:$RES_FIXED_POINT" \
             "repl:$RES_REPL" \
             "compiler:$RES_COMPILER" \
             "fixtures:$RES_FIXTURES" \

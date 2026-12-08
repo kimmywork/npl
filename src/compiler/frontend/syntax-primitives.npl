@@ -123,10 +123,7 @@
 
 (define (syntax-eval-make-string count char)
   (let ((code (if (datum-char? char) (datum-char-code char) 0)))
-    (let loop ((index 0) (text ""))
-      (if (= index count)
-          (datum-string text)
-          (loop (+ index 1) (string-append text (int->string code)))))))
+    (datum-string (npl_make_string count (integer->char code)))))
 
 (define (syntax-eval-string->list text)
   (let loop ((index 0) (result ()))
@@ -138,14 +135,28 @@
                         (string-ref (datum-string-text text) index)))
                     result)))))
 
+(define (syntax-eval-join-pairs pieces)
+  (if (null? pieces)
+      ()
+      (if (null? (cdr pieces))
+          pieces
+          (cons (string-append (car pieces) (car (cdr pieces)))
+                (syntax-eval-join-pairs (cdr (cdr pieces)))))))
+
+(define (syntax-eval-join-strings pieces)
+  (if (null? pieces)
+      ""
+      (if (null? (cdr pieces))
+          (car pieces)
+          (syntax-eval-join-strings (syntax-eval-join-pairs pieces)))))
+
 (define (syntax-eval-list->string chars)
-  (let loop ((items chars) (text ""))
+  (let loop ((items chars) (pieces ()))
     (if (null? items)
-        (datum-string text)
+        (datum-string (syntax-eval-join-strings (syntax-reverse pieces)))
         (loop (cdr items)
-              (string-append
-                text
-                (npl_make_string 1 (integer->char (datum-char-code (car items)))))))))
+              (cons (npl_make_string 1 (integer->char (datum-char-code (car items))))
+                    pieces)))))
 
 (define (syntax-eval-vector->list value)
   (datum-vector-items value))
@@ -195,27 +206,36 @@
 
 (define (syntax-eval-void) SYNTAX-EVAL-UNSPECIFIED)
 
-; free-identifier=? compares bindings, not spelling.  A use-site identifier
-; keeps a local binding; a template identifier falls back to the macro
-; definition environment.  Unbound identifiers compare by name.
+; free-identifier=? compares bindings, not spelling.  A template identifier
+; introduced by the current transformer resolves in the definition environment;
+; a use-site identifier resolves strictly in the use environment (never falling
+; back to definition-site bindings).  Unbound identifiers compare by name.
 (define (syntax-eval-identifier-binding identifier)
-  (let ((use (lookup-value-binding identifier (cell-get SYNTAX-EVAL-USE-ENV))))
-    (if (> (string-length use) 0)
-        use
-        (lookup-value-binding-key (datum-symbol-name identifier) 0 0
-                                  (cell-get SYNTAX-EVAL-DEFINITION-ENV)))))
+  (let ((mark (identifier-mark identifier))
+        (current-mark (cell-get SYNTAX-EVAL-MARK)))
+    (if (and (not (= mark 0)) (= mark current-mark))
+        (let ((def (lookup-value-binding-key (datum-symbol-name identifier) 0 0
+                                             (cell-get SYNTAX-EVAL-DEFINITION-ENV))))
+          (if (> (string-length def) 0)
+              def
+              (let ((mac (lookup-macro-binding
+                           (datum-symbol (datum-symbol-name identifier))
+                           (cell-get SYNTAX-EVAL-DEFINITION-MACRO-ENV))))
+                (if (and (not (null? mac)) (not (eq? mac UNINITIALIZED-SYNTAX)))
+                    (string-append "_macro_" (datum-symbol-name identifier))
+                    ""))))
+        (lookup-value-binding identifier (cell-get SYNTAX-EVAL-USE-ENV)))))
 
 (define (syntax-eval-free-identifier=? left right)
-  (if (if (datum-symbol? left) (datum-symbol? right) #f)
+  (if (and (datum-symbol? left) (datum-symbol? right))
       (let ((left-binding (syntax-eval-identifier-binding left))
             (right-binding (syntax-eval-identifier-binding right)))
-        (if (if (= (string-length left-binding) 0)
-                (= (string-length right-binding) 0)
-                #f)
+        (if (and (= (string-length left-binding) 0)
+                 (= (string-length right-binding) 0))
             (string=? (datum-symbol-name left) (datum-symbol-name right))
             (string=? (literal-binding-key left left-binding)
                       (literal-binding-key right right-binding))))
-      (syntax-eval-equal? left right)))
+      (fatal "free-identifier=?: expected identifiers")))
 
 (define (syntax-eval-procedure? value)
   (if (syntax-closure? value) #t (procedure? value)))
@@ -381,7 +401,7 @@
                     (syntax-eval-atom-eq? left right))))
     (cons "eqv?" (lambda (left right)
                    (syntax-eval-boolean
-                     (syntax-eval-equal? left right))))
+                     (syntax-eval-atom-eq? left right))))
     (cons "equal?" (lambda (left right)
                      (syntax-eval-boolean
                        (syntax-eval-equal? left right))))

@@ -1,0 +1,35 @@
+id: scheme-no-ignored-run-process-status
+language: scheme
+severity: error
+message: "Do not discard the exit status of (run-process* ...) inside a sequential body; bind or check (= (run-process* ...) 0)."
+note: >-
+  Second-pass audit P0 (tools/toolchain/install.scm, tools/toolchain.sld,
+  tools/repl-suites.sld): calling (run-process* ...) as a statement in a
+  let/let*/begin body discards its exit code, allowing failed commands with
+  empty outputs to pass file-equal? checks silently.
+files:
+  - tools/**/*.sld
+  - tools/**/*.scm
+  - tools/**/*.npl
+rule:
+  kind: list
+  all:
+    - has:
+        kind: symbol
+        regex: ^run-process\*$
+        nthChild: 1
+    - inside:
+        kind: list
+        has:
+          kind: symbol
+          regex: ^(let|let\*|begin)$
+          nthChild: 1
+        stopBy: neighbor
+    - not:
+        inside:
+          kind: list
+          has:
+            kind: symbol
+            regex: ^lambda$
+            nthChild: 1
+          stopBy: neighbor

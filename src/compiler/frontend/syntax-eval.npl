@@ -102,7 +102,9 @@
     (if (not (null? entry))
         (cdr entry)
         (let ((fallback
-                (syntax-env-lookup (datum-symbol-name identifier) env)))
+                (if (= (identifier-mark identifier) 0)
+                    (syntax-env-lookup (datum-symbol-name identifier) env)
+                    ())))
           (if (not (null? fallback))
               (cdr fallback)
               (let ((phase (syntax-phase-lookup (datum-symbol-name identifier))))
@@ -121,8 +123,15 @@
 ; ---------------- list helpers ----------------
 
 (define (syntax-list? value)
-  (if (null? value) #t
-      (if (pair? value) (syntax-list? (cdr value)) #f)))
+  (let loop ((slow value) (fast value))
+    (cond
+      ((null? fast) #t)
+      ((or (not (pair? fast)) (syntax-atomic? fast)) #f)
+      ((null? (cdr fast)) #t)
+      ((or (not (pair? (cdr fast))) (syntax-atomic? (cdr fast))) #f)
+      ((eq? (cdr fast) slow) #f)
+      ((eq? (cdr (cdr fast)) slow) #f)
+      (else (loop (cdr slow) (cdr (cdr fast)))))))
 
 (define (syntax-length values)
   (if (null? values) 0 (+ 1 (syntax-length (cdr values)))))
@@ -232,9 +241,9 @@
               (syntax-generate-temporaries (cdr items))))))
 
 (define (syntax-identifier= left right)
-  (if (if (datum-symbol? left) (datum-symbol? right) #f)
+  (if (and (datum-symbol? left) (datum-symbol? right))
       (string=? (pattern-key left) (pattern-key right))
-      (syntax-eval-equal? left right)))
+      (fatal "bound-identifier=?: expected identifiers")))
 
 (define (syntax-error-text args)
   (if (null? args)
@@ -253,9 +262,17 @@
     ((null? expression) (fatal "empty transformer application"))
     (else expression)))
 
+(define (syntax-eval-lexically-bound? identifier env)
+  (if (not (null? (syntax-env-lookup (pattern-key identifier) env)))
+      #t
+      (if (= (identifier-mark identifier) 0)
+          (not (null? (syntax-env-lookup (datum-symbol-name identifier) env)))
+          #f)))
+
 (define (syntax-eval-pair expression env)
   (let ((head (car expression)))
-    (if (datum-symbol? head)
+    (if (and (datum-symbol? head)
+             (not (syntax-eval-lexically-bound? head env)))
         (let ((name (datum-symbol-name head)))
           (cond
             ((string=? name "quote") (car (cdr expression)))

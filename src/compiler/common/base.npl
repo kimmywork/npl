@@ -8,10 +8,10 @@
 
 (define (with-frontend-error-handler handler thunk)
   (let ((previous (cell-get FRONTEND-ERROR-HANDLER)))
-    (cell-set! FRONTEND-ERROR-HANDLER handler)
-    (let ((result (thunk)))
-      (cell-set! FRONTEND-ERROR-HANDLER previous)
-      result)))
+    (dynamic-wind
+      (lambda () (cell-set! FRONTEND-ERROR-HANDLER handler))
+      thunk
+      (lambda () (cell-set! FRONTEND-ERROR-HANDLER previous)))))
 
 (define (fatal msg)
   (if (null? (cell-get FRONTEND-ERROR-HANDLER))

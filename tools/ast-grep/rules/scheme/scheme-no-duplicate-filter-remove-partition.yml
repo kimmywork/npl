@@ -1,0 +1,33 @@
+id: scheme-no-duplicate-filter-remove-partition
+language: scheme
+severity: error
+message: "Do not implement *-partition as (values (*-filter pred coll) (*-remove pred coll)); evaluate predicate once per element."
+note: >-
+  Second-pass audit P1 (lib/npl/data/set.sld and lib/npl/data/bag.sld):
+  implementing partition by calling both filter and remove evaluates the
+  predicate twice per element, violating single-pass semantics for
+  side-effecting predicates and doubling work.
+files:
+  - lib/**/*.sld
+  - lib/**/*.scm
+rule:
+  kind: list
+  all:
+    - has:
+        kind: symbol
+        regex: ^values$
+        nthChild: 1
+    - has:
+        kind: list
+        nthChild: 2
+        has:
+          kind: symbol
+          regex: -filter$
+          nthChild: 1
+    - has:
+        kind: list
+        nthChild: 3
+        has:
+          kind: symbol
+          regex: -remove$
+          nthChild: 1

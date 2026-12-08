@@ -91,13 +91,14 @@
       (call/cc
         (lambda (return)
           (let ((previous (cell-get FRONTEND-ERROR-HANDLER)))
-            (cell-set! FRONTEND-ERROR-HANDLER
-              (lambda (message)
-                (cell-set! FRONTEND-ERROR-HANDLER previous)
-                (return (frontend-error message))))
-            (let ((result (thunk)))
-              (cell-set! FRONTEND-ERROR-HANDLER previous)
-              result)))))
+            (dynamic-wind
+              (lambda ()
+                (cell-set! FRONTEND-ERROR-HANDLER
+                  (lambda (message)
+                    (return (frontend-error message)))))
+              thunk
+              (lambda ()
+                (cell-set! FRONTEND-ERROR-HANDLER previous)))))))
 
     (define (frontend-capture-state! session)
       (vector-set! session 3 (cell-get DATUM-LABELS))
@@ -123,6 +124,11 @@
       (vector-set! session 23 (cell-get SYNTAX-SOURCE-MARKS))
       (vector-set! session 24 (cell-get TOP-DEFINITION-PREFIX))
       (vector-set! session 25 (cell-get TOP-VALUE-ENVIRONMENT))
+      (vector-set! session 26 (cell-get SYNTAX-EVAL-DEFINITION-ENV))
+      (vector-set! session 27 (cell-get SYNTAX-EVAL-DEFINITION-MACRO-ENV))
+      (vector-set! session 28 (cell-get SYNTAX-EVAL-USE-ENV))
+      (vector-set! session 29 (cell-get SYNTAX-EVAL-MARK))
+      (vector-set! session 30 (cell-get SYNTAX-EVAL-CONTEXT))
       session)
 
     (define (frontend-activate-state! session)
@@ -149,13 +155,19 @@
       (cell-set! SYNTAX-SOURCE-MARKS (vector-ref session 23))
       (cell-set! TOP-DEFINITION-PREFIX (vector-ref session 24))
       (cell-set! TOP-VALUE-ENVIRONMENT (vector-ref session 25))
+      (cell-set! SYNTAX-EVAL-DEFINITION-ENV (vector-ref session 26))
+      (cell-set! SYNTAX-EVAL-DEFINITION-MACRO-ENV (vector-ref session 27))
+      (cell-set! SYNTAX-EVAL-USE-ENV (vector-ref session 28))
+      (cell-set! SYNTAX-EVAL-MARK (vector-ref session 29))
+      (cell-set! SYNTAX-EVAL-CONTEXT (vector-ref session 30))
       session)
 
     (define (frontend-blank-session)
       (vector FRONTEND-SESSION-TAG () ()
               () () 0 () 0 () 1000000000 0 0
               "" () () () () 0 () ()
-              () () () () "" ()))
+              () () () () "" ()
+              () () () 0 ()))
 
     (define (frontend-current-state)
       (frontend-capture-state! (frontend-blank-session)))
@@ -237,8 +249,19 @@
         (cell-set! TRANSCRIPTION-ALIASES ())
         (cell-set! TRANSCRIPTION-MACRO-ALIASES ())
         (cell-set! SYNTAX-MARKS (new-mark-table))
+        (cell-set! SYNTAX-SOURCE-MARKS (new-mark-table))
         (cell-set! SYNTAX-NEXT-MARK 0)
         (cell-set! EXPAND-NEXT-VALUE 0)
+        (cell-set! PHASE-VALUE-ENV ())
+        (cell-set! PHASE-MACRO-ENV ())
+        (cell-set! SYNTAX-EVAL-LOCAL-MACROS ())
+        (cell-set! TOP-DEFINITION-PREFIX "")
+        (cell-set! TOP-VALUE-ENVIRONMENT ())
+        (cell-set! SYNTAX-EVAL-DEFINITION-ENV ())
+        (cell-set! SYNTAX-EVAL-DEFINITION-MACRO-ENV ())
+        (cell-set! SYNTAX-EVAL-USE-ENV ())
+        (cell-set! SYNTAX-EVAL-MARK 0)
+        (cell-set! SYNTAX-EVAL-CONTEXT ())
         (frontend-reset-library-state)
         (let ((derived (expand-derived-syntax ())))
           (cell-set! LIBRARY-PRIMITIVE-MACROS derived)
@@ -294,11 +317,6 @@
 
     (define (frontend-session-set-macro-environment! session environment)
       (vector-set! session 2 environment))
-
-    (define (frontend-datum-source datum)
-      (let ((port (open-output-string)))
-        (write datum port)
-        (get-output-string port)))
 
     (define (frontend-import-form session form)
       (cell-set! LIBRARY-OUTPUT ())

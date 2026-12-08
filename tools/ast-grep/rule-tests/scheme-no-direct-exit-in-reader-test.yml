@@ -1,0 +1,12 @@
+id: scheme-no-direct-exit-in-reader
+valid:
+  - |
+    (define (lexer-error-or-exit message)
+      (if (null? (cell-get FRONTEND-ERROR-HANDLER))
+          (begin (display message) (exit 20))
+          (fatal message)))
+invalid:
+  - |
+    (define (paren-close-error code)
+      (display "unmatched")
+      (exit 20))

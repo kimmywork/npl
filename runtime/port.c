@@ -226,6 +226,11 @@ NplVal npl_port_fileno(NplVal value)
     return npl_fixnum((int64_t)fileno(port->stream));
 }
 
+static void cleanup_fclose(void *pointer)
+{
+    fclose((FILE *)pointer);
+}
+
 /* Wrap an already open file descriptor as a port.  The port owns the
  * descriptor.  input/output select the access mode; textual selects UTF-8
  * text rather than binary. */
@@ -241,7 +246,10 @@ NplVal npl_port_from_fd(int fd, int input, int output, int textual)
         npl_primitive_error("fd->port", "cannot wrap file descriptor",
                             npl_fixnum(fd));
     }
-    return make_port(stream, flags);
+    npl_cleanup_push(cleanup_fclose, stream);
+    NplVal port = make_port(stream, flags);
+    npl_cleanup_pop();
+    return port;
 }
 
 NplVal npl_current_input_port(void)

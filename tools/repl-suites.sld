@@ -18,12 +18,6 @@
                 file-equal? expect remove-tree run-ok?
                 with-directory with-environment trim-newline))
   (begin
-    (define FAILURES '())
-
-    (define (fail message)
-      (set! FAILURES (cons message FAILURES))
-      #f)
-
     (define (find-text text needle start index)
       (if (> (+ index (string-length needle)) (string-length text))
           #f
@@ -106,17 +100,16 @@
             (extension (path-join root "src/compiler/tests/c-extension"))
             (repl-tests (path-join root "src/repl/tests"))
             (ok #t))
-        (set! FAILURES '())
-        (let ((version (trim-newline
-                         (let ((out (path-join work "version.out")))
-                           (run-process* (list npli "--version") #f out #f)
-                           (read-file out)))))
+        (let* ((out (path-join work "version.out"))
+               (status (run-process* (list npli "--version") #f out #f))
+               (version (if (= status 0) (trim-newline (read-file out)) "")))
           (set! ok (expect ok "npli version"
-                           (string=? version
-                                     (string-append
-                                       "npli "
-                                       (trim-newline
-                                         (read-file (path-join root "VERSION"))))))))
+                           (and (= status 0)
+                                (string=? version
+                                          (string-append
+                                            "npli "
+                                            (trim-newline
+                                              (read-file (path-join root "VERSION")))))))))
         (set! ok (expect ok "evaluator core compile"
                          (run-ok? (list nplc (path-join root "src/evaluator/core-tests.npl")
                                         "-o" (path-join work "evaluator-core"))
@@ -523,17 +516,10 @@
                                            "(#t #t)")
                                  #f)))))
         (remove-tree work)
-        (if (and ok (null? FAILURES))
+        (if ok
             (begin
               (display "npli REPL and script mode: PASS")
               (newline)
               #t)
-            (begin
-              (for-each
-                (lambda (message)
-                  (display "repl-suites: FAILED " (current-error-port))
-                  (display message (current-error-port))
-                  (newline (current-error-port)))
-                (reverse FAILURES))
-              #f)))))
+            #f))))
 )

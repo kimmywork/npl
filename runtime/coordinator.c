@@ -273,17 +273,22 @@ void npl_gc_include(void)
 {
     NplThreadContext *context = npl_ctx();
     pthread_mutex_lock(&g_coord_lock);
+    /* An already-included mutator is counted in g_active_mutators and not
+     * parked for STW; waiting on g_resume_cond while g_stop_requested is set
+     * would deadlock npl_gc_stop_world(). */
+    if (!context->gc_excluded) {
+        pthread_mutex_unlock(&g_coord_lock);
+        return;
+    }
     /* A returning thread waits for an active collection before it touches
      * the heap or invalidates its snapshot. */
     while (g_stop_requested)
         pthread_cond_wait(&g_resume_cond, &g_coord_lock);
-    if (context->gc_excluded) {
-        context->gc_excluded = 0;
-        g_active_mutators++;
-        if (context->blocked) {
-            context->blocked_counted = 1;
-            g_blocked_mutators++;
-        }
+    context->gc_excluded = 0;
+    g_active_mutators++;
+    if (context->blocked) {
+        context->blocked_counted = 1;
+        g_blocked_mutators++;
     }
     pthread_mutex_unlock(&g_coord_lock);
 }
@@ -323,6 +328,18 @@ void npl_gc_block_end(void)
 {
     NplThreadContext *context = npl_ctx();
     pthread_mutex_lock(&g_coord_lock);
+    /* An unblocked mutator is not exempt from STW; waiting on g_resume_cond
+     * here would deadlock npl_gc_stop_world(). Nested blocked regions remain
+     * parked until the outermost block_end. */
+    if (context->blocked_depth == 0 && !context->blocked) {
+        pthread_mutex_unlock(&g_coord_lock);
+        return;
+    }
+    if (context->blocked_depth > 1) {
+        context->blocked_depth--;
+        pthread_mutex_unlock(&g_coord_lock);
+        return;
+    }
     /* A returning thread waits for an active collection before touching
      * managed state.  Its snapshot stays valid until then. */
     while (g_stop_requested)

@@ -165,11 +165,7 @@
                             mark))))))))
 
 (define (syntax-eval-match-pattern pattern literals ellipsis)
-  (if (datum-symbol? pattern)
-      (validate-pattern pattern literals ellipsis 0 ())
-      (if (pair? pattern)
-          (validate-pattern-list (cdr pattern) literals ellipsis 0 ())
-          (fatal "malformed syntax-case pattern"))))
+  (validate-pattern pattern literals ellipsis 0 ()))
 
 ; A clause is (pattern body ...) or (pattern fender body).  A fender that
 ; evaluates false falls through to the next clause with the same subject
@@ -197,14 +193,8 @@
                         pattern (transformer-literals transformer)
                         (transformer-ellipsis transformer))))
                 (let ((captures
-                        (if (datum-symbol? pattern)
-                            (match-pattern pattern subject transformer
-                                           (cell-get SYNTAX-EVAL-USE-ENV) () ())
-                            (if (pair? subject)
-                                (match-pattern-list
-                                  (cdr pattern) (cdr subject) transformer
-                                  (cell-get SYNTAX-EVAL-USE-ENV) () ())
-                                MATCH-FAIL))))
+                        (match-pattern pattern subject transformer
+                                       (cell-get SYNTAX-EVAL-USE-ENV) () ())))
                   (if (eq? captures MATCH-FAIL)
                       (syntax-eval-syntax-clauses
                         (cdr clauses) subject transformer env outer)
@@ -214,22 +204,22 @@
                         (let ((context
                                 (syntax-context-extend
                                   outer transformer captures variables)))
-                          (cell-set! SYNTAX-EVAL-CONTEXT context)
                           (let ((passed
-                                  (if fender
-                                      (syntax-eval fender clause-env)
-                                      (syntax-eval-true))))
+                                  (dynamic-wind
+                                    (lambda () (cell-set! SYNTAX-EVAL-CONTEXT context))
+                                    (lambda ()
+                                      (if fender
+                                          (syntax-eval fender clause-env)
+                                          (syntax-eval-true)))
+                                    (lambda () (cell-set! SYNTAX-EVAL-CONTEXT outer)))))
                             (if (syntax-eval-false? passed)
-                                (begin
-                                  (cell-set! SYNTAX-EVAL-CONTEXT outer)
-                                  (syntax-eval-syntax-clauses
-                                    (cdr clauses) subject transformer env
-                                    outer))
-                                (let ((result
-                                        (syntax-eval-body
-                                          body clause-env context)))
-                                  (cell-set! SYNTAX-EVAL-CONTEXT outer)
-                                  result))))))))))))))
+                                (syntax-eval-syntax-clauses
+                                  (cdr clauses) subject transformer env outer)
+                                (dynamic-wind
+                                  (lambda () (cell-set! SYNTAX-EVAL-CONTEXT context))
+                                  (lambda ()
+                                    (syntax-eval-body body clause-env context))
+                                  (lambda () (cell-set! SYNTAX-EVAL-CONTEXT outer))))))))))))))))
 
 (define (syntax-eval-syntax-case form env)
   (let ((subject (syntax-eval (car (cdr form)) env)))
@@ -280,10 +270,10 @@
                     (syntax-context-extend
                       outer (syntax-eval-current-transformer)
                       captures variables)))
-              (cell-set! SYNTAX-EVAL-CONTEXT context)
-              (let ((result (syntax-eval-body body body-env context)))
-                (cell-set! SYNTAX-EVAL-CONTEXT outer)
-                result))))))))
+              (dynamic-wind
+                (lambda () (cell-set! SYNTAX-EVAL-CONTEXT context))
+                (lambda () (syntax-eval-body body body-env context))
+                (lambda () (cell-set! SYNTAX-EVAL-CONTEXT outer))))))))))
 
 ; ---------------- entry points ----------------
 
@@ -309,25 +299,29 @@
         (previous-macro (cell-get SYNTAX-EVAL-DEFINITION-MACRO-ENV))
         (previous-use (cell-get SYNTAX-EVAL-USE-ENV))
         (previous-mark (cell-get SYNTAX-EVAL-MARK))
-        (previous-context (cell-get SYNTAX-EVAL-CONTEXT)))
-    (cell-set! SYNTAX-EVAL-DEFINITION-ENV
-               (procedural-transformer-definition-env transformer))
-    (cell-set! SYNTAX-EVAL-DEFINITION-MACRO-ENV
-               (procedural-transformer-definition-macro-env transformer))
-    (cell-set! SYNTAX-EVAL-USE-ENV value-env)
-    (cell-set! SYNTAX-EVAL-MARK (fresh-syntax-mark))
-    (cell-set! SYNTAX-EVAL-CONTEXT ())
-    (let ((procedure
-            (syntax-eval (procedural-transformer-specification transformer)
-                         (syntax-env-push ()))))
-      (let ((result (syntax-eval-call procedure (cons use ()))))
-        (let ((mark (cell-get SYNTAX-EVAL-MARK)))
-          (cell-set! SYNTAX-EVAL-DEFINITION-ENV previous-definition)
-          (cell-set! SYNTAX-EVAL-DEFINITION-MACRO-ENV previous-macro)
-          (cell-set! SYNTAX-EVAL-USE-ENV previous-use)
-          (cell-set! SYNTAX-EVAL-MARK previous-mark)
-          (cell-set! SYNTAX-EVAL-CONTEXT previous-context)
-          (cons result mark))))))
+        (previous-context (cell-get SYNTAX-EVAL-CONTEXT))
+        (mark (fresh-syntax-mark)))
+    (dynamic-wind
+      (lambda ()
+        (cell-set! SYNTAX-EVAL-DEFINITION-ENV
+                   (procedural-transformer-definition-env transformer))
+        (cell-set! SYNTAX-EVAL-DEFINITION-MACRO-ENV
+                   (procedural-transformer-definition-macro-env transformer))
+        (cell-set! SYNTAX-EVAL-USE-ENV value-env)
+        (cell-set! SYNTAX-EVAL-MARK mark)
+        (cell-set! SYNTAX-EVAL-CONTEXT ()))
+      (lambda ()
+        (let ((procedure
+                (syntax-eval (procedural-transformer-specification transformer)
+                             (syntax-env-push ()))))
+          (let ((result (syntax-eval-call procedure (cons use ()))))
+            (cons result (cell-get SYNTAX-EVAL-MARK)))))
+      (lambda ()
+        (cell-set! SYNTAX-EVAL-DEFINITION-ENV previous-definition)
+        (cell-set! SYNTAX-EVAL-DEFINITION-MACRO-ENV previous-macro)
+        (cell-set! SYNTAX-EVAL-USE-ENV previous-use)
+        (cell-set! SYNTAX-EVAL-MARK previous-mark)
+        (cell-set! SYNTAX-EVAL-CONTEXT previous-context)))))
 
 ; ---------------- compile-time macros inside transformer bodies ----------------
 
@@ -365,12 +359,13 @@
               (outer (cell-get SYNTAX-EVAL-CONTEXT))
               (captures (cell-get CURRENT-TRANSCRIPTION-CAPTURES))
               (variables (cell-get CURRENT-TRANSCRIPTION-VARIABLES)))
-          (cell-set! SYNTAX-EVAL-CONTEXT
-                     (syntax-context-extend
-                       outer transformer captures variables))
-          (let ((result (syntax-eval output env)))
-            (cell-set! SYNTAX-EVAL-CONTEXT outer)
-            result)))))
+          (let ((context
+                  (syntax-context-extend
+                    outer transformer captures variables)))
+            (dynamic-wind
+              (lambda () (cell-set! SYNTAX-EVAL-CONTEXT context))
+              (lambda () (syntax-eval output env))
+              (lambda () (cell-set! SYNTAX-EVAL-CONTEXT outer))))))))
 
 (define (syntax-eval-define-syntax form env)
   (if (not (pair? (cdr form)))

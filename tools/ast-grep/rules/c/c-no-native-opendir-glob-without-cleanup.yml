@@ -1,0 +1,37 @@
+id: c-no-native-opendir-glob-without-cleanup
+language: c
+severity: error
+message: "Native functions allocating Scheme objects while holding opendir()/glob() handles must register cleanup with npl_cleanup_push()."
+note: >-
+  Second-pass audit P0 (lib/npl/unix/native/unix.c npl_unix_glob and
+  npl_unix_directory_files): Scheme allocations (npl_cons, npl_string,
+  npl_make_vector) can poll safepoints and longjmp on thread cancellation or
+  primitive error, leaking DIR* file descriptors or glob_t memory unless
+  registered via npl_cleanup_push().
+files:
+  - lib/**/native/*.c
+rule:
+  kind: function_definition
+  all:
+    - has:
+        kind: call_expression
+        has:
+          field: function
+          kind: identifier
+          regex: ^(opendir|glob)$
+        stopBy: end
+    - has:
+        kind: call_expression
+        has:
+          field: function
+          kind: identifier
+          regex: ^(npl_cons|npl_string|npl_make_vector)$
+        stopBy: end
+    - not:
+        has:
+          kind: call_expression
+          has:
+            field: function
+            kind: identifier
+            regex: ^npl_cleanup_push$
+          stopBy: end

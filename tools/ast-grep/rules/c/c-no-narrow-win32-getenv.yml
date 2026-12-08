@@ -1,0 +1,16 @@
+id: c-no-narrow-win32-getenv
+language: c
+severity: error
+message: "Do not call narrow ANSI getenv() in Windows code; use GetEnvironmentVariableW() or _wgetenv() and convert via wide_to_utf8()."
+note: >-
+  Second-pass audit P1 (runtime/os-win32.c npl_win32_make_temp_dir): getenv()
+  returns ANSI/ACP bytes on Windows, not UTF-8. Passing its result to
+  utf8_to_wide() corrupts non-ASCII paths such as localized user directories.
+files:
+  - runtime/os-win32.c
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: identifier
+    regex: ^getenv$

@@ -500,12 +500,14 @@ static NplVal root_abort_entry(NplVal environment, int64_t argc,
     NplVal *arguments =
         (NplVal *)malloc((size_t)(count + 1) * sizeof(NplVal));
     if (!arguments) npl_runtime_oom_internal();
+    npl_cleanup_push(free, arguments);
     uint32_t index = 0;
     for (NplVal rest = abort->arguments; !npl_is_nil(rest);
          rest = npl_cdr(rest))
         arguments[index++] = npl_car(rest);
     arguments[count] = continuation;
     npl_tail_request_closure(abort->handler, (int64_t)count + 1, arguments);
+    npl_cleanup_pop();
     free(arguments);
     npl_gc_unroot(&environment);
     return npl_nil();
@@ -523,6 +525,7 @@ static NplVal root_abort_start(NplVal environment, int64_t argc, NplVal *argv)
     }
     NplRootAbort *abort = (NplRootAbort *)npl_header(environment);
     abort->arguments = argv[0];
+    npl_gc_write_barrier(abort, argv[0]);
     npl_wind_transfer(((NplPromptFrame *)npl_header(abort->prompt))->root_context,
                       npl_nil(),
                       npl_make_closure(root_abort_entry, environment, 1),

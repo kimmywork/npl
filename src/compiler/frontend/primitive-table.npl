@@ -340,6 +340,17 @@
 
 (define PRIMITIVE-TABLE (primitive-declaration-rows PRIMITIVE-DECLARATIONS))
 
+(define (build-primitive-table-index rows table)
+  (if (null? rows)
+      table
+      (begin
+        (npl_hash_table_set table (car (car rows)) (car rows))
+        (build-primitive-table-index (cdr rows) table))))
+
+(define PRIMITIVE-TABLE-INDEX
+  (build-primitive-table-index
+    PRIMITIVE-TABLE (npl_make_hash_table 3 #f #f 0)))
+
 (define (primitive-row-name row) (car row))
 (define (primitive-row-kind row) (symbol->string (car (cdr row))))
 (define (primitive-row-symbol row) (car (cdr (cdr row))))
@@ -366,5 +377,5 @@
         (string=? (car (cdr types)) "values"))))
 
 (define (primitive-row name)
-  (let ((row (primitive-row-in name PRIMITIVE-TABLE)))
+  (let ((row (npl_hash_table_ref PRIMITIVE-TABLE-INDEX name #f)))
     (if row row (primitive-row-in name (cell-get DECLARED-PRIMITIVE-ROWS)))))

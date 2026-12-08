@@ -10,27 +10,34 @@ $Rev = if ($env:TREE_SITTER_SCHEME_REV) { $env:TREE_SITTER_SCHEME_REV } else { "
 
 New-Item -ItemType Directory -Force $CacheDir | Out-Null
 
+function Invoke-Checked {
+    param([string]$Label, [scriptblock]$Command)
+    & $Command
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Label failed with exit code $LASTEXITCODE"
+    }
+}
+
 if (-not (Test-Path (Join-Path $RepoDir ".git"))) {
     Remove-Item -Recurse -Force $RepoDir -ErrorAction SilentlyContinue
-    git init -q $RepoDir
-    git -C $RepoDir remote add origin https://github.com/6cdh/tree-sitter-scheme
-    git -C $RepoDir fetch --depth 1 origin $Rev
-    git -C $RepoDir checkout -q FETCH_HEAD
+    Invoke-Checked "git init" { git init -q $RepoDir }
+    Invoke-Checked "git remote add" { git -C $RepoDir remote add origin https://github.com/6cdh/tree-sitter-scheme }
+    Invoke-Checked "git fetch" { git -C $RepoDir fetch --depth 1 origin $Rev }
+    Invoke-Checked "git checkout" { git -C $RepoDir checkout -q FETCH_HEAD }
 }
 
-$clang = Get-Command clang -ErrorAction SilentlyContinue
-if (-not $clang -and (Test-Path "D:\msys64\clang64\bin\clang.exe")) {
-    $env:PATH = "D:\msys64\clang64\bin;$env:PATH"
-    $clang = Get-Command clang
-}
+$ccName = if ($env:CC) { $env:CC } else { "clang" }
+$clang = Get-Command $ccName -ErrorAction SilentlyContinue
 if (-not $clang) {
-    throw "clang not found in PATH (and D:\msys64\clang64\bin\clang.exe missing)"
+    throw "$ccName not found in PATH; install clang or set CC"
 }
 
-& $clang.Source -shared -O2 `
-    -I (Join-Path $RepoDir "src") `
-    (Join-Path $RepoDir "src\parser.c") `
-    "-Wl,--export-all-symbols" `
-    -o $OutDll
+Invoke-Checked "compile tree-sitter-scheme" {
+    & $clang.Source -shared -O2 `
+        -I (Join-Path $RepoDir "src") `
+        (Join-Path $RepoDir "src\parser.c") `
+        "-Wl,--export-all-symbols" `
+        -o $OutDll
+}
 
 Write-Host "Built $OutDll"

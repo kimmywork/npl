@@ -83,6 +83,15 @@
                 entry)
             entry)))
 
+    ; The external name an export spec publishes: NAME or (rename INT NAME).
+    (define (export-external-name entry)
+      (name-string
+        (if (pair? entry)
+            (if (eq? (car entry) 'rename)
+                (car (cdr (cdr entry)))
+                entry)
+            entry)))
+
     (define (library-form forms)
       (let loop ((rest forms))
         (cond
@@ -255,14 +264,19 @@
                    '()))
               ((eq? head 'define-values)
                (if (pair? (cdr form))
-                   (let ((names (car (cdr form))))
-                     (if (pair? names)
-                         (map (lambda (name)
-                                (definition-entry (name-string name)
-                                                  "define-values"))
-                              (cdr names))
-                         (list (definition-entry (name-string names)
-                                                 "define-values"))))
+                   (let loop ((rest (car (cdr form))) (out '()))
+                     (cond
+                       ((null? rest) (reverse out))
+                       ((pair? rest)
+                        (loop (cdr rest)
+                              (cons (definition-entry (name-string (car rest))
+                                                      "define-values")
+                                    out)))
+                       (else
+                        (reverse
+                          (cons (definition-entry (name-string rest)
+                                                  "define-values")
+                                out)))))
                    '()))
               ((eq? head 'define-record-type)
                (record-defs form))
@@ -308,10 +322,17 @@
                   (let ((field (car rest)))
                     (loop (cdr rest)
                           (if (if (pair? field) (pair? (cdr field)) #f)
-                              (cons (definition-entry
-                                      (name-string (car (cdr field)))
-                                      "define-record-type")
-                                    out)
+                              (let ((with-acc
+                                      (cons (definition-entry
+                                              (name-string (car (cdr field)))
+                                              "define-record-type")
+                                            out)))
+                                (if (pair? (cdr (cdr field)))
+                                    (cons (definition-entry
+                                            (name-string (car (cdr (cdr field))))
+                                            "define-record-type")
+                                          with-acc)
+                                    with-acc))
                               out))))))))
 
     ; cond-expand branches are alternatives: a name defined in more than one
@@ -494,22 +515,27 @@
                 (let ((path (file-for-key key)))
                   (if (not path)
                       (error (string-append "missing library file: " key))
-                      (let* ((parsed (parse-library path))
-                             (exports (car parsed))
-                             (imports (car (cdr parsed)))
-                             (body (car (cdr (cdr parsed))))
-                             (imported (import-forms imports key))
-                             (defs (count-defs
-                                     (collect-defs body (path-directory path))))
-                             (result (build-exports key exports
-                                                    (car imported)
-                                                    (cdr imported)
-                                                    defs)))
-                        (set! LIBRARY-VISITING
-                              (remove-string key LIBRARY-VISITING))
-                        (set! LIBRARY-CACHE
-                              (cons (cons key result) LIBRARY-CACHE))
-                        result)))))))
+                      (dynamic-wind
+                        (lambda ()
+                          (set! LIBRARY-VISITING (cons key LIBRARY-VISITING)))
+                        (lambda ()
+                          (let* ((parsed (parse-library path))
+                                 (exports (car parsed))
+                                 (imports (car (cdr parsed)))
+                                 (body (car (cdr (cdr parsed))))
+                                 (imported (import-forms imports key))
+                                 (defs (count-defs
+                                         (collect-defs body (path-directory path))))
+                                 (result (build-exports key exports
+                                                        (car imported)
+                                                        (cdr imported)
+                                                        defs)))
+                            (set! LIBRARY-CACHE
+                                  (cons (cons key result) LIBRARY-CACHE))
+                            result))
+                        (lambda ()
+                          (set! LIBRARY-VISITING
+                                (remove-string key LIBRARY-VISITING))))))))))
 
 
     (define (remove-string item items)

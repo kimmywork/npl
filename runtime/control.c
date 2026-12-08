@@ -120,9 +120,11 @@ void npl_values_dispatch(NplVal consumer_value, NplVal continuation,
     size_t argc = (size_t)count + 1;
     NplVal *arguments = (NplVal *)malloc(argc * sizeof(NplVal));
     if (!arguments) npl_runtime_oom_internal();
+    npl_cleanup_push(free, arguments);
     for (uint32_t i = 0; i < count; i++) arguments[i] = values[i];
     arguments[count] = continuation;
     npl_tail_request_closure(consumer_value, (int64_t)argc, arguments);
+    npl_cleanup_pop();
     free(arguments);
 }
 

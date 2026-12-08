@@ -19,6 +19,27 @@ static NplVal *g_symbols = NULL;   /* open addressing; 0 = empty slot */
 static size_t g_symbol_capacity = 0;
 static size_t g_symbol_count = 0;
 
+/* Newly heap-allocated symbols and keywords since the last GC cycle.
+ * Minor GC only marks this small list (instead of scanning all old-gen
+ * interned symbols and keywords); both minor and major GC clear it. */
+static NplVal *g_young_interned = NULL;
+static size_t g_young_interned_capacity = 0;
+static size_t g_young_interned_count = 0;
+
+static void record_young_interned(NplVal value)
+{
+    if (g_young_interned_count >= g_young_interned_capacity) {
+        size_t next = g_young_interned_capacity
+                          ? g_young_interned_capacity * 2 : 64;
+        NplVal *grown = (NplVal *)realloc(g_young_interned,
+                                          next * sizeof(NplVal));
+        if (!grown) npl_runtime_oom_internal();
+        g_young_interned = grown;
+        g_young_interned_capacity = next;
+    }
+    g_young_interned[g_young_interned_count++] = value;
+}
+
 /* Symbols are keyed by their characters (string.c hashes and compares
  * independently of narrow/wide storage). A lookup key is a symbol or string
  * box; the table holds symbols only. */
@@ -71,15 +92,18 @@ static NplVal intern_characters(NplVal key)
     uint32_t count = npl_string_char_count_internal(symbol_box(key));
     uint32_t *chars = (uint32_t *)malloc(((size_t)count + 1) * sizeof(uint32_t));
     if (!chars) npl_runtime_oom_internal();
+    npl_cleanup_push(free, chars);
     for (uint32_t i = 0; i < count; i++)
         chars[i] = npl_string_char_at_internal(symbol_box(key), i);
     NplVal symbol = npl_string_from_chars_internal(chars, count, BOX_SYMBOL);
+    npl_cleanup_pop();
     free(chars);
     npl_gc_unroot(&key);
     /* Allocation may collect, but the table is only a root set: the slot
      * pointer stays valid because nothing else resizes the table. */
     *slot = symbol;
     g_symbol_count++;
+    record_young_interned(symbol);
     return symbol;
 }
 
@@ -125,6 +149,8 @@ NplVal npl_intern_static_symbol(NplVal symbol)
     if (result == 0) {   /* empty slot */
         *slot = symbol;
         g_symbol_count++;
+        if (!(npl_header(symbol)->flags & NPL_FLAG_LITERAL))
+            record_young_interned(symbol);
         result = symbol;
     }
     npl_shared_unlock();
@@ -141,10 +167,18 @@ NplVal npl_string_to_symbol(NplVal string)
     return result;
 }
 
+void npl_symbol_mark_minor_roots(void)
+{
+    for (size_t i = 0; i < g_young_interned_count; i++)
+        npl_gc_mark_candidate_internal(g_young_interned[i]);
+    g_young_interned_count = 0;
+}
+
 void npl_symbol_mark_roots(void)
 {
     for (size_t i = 0; i < g_symbol_capacity; i++)
         if (g_symbols[i] != 0) npl_gc_mark_candidate_internal(g_symbols[i]);
+    g_young_interned_count = 0;
 }
 
 /* ---- SRFI 88 keyword objects ---- */
@@ -196,13 +230,16 @@ static NplVal intern_keyword_characters(NplVal key)
     uint32_t count = npl_string_char_count_internal(symbol_box(key));
     uint32_t *chars = (uint32_t *)malloc(((size_t)count + 1) * sizeof(uint32_t));
     if (!chars) npl_runtime_oom_internal();
+    npl_cleanup_push(free, chars);
     for (uint32_t i = 0; i < count; i++)
         chars[i] = npl_string_char_at_internal(symbol_box(key), i);
     NplVal keyword = npl_string_from_chars_internal(chars, count, BOX_KEYWORD);
+    npl_cleanup_pop();
     free(chars);
     npl_gc_unroot(&key);
     *slot = keyword;
     g_keyword_count++;
+    record_young_interned(keyword);
     return keyword;
 }
 
@@ -251,6 +288,8 @@ NplVal npl_intern_static_keyword(NplVal keyword)
     if (result == 0) {
         *slot = keyword;
         g_keyword_count++;
+        if (!(npl_header(keyword)->flags & NPL_FLAG_LITERAL))
+            record_young_interned(keyword);
         result = keyword;
     }
     npl_shared_unlock();

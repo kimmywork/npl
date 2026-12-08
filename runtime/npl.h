@@ -1455,6 +1455,7 @@ void npl_primitive_file_error(const char *who, const char *message,
 void npl_primitive_posix_error(const char *who, int code, NplVal irritant);
 void npl_primitive_read_error(const char *message);
 void npl_symbol_mark_roots(void);
+void npl_symbol_mark_minor_roots(void);
 void npl_io_init(void);
 
 #endif /* NPL_RUNTIME_H */

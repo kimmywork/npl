@@ -1,0 +1,26 @@
+id: scheme-no-direct-exit-in-reader
+language: scheme
+severity: error
+message: "Do not call (exit ...) unconditionally in src/compiler/reader/; dispatch through fatal when FRONTEND-ERROR-HANDLER is active."
+note: >-
+  Second-pass audit P1 (src/compiler/reader/lexer.npl): lib/npl/internal/frontend.sld
+  includes the compiler reader for npli and (eval ...). Calling (exit 20)
+  directly terminates the host REPL process on syntax errors in imported or
+  included files instead of raising a catchable error via FRONTEND-ERROR-HANDLER.
+files:
+  - src/compiler/reader/**/*.npl
+rule:
+  kind: list
+  all:
+    - has:
+        kind: symbol
+        regex: ^exit$
+        nthChild: 1
+    - not:
+        inside:
+          kind: list
+          has:
+            kind: symbol
+            regex: ^FRONTEND-ERROR-HANDLER$
+            stopBy: end
+          stopBy: end

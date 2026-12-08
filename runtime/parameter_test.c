@@ -84,6 +84,64 @@ static void *collector(void *argument)
     return NULL;
 }
 
+static NplVal add_ten_converter(NplVal environment, int64_t argc, NplVal *argv)
+{
+    (void)environment;
+    if (argc != 2 || !npl_is_fixnum(argv[0])) {
+        fprintf(stderr, "parameter_test: bad converter call\n");
+        exit(1);
+    }
+    NplVal result = npl_fixnum(npl_fixnum_value(argv[0]) + 10);
+    npl_tail_request_closure(argv[1], 1, &result);
+    return npl_nil();
+}
+
+static NplVal double_closure(NplVal environment, int64_t argc, NplVal *argv)
+{
+    (void)environment;
+    if (argc != 2 || !npl_is_fixnum(argv[0])) {
+        fprintf(stderr, "parameter_test: bad continuation target call\n");
+        exit(1);
+    }
+    NplVal result = npl_fixnum(npl_fixnum_value(argv[0]) * 2);
+    npl_tail_request_closure(argv[1], 1, &result);
+    return npl_nil();
+}
+
+static void check_apply_sync_procedures(void)
+{
+    /* Parameter objects (including a CPS converter) and continuation objects
+     * are valid procedures and must dispatch through npl_apply_sync. */
+    NplVal converter = npl_make_closure(add_ten_converter, npl_nil(), 2);
+    npl_gc_root(&converter);
+    NplVal param = npl_make_parameter(converter, npl_fixnum(1));
+    npl_gc_root(&param);
+    if (npl_apply_sync(param, 0, NULL) != npl_fixnum(1)) {
+        fprintf(stderr, "parameter_test: npl_apply_sync 0-arg parameter failed\n");
+        exit(1);
+    }
+    NplVal arg = npl_fixnum(5);
+    (void)npl_apply_sync(param, 1, &arg);
+    if (npl_apply_sync(param, 0, NULL) != npl_fixnum(15)) {
+        fprintf(stderr, "parameter_test: npl_apply_sync 1-arg parameter failed\n");
+        exit(1);
+    }
+    NplVal target = npl_make_closure(double_closure, npl_nil(), 2);
+    npl_gc_root(&target);
+    NplVal cont = npl_continuation_make(target, npl_fixnum(0), npl_false(),
+                                        npl_false(), npl_nil(), npl_false());
+    npl_gc_root(&cont);
+    NplVal cont_arg = npl_fixnum(21);
+    if (npl_apply_sync(cont, 1, &cont_arg) != npl_fixnum(42)) {
+        fprintf(stderr, "parameter_test: npl_apply_sync continuation failed\n");
+        exit(1);
+    }
+    npl_gc_unroot(&cont);
+    npl_gc_unroot(&target);
+    npl_gc_unroot(&param);
+    npl_gc_unroot(&converter);
+}
+
 int main(void)
 {
     npl_runtime_init();
@@ -141,6 +199,8 @@ int main(void)
                         "parameterization\n");
         return 1;
     }
+
+    check_apply_sync_procedures();
 
     npl_gc_unroot(&g_snapshot);
     npl_gc_unroot(&g_legacy_chain);

@@ -36,6 +36,8 @@
               item))))
 
     (define (circular-generator . items)
+      (if (null? items)
+          (error "circular-generator: expected at least one argument"))
       (let ((base items))
         (lambda ()
           (if (null? items) (set! items base))
@@ -376,16 +378,25 @@
         (lambda ()
           (if done
               (eof-object)
-              (let loop ((value (value-gen)) (index (index-gen)))
-                (cond ((or (eof-object? value) (eof-object? index))
-                       (set! done #t)
-                       (eof-object))
-                      ((= index at)
-                       (set! at (+ at 1))
-                       value)
-                      (else
-                       (set! at (+ at 1))
-                       (loop (value-gen) index))))))))
+              (let ((index (index-gen)))
+                (cond
+                  ((eof-object? index)
+                   (set! done #t)
+                   (eof-object))
+                  ((not (and (exact-integer? index) (>= index at)))
+                   (error "gindex: indices must be strictly increasing non-negative exact integers"
+                          index at))
+                  (else
+                   (let loop ((value (value-gen)))
+                     (cond ((eof-object? value)
+                            (set! done #t)
+                            (eof-object))
+                           ((= index at)
+                            (set! at (+ at 1))
+                            value)
+                           (else
+                            (set! at (+ at 1))
+                            (loop (value-gen))))))))))))
 
     (define (gselect value-gen truth-gen)
       (let ((done #f))

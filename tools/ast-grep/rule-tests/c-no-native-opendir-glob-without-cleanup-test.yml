@@ -1,0 +1,32 @@
+id: c-no-native-opendir-glob-without-cleanup
+valid:
+  - |
+    NplVal ok_dir(const char *path) {
+        DIR *d = opendir(path);
+        npl_cleanup_push(close_dir_cb, d);
+        NplVal out = npl_cons(npl_string("a", 1), npl_nil());
+        npl_cleanup_pop();
+        closedir(d);
+        return out;
+    }
+  - |
+    NplVal ok_handle(const char *path) {
+        DIR *d = opendir(path);
+        return npl_pointer(d);
+    }
+invalid:
+  - |
+    NplVal bad_dir(const char *path) {
+        DIR *d = opendir(path);
+        NplVal out = npl_cons(npl_string("a", 1), npl_nil());
+        closedir(d);
+        return out;
+    }
+  - |
+    NplVal bad_glob(const char *pat) {
+        glob_t m;
+        glob(pat, 0, NULL, &m);
+        NplVal out = npl_cons(npl_string("a", 1), npl_nil());
+        globfree(&m);
+        return out;
+    }

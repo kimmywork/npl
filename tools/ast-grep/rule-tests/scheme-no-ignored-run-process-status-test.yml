@@ -1,0 +1,19 @@
+id: scheme-no-ignored-run-process-status
+valid:
+  - |
+    (let ((status (run-process* (list nplc "--version") #f out err)))
+      (= status 0))
+  - |
+    (define (run-command args)
+      (run-process* args #f #f #f))
+  - |
+    (check "version" (= (run-process* (list nplc "--version") #f out err) 0))
+invalid:
+  - |
+    (let ((out "a.out"))
+      (run-process* (list nplc "--version") #f out "a.err")
+      (read-text-file out))
+  - |
+    (begin
+      (run-process* (list cmd) #f out err)
+      #t)
