@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import platform
+import shutil
 import statistics
 import subprocess
 import sys
@@ -547,6 +548,87 @@ WORKLOADS = {
 (bench-report (lambda () (run 100000)))
 """,
     },
+
+    # B8n: Non-escaping delimited prompt latency (50000 prompts)
+    "B8n-prompt-noabort": {
+        "ops": 50000,
+        "expected": "1249975000",
+        "npl": f"""
+(import (scheme base) (scheme write) (npl thread) (srfi 226 prompt))
+{NPL_TIMER}
+(define tag (make-continuation-prompt-tag 'bench-noabort))
+(define (run n)
+  (let loop ((i 0) (acc 0))
+    (if (= i n)
+        acc
+        (let ((v (call-with-continuation-prompt
+                   (lambda () i)
+                   tag
+                   (lambda (x) x))))
+          (loop (+ i 1) (+ acc v))))))
+(bench-report (lambda () (run 50000)))
+""",
+    },
+
+    # B10: Nonblocking virtual-thread TCP echo (500 roundtrips)
+    "B10-tcp-echo": {
+        "ops": 500,
+        "expected": "500",
+        "npl": f"""
+(import (scheme base) (scheme write) (npl thread) (npl thread virtual) (npl net))
+{NPL_TIMER}
+(define (run n)
+  (let* ((srv (tcp-listen "127.0.0.1" 0))
+         (port (tcp-local-port srv))
+         (server-vt
+           (make-virtual-thread
+             (lambda ()
+               (let ((conn (tcp-accept srv)))
+                 (let loop ((i 0))
+                   (when (< i n)
+                     (let ((line (socket-read-line conn)))
+                       (socket-write-all conn (string-append line "\\n"))
+                       (loop (+ i 1)))))
+                 (socket-close conn)
+                 (tcp-close srv))))))
+    (virtual-thread-start! server-vt)
+    (let ((cli (tcp-connect "127.0.0.1" port)))
+      (let loop ((i 0))
+        (when (< i n)
+          (socket-write-all cli "ping\\n")
+          (socket-read-line cli)
+          (loop (+ i 1))))
+      (socket-close cli)
+      (virtual-thread-join! server-vt)
+      n)))
+(bench-report (lambda () (run 500)))
+""",
+    },
+
+    # B11: Virtual-thread HTTP/1.1 GET roundtrips (200 requests)
+    "B11-http-echo": {
+        "ops": 200,
+        "expected": "200",
+        "npl": f"""
+(import (scheme base) (scheme write) (npl thread) (npl http))
+{NPL_TIMER}
+(define (run n)
+  (let* ((srv (http-server-start
+                "127.0.0.1" 0
+                (lambda (req)
+                  (make-http-response 200 '(("Content-Type" . "text/plain")) "ok"))))
+         (url (string-append "http://127.0.0.1:"
+                             (number->string (http-server-port srv))
+                             "/ping")))
+    (let loop ((i 0))
+      (when (< i n)
+        (http-get url)
+        (loop (+ i 1))))
+    (http-server-stop srv)
+    n))
+(bench-report (lambda () (run 200)))
+""",
+    },
 }
 
 
@@ -648,6 +730,8 @@ def main():
     parser.add_argument("--racket", default=DEFAULT_RACKET)
     parser.add_argument("--raco", default=DEFAULT_RACO)
     parser.add_argument("--json-out", default="")
+    parser.add_argument("--impl", default="",
+                        help="Comma-separated implementations to run (e.g. npl,guile)")
     parser.add_argument("workloads", nargs="*")
     args = parser.parse_args()
 
@@ -662,7 +746,16 @@ def main():
         env["PATH"] = r"D:\msys64\clang64\bin;" + env.get("PATH", "")
 
     names = args.workloads or list(WORKLOADS.keys())
-    impls = ["npl", "guile", "racket"]
+    if args.impl:
+        impls = [x.strip() for x in args.impl.split(",") if x.strip()]
+    else:
+        impls = ["npl"]
+        if os.path.exists(bins["guile"]) or shutil.which(bins["guile"]):
+            impls.append("guile")
+        if (os.path.exists(bins["racket"]) or shutil.which(bins["racket"])) and (
+            os.path.exists(bins["raco"]) or shutil.which(bins["raco"])
+        ):
+            impls.append("racket")
 
     results = {
         "meta": {

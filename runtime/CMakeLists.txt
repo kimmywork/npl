@@ -17,6 +17,7 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
   ${RUNTIME_SRC_DIR}/io.c
+  ${RUNTIME_SRC_DIR}/io-poller.c
   ${RUNTIME_SRC_DIR}/keyword.c
   ${RUNTIME_SRC_DIR}/lexer.c
   ${RUNTIME_SRC_DIR}/number_read.c
@@ -71,7 +72,7 @@ add_library(npl_runtime STATIC $<TARGET_OBJECTS:npl_runtime_objects>)
 target_include_directories(npl_runtime PUBLIC ${RUNTIME_SRC_DIR})
 # libm (inexact math); a separate library on Linux, part of libSystem on macOS.
 if(WIN32)
-  target_link_libraries(npl_runtime PUBLIC m -Wl,-Bstatic pthread -Wl,-Bdynamic psapi)
+  target_link_libraries(npl_runtime PUBLIC m -Wl,-Bstatic pthread -Wl,-Bdynamic psapi ws2_32)
 else()
   target_link_libraries(npl_runtime PUBLIC m)
 endif()
@@ -97,6 +98,7 @@ add_library(npl_runtime_shared_objects OBJECT
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
   ${RUNTIME_SRC_DIR}/io.c
+  ${RUNTIME_SRC_DIR}/io-poller.c
   ${RUNTIME_SRC_DIR}/keyword.c
   ${RUNTIME_SRC_DIR}/lexer.c
   ${RUNTIME_SRC_DIR}/number_read.c
@@ -150,7 +152,7 @@ set_target_properties(npl_runtime_shared_objects PROPERTIES POSITION_INDEPENDENT
 add_library(npl_runtime_shared SHARED $<TARGET_OBJECTS:npl_runtime_shared_objects>)
 target_include_directories(npl_runtime_shared PUBLIC ${RUNTIME_SRC_DIR})
 if(WIN32)
-  target_link_libraries(npl_runtime_shared PUBLIC m -Wl,-Bstatic pthread -Wl,-Bdynamic psapi)
+  target_link_libraries(npl_runtime_shared PUBLIC m -Wl,-Bstatic pthread -Wl,-Bdynamic psapi ws2_32)
   target_link_options(npl_runtime_shared PRIVATE -Wl,--export-all-symbols)
   set_target_properties(npl_runtime_shared PROPERTIES
     PREFIX "lib"
@@ -361,6 +363,17 @@ target_link_libraries(atomic_bench PRIVATE npl_runtime)
 target_compile_options(atomic_bench PRIVATE
   -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2)
 set_target_properties(atomic_bench PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+
+add_executable(io_poller_test
+  ${RUNTIME_SRC_DIR}/io_poller_test.c
+  ${RUNTIME_SRC_DIR}/standalone-slots.c
+)
+target_include_directories(io_poller_test PRIVATE ${RUNTIME_SRC_DIR})
+target_link_libraries(io_poller_test PRIVATE npl_runtime)
+target_compile_options(io_poller_test PRIVATE
+  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
+set_target_properties(io_poller_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
 
 # P0 acceptance: late-loaded native package shares one registry, heap, and TLS

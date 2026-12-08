@@ -28,6 +28,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "npl.h"
+#include "io-poller.h"
 #include "thread.h"
 #include "thread-sched.h"
 #include "virtual-thread-internal.h"
@@ -551,6 +552,15 @@ void npl_vthread_park(NplVal continuation)
     } else if (vt->sleep_armed) {
         vt->sleep_armed = 0;
         timer_insert_locked(vt);
+    } else if (vt->io_wait_armed) {
+        intptr_t io_fd = vt->io_wait_fd;
+        int io_ev = vt->io_wait_events;
+        int io_to = vt->io_wait_timeout_ms;
+        vt->io_wait_armed = 0;
+        pthread_mutex_unlock(&g_lock);
+        CTX->logical_thread = NULL;
+        npl_io_poller_register_vthread(io_fd, io_ev, io_to, vt);
+        return;
     } else if (g_force_migrate) {
         /* Deterministic migration test mode: hand off to the next carrier. */
         enqueue_to(vt, (vt->carrier_index + 1) % g_queues_count);
@@ -822,6 +832,18 @@ static void *timer_entry(void *argument)
     npl_gc_include();
     npl_thread_detach();
     return NULL;
+}
+
+void npl_vthread_io_resume(NplVirtualThread *vt, int result)
+{
+    pthread_mutex_lock(&g_lock);
+    if (!g_shutdown && vt->state == NPL_VTHREAD_SUSPENDED) {
+        vt->resume_value = npl_fixnum(result);
+        vt->state = NPL_VTHREAD_RUNNABLE;
+        enqueue_to(vt, vt->carrier_index % g_queues_count);
+        if (g_idle_carriers > 0) pthread_cond_signal(&g_work_cond);
+    }
+    pthread_mutex_unlock(&g_lock);
 }
 
 void npl_virtual_thread_set_carriers(int count)

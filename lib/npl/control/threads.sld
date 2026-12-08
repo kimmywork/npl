@@ -35,6 +35,8 @@
                   s18:))
   (begin
     (define-c-primitive (%thread-wake (thread any)) any "npl_thread_wake")
+    (define-c-primitive (%thread-clear-interrupt) any
+      "npl_thread_clear_interrupt")
 
     (define &thread '&thread)
     (define &uncaught-exception '&uncaught-exception)
@@ -124,6 +126,7 @@
     (define (deliver-pending-interrupts!)
       (let ((st (ensure-istate! (current-thread))))
         (when (= (atomic-fxbox-ref (istate-level st) (memory-order acquire)) 0)
+          (%thread-clear-interrupt)
           (let ((q (atomic-box-swap! (istate-queue st) '()
                                      (memory-order acquire-release))))
             (when (pair? q)

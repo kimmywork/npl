@@ -1,0 +1,286 @@
+;; (npl net) — Cross-platform nonblocking TCP/UDP networking over io-poller.
+;;
+;; Virtual threads park transparently on runtime/io-poller.c via armed-park
+;; (%io-arm-wait + virtual-thread-yield!) without blocking carriers or helper
+;; threads; native threads wait via %io-wait-native (npl_gc_block_begin/end).
+(define-library (npl net)
+  (export tcp-listener? tcp-socket? udp-socket?
+          tcp-listen tcp-accept tcp-connect tcp-close tcp-local-port
+          socket-read socket-write socket-write-all
+          socket-read-exact socket-read-line
+          socket-close socket-shutdown
+          udp-open udp-bind! udp-local-port
+          udp-send-to udp-receive-from udp-close)
+  (import (scheme base)
+          (scheme case-lambda)
+          (npl thread virtual))
+  (begin
+    (native-package "npl_net")
+
+    ;; Runtime poller primitives (always in npl_runtime)
+    (define-c-primitive (%io-arm-wait (fd any) (events any) (timeout any)) any
+      "npl_io_arm_wait")
+    (define-c-primitive (%io-wait-native (fd any) (events any) (timeout any)) any
+      "npl_io_wait_native_prim")
+
+    ;; Core native package npl_net primitives
+    (define-c-primitive (%net-tcp-listen (host any) (port any) (backlog any)) any
+      "npl_net_tcp_listen")
+    (define-c-primitive (%net-tcp-connect-start (host any) (port any)) any
+      "npl_net_tcp_connect_start")
+    (define-c-primitive (%net-tcp-connect-finish (id any)) any
+      "npl_net_tcp_connect_finish")
+    (define-c-primitive (%net-tcp-accept (id any)) any
+      "npl_net_tcp_accept")
+    (define-c-primitive (%net-local-port (id any)) any
+      "npl_net_local_port")
+    (define-c-primitive (%net-fd (id any)) any
+      "npl_net_fd")
+    (define-c-primitive (%net-recv (id any) (bv any) (start any) (len any)) any
+      "npl_net_recv")
+    (define-c-primitive (%net-send (id any) (bv any) (start any) (len any)) any
+      "npl_net_send")
+    (define-c-primitive (%net-shutdown (id any) (how any)) any
+      "npl_net_shutdown")
+    (define-c-primitive (%net-close (id any)) any
+      "npl_net_close")
+    (define-c-primitive (%net-udp-open (ipv6 any)) any
+      "npl_net_udp_open")
+    (define-c-primitive (%net-udp-bind (id any) (host any) (port any)) any
+      "npl_net_udp_bind")
+    (define-c-primitive (%net-udp-send-to (id any) (bv any) (start any)
+                                          (len any) (host any) (port any)) any
+      "npl_net_udp_send_to")
+    (define-c-primitive (%net-udp-recv-from (id any) (bv any)
+                                            (start any) (len any)) any
+      "npl_net_udp_recv_from")
+
+    (define IO-READ 1)
+    (define IO-WRITE 2)
+
+    (define-record-type <tcp-listener>
+      (make-tcp-listener id)
+      tcp-listener?
+      (id listener-id))
+
+    (define-record-type <tcp-socket>
+      (make-tcp-socket id)
+      tcp-socket?
+      (id tcp-socket-id))
+
+    (define-record-type <udp-socket>
+      (make-udp-socket id)
+      udp-socket?
+      (id udp-socket-id))
+
+    (define (socket-id-of sock who)
+      (cond
+        ((tcp-socket? sock) (tcp-socket-id sock))
+        ((tcp-listener? sock) (listener-id sock))
+        ((udp-socket? sock) (udp-socket-id sock))
+        (else (error who "expected a socket" sock))))
+
+    ;; Wait until socket fd is ready for events (IO-READ / IO-WRITE).
+    ;; Returns: 1 ready, 0 timeout, -1 closed, -2 error, -3 interrupted.
+    (define (wait-io id events timeout-ms)
+      (let ((fd (%net-fd id)))
+        (if (< fd 0)
+            -1
+            (if (current-virtual-thread)
+                (begin
+                  (%io-arm-wait fd events timeout-ms)
+                  (virtual-thread-yield!))
+                (%io-wait-native fd events timeout-ms)))))
+
+    (define tcp-listen
+      (case-lambda
+        ((port) (tcp-listen "127.0.0.1" port 128))
+        ((host port) (tcp-listen host port 128))
+        ((host port backlog)
+         (make-tcp-listener (%net-tcp-listen host port backlog)))))
+
+    (define (tcp-local-port listener-or-sock)
+      (%net-local-port (socket-id-of listener-or-sock "tcp-local-port")))
+
+    (define (tcp-accept listener)
+      (unless (tcp-listener? listener)
+        (error "tcp-accept: expected a tcp-listener" listener))
+      (let ((id (listener-id listener)))
+        (let loop ()
+          (let ((res (%net-tcp-accept id)))
+            (if (eq? res 'would-block)
+                (let ((w (wait-io id IO-READ #f)))
+                  (if (< w 0)
+                      (error "tcp-accept: listener closed or interrupted")
+                      (loop)))
+                (make-tcp-socket res))))))
+
+    (define (tcp-connect host port)
+      (let* ((pair (%net-tcp-connect-start host port))
+             (id (car pair))
+             (status (cdr pair)))
+        (when (eq? status 'in-progress)
+          (let ((w (wait-io id IO-WRITE #f)))
+            (if (< w 0)
+                (begin
+                  (%net-close id)
+                  (error "tcp-connect: connection cancelled or failed" host port))
+                (guard (exn (else (%net-close id) (raise exn)))
+                  (%net-tcp-connect-finish id)))))
+        (make-tcp-socket id)))
+
+    (define (tcp-close listener-or-sock)
+      (%net-close (socket-id-of listener-or-sock "tcp-close")))
+
+    (define (socket-close sock)
+      (%net-close (socket-id-of sock "socket-close")))
+
+    (define socket-shutdown
+      (case-lambda
+        ((sock) (socket-shutdown sock 'both))
+        ((sock how)
+         (let ((code (cond
+                       ((eq? how 'read) 0)
+                       ((eq? how 'write) 1)
+                       ((eq? how 'both) 2)
+                       (else (error "socket-shutdown: invalid mode" how)))))
+           (%net-shutdown (socket-id-of sock "socket-shutdown") code)))))
+
+    ;; Read up to `count` bytes (or into provided bytevector slice).
+    ;; Returns bytevector (or eof-object on clean EOF) when called with count,
+    ;; or number of bytes read (0 on EOF) when called with (sock bv start len).
+    (define socket-read
+      (case-lambda
+        ((sock count)
+         (let* ((bv (make-bytevector count))
+                (n (socket-read sock bv 0 count)))
+           (cond
+             ((= n 0) (eof-object))
+             ((= n count) bv)
+             (else (bytevector-copy bv 0 n)))))
+        ((sock bv start len)
+         (let ((id (socket-id-of sock "socket-read")))
+           (let loop ()
+             (let ((res (%net-recv id bv start len)))
+               (if (eq? res 'would-block)
+                   (let ((w (wait-io id IO-READ #f)))
+                     (if (< w 0)
+                         0
+                         (loop)))
+                   res)))))))
+
+    (define socket-write
+      (case-lambda
+        ((sock data)
+         (let ((bv (if (string? data) (string->utf8 data) data)))
+           (socket-write sock bv 0 (bytevector-length bv))))
+        ((sock bv start len)
+         (let ((id (socket-id-of sock "socket-write")))
+           (let loop ()
+             (let ((res (%net-send id bv start len)))
+               (if (eq? res 'would-block)
+                   (let ((w (wait-io id IO-WRITE #f)))
+                     (if (< w 0)
+                         (error "socket-write: socket closed or interrupted")
+                         (loop)))
+                   res)))))))
+
+    (define (socket-write-all sock data)
+      (let* ((bv (if (string? data) (string->utf8 data) data))
+             (total (bytevector-length bv)))
+        (let loop ((offset 0))
+          (when (< offset total)
+            (let ((n (socket-write sock bv offset (- total offset))))
+              (if (<= n 0)
+                  (error "socket-write-all: write returned 0 bytes")
+                  (loop (+ offset n))))))
+        total))
+
+    (define (socket-read-exact sock count)
+      (let ((bv (make-bytevector count)))
+        (let loop ((offset 0))
+          (if (= offset count)
+              bv
+              (let ((n (socket-read sock bv offset (- count offset))))
+                (if (= n 0)
+                    (if (= offset 0)
+                        (eof-object)
+                        (error "socket-read-exact: unexpected EOF" offset count))
+                    (loop (+ offset n))))))))
+
+    ;; Read one CRLF- or LF-terminated line (strips trailing \r\n or \n).
+    ;; Returns eof-object if EOF before any bytes are read.
+    (define socket-read-line
+      (case-lambda
+        ((sock) (socket-read-line sock 65536))
+        ((sock max-len)
+         (let ((one (make-bytevector 1)))
+           (let loop ((acc '()) (len 0))
+             (if (> len max-len)
+                 (error "socket-read-line: line exceeds max-len" max-len)
+                 (let ((n (socket-read sock one 0 1)))
+                   (cond
+                     ((= n 0)
+                      (if (null? acc)
+                          (eof-object)
+                          (utf8->string (apply bytevector (reverse acc)))))
+                     ((= (bytevector-u8-ref one 0) 10) ; \n
+                      (let ((bytes (if (and (pair? acc) (= (car acc) 13))
+                                       (reverse (cdr acc))
+                                       (reverse acc))))
+                        (utf8->string (apply bytevector bytes))))
+                     (else
+                      (loop (cons (bytevector-u8-ref one 0) acc)
+                            (+ len 1)))))))))))
+
+    ;; UDP API
+    (define udp-open
+      (case-lambda
+        (() (make-udp-socket (%net-udp-open #f)))
+        ((ipv6?) (make-udp-socket (%net-udp-open ipv6?)))))
+
+    (define (udp-bind! sock host port)
+      (unless (udp-socket? sock)
+        (error "udp-bind!: expected a udp-socket" sock))
+      (%net-udp-bind (udp-socket-id sock) host port))
+
+    (define (udp-local-port sock)
+      (%net-local-port (socket-id-of sock "udp-local-port")))
+
+    (define (udp-send-to sock data host port)
+      (unless (udp-socket? sock)
+        (error "udp-send-to: expected a udp-socket" sock))
+      (let* ((id (udp-socket-id sock))
+             (bv (if (string? data) (string->utf8 data) data))
+             (len (bytevector-length bv)))
+        (let loop ()
+          (let ((res (%net-udp-send-to id bv 0 len host port)))
+            (if (eq? res 'would-block)
+                (let ((w (wait-io id IO-WRITE #f)))
+                  (if (< w 0)
+                      (error "udp-send-to: socket closed")
+                      (loop)))
+                res)))))
+
+    (define udp-receive-from
+      (case-lambda
+        ((sock) (udp-receive-from sock 65536))
+        ((sock max-bytes)
+         (unless (udp-socket? sock)
+           (error "udp-receive-from: expected a udp-socket" sock))
+         (let ((id (udp-socket-id sock))
+               (bv (make-bytevector max-bytes)))
+           (let loop ()
+             (let ((res (%net-udp-recv-from id bv 0 max-bytes)))
+               (if (eq? res 'would-block)
+                   (let ((w (wait-io id IO-READ #f)))
+                     (if (< w 0)
+                         (error "udp-receive-from: socket closed")
+                         (loop)))
+                   (let ((n (vector-ref res 0))
+                         (host (vector-ref res 1))
+                         (port (vector-ref res 2)))
+                     (values (bytevector-copy bv 0 n) host port)))))))))
+
+    (define (udp-close sock)
+      (%net-close (socket-id-of sock "udp-close")))))

@@ -906,6 +906,8 @@ NplVal npl_thread_local_ref(NplVal value);
 NplVal npl_thread_local_set(NplVal value, NplVal object);
 /* runtime prompt frames (prompt.c). */
 NplVal npl_prompt_make(NplVal tag, NplVal handler);
+NplVal npl_prompt_enter(NplVal tag, NplVal handler, NplVal escape, NplVal barrier);
+NplVal npl_prompt_leave(NplVal value);
 NplVal npl_prompt_p(NplVal value);
 NplVal npl_prompt_tag(NplVal value);
 NplVal npl_prompt_handler(NplVal value);

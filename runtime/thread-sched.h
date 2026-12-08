@@ -67,6 +67,7 @@ typedef struct {
     int state;
     int started;
     int cancel_requested;
+    int interrupt_pending;     /* sticky SRFI 226 interrupt wakeup flag (A4) */
     int wake;                  /* set by signal/terminate, cleared by a wait */
     int wait_kind;
     void *wait_target;
@@ -123,6 +124,10 @@ typedef struct NplVirtualThread {
     struct NplVirtualThread *wait_next;        /* intrusive join/timer waiter link */
     struct timespec sleep_deadline;            /* armed timer deadline */
     int sleep_armed;                           /* 1 if sleep_deadline is armed */
+    intptr_t io_wait_fd;                       /* armed poller fd/SOCKET */
+    int io_wait_events;                        /* NPL_IO_READ | NPL_IO_WRITE */
+    int io_wait_timeout_ms;                    /* timeout in ms, or < 0 */
+    int io_wait_armed;                         /* 1 if io_wait is armed */
 } NplVirtualThread;
 
 typedef struct {
@@ -216,6 +221,7 @@ NplVal npl_thread_yield(void);
 NplVal npl_thread_sleep(NplVal timeout);
 NplVal npl_thread_terminate(NplVal value);
 NplVal npl_thread_wake(NplVal value);
+NplVal npl_thread_clear_interrupt(void);
 NplVal npl_mutex_make_prim(NplVal name);
 NplVal npl_condvar_make_prim(NplVal name);
 NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
@@ -264,5 +270,6 @@ void npl_virtual_thread_set_carriers(int count);
 void npl_virtual_thread_defer_start(void);
 void npl_virtual_thread_run(void);
 void npl_virtual_thread_shutdown(void);
+void npl_vthread_io_resume(NplVirtualThread *vt, int result);
 
 #endif /* NPL_THREAD_SCHED_H */

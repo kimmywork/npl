@@ -18,7 +18,7 @@ set(NPL_SEED ${CMAKE_SOURCE_DIR}/bootstrap/current.ssa)
 set(NPL_RUNTIME_ARCHIVE ${CMAKE_BINARY_DIR}/runtime/libnpl_runtime.a)
 
 if(WIN32)
-  set(NPLC_LINK_LIBS -lm -Wl,-Bstatic -lpthread -Wl,-Bdynamic -lpsapi)
+  set(NPLC_LINK_LIBS -lm -Wl,-Bstatic -lpthread -Wl,-Bdynamic -lpsapi -lws2_32)
 else()
   set(NPLC_LINK_LIBS -lm)
 endif()
@@ -110,9 +110,13 @@ if(WIN32)
     "(define REPL-STDLIB \"${CMAKE_SOURCE_DIR}/lib\")\n"
     "(include \"${CMAKE_SOURCE_DIR}/src/repl/main.scm\")\n")
   add_custom_command(
-    OUTPUT ${NPLI_BIN} ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll
+    OUTPUT ${NPLI_BIN}
+           ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll
+           ${CMAKE_BINARY_DIR}/bin/libnpl_net.dll
+           ${CMAKE_BINARY_DIR}/bin/libnpl_fs.dll
     DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES}
-            npl_runtime_shared npl_runtime_win_slots npl_time_shared
+            npl_runtime_shared npl_runtime_win_slots
+            npl_time_shared npl_net_shared npl_fs_shared
     COMMAND ${NPLC_BIN} --native=shared -c ${NPLI_WIN_WRAPPER}
             -o ${CMAKE_BINARY_DIR}/repl-win.o
     COMMAND ${CMAKE_C_COMPILER} -o ${NPLI_BIN} ${CMAKE_BINARY_DIR}/repl-win.o
@@ -120,10 +124,20 @@ if(WIN32)
             ${NPL_RUNTIME_IMPLIB}
             -Wl,-u,npl_time_now_prim
             ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_time.dll.a
+            -Wl,-u,npl_net_tcp_listen
+            ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_net.dll.a
+            -Wl,-u,npl_fs_stat
+            ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_fs.dll.a
             ${NPLC_LINK_LIBS}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_time.dll
             ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_net.dll
+            ${CMAKE_BINARY_DIR}/bin/libnpl_net.dll
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_fs.dll
+            ${CMAKE_BINARY_DIR}/bin/libnpl_fs.dll
     COMMENT "npli: nplc src/repl/main.scm (Windows shared DLL runtime)"
     VERBATIM)
   # Build-time define-c-struct layouts for core Windows native packages so
@@ -144,8 +158,13 @@ if(WIN32)
     VERBATIM)
   add_custom_target(npl_c_struct_layouts ALL DEPENDS ${NPL_STRUCT_CACHE})
 
-  add_custom_target(npli ALL DEPENDS ${NPLI_BIN} ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll)
-  add_dependencies(npli npl_time npl_time_shared npl_runtime_shared
+  add_custom_target(npli ALL DEPENDS ${NPLI_BIN}
+                    ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll
+                    ${CMAKE_BINARY_DIR}/bin/libnpl_net.dll
+                    ${CMAKE_BINARY_DIR}/bin/libnpl_fs.dll)
+  add_dependencies(npli npl_time npl_time_shared
+                   npl_net npl_net_shared npl_fs npl_fs_shared
+                   npl_runtime_shared
                    npl_c_struct_layouts
                    npl_demo_crc32 npl_demo_crc32_static)
   if(TARGET npl_demo_zlib)
@@ -221,7 +240,7 @@ file(GLOB_RECURSE NPLI_SOURCES CONFIGURE_DEPENDS
 add_custom_command(
   OUTPUT ${NPLI_BIN}
   DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES} ${CMAKE_SOURCE_DIR}/tools/build_npli.sh
-          npl_time_shared npl_unix_shared
+          npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared
   COMMAND ${CMAKE_COMMAND} -E env NPL_SKIP_NPLC_BUILD=1
           bash ${CMAKE_SOURCE_DIR}/tools/build_npli.sh ${NPLI_BIN}
   COMMENT "npli: nplc src/repl/main.scm"
@@ -229,7 +248,8 @@ add_custom_command(
 add_custom_target(npli ALL DEPENDS ${NPLI_BIN})
 # The gate builds only nplc and npli, so npli also pulls in every native
 # artifact that nplc's static or shared link modes need at test time.
-add_dependencies(npli npl_time npl_unix npl_time_shared npl_unix_shared
+add_dependencies(npli npl_time npl_unix npl_net npl_fs
+                 npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared
                  npl_runtime_shared npl_c_struct_layouts
                  npl_demo_crc32 npl_demo_crc32_static)
 if(TARGET npl_demo_zlib)

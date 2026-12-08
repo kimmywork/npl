@@ -57,6 +57,18 @@ static NplVal extent_owner(void)
     return npl_fixnum((int64_t)npl_binding_owner());
 }
 
+static int extent_owner_dead(NplVal owner)
+{
+    if (npl_is_ptr(owner) && npl_header(owner)->tag == BOX_THREAD) {
+        return __atomic_load_n(&((NplThread *)npl_header(owner))->state,
+                               __ATOMIC_ACQUIRE) == NPL_THREAD_TERMINATED;
+    }
+    if (npl_is_ptr(owner) && npl_header(owner)->tag == BOX_VIRTUAL_THREAD) {
+        return ((NplVirtualThread *)npl_header(owner))->state == NPL_VTHREAD_TERMINATED;
+    }
+    return 0;
+}
+
 /* Called only during stop-the-world marking, without allocation. Unlink
  * terminated owners before tracing their local state. */
 void npl_parameter_extents_prune(NplHeader *header)
@@ -64,20 +76,17 @@ void npl_parameter_extents_prune(NplHeader *header)
     if (header->tag != BOX_VECTOR ||
         !(header->flags & NPL_FLAG_PARAMETER_EXTENT)) return;
     NplVector *frames = (NplVector *)header;
+    NplVal first = frames->data[0];
+    if (npl_is_ptr(first) && npl_header(first)->tag == BOX_VECTOR) {
+        if (extent_owner_dead(((NplVector *)npl_header(first))->data[6]))
+            frames->data[0] = npl_false();
+        return;
+    }
     NplVal *link = &frames->data[0];
     while (npl_is_ptr(*link) && npl_header(*link)->tag == BOX_PAIR) {
         NplPair *node = npl_pair_ptr(*link);
         NplVal owner = ((NplVector *)npl_header(node->car))->data[6];
-        int dead = 0;
-        if (npl_is_ptr(owner) && npl_header(owner)->tag == BOX_THREAD) {
-            /* Termination can publish after GC exclusion. Do not take the
- * scheduler mutex while the collector owns the heap lock. */
-            dead = __atomic_load_n(&((NplThread *)npl_header(owner))->state,
-                                   __ATOMIC_ACQUIRE) == NPL_THREAD_TERMINATED;
-        } else if (npl_is_ptr(owner) && npl_header(owner)->tag == BOX_VIRTUAL_THREAD) {
-            dead = ((NplVirtualThread *)npl_header(owner))->state == NPL_VTHREAD_TERMINATED;
-        }
-        if (dead) *link = node->cdr;
+        if (extent_owner_dead(owner)) *link = node->cdr;
         else link = &node->cdr;
     }
 }
@@ -88,6 +97,11 @@ static NplVal extent_lookup(NplVal key)
     if (!frames->length) return npl_nil();
     NplVal owner = npl_fixnum((int64_t)npl_binding_owner());
     NplVal rest = (NplVal)__atomic_load_n(&frames->data[0], __ATOMIC_ACQUIRE);
+    if (npl_is_ptr(rest) && npl_header(rest)->tag == BOX_VECTOR) {
+        return ((NplVector *)npl_header(rest))->data[0] == owner
+                   ? rest
+                   : npl_nil();
+    }
     for (; npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
          rest = npl_cdr(rest)) {
         NplVal entry = npl_car(rest);
@@ -136,14 +150,30 @@ static void extent_register(NplVal key, NplVal local, NplVal baseline,
                       __ATOMIC_RELAXED);
     NplVal expected = (NplVal)__atomic_load_n(
         &frames->data[0], __ATOMIC_ACQUIRE);
+    /* Single-owner fast path: store entry vector directly without consing. */
+    if (npl_is_false(expected)) {
+        if (__atomic_compare_exchange_n(
+                &frames->data[0], &expected, entry, 0,
+                __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            npl_gc_write_barrier_atomic(frames, entry);
+            npl_gc_unroot(&entry);
+            return;
+        }
+    }
     for (;;) {
-        NplVal list = npl_cons(entry, npl_is_false(expected) ? npl_nil() : expected);
+        NplVal tail = npl_is_false(expected) ? npl_nil()
+                      : (npl_is_ptr(expected) && npl_header(expected)->tag == BOX_VECTOR)
+                            ? npl_cons(expected, npl_nil())
+                            : expected;
+        npl_gc_root(&tail);
+        NplVal list = npl_cons(entry, tail);
         npl_gc_root(&list);
         int installed = __atomic_compare_exchange_n(
             &frames->data[0], &expected, list, 0,
             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
         if (installed) npl_gc_write_barrier_atomic(frames, list);
         npl_gc_unroot(&list);
+        npl_gc_unroot(&tail);
         if (installed) break;
     }
     npl_gc_unroot(&entry);

@@ -1,0 +1,8 @@
+(producer-consumer (1 2 3 4))
+(uncaught-exception (#t boom))
+(abandoned-mutex #t)
+(join-timeout-val timed-out)
+(join-timeout-exn #t)
+(join-after-release finished)
+(terminated-thread #t)
+(param-inherit child-val)

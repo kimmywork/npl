@@ -1,0 +1,627 @@
+/*
+ * net.c — Thin cross-platform nonblocking TCP/UDP socket bindings for (npl net).
+ *
+ * Uses handle leases (A3): every active syscall acquires a lease on the
+ * socket slot; closing marks the slot closing, cancels all pending poller
+ * waiters via npl_io_poller_cancel_fd(), and defers OS closesocket()/close()
+ * until active_ops drops to zero.
+ */
+#define _POSIX_C_SOURCE 200809L
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+typedef SOCKET os_sock_t;
+#define OS_INVALID_SOCK INVALID_SOCKET
+#define OS_CLOSESOCK closesocket
+#define OS_SHUT_RD SD_RECEIVE
+#define OS_SHUT_WR SD_SEND
+#define OS_SHUT_RDWR SD_BOTH
+#else
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
+typedef int os_sock_t;
+#define OS_INVALID_SOCK (-1)
+#define OS_CLOSESOCK close
+#define OS_SHUT_RD SHUT_RD
+#define OS_SHUT_WR SHUT_WR
+#define OS_SHUT_RDWR SHUT_RDWR
+#endif
+
+#include "io-poller.h"
+#include "npl.h"
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    os_sock_t fd;
+    int active_ops;
+    int closing;
+    int family;
+    int is_udp;
+} NplNetSlot;
+
+static pthread_mutex_t g_net_lock = PTHREAD_MUTEX_INITIALIZER;
+static NplNetSlot **g_slots;
+static int g_slots_cap;
+static pthread_once_t g_net_init_once = PTHREAD_ONCE_INIT;
+
+static void net_platform_init(void)
+{
+#ifdef _WIN32
+    WSADATA wsa;
+    (void)WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+}
+
+static void ensure_net_init(void)
+{
+    pthread_once(&g_net_init_once, net_platform_init);
+}
+
+static int net_last_err(void)
+{
+#ifdef _WIN32
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+
+static int is_would_block(int err)
+{
+#ifdef _WIN32
+    return err == WSAEWOULDBLOCK;
+#else
+    return err == EAGAIN || err == EWOULDBLOCK;
+#endif
+}
+
+static int is_in_progress(int err)
+{
+#ifdef _WIN32
+    return err == WSAEWOULDBLOCK || err == WSAEINPROGRESS;
+#else
+    return err == EINPROGRESS || err == EALREADY;
+#endif
+}
+
+static int is_eintr(int err)
+{
+#ifdef _WIN32
+    return err == WSAEINTR;
+#else
+    return err == EINTR;
+#endif
+}
+
+static void set_nonblock_cloexec(os_sock_t s)
+{
+#ifdef _WIN32
+    u_long nb = 1;
+    (void)ioctlsocket(s, FIONBIO, &nb);
+#else
+    int flags = fcntl(s, F_GETFL, 0);
+    if (flags >= 0) (void)fcntl(s, F_SETFL, flags | O_NONBLOCK);
+    int fdflags = fcntl(s, F_GETFD, 0);
+    if (fdflags >= 0) (void)fcntl(s, F_SETFD, fdflags | FD_CLOEXEC);
+#endif
+}
+
+static int slot_alloc(os_sock_t fd, int family, int is_udp)
+{
+    NplNetSlot *slot = (NplNetSlot *)calloc(1, sizeof(NplNetSlot));
+    if (!slot) npl_runtime_oom_internal();
+    slot->fd = fd;
+    slot->family = family;
+    slot->is_udp = is_udp;
+    pthread_mutex_lock(&g_net_lock);
+    for (int i = 1; i < g_slots_cap; i++) {
+        if (!g_slots[i]) {
+            g_slots[i] = slot;
+            pthread_mutex_unlock(&g_net_lock);
+            return i;
+        }
+    }
+    int old_cap = g_slots_cap;
+    int new_cap = old_cap ? old_cap * 2 : 64;
+    NplNetSlot **grown = (NplNetSlot **)realloc(
+        g_slots, (size_t)new_cap * sizeof(NplNetSlot *));
+    if (!grown) {
+        pthread_mutex_unlock(&g_net_lock);
+        free(slot);
+        npl_runtime_oom_internal();
+    }
+    for (int i = old_cap; i < new_cap; i++) grown[i] = NULL;
+    g_slots = grown;
+    g_slots_cap = new_cap;
+    int id = old_cap > 0 ? old_cap : 1;
+    g_slots[id] = slot;
+    pthread_mutex_unlock(&g_net_lock);
+    return id;
+}
+
+static NplNetSlot *slot_acquire(int id, const char *who)
+{
+    pthread_mutex_lock(&g_net_lock);
+    if (id <= 0 || id >= g_slots_cap || !g_slots[id] || g_slots[id]->closing) {
+        pthread_mutex_unlock(&g_net_lock);
+        npl_primitive_error(who, "socket is closed or invalid", npl_fixnum(id));
+    }
+    NplNetSlot *s = g_slots[id];
+    s->active_ops++;
+    pthread_mutex_unlock(&g_net_lock);
+    return s;
+}
+
+static void slot_release(int id, NplNetSlot *s)
+{
+    os_sock_t to_close = OS_INVALID_SOCK;
+    pthread_mutex_lock(&g_net_lock);
+    s->active_ops--;
+    if (s->closing && s->active_ops == 0) {
+        to_close = s->fd;
+        if (id > 0 && id < g_slots_cap && g_slots[id] == s)
+            g_slots[id] = NULL;
+        free(s);
+    }
+    pthread_mutex_unlock(&g_net_lock);
+    if (to_close != OS_INVALID_SOCK) OS_CLOSESOCK(to_close);
+}
+
+static char *require_cstr(NplVal v, const char *who)
+{
+    return npl_c_string_internal(npl_require_bytes_internal(v, who));
+}
+
+static NplVal make_str(const char *s, size_t len)
+{
+    return npl_string_from_utf8((const uint8_t *)s, len, BOX_STRING);
+}
+
+static NplVal make_sym(const char *s)
+{
+    return npl_symbol(s, (uint32_t)strlen(s));
+}
+
+static int require_int(NplVal v, const char *who)
+{
+    if (!npl_is_fixnum(v))
+        npl_primitive_error(who, "expected a fixnum", v);
+    return (int)npl_fixnum_value(v);
+}
+
+static NplBytevector *require_bv(NplVal v, const char *who)
+{
+    if (!npl_is_ptr(v) || npl_header(v)->tag != BOX_BYTEVECTOR)
+        npl_primitive_error(who, "expected a bytevector", v);
+    return (NplBytevector *)npl_header(v);
+}
+
+static NplVal sym_would_block(void)
+{
+    return make_sym("would-block");
+}
+
+static struct addrinfo *resolve_addr(const char *host, int port, int socktype,
+                                     int passive, const char *who)
+{
+    char port_buf[16];
+    snprintf(port_buf, sizeof(port_buf), "%d", port);
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = socktype;
+    if (passive) hints.ai_flags = AI_PASSIVE;
+    struct addrinfo *res = NULL;
+    int rc = getaddrinfo(host, port_buf, &hints, &res);
+    if (rc != 0 || !res) {
+        npl_primitive_error(who, "address resolution failed",
+                            host ? make_str(host, strlen(host))
+                                 : npl_fixnum(port));
+    }
+    return res;
+}
+
+NplVal npl_net_tcp_listen(NplVal host_val, NplVal port_val, NplVal backlog_val)
+{
+    ensure_net_init();
+    char *host = npl_is_false(host_val) ? NULL
+                                        : require_cstr(host_val, "tcp-listen");
+    int port = require_int(port_val, "tcp-listen");
+    int backlog = require_int(backlog_val, "tcp-listen");
+    if (backlog <= 0) backlog = 128;
+
+    struct addrinfo *res = resolve_addr(host, port, SOCK_STREAM, 1, "tcp-listen");
+    free(host);
+    os_sock_t fd = OS_INVALID_SOCK;
+    int family = AF_INET;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd == OS_INVALID_SOCK) continue;
+        int one = 1;
+        (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR,
+                         (const char *)&one, sizeof(one));
+        if (bind(fd, ai->ai_addr, (int)ai->ai_addrlen) == 0 &&
+            listen(fd, backlog) == 0) {
+            family = ai->ai_family;
+            break;
+        }
+        OS_CLOSESOCK(fd);
+        fd = OS_INVALID_SOCK;
+    }
+    freeaddrinfo(res);
+    if (fd == OS_INVALID_SOCK)
+        npl_primitive_error("tcp-listen", "bind/listen failed", port_val);
+    set_nonblock_cloexec(fd);
+    return npl_fixnum(slot_alloc(fd, family, 0));
+}
+
+NplVal npl_net_tcp_connect_start(NplVal host_val, NplVal port_val)
+{
+    ensure_net_init();
+    char *host = require_cstr(host_val, "tcp-connect");
+    int port = require_int(port_val, "tcp-connect");
+    struct addrinfo *res = resolve_addr(host, port, SOCK_STREAM, 0, "tcp-connect");
+    free(host);
+    os_sock_t fd = OS_INVALID_SOCK;
+    int family = AF_INET;
+    int in_progress = 0;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (fd == OS_INVALID_SOCK) continue;
+        set_nonblock_cloexec(fd);
+        int one = 1;
+        (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
+                         (const char *)&one, sizeof(one));
+        int rc;
+        do {
+            rc = connect(fd, ai->ai_addr, (int)ai->ai_addrlen);
+        } while (rc != 0 && is_eintr(net_last_err()));
+        if (rc == 0) {
+            family = ai->ai_family;
+            in_progress = 0;
+            break;
+        }
+        if (is_in_progress(net_last_err())) {
+            family = ai->ai_family;
+            in_progress = 1;
+            break;
+        }
+        OS_CLOSESOCK(fd);
+        fd = OS_INVALID_SOCK;
+    }
+    freeaddrinfo(res);
+    if (fd == OS_INVALID_SOCK)
+        npl_primitive_error("tcp-connect", "connect failed", host_val);
+    int id = slot_alloc(fd, family, 0);
+    NplVal st = in_progress ? make_sym("in-progress") : make_sym("connected");
+    return npl_cons(npl_fixnum(id), st);
+}
+
+NplVal npl_net_tcp_connect_finish(NplVal id_val)
+{
+    int id = require_int(id_val, "tcp-connect");
+    NplNetSlot *s = slot_acquire(id, "tcp-connect");
+    int err = 0;
+#ifdef _WIN32
+    int len = (int)sizeof(err);
+#else
+    socklen_t len = sizeof(err);
+#endif
+    int rc = getsockopt(s->fd, SOL_SOCKET, SO_ERROR, (char *)&err, &len);
+    slot_release(id, s);
+    if (rc != 0 || err != 0)
+        npl_primitive_error("tcp-connect", "async connect failed",
+                            npl_fixnum(err ? err : net_last_err()));
+    return npl_true();
+}
+
+NplVal npl_net_tcp_accept(NplVal id_val)
+{
+    int id = require_int(id_val, "tcp-accept");
+    NplNetSlot *s = slot_acquire(id, "tcp-accept");
+    os_sock_t client;
+    int err = 0;
+    do {
+        client = accept(s->fd, NULL, NULL);
+        if (client == OS_INVALID_SOCK) err = net_last_err();
+    } while (client == OS_INVALID_SOCK && is_eintr(err));
+    int family = s->family;
+    slot_release(id, s);
+    if (client == OS_INVALID_SOCK) {
+        if (is_would_block(err)) return sym_would_block();
+        npl_primitive_error("tcp-accept", "accept failed", npl_fixnum(err));
+    }
+    set_nonblock_cloexec(client);
+    int one = 1;
+    (void)setsockopt(client, IPPROTO_TCP, TCP_NODELAY,
+                     (const char *)&one, sizeof(one));
+    return npl_fixnum(slot_alloc(client, family, 0));
+}
+
+NplVal npl_net_local_port(NplVal id_val)
+{
+    int id = require_int(id_val, "tcp-local-port");
+    NplNetSlot *s = slot_acquire(id, "tcp-local-port");
+    struct sockaddr_storage ss;
+    memset(&ss, 0, sizeof(ss));
+#ifdef _WIN32
+    int len = (int)sizeof(ss);
+#else
+    socklen_t len = sizeof(ss);
+#endif
+    int rc = getsockname(s->fd, (struct sockaddr *)&ss, &len);
+    slot_release(id, s);
+    if (rc != 0)
+        npl_primitive_error("tcp-local-port", "getsockname failed", id_val);
+    int port = 0;
+    if (ss.ss_family == AF_INET)
+        port = ntohs(((struct sockaddr_in *)&ss)->sin_port);
+    else if (ss.ss_family == AF_INET6)
+        port = ntohs(((struct sockaddr_in6 *)&ss)->sin6_port);
+    return npl_fixnum(port);
+}
+
+NplVal npl_net_fd(NplVal id_val)
+{
+    int id = require_int(id_val, "socket-fd");
+    pthread_mutex_lock(&g_net_lock);
+    intptr_t fd = -1;
+    if (id > 0 && id < g_slots_cap && g_slots[id] && !g_slots[id]->closing)
+        fd = (intptr_t)g_slots[id]->fd;
+    pthread_mutex_unlock(&g_net_lock);
+    return npl_fixnum((int64_t)fd);
+}
+
+NplVal npl_net_recv(NplVal id_val, NplVal bv_val, NplVal start_val, NplVal len_val)
+{
+    int id = require_int(id_val, "socket-read");
+    NplBytevector *bv = require_bv(bv_val, "socket-read");
+    int64_t start = require_int(start_val, "socket-read");
+    int64_t len = require_int(len_val, "socket-read");
+    if (start < 0 || len < 0 || start + len > bv->length)
+        npl_primitive_error("socket-read", "buffer range out of bounds", len_val);
+    if (len == 0) return npl_fixnum(0);
+
+    NplNetSlot *s = slot_acquire(id, "socket-read");
+    int64_t n;
+    int err = 0;
+    do {
+#ifdef _WIN32
+        n = (int64_t)recv(s->fd, (char *)(bv->data + start), (int)len, 0);
+#else
+        n = (int64_t)recv(s->fd, bv->data + start, (size_t)len, 0);
+#endif
+        if (n < 0) err = net_last_err();
+    } while (n < 0 && is_eintr(err));
+    slot_release(id, s);
+
+    if (n < 0) {
+        if (is_would_block(err)) return sym_would_block();
+        npl_primitive_error("socket-read", "recv failed", npl_fixnum(err));
+    }
+    return npl_fixnum(n);
+}
+
+NplVal npl_net_send(NplVal id_val, NplVal bv_val, NplVal start_val, NplVal len_val)
+{
+    int id = require_int(id_val, "socket-write");
+    NplBytevector *bv = require_bv(bv_val, "socket-write");
+    int64_t start = require_int(start_val, "socket-write");
+    int64_t len = require_int(len_val, "socket-write");
+    if (start < 0 || len < 0 || start + len > bv->length)
+        npl_primitive_error("socket-write", "buffer range out of bounds", len_val);
+    if (len == 0) return npl_fixnum(0);
+
+    NplNetSlot *s = slot_acquire(id, "socket-write");
+    int64_t n;
+    int err = 0;
+#ifdef MSG_NOSIGNAL
+    int flags = MSG_NOSIGNAL;
+#else
+    int flags = 0;
+#endif
+    do {
+#ifdef _WIN32
+        n = (int64_t)send(s->fd, (const char *)(bv->data + start), (int)len, flags);
+#else
+        n = (int64_t)send(s->fd, bv->data + start, (size_t)len, flags);
+#endif
+        if (n < 0) err = net_last_err();
+    } while (n < 0 && is_eintr(err));
+    slot_release(id, s);
+
+    if (n < 0) {
+        if (is_would_block(err)) return sym_would_block();
+        npl_primitive_error("socket-write", "send failed", npl_fixnum(err));
+    }
+    return npl_fixnum(n);
+}
+
+NplVal npl_net_shutdown(NplVal id_val, NplVal how_val)
+{
+    int id = require_int(id_val, "socket-shutdown");
+    int how_code = require_int(how_val, "socket-shutdown");
+    int how = OS_SHUT_RDWR;
+    if (how_code == 0) how = OS_SHUT_RD;
+    else if (how_code == 1) how = OS_SHUT_WR;
+    NplNetSlot *s = slot_acquire(id, "socket-shutdown");
+    (void)shutdown(s->fd, how);
+    slot_release(id, s);
+    return npl_unspecified();
+}
+
+NplVal npl_net_close(NplVal id_val)
+{
+    int id = require_int(id_val, "socket-close");
+    os_sock_t fd_to_cancel = OS_INVALID_SOCK;
+    os_sock_t fd_to_close = OS_INVALID_SOCK;
+    pthread_mutex_lock(&g_net_lock);
+    if (id > 0 && id < g_slots_cap && g_slots[id]) {
+        NplNetSlot *s = g_slots[id];
+        if (!s->closing) {
+            s->closing = 1;
+            fd_to_cancel = s->fd;
+            if (s->active_ops == 0) {
+                fd_to_close = s->fd;
+                g_slots[id] = NULL;
+                free(s);
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_net_lock);
+    if (fd_to_cancel != OS_INVALID_SOCK)
+        npl_io_poller_cancel_fd((npl_io_fd_t)fd_to_cancel);
+    if (fd_to_close != OS_INVALID_SOCK)
+        OS_CLOSESOCK(fd_to_close);
+    return npl_unspecified();
+}
+
+NplVal npl_net_udp_open(NplVal ipv6_val)
+{
+    ensure_net_init();
+    int family = npl_is_false(ipv6_val) ? AF_INET : AF_INET6;
+    os_sock_t fd = socket(family, SOCK_DGRAM, IPPROTO_UDP);
+    if (fd == OS_INVALID_SOCK)
+        npl_primitive_error("udp-open", "socket failed", ipv6_val);
+    set_nonblock_cloexec(fd);
+    return npl_fixnum(slot_alloc(fd, family, 1));
+}
+
+NplVal npl_net_udp_bind(NplVal id_val, NplVal host_val, NplVal port_val)
+{
+    int id = require_int(id_val, "udp-bind!");
+    char *host = npl_is_false(host_val) ? NULL
+                                        : require_cstr(host_val, "udp-bind!");
+    int port = require_int(port_val, "udp-bind!");
+    NplNetSlot *s = slot_acquire(id, "udp-bind!");
+    struct addrinfo *res = resolve_addr(host, port, SOCK_DGRAM, 1, "udp-bind!");
+    free(host);
+    int ok = 0;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        if (ai->ai_family != s->family) continue;
+        if (bind(s->fd, ai->ai_addr, (int)ai->ai_addrlen) == 0) {
+            ok = 1;
+            break;
+        }
+    }
+    freeaddrinfo(res);
+    slot_release(id, s);
+    if (!ok)
+        npl_primitive_error("udp-bind!", "bind failed", port_val);
+    return npl_unspecified();
+}
+
+NplVal npl_net_udp_send_to(NplVal id_val, NplVal bv_val, NplVal start_val,
+                           NplVal len_val, NplVal host_val, NplVal port_val)
+{
+    int id = require_int(id_val, "udp-send-to");
+    NplBytevector *bv = require_bv(bv_val, "udp-send-to");
+    int64_t start = require_int(start_val, "udp-send-to");
+    int64_t len = require_int(len_val, "udp-send-to");
+    char *host = require_cstr(host_val, "udp-send-to");
+    int port = require_int(port_val, "udp-send-to");
+    if (start < 0 || len < 0 || start + len > bv->length) {
+        free(host);
+        npl_primitive_error("udp-send-to", "buffer range out of bounds", len_val);
+    }
+
+    NplNetSlot *s = slot_acquire(id, "udp-send-to");
+    struct addrinfo *res = resolve_addr(host, port, SOCK_DGRAM, 0, "udp-send-to");
+    free(host);
+    int64_t n = -1;
+    int err = 0;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        if (ai->ai_family != s->family) continue;
+        do {
+#ifdef _WIN32
+            n = (int64_t)sendto(s->fd, (const char *)(bv->data + start),
+                                (int)len, 0, ai->ai_addr, (int)ai->ai_addrlen);
+#else
+            n = (int64_t)sendto(s->fd, bv->data + start, (size_t)len, 0,
+                                ai->ai_addr, ai->ai_addrlen);
+#endif
+            if (n < 0) err = net_last_err();
+        } while (n < 0 && is_eintr(err));
+        break;
+    }
+    freeaddrinfo(res);
+    slot_release(id, s);
+
+    if (n < 0) {
+        if (is_would_block(err)) return sym_would_block();
+        npl_primitive_error("udp-send-to", "sendto failed", npl_fixnum(err));
+    }
+    return npl_fixnum(n);
+}
+
+NplVal npl_net_udp_recv_from(NplVal id_val, NplVal bv_val,
+                             NplVal start_val, NplVal len_val)
+{
+    int id = require_int(id_val, "udp-receive-from");
+    NplBytevector *bv = require_bv(bv_val, "udp-receive-from");
+    int64_t start = require_int(start_val, "udp-receive-from");
+    int64_t len = require_int(len_val, "udp-receive-from");
+    if (start < 0 || len < 0 || start + len > bv->length)
+        npl_primitive_error("udp-receive-from", "buffer range out of bounds", len_val);
+
+    NplNetSlot *s = slot_acquire(id, "udp-receive-from");
+    struct sockaddr_storage ss;
+    memset(&ss, 0, sizeof(ss));
+#ifdef _WIN32
+    int slen = (int)sizeof(ss);
+#else
+    socklen_t slen = sizeof(ss);
+#endif
+    int64_t n;
+    int err = 0;
+    do {
+#ifdef _WIN32
+        n = (int64_t)recvfrom(s->fd, (char *)(bv->data + start), (int)len, 0,
+                              (struct sockaddr *)&ss, &slen);
+#else
+        n = (int64_t)recvfrom(s->fd, bv->data + start, (size_t)len, 0,
+                              (struct sockaddr *)&ss, &slen);
+#endif
+        if (n < 0) err = net_last_err();
+    } while (n < 0 && is_eintr(err));
+    slot_release(id, s);
+
+    if (n < 0) {
+        if (is_would_block(err)) return sym_would_block();
+        npl_primitive_error("udp-receive-from", "recvfrom failed", npl_fixnum(err));
+    }
+    char host_buf[NI_MAXHOST];
+    host_buf[0] = '\0';
+    int port = 0;
+    if (ss.ss_family == AF_INET) {
+        struct sockaddr_in *in = (struct sockaddr_in *)&ss;
+        inet_ntop(AF_INET, &in->sin_addr, host_buf, sizeof(host_buf));
+        port = ntohs(in->sin_port);
+    } else if (ss.ss_family == AF_INET6) {
+        struct sockaddr_in6 *in6 = (struct sockaddr_in6 *)&ss;
+        inet_ntop(AF_INET6, &in6->sin6_addr, host_buf, sizeof(host_buf));
+        port = ntohs(in6->sin6_port);
+    }
+    NplVal hstr = make_str(host_buf, strlen(host_buf));
+    npl_gc_root(&hstr);
+    NplVal elems[3] = { npl_fixnum(n), hstr, npl_fixnum(port) };
+    NplVal vec = npl_make_vector(3, elems);
+    npl_gc_unroot(&hstr);
+    return vec;
+}

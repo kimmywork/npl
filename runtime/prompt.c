@@ -108,6 +108,38 @@ NplVal npl_prompt_pop(NplVal value)
     return npl_unspecified();
 }
 
+NplVal npl_prompt_enter(NplVal tag, NplVal handler, NplVal escape, NplVal barrier)
+{
+    NplPromptFrame *frame =
+        (NplPromptFrame *)npl_alloc_object(sizeof(NplPromptFrame));
+    frame->header.tag = BOX_PROMPT_FRAME;
+    frame->header.flags = 0;
+    frame->tag = tag;
+    frame->handler = handler;
+    frame->escape = escape;
+    frame->return_ = escape;
+    frame->parent = CTX->current_prompts;
+    frame->origin = CTX->current_segment;
+    frame->root_context = npl_nil();
+    frame->root_target = npl_nil();
+    frame->barrier = npl_is_false(barrier) ? 0 : 1;
+    frame->root = 0;
+    frame->root_kind = NPL_PROMPT_ROOT_NONE;
+    NplVal value = (NplVal)(uintptr_t)frame | TAG_PTR;
+    CTX->current_prompts = value;
+    return value;
+}
+
+NplVal npl_prompt_leave(NplVal value)
+{
+    NplPromptFrame *frame = require_prompt(value, "prompt-leave!");
+    if (CTX->current_prompts == value)
+        CTX->current_prompts = frame->parent;
+    if (npl_is_nil(CTX->prompt_overrides))
+        return npl_false();
+    return npl_prompt_take_return(value);
+}
+
 /* activation-local splice from the captured delimiter to the
  * invoking continuation's prompt chain. Entries are (origin . tail); the
  * head is the innermost activation. */

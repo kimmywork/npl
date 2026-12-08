@@ -10,6 +10,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "npl.h"
+#include "io-poller.h"
 #include "thread.h"
 #include "thread-sched.h"
 #include <errno.h>
@@ -451,6 +452,7 @@ NplVal npl_thread_terminate(NplVal value)
         npl_thread_request_cancel((void *)target->context);
     npl_sched_wake_all();
     npl_sched_lock_leave();
+    npl_io_poller_wake_thread(target);
     npl_gc_unroot(&terminated_exception);
     /* SRFI 18: termination must be acknowledged before returning. */
     self->wait_kind = NPL_WAIT_JOIN;
@@ -465,9 +467,21 @@ NplVal npl_thread_wake(NplVal value)
     NplThread *target = require_thread(value, "thread-interrupt!");
     npl_sched_lock_enter();
     if (target->state != NPL_THREAD_TERMINATED) {
+        target->interrupt_pending = 1;
         target->wake = 1;
         npl_sched_wake_all();
     }
+    npl_sched_lock_leave();
+    npl_io_poller_wake_thread(target);
+    return npl_unspecified();
+}
+
+NplVal npl_thread_clear_interrupt(void)
+{
+    NplVal self_value = npl_thread_current_object();
+    NplThread *self = (NplThread *)npl_header(self_value);
+    npl_sched_lock_enter();
+    self->interrupt_pending = 0;
     npl_sched_lock_leave();
     return npl_unspecified();
 }
@@ -617,7 +631,7 @@ NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
 static int cv_ready(NplThread *self, void *data)
 {
     (void)data;
-    return self->wake;
+    return self->wake || self->interrupt_pending;
 }
 
 NplVal npl_mutex_unlock(NplVal value, NplVal condvar_value, NplVal timeout,

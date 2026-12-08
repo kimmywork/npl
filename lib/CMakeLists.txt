@@ -11,9 +11,9 @@ set(NPL_NATIVE_DIR ${CMAKE_BINARY_DIR}/lib/npl/native)
 file(MAKE_DIRECTORY ${NPL_NATIVE_DIR})
 
 if(WIN32)
-  set(NPL_CORE_NATIVE_LIBS npl_time)
+  set(NPL_CORE_NATIVE_LIBS npl_time npl_net npl_fs)
 else()
-  set(NPL_CORE_NATIVE_LIBS npl_time npl_unix)
+  set(NPL_CORE_NATIVE_LIBS npl_time npl_unix npl_net npl_fs)
 endif()
 
 file(WRITE ${NPL_NATIVE_DIR}/native.meta "(native-packages\n")
@@ -61,6 +61,38 @@ set_target_properties(npl_time PROPERTIES
 add_library(npl_time_shared SHARED $<TARGET_OBJECTS:npl_time_objects>)
 npl_core_shared(npl_time)
 npl_native_meta(npl_time core)
+
+add_library(npl_net_objects OBJECT
+  ${CMAKE_CURRENT_SOURCE_DIR}/npl/net/native/net.c
+)
+target_include_directories(npl_net_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+set_target_properties(npl_net_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(npl_net STATIC $<TARGET_OBJECTS:npl_net_objects>)
+set_target_properties(npl_net PROPERTIES
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+add_library(npl_net_shared SHARED $<TARGET_OBJECTS:npl_net_objects>)
+npl_core_shared(npl_net)
+if(WIN32)
+  target_link_libraries(npl_net PUBLIC ws2_32)
+  target_link_libraries(npl_net_shared PRIVATE ws2_32)
+  npl_native_meta(npl_net core ws2_32)
+else()
+  npl_native_meta(npl_net core)
+endif()
+
+add_library(npl_fs_objects OBJECT
+  ${CMAKE_CURRENT_SOURCE_DIR}/npl/fs/native/fs.c
+)
+target_include_directories(npl_fs_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+set_target_properties(npl_fs_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(npl_fs STATIC $<TARGET_OBJECTS:npl_fs_objects>)
+set_target_properties(npl_fs PROPERTIES
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+add_library(npl_fs_shared SHARED $<TARGET_OBJECTS:npl_fs_objects>)
+npl_core_shared(npl_fs)
+npl_native_meta(npl_fs core)
 
 if(NOT WIN32)
   add_library(npl_unix_objects OBJECT
@@ -143,15 +175,18 @@ file(APPEND ${NPL_NATIVE_DIR}/native.meta ")\n")
 
 # nplc reads these beside libnpl_runtime.a.
 if(WIN32)
-  file(WRITE ${NPL_NATIVE_DIR}/core.meta "(core-native \"npl_time\")\n")
-  install(TARGETS npl_time npl_time_shared npl_demo_crc32 npl_demo_crc32_static
+  file(WRITE ${NPL_NATIVE_DIR}/core.meta
+    "(core-native \"npl_time\")\n(core-native \"npl_net\")\n(core-native \"npl_fs\")\n")
+  install(TARGETS npl_time npl_time_shared npl_net npl_net_shared npl_fs npl_fs_shared
+          npl_demo_crc32 npl_demo_crc32_static
     RUNTIME DESTINATION bin
     ARCHIVE DESTINATION lib/npl/native
     LIBRARY DESTINATION lib/npl/native)
 else()
   file(WRITE ${NPL_NATIVE_DIR}/core.meta
-    "(core-native \"npl_time\")\n(core-native \"npl_unix\")\n")
+    "(core-native \"npl_time\")\n(core-native \"npl_unix\")\n(core-native \"npl_net\")\n(core-native \"npl_fs\")\n")
   install(TARGETS npl_time npl_time_shared npl_unix npl_unix_shared
+          npl_net npl_net_shared npl_fs npl_fs_shared
           npl_demo_crc32 npl_demo_crc32_static
     ARCHIVE DESTINATION lib/npl/native
     LIBRARY DESTINATION lib/npl/native)
