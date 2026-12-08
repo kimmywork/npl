@@ -17,7 +17,9 @@
 #define WORKERS 3
 #define ITERS 4000
 
-static volatile int failures = 0;
+/* Incremented from concurrent worker threads, so it must be atomic: a plain
+ * `failures++` can lose an increment and mask a real failure. */
+static int failures = 0;
 
 static void *worker(void *argument)
 {
@@ -36,7 +38,7 @@ static void *worker(void *argument)
         (void)string;
         /* Force the symbol table to grow and GC to run under the lock. */
         if (i % 16 == 0) npl_gc_collect();
-        if (!npl_is_ptr(symbol)) failures++;
+        if (!npl_is_ptr(symbol)) __sync_fetch_and_add(&failures, 1);
     }
     npl_thread_detach();
     return NULL;

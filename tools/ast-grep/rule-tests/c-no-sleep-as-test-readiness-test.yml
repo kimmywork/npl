@@ -1,0 +1,17 @@
+id: c-no-sleep-as-test-readiness
+valid:
+  - |
+    void f(void) {
+        while (!__atomic_load_n(&shared.entered, __ATOMIC_ACQUIRE)) usleep(1000);
+    }
+  - |
+    void g(void) { usleep(500); }
+invalid:
+  - |
+    void f(void) {
+        __atomic_store_n(&shared.entered, 1, __ATOMIC_RELEASE);
+        usleep(50000);
+        npl_thread_terminate(waiter);
+    }
+  - |
+    void g(void) { sleep(30); }

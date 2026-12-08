@@ -11,11 +11,6 @@
 
 (include "framework.npl")
 
-(define (caught thunk)
-  (guard (condition (#t condition))
-    (thunk)
-    #f))
-
 (define (spin-forever)
   (let loop () (loop)))
 
@@ -48,7 +43,7 @@
   (test-assert "join-timeout-exception?"
                (let ((t (make-thread spin-forever)))
                  (thread-start! t)
-                 (let ((object (caught (lambda () (thread-join! t 0)))))
+                 (let ((object (test-caught (lambda () (thread-join! t 0)))))
                    (thread-terminate! t)
                    (join-timeout-exception? object))))
   (test-assert "thread-terminate! and terminated-thread-exception?"
@@ -56,11 +51,11 @@
                  (thread-start! t)
                  (thread-terminate! t)
                  (terminated-thread-exception?
-                   (caught (lambda () (thread-join! t))))))
+                   (test-caught (lambda () (thread-join! t))))))
   (test-assert "uncaught-exception? and uncaught-exception-reason"
                (let ((t (make-thread (lambda () (raise 'boom)))))
                  (thread-start! t)
-                 (let ((object (caught (lambda () (thread-join! t)))))
+                 (let ((object (test-caught (lambda () (thread-join! t)))))
                    (and (uncaught-exception? object)
                         (eq? (uncaught-exception-reason object) 'boom)))))
 
@@ -95,7 +90,7 @@
                        #f))
                  (thread-terminate! t)
                  (abandoned-mutex-exception?
-                   (caught (lambda () (mutex-lock! m))))))
+                   (test-caught (lambda () (mutex-lock! m))))))
 
   ;; ---- condition variables ----
   (test-assert "make-condition-variable / condition-variable?"

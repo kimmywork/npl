@@ -16,7 +16,9 @@
 #include <stdio.h>
 
 static int failures = 0;
-static volatile int ready = 0;
+/* Incremented by workers with __sync_fetch_and_add and read by main with
+ * __atomic_load_n; volatile would add no synchronisation. */
+static int ready = 0;
 
 #define CHECK(condition, message)                                             \
     do {                                                                      \
@@ -29,7 +31,7 @@ static volatile int ready = 0;
 typedef struct {
     uintptr_t stack_value;
     NplVal dynamic_value;      /* a fixnum, so it is not a heap pointer */
-    volatile int *release;
+    int *release;
     int ok;
 } Worker;
 
@@ -54,7 +56,7 @@ static void *worker(void *argument)
      * thread collect; otherwise the world stop would wait for a thread that
      * spins without a poll site. */
     __sync_fetch_and_add(&ready, 1);
-    while (!*worker->release) {
+    while (!__atomic_load_n(worker->release, __ATOMIC_ACQUIRE)) {
         /* spin: the snapshot published above stays valid while parked */
     }
     npl_gc_block_end();
@@ -88,7 +90,7 @@ int main(void)
     NplVal pair = npl_cons(npl_fixnum(11), npl_fixnum(22));
     npl_gc_root(&pair);
 
-    volatile int release = 0;
+    int release = 0;
     Worker a = { (uintptr_t)0x1111000, npl_fixnum(101), &release, 0 };
     Worker b = { (uintptr_t)0x2222000, npl_fixnum(202), &release, 0 };
     pthread_t ta, tb;
@@ -100,7 +102,7 @@ int main(void)
 
     /* Wait until both workers are registered AND have published their
      * blocked snapshot, then collect on the main thread while they are live. */
-    while (ready < 2) {
+    while (__atomic_load_n(&ready, __ATOMIC_ACQUIRE) < 2) {
         /* spin */
     }
     npl_gc_collect();
@@ -108,7 +110,7 @@ int main(void)
     CHECK(npl_stack_limit == main_limit, "main TLS slot unchanged by workers");
     CHECK(main_context->current_parameters == npl_nil(),
           "main dynamic state unchanged by workers");
-    release = 1;
+    __atomic_store_n(&release, 1, __ATOMIC_RELEASE);
 
     pthread_join(ta, NULL);
     pthread_join(tb, NULL);

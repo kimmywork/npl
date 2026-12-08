@@ -1,0 +1,44 @@
+id: scheme-no-duplicate-test-helper
+language: scheme
+severity: error
+message: "Do not define a private raises?/caught/test-list/test-string helper; use test-error, test-raises?, test-caught or test-equal from (npl test)."
+note: >-
+  These four names were redefined privately in 45 suites (26 raises?/caught plus
+  19 test-list/test-string), each a parallel implementation of a facility
+  lib/npl/test/core.scm already provides, which violates AGENTS.md
+  "Reuse before reinvention" and "Do not create a parallel implementation of a
+  facility that already exists". test-list and test-string were byte-identical
+  copies of test-equal and lost its "values differ" diagnostic by wrapping the
+  comparison in test-identity; the private caught helpers also returned the
+  thunk's value on the normal path, so a thunk that happened to return the
+  expected value satisfied an equality check without raising.
+  Use: test-error for a plain "must raise" assertion, test-raises? when a
+  raise-predicate has to be composed into a value, test-caught to inspect the
+  condition, and test-equal for value equality.
+  A helper whose semantics genuinely differ must take a distinct name (for
+  example error-irritants-any in runtime-errors.npl, which also reports
+  non-error-object conditions, or raises-error-object? in
+  src/evaluator/core-tests.npl, which only counts error objects).
+  tests/fixtures/** is deliberately not covered: those behavior.scm files are
+  cross-implementation differential fixtures compared against a Guile oracle, so
+  they must stay portable and standalone.
+files:
+  - src/compiler/tests/**/*.npl
+  - src/compiler/tests/**/*.scm
+  - src/evaluator/**/*.npl
+  - tests/unit/**/*.npl
+  - tests/unit/**/*.scm
+rule:
+  kind: list
+  all:
+    - has:
+        kind: symbol
+        nthChild: 1
+        regex: ^define$
+    - has:
+        kind: list
+        nthChild: 2
+        has:
+          kind: symbol
+          nthChild: 1
+          regex: ^(raises\?|caught|test-list|test-string)$

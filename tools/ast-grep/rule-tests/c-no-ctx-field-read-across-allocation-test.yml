@@ -1,0 +1,21 @@
+id: c-no-ctx-field-read-across-allocation
+valid:
+  - |
+    NplVal f(void) {
+        NplParameterization *p = (NplParameterization *)npl_alloc_object(sizeof(*p));
+        p->bindings = CTX->current_parameters;
+        return (NplVal)p;
+    }
+  - |
+    NplVal g(void) {
+        NplVal bindings = CTX->current_parameters;
+        return bindings;
+    }
+invalid:
+  - |
+    NplVal f(void) {
+        NplVal bindings = CTX->current_parameters;
+        NplParameterization *p = (NplParameterization *)npl_alloc_object(sizeof(*p));
+        p->bindings = bindings;
+        return (NplVal)p;
+    }

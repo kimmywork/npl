@@ -7,6 +7,7 @@ note: >-
   and (exit #f) return 3 (historical R7RS 6.14 fix in 5611b1f).
 files:
   - runtime/**/*.c
+  - lib/**/*.c
 rule:
   kind: call_expression
   all:

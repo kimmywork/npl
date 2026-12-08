@@ -245,8 +245,7 @@ NplVal npl_make_parameter_kind(NplVal kind_value, NplVal converter,
     if (kind < NPL_PARAMETER_LEGACY || kind > NPL_PARAMETER_THREAD)
         npl_primitive_error("make-parameter", "invalid parameter kind",
                             kind_value);
-    if (!npl_is_nil(converter) &&
-        (!npl_is_ptr(converter) || npl_header(converter)->tag != BOX_CLOSURE))
+    if (!npl_is_nil(converter) && npl_is_false(npl_procedure_p(converter)))
         npl_primitive_error("make-parameter", "expected a procedure",
                             converter);
     NplParameter *parameter =

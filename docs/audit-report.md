@@ -89,6 +89,8 @@
 - [ ] `lib/npl/sort.sld`：`vector-find-median!` 改用 `vector-select-range!`。
 - [ ] `src/compiler/frontend/primitive-table.npl` + `src/compiler/backend/state.npl`：热点线性表改哈希表（`SYMS`/`KEYWORDS`/`PRIMITIVE-TABLE`）。
 - [ ] `tools/ast-grep/rules/`：扩大 `c-no-unboxed-64bit-stat-field`、`c-no-mutable-static-array`、`scheme-no-redefine-shared-util` 覆盖面，并补齐 `lib/**/native/` GC root 与 `tools/` 检查规则。
+- [x] `tools/ast-grep/` 覆盖面已扩大：`lint.sh`/`lint.ps1` 扫描 `runtime src lib tools .github`（新增 `bash`/`yaml` 规则，覆盖 PR #13 的 `while read` 丢尾行与 `tee` 掩盖退出码两类「假绿」缺陷）；`c-no-mutable-static-array`、`c-no-raw-tagged-exit-status`、`c-no-unguarded-posix-runtime-call` 扩到 `lib/**/*.c`（据此发现并修复 `lib/npl/demo/crc32/native/crc32.c` 的惰性静态表数据竞争）；`scheme-no-redefine-shared-util` 补近义别名。
+- [x] 过程表示与应用路径的接受集已记录于 `docs/procedure-representations.md`：`npl_tail_request_closure` / `npl_apply` 在最终 `BOX_CLOSURE` 判断之前已处理 continuation / continuation-segment / promise / parameter，故最终判断正确且**不可**放宽为 `npl_procedure_p`（会类型混淆）；`npl_apply_sync` 因必须同步返回而无法复用 void 的 `npl_parameter_dispatch`，只接受 closure，错误信息改为 `not a closure`。六处 guard（`call-with-values` consumer、`delay` thunk、`with-exception-handler` handler、`dynamic-wind` before/after、`make-parameter` converter）已改为 `npl_is_false(npl_procedure_p(x))`。
 
 ---
 

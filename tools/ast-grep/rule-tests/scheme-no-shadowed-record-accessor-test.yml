@@ -1,0 +1,13 @@
+id: scheme-no-shadowed-record-accessor
+valid:
+  - |
+    (begin
+      (define-record-type set-type (make-set table comparator) set?
+        (table set-table) (comparator set-key-comparator))
+      (define set-comparator (make-comparator set? set=? #f (lambda (v) 0))))
+invalid:
+  - |
+    (begin
+      (define-record-type set-type (make-set table comparator) set?
+        (table set-table) (comparator set-comparator))
+      (define set-comparator (make-comparator set? set=? #f (lambda (v) 0))))

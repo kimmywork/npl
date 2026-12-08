@@ -1,0 +1,28 @@
+id: c-no-arbitrary-stack-bound-slack
+language: c
+severity: error
+message: "Publish the exact stack bound; a hardcoded numeric slack can point the conservative scan past the stack mapping."
+note: >-
+  Adding a fixed slack to &marker pushes the conservative stack-scan bound past
+  the pthread stack mapping into a guard page, so GC scanning faults (PR #8
+  runtime/virtual-thread.c helper_entry +4096 SIGSEGV;
+  runtime/virtual_thread_test.c:43; runtime/safepoint_test.c:44). Use the exact
+  entry-frame bound (&marker + sizeof(marker)) or query the OS stack base.
+files:
+  - runtime/**/*.c
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: identifier
+        regex: ^(npl_thread_attach_exact|npl_thread_attach)$
+    - has:
+        kind: binary_expression
+        stopBy: end
+        all:
+          - has:
+              regex: ^\+$
+          - has:
+              kind: number_literal
+              regex: ^[0-9]{2,}$

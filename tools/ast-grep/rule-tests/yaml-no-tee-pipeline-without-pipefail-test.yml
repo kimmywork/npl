@@ -1,0 +1,26 @@
+id: yaml-no-tee-pipeline-without-pipefail
+valid:
+  - |
+    jobs:
+      classify:
+        steps:
+          - name: Classify
+            shell: bash
+            run: |
+              ./tools/ci_changes.sh | tee -a "$GITHUB_OUTPUT"
+  - |
+    jobs:
+      classify:
+        steps:
+          - name: Classify
+            run: |
+              set -euo pipefail
+              ./tools/ci_changes.sh | tee -a "$GITHUB_OUTPUT"
+invalid:
+  - |
+    jobs:
+      classify:
+        steps:
+          - name: Classify
+            run: |
+              ./tools/ci_changes.sh | tee -a "$GITHUB_OUTPUT"

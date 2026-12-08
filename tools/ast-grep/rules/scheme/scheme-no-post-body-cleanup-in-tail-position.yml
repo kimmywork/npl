@@ -1,0 +1,24 @@
+id: scheme-no-post-body-cleanup-in-tail-position
+language: scheme
+severity: warning
+message: "Cleanup runs after the body returns, so the body is not in tail context; restore through the enclosing continuation boundary instead."
+note: >-
+  A dynamic-wind after-thunk, or a call-with-values results consumer, that runs a
+  *-leave / *-end / *-pop / *-restore cleanup retains one pending continuation and
+  saved token per tail iteration, which defeats proper tail recursion (PR #14
+  lib/npl/control/parameters.sld:69 call-with-parameterization, Major;
+  lib/scheme/internal/evaluator-compile.scm:683 and :275, Major). SRFI 226
+  requires a tail-position body to stay in tail context.
+  Warning severity: a genuinely non-tail scope (a non-tail mark frame) legitimately
+  needs post-body cleanup, so review each hit.
+files:
+  - lib/npl/control/**/*.sld
+  - lib/scheme/internal/evaluator*.scm
+rule:
+  any:
+    - pattern: (dynamic-wind $BEFORE $THUNK (lambda () $$$CLEANUP))
+    - pattern: (call-with-values (lambda () $CALL) (lambda results $$$CLEANUP))
+  has:
+    kind: symbol
+    regex: '[-_](leave|end|pop|restore|unwind|uninstall|release)$'
+    stopBy: end

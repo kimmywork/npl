@@ -5,15 +5,19 @@
 
 (include "framework.npl")
 
-(define (caught thunk)
+; Local because core.scm cannot reference error-object? (see its note).
+; The #f on the normal path matters: without it a thunk that happens to return
+; the expected pair would satisfy the equality check without raising.
+(define (error-irritants thunk)
   (guard (e ((error-object? e)
              (list (error-object-message e) (error-object-irritants e))))
-    (thunk)))
+    (thunk)
+    #f))
 
 (define (apply-to f x) (f x))
 
 (define (check name thunk expected)
-  (test-identity name (lambda () (equal? (caught thunk) expected)) #t))
+  (test-identity name (lambda () (equal? (error-irritants thunk) expected)) #t))
 
 (define (main)
   (check "car" (lambda () (car 1)) '("car: expected a pair" (1)))

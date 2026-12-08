@@ -8,19 +8,16 @@
 
 (include "framework.npl")
 
-(define (test-list name thunk expected)
-  (test-identity name (lambda () (equal? (thunk) expected)) #t))
-
 (define (main)
   (define a (bitvector 1 0 1 1 0))
   (define b (bitvector 0 1 1 0 1))
-  (test-list "bit and constructor conversions"
+  (test-equal "bit and constructor conversions"
              (lambda ()
                (list (bit->integer #t) (bit->integer 0) (bit->boolean 1)
                      (bitvector? a)
                      (bitvector->list/int (make-bitvector 3 1))))
              '(1 0 #t #t (1 1 1)))
-  (test-list "complemented logic"
+  (test-equal "complemented logic"
              (lambda ()
                (list (bitvector->list/int (bitvector-andc2 a b))
                      (bitvector->list/int (bitvector-nand a b))
@@ -83,7 +80,7 @@
                                     (lambda (bit) (not bit)) a))
                              '((0 1 0 0 1) (0 1 0 0 1) (#f #t #f #f #t)))))
                  #t)
-  (test-list "unfold-right"
+  (test-equal "unfold-right"
              (lambda ()
                (bitvector->list/int
                 (bitvector-unfold-right
@@ -109,7 +106,7 @@
                              '((1 0 0 1 0) (1 1 1 1 0) (1 1 0 1 0)
                                (1 1 1 1 0)))))
                  #t)
-  (test-list "reverse conversions"
+  (test-equal "reverse conversions"
              (lambda ()
                (list (reverse-bitvector->list/bool a)
                      (reverse-bitvector->vector/int a)

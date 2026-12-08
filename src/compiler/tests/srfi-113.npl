@@ -9,9 +9,6 @@
 
 (include "framework.npl")
 
-(define (test-list name thunk expected)
-  (test-identity name (lambda () (equal? (thunk) expected)) #t))
-
 (define (main)
   (define comparator (make-default-comparator))
   (define a (set comparator 1 2 3))

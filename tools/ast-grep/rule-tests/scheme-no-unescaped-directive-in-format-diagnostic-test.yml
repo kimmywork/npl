@@ -1,0 +1,11 @@
+id: scheme-no-unescaped-directive-in-format-diagnostic
+valid:
+  - |
+    (error (format #f "FORMAT: ~~F requires a number or a string, got ~s" x))
+  - |
+    (error (format #f "FORMAT: ~a is not a number" x))
+invalid:
+  - |
+    (error (format "FORMAT: ~F requires a number or a string, got ~s" x))
+  - |
+    (error (format #f "FORMAT: ~D requires an integer" x))

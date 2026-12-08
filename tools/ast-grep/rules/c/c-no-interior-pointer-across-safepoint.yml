@@ -1,0 +1,53 @@
+id: c-no-interior-pointer-across-safepoint
+language: c
+severity: error
+message: "Keep the exact object start rooted when an interior pointer is held across a safepoint poll."
+note: >-
+  The collector marks an object only through its exact start (find_managed_meta),
+  so an interior pointer such as bytes->data + from cannot keep a bytevector alive
+  across npl_safepoint_poll (PR #8 runtime/string.c:376, Major: the decode read
+  freed memory). Root the NplVal with npl_gc_root/npl_gc_unroot for the whole
+  loop. The rule requires npl_header() in the same function so that a `->data`
+  field on a malloc'd C struct (NplReadBuffer in runtime/read.c) is not
+  reported: the collector cannot move malloc'd memory.
+files:
+  - runtime/**/*.c
+ignores:
+  - runtime/*_test.c
+rule:
+  kind: function_definition
+  all:
+    - has:
+        kind: binary_expression
+        stopBy: end
+        # stopBy: end because `data` sits under a field_expression, which is a
+        # child of the binary_expression rather than a direct child.
+        has:
+          kind: field_identifier
+          regex: ^data$
+          stopBy: end
+    - has:
+        kind: call_expression
+        stopBy: end
+        has:
+          field: function
+          kind: identifier
+          regex: ^npl_safepoint_poll$
+    # Require GC-box access in the same function: a `->data` field on a malloc'd
+    # C struct (e.g. NplReadBuffer in runtime/read.c) cannot be moved by the
+    # collector, so it is not an interior-pointer hazard.
+    - has:
+        kind: call_expression
+        stopBy: end
+        has:
+          field: function
+          kind: identifier
+          regex: ^npl_header$
+    - not:
+        has:
+          kind: call_expression
+          stopBy: end
+          has:
+            field: function
+            kind: identifier
+            regex: ^npl_gc_root$

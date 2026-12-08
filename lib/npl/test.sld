@@ -12,7 +12,8 @@
           test-record! test-record-skip! test-runner-simple test-runner-null
           %test-begin %test-end %test-assert %test-equal %test-eqv
           %test-eq %test-inexact %test-error %test-group
-          test-expect-fail! test-skip!)
+          test-expect-fail! test-skip!
+          test-raises? test-caught)
   (import (scheme base)
           (scheme process-context)
           (scheme write))

@@ -105,8 +105,7 @@ NplVal npl_expect_one(NplVal value)
 void npl_values_dispatch(NplVal consumer_value, NplVal continuation,
                          NplVal value)
 {
-    if (!npl_is_ptr(consumer_value) ||
-        npl_header(consumer_value)->tag != BOX_CLOSURE)
+    if (npl_is_false(npl_procedure_p(consumer_value)))
         npl_primitive_error("call-with-values", "expected a procedure",
                             consumer_value);
 
@@ -175,7 +174,7 @@ static NplVal make_promise(NplVal value)
 static NplVal make_delayed_promise(NplVal thunk, uint32_t state,
                                    const char *who)
 {
-    if (!npl_is_ptr(thunk) || npl_header(thunk)->tag != BOX_CLOSURE)
+    if (npl_is_false(npl_procedure_p(thunk)))
         npl_primitive_error(who, "expected a procedure", thunk);
     return make_promise_state(state, thunk);
 }
@@ -293,7 +292,7 @@ void npl_force(NplVal value, NplVal continuation)
 
 NplVal npl_handler_push(NplVal procedure)
 {
-    if (!npl_is_ptr(procedure) || npl_header(procedure)->tag != BOX_CLOSURE)
+    if (npl_is_false(npl_procedure_p(procedure)))
         npl_primitive_error("with-exception-handler",
                             "handler is not a procedure", procedure);
     NplHandlerFrame *frame =
@@ -404,9 +403,9 @@ static NplVal raise_handler_returned(NplVal environment, int64_t argc,
 
 NplVal npl_wind_push(NplVal before, NplVal after)
 {
-    if (!npl_is_ptr(before) || npl_header(before)->tag != BOX_CLOSURE)
+    if (npl_is_false(npl_procedure_p(before)))
         npl_primitive_error("dynamic-wind", "expected a procedure", before);
-    if (!npl_is_ptr(after) || npl_header(after)->tag != BOX_CLOSURE)
+    if (npl_is_false(npl_procedure_p(after)))
         npl_primitive_error("dynamic-wind", "expected a procedure", after);
     NplWindFrame *frame = (NplWindFrame *)npl_alloc_object(sizeof(NplWindFrame));
     frame->header.tag = BOX_WIND_FRAME;

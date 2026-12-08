@@ -4,12 +4,9 @@
 
 (include "framework.npl")
 
-(define (caught thunk)
-  (guard (e (#t e)) (thunk)))
-
 (define (main)
   (let ((open-error
-          (caught (lambda () (open-input-file "/nonexistent/npl-error-objects")))))
+          (test-caught (lambda () (open-input-file "/nonexistent/npl-error-objects")))))
     (test-identity "failed open is an error object"
                    (lambda () (error-object? open-error)) #t)
     (test-identity "failed open is a file error"
@@ -24,12 +21,12 @@
   (test-identity "failed binary output open is a file error"
                  (lambda ()
                    (file-error?
-                     (caught (lambda ()
+                     (test-caught (lambda ()
                                (open-binary-output-file "/nonexistent/dir/x")))))
                  #t)
   (test-identity "absent irritants are the empty list"
                  (lambda ()
-                   (null? (error-object-irritants (caught (lambda () (error "m"))))))
+                   (null? (error-object-irritants (test-caught (lambda () (error "m"))))))
                  #t)
   (finish-tests "error-objects"))
 (main)

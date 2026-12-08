@@ -1,0 +1,18 @@
+id: c-no-strtol-without-errno-check
+valid:
+  - |
+    int f(const char *text) {
+        char *end = NULL;
+        errno = 0;
+        long count = strtol(text, &end, 10);
+        if (errno == 0 && end != text && *end == '\0' && count > 0) return (int)count;
+        return 0;
+    }
+invalid:
+  - |
+    int f(const char *text) {
+        char *end = NULL;
+        long count = strtol(text, &end, 10);
+        if (count > 0 && count <= 256) return (int)count;
+        return 0;
+    }

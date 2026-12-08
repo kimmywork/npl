@@ -1,13 +1,17 @@
 id: c-no-mutable-static-array
 language: c
 severity: error
-message: "Avoid function-local mutable static arrays in runtime/; use stack buffers or caller-owned storage."
+message: "Avoid function-local mutable static arrays in runtime/ and native packages; use const tables, stack buffers or caller-owned storage."
 note: >-
-  Runtime functions can execute concurrently across SRFI 18 threads. A mutable
-  function-local static array (e.g. static char cached_root[...]) creates a data
-  race. Use const tables, stack arrays, or caller-supplied buffers instead.
+  Runtime and native-package functions can execute concurrently across SRFI 18
+  threads. A mutable function-local static array (e.g. static char
+  cached_root[...] or a lazily filled CRC table) creates a data race. Use const
+  tables, stack arrays, or caller-supplied buffers instead.
+  Coverage was widened from runtime/ to lib/**/native/ per the open P3 item in
+  docs/audit-report.md section 3.
 files:
   - runtime/**/*.c
+  - lib/**/*.c
 ignores:
   - runtime/*_test.c
   - runtime/*_stress.c

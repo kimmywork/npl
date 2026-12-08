@@ -47,6 +47,15 @@ static uint64_t g_epoch = 0;
  * is set. A cooperative cancellation must also raise that flag so the target
  * reaches a poll; a counter keeps it set while cancellations are pending. */
 static int g_cancel_pending = 0;
+/* Acceptance hook: counts transitions into the GC-blocked parked state, so a
+ * test can prove a thread actually reached a blocking call instead of relying
+ * on elapsed time. Mirrors g_shared_lock_retries in shared-lock.c. */
+static uint64_t g_gc_block_parks;
+
+uint64_t npl_gc_block_parks(void)
+{
+    return __atomic_load_n(&g_gc_block_parks, __ATOMIC_RELAXED);
+}
 
 static void refresh_stop_flag(void)
 {
@@ -285,6 +294,7 @@ void npl_gc_block_begin_at(uintptr_t marker)
     pthread_mutex_lock(&g_coord_lock);
     context->blocked_depth++;
     if (context->blocked_depth == 1) {
+        __atomic_fetch_add(&g_gc_block_parks, 1, __ATOMIC_RELAXED);
         context->saved_stack_pointer = marker;
         __sync_synchronize();
         context->snapshot_valid = 1;

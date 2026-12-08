@@ -1,0 +1,32 @@
+id: yaml-no-tee-pipeline-without-pipefail
+language: yaml
+severity: error
+message: "A `run:` step piping into `tee` must enable pipefail or declare `shell: bash`."
+note: >-
+  GitHub's default `run` shell is `bash -e`, which does not enable pipefail, so
+  `producer | tee -a "$GITHUB_OUTPUT"` reports success even when the producer is
+  missing or fails. The step then publishes empty outputs and every downstream
+  `if:` gate skips (PR #13 .github/workflows/ci.yml:45). Add `set -euo pipefail`
+  to the script or `shell: bash` to the step.
+files:
+  - .github/workflows/*.yml
+  - .github/workflows/*.yaml
+rule:
+  kind: block_scalar
+  all:
+    - regex: "\\|\\s*tee\\b"
+    - not:
+        regex: "pipefail"
+    - not:
+        inside:
+          kind: block_mapping
+          stopBy: end
+          has:
+            kind: block_mapping_pair
+            all:
+              - has:
+                  field: key
+                  regex: ^shell$
+              - has:
+                  field: value
+                  regex: ^bash$

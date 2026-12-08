@@ -92,13 +92,25 @@ int main(void)
     }
     Shared shared = { fds[0], 0, 0 };
     pthread_t thread;
+    /* Baseline before the reader exists, so any park it performs is counted
+     * after this point. */
+    uint64_t parks_before = npl_gc_block_parks();
     if (pthread_create(&thread, NULL, reader, &shared) != 0) {
         fprintf(stderr, "FAIL: pthread_create\n");
         return 1;
     }
     while (!__atomic_load_n(&shared.entered, __ATOMIC_ACQUIRE)) usleep(1000);
-    /* Let the reader reach fread before collecting. */
-    usleep(50000);
+    /* `entered` is published before npl_read_char, so it does not prove the
+     * reader reached fread. Wait for the reader to actually park in the
+     * GC-blocked state around fread instead of sleeping a fixed 50 ms. */
+    int parked_waited = 0;
+    while (npl_gc_block_parks() == parks_before) {
+        if (++parked_waited > 60000) {
+            fprintf(stderr, "FAIL: reader never parked in fread\n");
+            return 1;
+        }
+        usleep(1000);
+    }
     for (int i = 0; i < 30; i++) npl_gc_collect();
 
     /* Start a thread that contends for the shared lock while the reader is

@@ -1,0 +1,49 @@
+id: c-no-allocating-loop-without-safepoint
+language: c
+severity: warning
+message: "A loop that allocates while traversing runtime lists/chains needs npl_safepoint_poll() (or an explicit GC block/exclude) so STW GC cannot deadlock."
+note: >-
+  Audit P0 (PR #15 docs/audit-report.md section 2.A): npl_safepoint_poll() and
+  capacity_for overflow protection were added to the promise/apply list
+  traversals in runtime/control.c, runtime/trampoline.c and runtime/hashtable.c
+  because a mutator that allocates in an unbounded loop never reaches a safepoint
+  and holds a stop-the-world collection forever.
+  Warning severity: a short bounded loop is fine, so triage each hit.
+files:
+  - runtime/**/*.c
+ignores:
+  - runtime/*_test.c
+  - runtime/*_stress.c
+rule:
+  any:
+    - kind: while_statement
+    - kind: for_statement
+  all:
+    - has:
+        stopBy: end
+        kind: call_expression
+        has:
+          field: function
+          kind: identifier
+          regex: ^(npl_cons|npl_make_vector|npl_make_string|npl_gc_alloc|npl_alloc|npl_make_pair)$
+    - has:
+        stopBy: end
+        any:
+          - kind: call_expression
+            has:
+              field: function
+              kind: identifier
+              regex: ^(npl_cdr|npl_car|npl_is_pair)$
+          - kind: field_expression
+            has:
+              field: field
+              kind: field_identifier
+              regex: ^next$
+    - not:
+        has:
+          stopBy: end
+          kind: call_expression
+          has:
+            field: function
+            kind: identifier
+            regex: ^(npl_safepoint_poll|npl_gc_block_begin|npl_gc_exclude)$

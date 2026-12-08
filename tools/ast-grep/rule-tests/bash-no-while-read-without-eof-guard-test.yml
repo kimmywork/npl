@@ -1,0 +1,11 @@
+id: bash-no-while-read-without-eof-guard
+valid:
+  - |
+    while IFS= read -r file || [ -n "$file" ]; do classify "$file"; done
+  - |
+    for file in $(git diff --name-only); do classify "$file"; done
+invalid:
+  - |
+    while IFS= read -r file; do classify "$file"; done
+  - |
+    while read -r file || true; do classify "$file"; done

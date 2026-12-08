@@ -235,6 +235,10 @@ void npl_coordinator_detach_internal(NplThreadContext *context);
 /* shared-lock.c acceptance hook: bounded retry iterations entered. */
 uint64_t npl_shared_lock_retries(void);
 
+/* coordinator.c acceptance hook: transitions into the GC-blocked parked state,
+ * so a test can wait for a thread to actually reach a blocking call. */
+uint64_t npl_gc_block_parks(void);
+
 /* Capture registers and stack marker in the caller's live frame so a
  * concurrent GC never scans a popped npl_gc_block_begin() frame. */
 void npl_gc_block_begin_at(uintptr_t marker);

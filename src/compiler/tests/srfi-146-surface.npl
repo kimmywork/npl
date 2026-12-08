@@ -9,9 +9,6 @@
 
 (include "framework.npl")
 
-(define (test-list name thunk expected)
-  (test-identity name (lambda () (equal? (thunk) expected)) #t))
-
 (define keys (make-comparator integer? = < number-hash))
 (define value-comparator (make-default-comparator))
 (define base (mapping keys 1 'a 2 'b 3 'c))
@@ -98,7 +95,7 @@
                    (mapping-fold/reverse
                     (lambda (key value acc) (+ key acc)) 0 base)))
               12)
-  (test-list "mapping find"
+  (test-equal "mapping find"
              (lambda ()
                (call-with-values
                  (lambda ()
@@ -124,7 +121,7 @@
                     (mapping-remove! (lambda (key value) (odd? key))
                                      (mapping-copy base)))))
               2)
-  (test-list "mapping partition sizes"
+  (test-equal "mapping partition sizes"
              (lambda ()
                (call-with-values
                  (lambda ()
@@ -132,7 +129,7 @@
                  (lambda (yes no)
                    (list (mapping-size yes) (mapping-size no)))))
              '(1 2))
-  (test-list "mapping partition! sizes"
+  (test-equal "mapping partition! sizes"
              (lambda ()
                (call-with-values
                  (lambda ()

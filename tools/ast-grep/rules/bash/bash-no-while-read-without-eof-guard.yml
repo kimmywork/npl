@@ -1,0 +1,31 @@
+id: bash-no-while-read-without-eof-guard
+language: bash
+severity: error
+message: "Guard `while read` against an unterminated final line: use `|| [ -n \"$VAR\" ]`."
+note: >-
+  bash `read` returns nonzero at EOF even when it filled the variable, so a
+  `while read` loop silently discards the last line when stdin has no trailing
+  newline. In tools/ci_changes.sh (PR #13) the CI classifier therefore emitted
+  every flag as false and the Linux gate passed on an empty change set. Use
+  `while IFS= read -r f || [ -n "$f" ]; do`, or read with an R7RS read-line
+  helper, which preserves a non-empty final line.
+files:
+  - tools/**/*.sh
+  - tools/**/*.bash
+rule:
+  kind: while_statement
+  all:
+    # stopBy: end so a `read ... || true` condition (a `list`, not a `command`)
+    # is still seen as containing the read command.
+    - has:
+        field: condition
+        stopBy: end
+        kind: command
+        has:
+          field: name
+          kind: command_name
+          regex: ^read$
+    - not:
+        has:
+          field: condition
+          regex: "\\[\\s*-n\\b"

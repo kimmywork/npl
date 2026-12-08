@@ -7,7 +7,7 @@
 
 (include "framework.npl")
 
-(define (caught thunk)
+(define (error-irritants-any thunk)
   (guard (e ((error-object? e)
              (list (error-object-message e) (error-object-irritants e)))
             (#t (list 'not-an-error-object e)))
@@ -15,7 +15,7 @@
     'returned))
 
 (define (check name thunk expected)
-  (test-identity name (lambda () (equal? (caught thunk) expected)) #t))
+  (test-identity name (lambda () (equal? (error-irritants-any thunk) expected)) #t))
 
 (define (main)
   (check "quotient by zero" (lambda () (p:npl_number_quotient 7 0))

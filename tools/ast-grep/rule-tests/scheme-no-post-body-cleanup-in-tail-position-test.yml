@@ -1,0 +1,13 @@
+id: scheme-no-post-body-cleanup-in-tail-position
+valid:
+  - |
+    (define (call-with-parameterization ps thunk)
+      (%parameterization-frame ps thunk))
+  - |
+    (call-with-values (lambda () (body)) (lambda results (log results)))
+invalid:
+  - |
+    (define (call-with-parameterization ps thunk)
+      (let ((saved (%parameterization-enter ps)))
+        (dynamic-wind (lambda () (values)) thunk
+                      (lambda () (%parameterization-leave saved)))))

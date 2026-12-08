@@ -15,7 +15,7 @@
   (eval-in-environment (source-datum source) environment))
 
 ; Evaluation errors are raised error objects, as in compiled code.
-(define (raises? source)
+(define (raises-error-object? source)
   (guard (condition ((error-object? condition) #t))
     (evaluated source)
     #f))
@@ -90,14 +90,14 @@
   (test-equal "persistent imported alias"
               (lambda () (evaluated "(plus 20 22)")) 42)
   (test-identity "recoverable unbound error"
-                 (lambda () (raises? "missing")) #t)
+                 (lambda () (raises-error-object? "missing")) #t)
   (test-equal "state survives error" (lambda () (evaluated "answer")) 42)
   (test-identity "recoverable arithmetic type error"
-                 (lambda () (raises? "(+ #t 1)")) #t)
+                 (lambda () (raises-error-object? "(+ #t 1)")) #t)
   (test-identity "recoverable pair type error"
-                 (lambda () (raises? "(car 1)")) #t)
+                 (lambda () (raises-error-object? "(car 1)")) #t)
   (test-identity "recoverable vector bounds error"
-                 (lambda () (raises? "(vector-ref #(42) 1)")) #t)
+                 (lambda () (raises-error-object? "(vector-ref #(42) 1)")) #t)
   (test-equal "state survives primitive errors"
               (lambda () (evaluated "answer")) 42)
   (test-equal "dynamic-wind normal order"

@@ -1,0 +1,13 @@
+id: c-no-arbitrary-stack-bound-slack
+valid:
+  - |
+    void f(void) {
+        uintptr_t marker = 0;
+        (void)npl_thread_attach_exact((uintptr_t)(void *)&marker + sizeof(marker));
+    }
+invalid:
+  - |
+    void f(void) {
+        uintptr_t marker = 0;
+        (void)npl_thread_attach_exact((uintptr_t)(void *)&marker + sizeof(marker) + 4096);
+    }

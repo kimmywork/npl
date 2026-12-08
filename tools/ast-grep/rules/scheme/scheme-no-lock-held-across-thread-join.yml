@@ -1,0 +1,42 @@
+id: scheme-no-lock-held-across-thread-join
+language: scheme
+severity: warning
+message: "Do not call thread-join! (or virtual-thread-join!) while holding a mutex; the joined thread may need the same lock."
+note: >-
+  Holding a non-recursive mutex across thread-join! deadlocks whenever the joined
+  thread needs that mutex, including cross-origin cycles: if a helper for origin A
+  invokes a continuation captured under origin B while a helper for origin B
+  invokes one captured under origin A, each helper waits for a lock held by an
+  outer invocation and neither outer invocation can return (PR #9
+  lib/npl/control.sld:186 invoke-captured holding prompt-lock across thread-join!,
+  Major). Release the lock before joining.
+files:
+  - lib/**/*.sld
+  - lib/**/*.scm
+  - src/**/*.npl
+ignores:
+  - src/compiler/tests/**
+  - tests/**
+rule:
+  any:
+    - pattern: (thread-join! $$$ARGS)
+    - pattern: (virtual-thread-join! $$$ARGS)
+  # Bounded to the nearest let/lambda body, and deliberately metavariable-free in
+  # the relational clauses: an unbound metavariable inside `not` silently matches
+  # everything, and an unbounded `kind: list` reaches the whole define-library
+  # body (which flagged thread-join!'s own definition in lib/npl/thread.sld).
+  inside:
+    any:
+      - pattern: (let ($$$B) $$$BODY)
+      - pattern: (lambda $$$ARGS $$$BODY)
+    stopBy: end
+    all:
+      - has:
+          kind: symbol
+          regex: ^mutex-lock!$
+          stopBy: end
+      - not:
+          has:
+            kind: symbol
+            regex: ^mutex-unlock!$
+            stopBy: end

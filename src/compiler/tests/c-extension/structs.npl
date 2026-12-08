@@ -1,4 +1,4 @@
-(import (scheme base) (scheme write) (npl ffi))
+(import (scheme base) (scheme write) (npl ffi) (npl test))
 
 (define-c-struct timespec
   "struct timespec"
@@ -24,11 +24,6 @@
   (a ordinary-a)
   (b ordinary-b))
 
-(define (raises? thunk)
-  (guard (condition (#t #t))
-    (thunk)
-    #f))
-
 (define (main)
   (let ((value (make-c-struct timespec)))
     (let ((status (time-now 0 value)))
@@ -39,13 +34,13 @@
                    (= (c-struct-size value) (timespec-size))))
       (newline))
     (let ((wrong (make-c-struct passwd)))
-      (write (list (raises? (lambda () (time-now 0 wrong)))
-                   (raises? (lambda () (time-now 0 (make-ordinary 1 2))))
-                   (raises? (lambda () (time-now 0 (vector 1 2))))))
+      (write (list (test-raises? (lambda () (time-now 0 wrong)))
+                   (test-raises? (lambda () (time-now 0 (make-ordinary 1 2))))
+                   (test-raises? (lambda () (time-now 0 (vector 1 2))))))
       (newline)
       (free-c-struct wrong))
     (free-c-struct value)
-    (write (list 'freed (raises? (lambda () (time-now 0 value)))))
+    (write (list 'freed (test-raises? (lambda () (time-now 0 value)))))
     (newline))
   (let ((div (make-c-struct div-result)))
     (c-struct-set! div 'quot 7)

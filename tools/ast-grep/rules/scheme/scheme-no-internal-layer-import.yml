@@ -1,0 +1,23 @@
+id: scheme-no-internal-layer-import
+language: scheme
+severity: error
+message: "(npl internal ...) libraries may depend only on (npl internal primitive); move shared code to a layer-2 library such as (npl hash)."
+note: >-
+  Internal libraries are the primitive-facing layer. Importing (scheme base) or
+  any (npl ...) library from lib/npl/internal/** breaks the layering invariant and
+  the export-origin/coverage gates (PR #15 moved the shared hash library to
+  lib/npl/hash.sld to remove exactly this violation). Scoped to lib/npl/internal:
+  lib/scheme/internal/evaluator.sld deliberately imports (scheme base) and is a
+  separate policy decision.
+files:
+  - lib/npl/internal/**/*.sld
+rule:
+  pattern: (import $$$SETS)
+  has:
+    stopBy: end
+    any:
+      - pattern: (scheme base)
+      - pattern: (only (scheme base) $$$IDS)
+      - pattern: (except (scheme base) $$$IDS)
+      - pattern: (npl hash)
+      - pattern: (only (npl hash) $$$IDS)

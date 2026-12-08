@@ -30,11 +30,6 @@
   (iov_base pointer)
   (iov_len size_t))
 
-(define (raises? thunk)
-  (guard (condition (#t #t))
-    (thunk)
-    #f))
-
 (define (main)
   (let ((value (make-c-struct timespec)))
     (test-identity "c-struct view"
@@ -56,12 +51,12 @@
                 (lambda () (c-struct-ref value 'tv_nsec)) 987654321)
     (test-identity "unknown c-struct field raises"
                    (lambda ()
-                     (raises? (lambda () (c-struct-ref value 'missing))))
+                     (test-raises? (lambda () (c-struct-ref value 'missing))))
                    #t)
     (free-c-struct value)
     (test-identity "freed c-struct access raises"
                    (lambda ()
-                     (raises? (lambda () (c-struct-ref value 'tv_sec))))
+                     (test-raises? (lambda () (c-struct-ref value 'tv_sec))))
                    #t))
   (let ((flags (make-c-struct tm-flags)))
     (c-struct-set! flags 'tm_isdst #t)
@@ -112,7 +107,7 @@
     (foreign-free pointer))
   (test-identity "non-view c-struct access raises"
                  (lambda ()
-                   (raises? (lambda () (c-struct-ref 'not-a-view 'tv_sec))))
+                   (test-raises? (lambda () (c-struct-ref 'not-a-view 'tv_sec))))
                  #t)
   (finish-tests "c-structs"))
 

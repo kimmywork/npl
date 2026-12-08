@@ -369,8 +369,14 @@ NplVal npl_apply(NplVal value, int64_t argc, NplVal *argv)
  * equality and hash procedures (hashtable.c). */
 NplVal npl_apply_sync(NplVal value, int64_t argc, NplVal *argv)
 {
+    /* Closures only, and the message says so. This must return a value
+     * synchronously, but npl_parameter_dispatch is a void tail request and
+     * parameter_convert needs a continuation argument, so there is no
+     * synchronous parameter path to dispatch to; hashtable.c calls this with
+     * 1 and 2 arguments, neither of which reaches npl_parameter_dispatch's
+     * argc == 1 synchronous case. See docs/procedure-representations.md. */
     if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE)
-        npl_primitive_error("application", "not a procedure", value);
+        npl_primitive_error("application", "not a closure", value);
     NplClosure *closure = (NplClosure *)npl_header(value);
     if (!closure_accepts_arity(closure, argc + 1))
         report_closure_arity("npl_apply_sync", closure, argc + 1);

@@ -27,8 +27,8 @@ static NplVal g_thread_parameter;
 static NplVal g_legacy;
 static NplVal g_legacy_chain;
 static NplVal g_snapshot;
-static volatile int g_started = 0;
-static volatile int g_stop = 0;
+static int g_started = 0;
+static int g_stop = 0;
 
 static void *mutator(void *argument)
 {

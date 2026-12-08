@@ -1,0 +1,22 @@
+id: c-no-interior-pointer-across-safepoint
+valid:
+  - |
+    int f(NplVal value, size_t from, size_t to) {
+        npl_gc_root(&value);
+        const uint8_t *data = npl_header(value)->data + from;
+        while (from < to) { npl_safepoint_poll(); from++; }
+        npl_gc_unroot(&value);
+        return 0;
+    }
+  - |
+    int g(NplVal value) {
+        const uint8_t *data = npl_header(value)->data;
+        return (int)data[0];
+    }
+invalid:
+  - |
+    int f(NplVal value, size_t from, size_t to) {
+        const uint8_t *data = npl_header(value)->data + from;
+        while (from < to) { npl_safepoint_poll(); from++; }
+        return (int)data[0];
+    }

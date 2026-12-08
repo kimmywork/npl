@@ -29,11 +29,13 @@
 /* One current context per OS thread. */
 NPL_TLS NplThreadContext *npl_tls_current_context = NULL;
 
-/* Process-wide registry, guarded by a spinlock (T1.3: coordinator lock). */
+/* Process-wide registry, guarded by a spinlock (T1.3: coordinator lock).
+ * No `volatile`: every access goes through __sync_ and __atomic_ builtins, which
+ * supply the ordering. volatile would add no synchronisation. */
 static NplThreadContext *g_registry = NULL;
-static volatile int g_registry_lock = 0;
-static volatile int g_thread_count = 0;
-static volatile uint64_t g_next_thread_id = 1;
+static int g_registry_lock = 0;
+static int g_thread_count = 0;
+static uint64_t g_next_thread_id = 1;
 
 uint64_t npl_allocate_thread_id(void)
 {
@@ -237,7 +239,7 @@ void npl_thread_foreach(NplThreadVisitor visit, void *data)
 
 int npl_thread_count(void)
 {
-    return g_thread_count;
+    return __atomic_load_n(&g_thread_count, __ATOMIC_RELAXED);
 }
 
 /* ---- Per-thread GC root stack ----

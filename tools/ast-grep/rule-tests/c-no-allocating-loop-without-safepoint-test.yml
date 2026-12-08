@@ -1,0 +1,26 @@
+id: c-no-allocating-loop-without-safepoint
+valid:
+  - |
+    NplVal f(NplVal items) {
+        NplVal out = npl_nil();
+        while (npl_is_pair(items)) {
+            npl_safepoint_poll();
+            out = npl_cons(npl_car(items), out);
+            items = npl_cdr(items);
+        }
+        return out;
+    }
+  - |
+    NplVal g(NplVal items) {
+        return npl_cons(items, npl_nil());
+    }
+invalid:
+  - |
+    NplVal f(NplVal items) {
+        NplVal out = npl_nil();
+        while (npl_is_pair(items)) {
+            out = npl_cons(npl_car(items), out);
+            items = npl_cdr(items);
+        }
+        return out;
+    }

@@ -1,0 +1,19 @@
+id: scheme-no-raw-continuation-binding
+language: scheme
+severity: error
+message: "Wrap a bound non-symbol continuation in control-segment; a raw tag-212 continuation becomes a plain closure and loses its segment frame."
+note: >-
+  Every other continuation binding in the control pass (control-cps-simple-let,
+  control-cps-call-with-values, control-cps-apply, the dynamic-wind and handler
+  paths) calls control-segment first. Binding the bare `continuation` symbol drops
+  the segment boundary under an active delimited-continuation prompt (PR #15
+  src/compiler/frontend/control.npl:511, P1).
+files:
+  - src/compiler/frontend/control.npl
+  - src/compiler/frontend/control-capture.npl
+  - src/compiler/frontend/control-handlers.npl
+  - src/compiler/frontend/control-program.npl
+rule:
+  any:
+    - pattern: (cons (control-symbol $NAME) continuation)
+    - pattern: (core-single-let (cons (control-symbol $NAME) continuation) $$$BODY)

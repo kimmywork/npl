@@ -1,0 +1,18 @@
+id: scheme-no-single-value-let-cleanup
+valid:
+  - |
+    (call-with-values
+      (lambda () (code frame))
+      (lambda results
+        (npl_mark_scope_end token)
+        (apply values results)))
+  - |
+    (let ((result (code frame)))
+      (begin (log-progress) result))
+invalid:
+  - |
+    (let ((result (code frame)))
+      (begin (npl_mark_scope_end) result))
+  - |
+    (let ((result (code frame)))
+      (parameterization-leave saved) result)

@@ -7,11 +7,14 @@ note: >-
   so !npl_*_p(x) is always false and if (npl_*_p(x)) is always true (historical bug
   in 5e65213 and live crash in lib/npl/unix/native/unix.c). Use npl_is_false(...)
   or == npl_true() / != npl_true().
+  The for/do loop conditions were added after the PR #12 review noted that only
+  if/while/?:/&&/|| were covered.
 files:
   - runtime/**/*.c
   - lib/**/*.c
 rule:
   any:
+    # !npl_*_p(x)
     - kind: unary_expression
       all:
         - has:
@@ -23,6 +26,7 @@ rule:
               field: function
               kind: identifier
               regex: ^npl_[a-z0-9_]+_p$
+    # npl_*_p(x) ? a : b
     - kind: call_expression
       has:
         field: function
@@ -31,6 +35,7 @@ rule:
       inside:
         kind: conditional_expression
         field: condition
+    # if (npl_*_p(x)) / while (npl_*_p(x)) / a && npl_*_p(x)
     - kind: call_expression
       has:
         field: function
@@ -46,6 +51,37 @@ rule:
           - kind: binary_expression
             has:
               regex: ^(&&|\|\|)$
+      not:
+        inside:
+          kind: binary_expression
+          has:
+            regex: ^(==|!=)$
+    # for (; npl_*_p(x); ) -- the condition field holds the call directly
+    - kind: call_expression
+      has:
+        field: function
+        kind: identifier
+        regex: ^npl_[a-z0-9_]+_p$
+      inside:
+        kind: for_statement
+        field: condition
+      not:
+        inside:
+          kind: binary_expression
+          has:
+            regex: ^(==|!=)$
+    # do { } while (npl_*_p(x)); -- the condition field wraps the call in a
+    # parenthesized_expression, unlike for_statement
+    - kind: call_expression
+      has:
+        field: function
+        kind: identifier
+        regex: ^npl_[a-z0-9_]+_p$
+      inside:
+        kind: parenthesized_expression
+        inside:
+          kind: do_statement
+          field: condition
       not:
         inside:
           kind: binary_expression

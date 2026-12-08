@@ -1,0 +1,26 @@
+id: scheme-no-duplicate-test-helper
+valid:
+  - |
+    (define (error-irritants-any thunk)
+      (guard (e ((error-object? e) (list (error-object-message e)))
+                (#t (list 'not-an-error-object e)))
+        (thunk)
+        #f))
+  - |
+    (define (raises-error-object? source)
+      (guard (condition ((error-object? condition) #t))
+        (evaluated source)
+        #f))
+  - |
+    (define (main) (test-error "car" (car 1)))
+invalid:
+  - |
+    (define (raises? thunk) (guard (condition (#t #t)) (thunk) #f))
+  - |
+    (define (caught thunk) (guard (condition (#t condition)) (thunk) #f))
+  - |
+    (define (test-list name thunk expected)
+      (test-identity name (lambda () (equal? (thunk) expected)) #t))
+  - |
+    (define (test-string name thunk expected)
+      (test-identity name (lambda () (equal? (thunk) expected)) #t))

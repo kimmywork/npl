@@ -1,0 +1,16 @@
+id: scheme-no-quadratic-loop-accumulator
+valid:
+  - |
+    (let loop ((rest parts) (out '()))
+      (if (null? rest) (apply string-append (reverse out))
+          (loop (cdr rest) (cons (car rest) out))))
+  - |
+    (let loop ((rest parts) (out (string-append prefix (car parts))))
+      (if (null? rest) out (loop (cdr rest) out)))
+invalid:
+  - |
+    (let loop ((rest parts) (out (string-append prefix (car parts))))
+      (if (null? rest) out (loop (cdr rest) (string-append out "/" (car rest)))))
+  - |
+    (let loop ((rest rows) (out '()))
+      (if (null? rest) out (loop (cdr rest) (array-append out (car rest)))))

@@ -1,0 +1,9 @@
+id: scheme-no-tautological-guard-assertion
+valid:
+  - |
+    (guard (e (#t #t)) (comparator-check-type real 'x) #f)
+  - |
+    (guard (e (#t 'raised)) (comparator-check-type real 'x) #f)
+invalid:
+  - |
+    (guard (e (#t #t)) (comparator-check-type real 'x) #t)

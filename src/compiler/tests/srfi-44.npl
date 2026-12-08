@@ -6,9 +6,6 @@
 
 (include "framework.npl")
 
-(define (test-list name thunk expected)
-  (test-identity name (lambda () (equal? (thunk) expected)) #t))
-
 (define (main)
   (test-identity "collection?"
                  (lambda ()
@@ -17,7 +14,7 @@
                         (c:collection? "ab")
                         (not (c:collection? 42))))
                  #t)
-  (test-list "collection-name"
+  (test-equal "collection-name"
              (lambda ()
                (list (c:collection-name '(1)) (c:collection-name '#(1))
                      (c:collection-name "a")))
@@ -45,12 +42,12 @@
                    (and (zero? (c:collection-count '(1.0) 1))
                         (not (c:list-contains? '(1.0) 1))))
                  #t)
-  (test-list "collection-get-any"
+  (test-equal "collection-get-any"
              (lambda ()
                (list (c:collection-get-any '(1 2))
                      (c:collection-get-any '() (lambda () 'none))))
              '(1 none))
-  (test-list "collection->list"
+  (test-equal "collection->list"
              (lambda ()
                (list (c:collection->list '(1)) (c:collection->list '#(1))
                      (c:collection->list "a")))
@@ -62,12 +59,12 @@
                      (set-car! copy 9)
                      (equal? value '(1 2))))
                  #t)
-  (test-list "collection-copy"
+  (test-equal "collection-copy"
              (lambda ()
                (list (c:collection-copy '(1)) (c:collection-copy '#(1))
                      (c:collection-copy "a")))
              '((1) #(1) "a"))
-  (test-list "collection-clear"
+  (test-equal "collection-clear"
              (lambda ()
                (list (c:collection-clear '(1)) (c:collection-clear '#(1))
                      (c:collection-clear "a")))
@@ -92,7 +89,7 @@
                      0))
                   (lambda (total) total)))
               60)
-  (test-list "collection-fold-keys-left"
+  (test-equal "collection-fold-keys-left"
              (lambda ()
                (call-with-values
                  (lambda ()
@@ -103,7 +100,7 @@
                     '()))
                  (lambda (keys) (reverse keys))))
              '((0 . #\a) (1 . #\b)))
-  (test-list "collection-fold-keys-right"
+  (test-equal "collection-fold-keys-right"
              (lambda ()
                (call-with-values
                  (lambda ()
@@ -129,7 +126,7 @@
   (test-equal "make-list without arguments"
               (lambda () (c:list-size (c:make-list)))
               0)
-  (test-list "list-size and access"
+  (test-equal "list-size and access"
              (lambda ()
                (list (c:list-size '(1 2)) (c:list-empty? '())
                      (c:list-contains? '(1 2) 2) (c:list-ref '(1 2 3) 1)
@@ -140,7 +137,7 @@
                  (lambda ()
                    (equal? (c:list-ref '() 0 (lambda () 'missing)) 'missing))
                  #t)
-  (test-list "list-copy range"
+  (test-equal "list-copy range"
              (lambda () (c:list-copy '(10 20 30) 1 3))
              '(20 30))
   (test-equal "list-count"
@@ -149,43 +146,43 @@
   (test-identity "list="
                  (lambda () (c:list= = '(1 2) '(1 2) '(1 2)))
                  #t)
-  (test-list "list-add and set"
+  (test-equal "list-add and set"
              (lambda ()
                (list (c:list-add '(1) 2) (c:list-add! '(1) 2)
                      (c:list-set '(1 2) 1 9)))
              '((1 2) (1 2) (1 9)))
-  (test-list "list-set! returns the list"
+  (test-equal "list-set! returns the list"
              (lambda ()
                (let ((value (list 1 2)))
                  (c:list-set! value 0 9)
                  value))
              '(9 2))
-  (test-list "list insertion"
+  (test-equal "list insertion"
              (lambda ()
                (list (c:list-insert-left '(1) 0)
                      (c:list-insert-right '(1) 2)
                      (c:list-insert '(1 3) 1 2)))
              '((0 1) (1 2) (1 2 3)))
-  (test-list "list deletion"
+  (test-equal "list deletion"
              (lambda ()
                (list (c:list-delete '(1 2 1) 1)
                      (c:list-delete-all '(1 2 1) 1)
                      (c:list-delete-at '(1 2) 0)))
              '((2 1) (2) (2)))
-  (test-list "list-delete-left returns two values"
+  (test-equal "list-delete-left returns two values"
              (lambda ()
                (call-with-values (lambda () (c:list-delete-left '(1 2)))
                  list))
              '((2) 1))
-  (test-list "list-delete-right returns two values"
+  (test-equal "list-delete-right returns two values"
              (lambda ()
                (call-with-values (lambda () (c:list-delete-right '(1 2)))
                  list))
              '((1) 2))
-  (test-list "list-replace-from"
+  (test-equal "list-replace-from"
              (lambda () (c:list-replace-from '(1 2 3) 1 '(8 9)))
              '(1 8 9))
-  (test-list "vector access"
+  (test-equal "vector access"
              (lambda ()
                (list (c:vector-size '#(1 2)) (c:vector-empty? '#())
                      (c:vector-contains? '#(1 2) 2)
@@ -199,18 +196,18 @@
                    (equal? (c:vector-ref '#() 0 (lambda () 'missing))
                            'missing))
                  #t)
-  (test-list "vector-set and replace"
+  (test-equal "vector-set and replace"
              (lambda ()
                (list (c:vector-set '#(1 2) 0 9)
                      (c:vector-replace-from '#(1 2 3) 1 '#(8 9))))
              '(#(9 2) #(1 8 9)))
-  (test-list "vector-set! returns the vector"
+  (test-equal "vector-set! returns the vector"
              (lambda ()
                (let ((value (vector 1 2)))
                  (c:vector-set! value 0 9)
                  value))
              '#(9 2))
-  (test-list "vector-replace-from! returns and snapshots"
+  (test-equal "vector-replace-from! returns and snapshots"
              (lambda ()
                (let ((value (vector 'a 'b 'c)))
                  (c:vector-replace-from! value 1 value 0 2)
@@ -219,7 +216,7 @@
   (test-identity "vector="
                  (lambda () (c:vector= = '#(1 2) '#(1 2)))
                  #t)
-  (test-list "string access"
+  (test-equal "string access"
              (lambda ()
                (list (c:string-size "ab") (c:string-empty? "")
                      (c:string-contains? "ab" #\a)
@@ -232,18 +229,18 @@
                  (lambda ()
                    (equal? (c:string-ref "" 0 (lambda () 'missing)) 'missing))
                  #t)
-  (test-list "string-set and replace"
+  (test-equal "string-set and replace"
              (lambda ()
                (list (c:string-set "ab" 0 #\z)
                      (c:string-replace-from "abc" 1 "89")))
              '("zb" "a89"))
-  (test-list "string-set! returns the string"
+  (test-equal "string-set! returns the string"
              (lambda ()
                (let ((value (string-copy "ab")))
                  (c:string-set! value 0 #\z)
                  value))
              "zb")
-  (test-list "string-replace-from! returns and snapshots"
+  (test-equal "string-replace-from! returns and snapshots"
              (lambda ()
                (let ((value (string-copy "abc")))
                  (c:string-replace-from! value 1 value 0 2)
@@ -252,7 +249,7 @@
   (test-identity "string="
                  (lambda () (c:string= char=? "ab" "ab"))
                  #t)
-  (test-list "generic sequence access"
+  (test-equal "generic sequence access"
              (lambda ()
                (list (c:sequence-size '(1)) (c:sequence-ref '#(1 2) 1)
                      (c:sequence-get-left "ab")
