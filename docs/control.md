@@ -387,7 +387,8 @@ emitted SSA.  The merged C+D sources were relayed once with the
 codegen-transient mode of `tools/update_current_ssa.sh --relay-codegen`;
 the installed seed is gen2 with `gen2 == gen3` (449,882 lines, SHA-256
 `44a6a958…`).  The permanent bootstrap compiler, stage0 and
-`bootstrap/runtime/` are untouched.
+`bootstrap/runtime/` were untouched (see `docs/bootstrap.md` for the
+removed artifacts and their freeze commits).
 
 ## Verification
 

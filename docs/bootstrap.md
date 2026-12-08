@@ -1,0 +1,51 @@
+# Frozen Bootstrap Artifacts
+
+The permanent bootstrap chain was removed from the repository on 2026-12-08.
+It is no longer part of the build, the test gate, or CI: `CMakeLists.txt` no
+longer adds `bootstrap/runtime/` or `bootstrap/stage0/`, and the associated
+check scripts (`bootstrap/tools/check_bootstrap.sh`,
+`bootstrap/stage0/tools/`) are gone with it. The current toolchain
+(`current.ssa`, `runtime/`, `src/`) is unaffected.
+
+The frozen files remain recoverable from git. The hashes below are the
+*freeze-source* commits: the last commit that changed the content of each
+artifact's lineage, traced back through the later copy/move that placed it
+under `bootstrap/`. They are not the mechanical relocation commits.
+
+| Removed artifact | Freeze commit | Path at that commit | Relocated at |
+| --- | --- | --- | --- |
+| `bootstrap/bootstrap.ssa` | `95837e1dd13c03ad860fa398ef0a267b7bba1db6` | `bootstrap/bootstrap.ssa` | created at `b648393444f5adb26354771ddc40e860c4727d04` |
+| `bootstrap/compiler/` | `95837e1dd13c03ad860fa398ef0a267b7bba1db6` | `bootstrap/compiler/` | copied from `src/compiler/` at `b244c15fa8a82bc3ea1559c5bf4ac5fb2c2950d0` |
+| `bootstrap/runtime/` | `43d2a1412bea4d779bb16ca4d614739b79577e77` | `runtime/` | copied at `fec54fb5c74f7130f6ed806dbc6d7b3f43c3a84b` |
+| `bootstrap/stage0/` | `fec54fb5c74f7130f6ed806dbc6d7b3f43c3a84b` | `stage0/` | moved at `63912b828dde0d069b6975434a2ecd05a0ce0da3` |
+
+## Recovery
+
+```bash
+# Canonical QBE seed and frozen compiler sources (both last changed at 95837e1):
+git archive 95837e1 bootstrap/bootstrap.ssa bootstrap/compiler | tar -x
+
+# Frozen runtime: source tree at 43d2a14 ...
+git archive 43d2a14 runtime | tar -x
+# ... or the exact materialized copy (frozen build config included):
+git archive fec54fb bootstrap/runtime | tar -x
+
+# Frozen stage0 (last content change before the move):
+git archive fec54fb stage0 | tar -x
+```
+
+## Notes on the lineage
+
+- `bootstrap/bootstrap.ssa` and `bootstrap/compiler/` were created directly
+  under `bootstrap/`; `95837e1` is their last content change, so their
+  freeze-source and materialization commits coincide for the final state.
+- `bootstrap/runtime/` is a copy of `runtime/`. The last commit that actually
+  modified a runtime source file before the copy was
+  `171f95f8bd3f4dc0121994aba7971e08ca42da28`; `43d2a14` (a docs commit whose
+  tree holds that content) is the source commit recorded by
+  `docs/toolchain.md`. The copy at `fec54fb` adapted `CMakeLists.txt` and a
+  later doc-archive commit (`e08bee14c0ffe8c8a5c34a5090a584ad7539d55a`) only
+  rewrote a doc path in `error.c`.
+- `bootstrap/stage0/` was a pure rename of `stage0/` at `63912b8`; its source
+  files are byte-identical at `fec54fb`. Only the `tools/` scripts were
+  path-adjusted during the move, so `fec54fb` is the last content freeze.
