@@ -97,7 +97,7 @@ nplc program.npl -L lib -l clamp     # also link lib/libclamp (C functions, docs
 nplc --version                       # print the release version
 ```
 
-A program is its top-level forms, run in order as in `npli` (R7RS 5.1); `main` is an ordinary name. A program that reaches its end exits with status 0, and `(exit n)` ends it earlier with status `n`. `nplc` generates the C `main` (`src/compiler/frontend/control-program.npl`). Programs for the frozen stage0 `nplc0` still use `(define (main) ...)`.
+A program is its top-level forms, run in order as in `npli` (R7RS 5.1); `main` is an ordinary name. A program that reaches its end exits with status 0, and `(exit n)` ends it earlier with status `n`. `nplc` generates the C `main` (`src/compiler/frontend/control-program.npl`). Programs for the removed frozen stage0 `nplc0` used `(define (main) ...)`; see `docs/bootstrap.md`.
 
 `-lNAME`/`-l NAME` and `-LDIR`/`-L DIR` reach the executable link in command-line order. Native packages are linked only when the program imports them: static mode uses their archives; shared mode uses the shared runtime and their shared objects. Static output has no `libnpl_*` dynamic dependency; shared output records relocatable `@loader_path`/`$ORIGIN` rpaths and can be moved with its prefix.
 

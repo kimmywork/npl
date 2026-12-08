@@ -17,7 +17,7 @@
 - When a behavior has both compiler and evaluator paths, identify the shared semantic boundary and add differential tests or common fixtures; passing tests for only one path does not establish semantic consistency.
 - Explain any intentional duplication in the change description, including why reuse or extraction was not practical.
 - The frozen bootstrap chain was removed from the tree; its artifacts and freeze commits are recorded in `docs/bootstrap.md`. Do not reintroduce it without an explicit decision.
-- Use C99 for stage0 and runtime C, and preserve canonical, reproducible QBE SSA output.
+- Use C99 for runtime C, and preserve canonical, reproducible QBE SSA output.
 - Run the smallest relevant acceptance checks after each increment and report their output as evidence.
 - **Codify review patterns with `ast-grep`.** Whenever a code review or bug exposes a repeatable, pattern-based mistake in C (`runtime/`, `lib/**/native/`) or Scheme/NPL (`src/`, `lib/`), add a structural rule under `tools/ast-grep/rules/` with positive/negative test cases in `tools/ast-grep/rule-tests/` to prevent regressions—and add a `fix:` rewrite to refactor existing occurrences where feasible. Run `./tools/ast-grep/lint.sh` (Linux/macOS) or `.\tools\ast-grep\lint.ps1` (Windows) when modifying C or NPL/Scheme sources.
 - Use git history and pull requests (`gh pr`) to record completed changes and project state; keep only uncommitted current focus in `.agents/focus.md` (gitignored).
