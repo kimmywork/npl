@@ -317,6 +317,12 @@ static NplVal eval_callback(NplVal procedure, int64_t argc, NplVal *argv)
         NplVal state = npl_cons(npl_mark_scope_save(), k);
         NplVal cleanup = npl_make_closure(eval_callback_return, state, -1);
         argv[argc - 1] = npl_segment_relay(cleanup, k);
+        /* Do not inherit an outer evaluator mark scope across a prompt
+         * boundary; eval_callback_return restores the saved scope on return. */
+        if (segment_tagged(CTX->marks) &&
+            ((NplContinuationSegment *)npl_header(CTX->marks))->origin_prompt !=
+                CTX->current_prompts)
+            CTX->marks = segment_tagged(k) ? k : npl_nil();
     }
     npl_tail_request_closure(procedure, argc, argv);
     return npl_nil();
