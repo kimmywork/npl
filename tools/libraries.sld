@@ -45,7 +45,7 @@
                   (loop (cdr names) (append (walk-files path) files))
                   (begin
                     (set! FILE-COUNT (+ FILE-COUNT 1))
-                    (if (if (extension path ".scm") #t (extension path ".npl"))
+                    (if (if (extension path ".scm") #t (extension path ".scm"))
                         (set! SCM-COUNT (+ SCM-COUNT 1)))
                     (loop (cdr names) (cons path files))))))))
 

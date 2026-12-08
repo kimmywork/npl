@@ -1,5 +1,5 @@
 name=reader-directives
-native=native.npl
+native=native.scm
 repl=repl.in
 oracle=none
 expected-out=expected.out

@@ -2,7 +2,7 @@
 
 Turns recurring agent and code-review defects into generalized structural AST
 rules using [ast-grep](https://ast-grep.github.io/) +
-[tree-sitter-scheme](https://github.com/6cdh/tree-sitter-scheme) (for `.npl`,
+[tree-sitter-scheme](https://github.com/6cdh/tree-sitter-scheme) (for `.scm`,
 `.sld`, `.scm`) alongside ast-grep's built-in `c`, `bash` and `yaml` parsers.
 
 `bash` and `yaml` were added because every finding in PR #13 lived in
@@ -48,7 +48,7 @@ without blocking merges. Use `error` only when every hit is a defect:
 
 ## Layout
 
-- `sgconfig.yml` — Root config registering `customLanguages.scheme` (`.npl`, `.sld`, `.scm`), rule directory, and test directory.
+- `sgconfig.yml` — Root config registering `customLanguages.scheme` (`.scm`, `.sld`), rule directory, and test directory.
 - `tools/ast-grep/rules/c/` — Generalized C runtime & native-package rules.
 - `tools/ast-grep/rules/scheme/` — Generalized Scheme / NPL compiler & library rules.
 - `tools/ast-grep/rules/bash/` — Shell rules for `tools/**`.

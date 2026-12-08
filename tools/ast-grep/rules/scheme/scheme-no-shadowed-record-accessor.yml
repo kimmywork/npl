@@ -7,7 +7,7 @@ note: >-
   calls can silently resolve to the wrong binding (PR #5 lib/npl/data/set.sld:28
   set-comparator, reached through set-element-comparator, set-copy and
   set-union; lib/npl/data/bag.sld:31 bag-comparator). The compiler
-  duplicate-definition gate in src/compiler/backend/program.npl only inspects
+  duplicate-definition gate in src/compiler/backend/program.scm only inspects
   fun-def?/var-def? forms, so define-record-type accessors are invisible to it.
   Give the accessor a distinct name (set-key-comparator, bag-key-comparator).
   Warning severity: the enclosing "same body" scope is a proximity heuristic, not
@@ -15,7 +15,7 @@ note: >-
 files:
   - lib/**/*.sld
   - lib/**/*.scm
-  - src/**/*.npl
+  - src/**/*.scm
 ignores:
   - src/compiler/tests/**
   - tests/**

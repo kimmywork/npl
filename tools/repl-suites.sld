@@ -111,7 +111,7 @@
                                             (trim-newline
                                               (read-file (path-join root "VERSION")))))))))
         (set! ok (expect ok "evaluator core compile"
-                         (run-ok? (list nplc (path-join root "src/evaluator/core-tests.npl")
+                         (run-ok? (list nplc (path-join root "src/evaluator/core-tests.scm")
                                         "-o" (path-join work "evaluator-core"))
                                   #f #f #f)))
         (let ((out (path-join work "evaluator.out")))
@@ -123,12 +123,12 @@
                                #f))))
         (set! ok (expect ok "differential native compile"
                          (run-ok? (list nplc
-                                        (path-join root "src/repl/differential-native.npl")
+                                        (path-join root "src/repl/differential-native.scm")
                                         "-o" (path-join work "differential-native"))
                                   #f #f #f)))
         (set! ok (expect ok "differential evaluator compile"
                          (run-ok? (list nplc
-                                        (path-join root "src/repl/differential-evaluator.npl")
+                                        (path-join root "src/repl/differential-evaluator.scm")
                                         "-o" (path-join work "differential-evaluator"))
                                   #f #f #f)))
         (let ((native-out (path-join work "differential-native.out"))
@@ -189,7 +189,7 @@
         (let ((script (path-join root "src/repl/tests/script"))
               (native (path-join work "script-native")))
           (set! ok (expect ok "script native compile"
-                           (run-ok? (list nplc (path-join script "native.npl")
+                           (run-ok? (list nplc (path-join script "native.scm")
                                           "-o" native) #f #f #f)))
           (for-each
             (lambda (surface)
@@ -273,7 +273,7 @@
                                               (list "-o" clamp
                                                     (path-join extension "clamp.c"))))
                                     #f #f #f)))
-          (copy-file (path-join extension "main.npl")
+          (copy-file (path-join extension "main.scm")
                      (path-join work "c-extension.scm"))
           (set! ok (expect ok "pointers shared library"
                            (run-ok? (append
@@ -285,7 +285,7 @@
                                     #f #f #f)))
           (set! ok (expect ok "pointers under npli"
                            (if (run-ok? (list npli "-l" pointers
-                                              (path-join extension "pointers.npl"))
+                                              (path-join extension "pointers.scm"))
                                         #f (path-join work "pointers.out") #f)
                                (file-equal? (path-join extension "pointers.out")
                                             (path-join work "pointers.out"))
@@ -300,14 +300,14 @@
                                     #f #f #f)))
           (set! ok (expect ok "values under npli"
                            (if (run-ok? (list npli "-l" values
-                                              (path-join extension "values.npl"))
+                                              (path-join extension "values.scm"))
                                         #f (path-join work "values.out") #f)
                                (file-equal? (path-join extension "values.out")
                                             (path-join work "values.out"))
                                #f)))
           (set! ok (expect ok "typed stubs"
                            (run-ok? (list nplc "--emit=c-stubs"
-                                            (path-join extension "typed.npl"))
+                                            (path-join extension "typed.scm"))
                                     #f (path-join work "typed-stubs.c") #f)))
           (set! ok (expect ok "typed shared library"
                            (run-ok? (append
@@ -320,7 +320,7 @@
                                     #f #f #f)))
           (set! ok (expect ok "typed under npli"
                            (if (run-ok? (list npli "-l" typed
-                                              (path-join extension "typed.npl"))
+                                              (path-join extension "typed.scm"))
                                         #f (path-join work "typed.out") #f)
                                (file-equal? (path-join extension "typed.out")
                                             (path-join work "typed.out"))
@@ -352,8 +352,8 @@
                                          "(10 0 3)")
                                #f))))
 
-        (replace-lines (path-join tests "c-primitives.npl")
-          (list (cons "(include \"framework.npl\")"
+        (replace-lines (path-join tests "c-primitives.scm")
+          (list (cons "(include \"framework.scm\")"
                       "(import (npl test))"))
           (path-join work "c-primitives.scm"))
         (set! ok (expect ok "c-primitives under npli"
@@ -373,7 +373,7 @@
                   (message (cdr contract)))
               (copy-file (path-join tests
                                (string-append "contracts/c-primitive-"
-                                              name ".npl"))
+                                              name ".scm"))
                          (path-join work "contract.scm"))
               (let ((status (run-process* (list npli (path-join work "contract.scm"))
                                  #f #f (path-join work "rejected.err"))))
@@ -396,7 +396,7 @@
                                         (path-join tests
                                               (string-append
                                                 "contracts/c-function-"
-                                                name ".npl")))
+                                                name ".scm")))
                                  #f #f (path-join work "rejected.err"))))
                 (set! ok (expect ok (string-append "c-function " name)
                                  (if (= status 70)
@@ -410,7 +410,7 @@
             ("void-argument" . "void is valid only as a define-c-function result")
             ("pointer-out-result" . "pointer-out is valid only as a define-c-function argument")
             ("arrow" . "malformed define-c-function")))
-        (let ((status (run-process* (list npli (path-join extension "typed.npl"))
+        (let ((status (run-process* (list npli (path-join extension "typed.scm"))
                            #f #f (path-join work "rejected.err"))))
           (set! ok (expect ok "typed stub missing"
                            (if (= status 70)
@@ -435,8 +435,8 @@
                                             (path-join work "missing-library")))
                                #f))))
 
-        (replace-lines (path-join tests "primitive-errors.npl")
-          (list (cons "(include \"framework.npl\")"
+        (replace-lines (path-join tests "primitive-errors.scm")
+          (list (cons "(include \"framework.scm\")"
                       "(import (npl test))"))
           (path-join work "primitive-errors.scm"))
         (set! ok (expect ok "primitive-errors under npli"
@@ -481,8 +481,8 @@
                                               "(42 42)"))
                                #f))))
 
-        (replace-lines (path-join tests "runtime-errors.npl")
-          (list (cons "(include \"framework.npl\")"
+        (replace-lines (path-join tests "runtime-errors.scm")
+          (list (cons "(include \"framework.scm\")"
                       "(import (npl test))"))
           (path-join work "runtime-errors.scm"))
         (set! ok (expect ok "runtime-errors under npli"

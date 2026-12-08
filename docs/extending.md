@@ -10,7 +10,7 @@ of cost. "Relay needed" means `tools/update_current_ssa.sh` (see
 | a C primitive used by a library | `lib/` + a C file | no |
 | a binding to an existing C library | program source + C | no |
 | derived syntax available without imports | `src/compiler/frontend/` | yes |
-| a runtime primitive needed by the compiler or `(scheme base)` | `runtime/` + `primitive-table.npl` | yes |
+| a runtime primitive needed by the compiler or `(scheme base)` | `runtime/` + `primitive-table.scm` | yes |
 
 ## 1. A library
 
@@ -32,7 +32,7 @@ Rules:
   `NPL_STDLIB_ROOT`, or the install layout); every other name resolves
   relative to the importing program's directory
   (`library-installed-key?`, `library-path-for-key` in
-  `src/compiler/frontend/library.npl`).
+  `src/compiler/frontend/library.scm`).
 - **Exactly one `define-library` per file**, and its name must equal the path
   key (parts joined by `/`): the loader rejects zero or two forms and a
   mismatched name.
@@ -47,7 +47,7 @@ Rules:
   an index entry: `cond-expand (library ...)` also checks whether the
   library file exists. The feature list belongs in
   `lib/scheme/text-io.scm` (`features`) and `library-feature-name?` in
-  `src/compiler/frontend/library.npl`; keep the two in sync.
+  `src/compiler/frontend/library.scm`; keep the two in sync.
 - **NPL extension names are canonical; SRFI numbers are aliases.** Put the
   implementation in `lib/npl/…` and keep the `(srfi N)` library as a thin
   re-export. For example, `(npl list)` owns SRFI 1 and `(srfi 1)` imports and
@@ -125,7 +125,7 @@ The C side and the full type list are in [C Functions From NPL](ffi.md).
 
 ### When a primitive belongs in the shared table instead
 
-`src/compiler/frontend/primitive-table.npl` is the compiler's own registry.
+`src/compiler/frontend/primitive-table.scm` is the compiler's own registry.
 Add a row there only when the primitive is needed **before any import**: by
 the compiler itself, by `(scheme base)`'s implementation, by derived syntax,
 records, or hash tables. Those rows are exported by `(npl internal primitive)`,
@@ -159,8 +159,8 @@ This needs no compiler change and no relay. Complete reference, including
 Two levels, both in `src/compiler/frontend/`:
 
 **A `syntax-rules` macro** — add a `define-syntax` to the string
-`DERIVED-SYNTAX-SOURCE` in `derived.npl`, or to `MATCH-SYNTAX_SOURCE` in
-`derived-match.npl` (both are parsed at expansion startup by
+`DERIVED-SYNTAX-SOURCE` in `derived.scm`, or to `MATCH-SYNTAX_SOURCE` in
+`derived-match.scm` (both are parsed at expansion startup by
 `expand-derived-syntax`). Keywords are pre-bound before any rule is parsed,
 so a macro may use one defined later in the string. This is how `cond`,
 `guard`, `define-record-type`, `parameterize`, and `match` are defined.
@@ -168,14 +168,14 @@ so a macro may use one defined later in the string. This is how `cond`,
 **An expansion-time core form** — when `syntax-rules` cannot do the work
 (count items, classify a datum, or produce a definition that must reach the
 enclosing body), add a handler in the `expand-keyword-or-application` chain
-in `expand.npl`, implement it beside the existing ones
-(`expand-record.npl`, `expand-match.npl`), and have the macro call it.
+in `expand.scm`, implement it beside the existing ones
+(`expand-record.scm`, `expand-match.scm`), and have the macro call it.
 Existing forms: `%record-index`, `%record-make`, `%match-length`,
 `%match-literal`, `%match-identifier?`, `%match-member?`,
 `%match-ellipsis?`, `%c-call`, `%c-procedure`.
 
 **Export it from `(npl internal primitive)`** — add the keyword to
-`PRIMITIVE-MACRO-SOURCE` in `library-primitives.npl`, otherwise
+`PRIMITIVE-MACRO-SOURCE` in `library-primitives.scm`, otherwise
 `(import (npl internal primitive))` and any `(npl …)` shim fails with
 `missing primitive syntax binding`. Optionally add a shim library
 (`lib/npl/match.sld`) and a fixture.
@@ -185,7 +185,7 @@ library, and in a library body a name produced by macro output is not bound
 before the macro use. So a record type — or anything a macro defines — must
 appear **before its first use** in the frontend sources. This is why
 `syntax-transformer` is defined above `parse-syntax-rules`
-(`syntax.npl`); nplc's self-compile passes either way, but
+(`syntax.scm`); nplc's self-compile passes either way, but
 `tools/build_toolchain.sh` fails if the order is wrong.
 
 Derived-syntax changes are compiler-source changes: relay, and a test that

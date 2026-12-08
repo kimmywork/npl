@@ -2,7 +2,7 @@
  * stack.c — the C stack limit of direct entries.
  *
  * A direct entry of a compiled direct-safe function (compiler
- * backend/program.npl emit-direct-function) compares the address of its
+ * backend/program.scm emit-direct-function) compares the address of its
  * frame with npl_stack_limit. Below it, the call runs the function's CPS
  * entry through npl_direct_fallback, whose continuations live on the heap,
  * so deep non-tail recursion does not overflow the C stack.
@@ -31,7 +31,7 @@
 #define CTX npl_ctx()
 
 /* 0 before npl_runtime_init: no entry falls back. The definition lives in
- * the generated executable (program.npl) or, for C-only harnesses, in
+ * the generated executable (program.scm) or, for C-only harnesses, in
  * standalone-slots.c. Every link mode and native package reaches the same
  * TLS slot through the extern declaration in npl.h. */
 
@@ -118,7 +118,7 @@ void npl_stack_init_internal(uintptr_t base)
 /* A direct entry below the limit: run the CPS entry on a nested trampoline,
  * whose continuations are on the heap, in a new window below this frame.
  * The CPS entry of a direct-safe function makes no direct calls
- * (frontend/direct-calls.npl), so deep recursion continues on the heap;
+ * (frontend/direct-calls.scm), so deep recursion continues on the heap;
  * direct calls made by other code on the way (a library procedure in a
  * numeric slow path) run directly again instead of falling back one by
  * one. A raise or an escape that leaves the call lands on a trampoline or

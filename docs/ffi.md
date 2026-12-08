@@ -34,7 +34,7 @@ Functions". Callbacks from C into NPL are not yet supported; see
   values (`npl_make_values(count, array)`). Such a call is received by
   `call-with-values` or `let-values`; used where one value is required, it
   raises "value context: expected 1 value", as in npli. Other result types
-  must return exactly one value. Example: `values.npl` and `values.c` in
+  must return exactly one value. Example: `values.scm` and `values.c` in
   `src/compiler/tests/c-extension/`.
 - The declaration is valid at top level only (program body or library
   `begin`) and must precede uses of its name. The name must not already be
@@ -111,7 +111,7 @@ runtime archive:
 ```bash
 cc -std=c99 -I path/to/npl/runtime -c clamp.c      # clamp.o
 ar rcs libclamp.a clamp.o
-nplc main.npl -L . -l clamp -o main
+nplc main.scm -L . -l clamp -o main
 ```
 
 A library the C functions themselves use is linked the same way
@@ -119,7 +119,7 @@ A library the C functions themselves use is linked the same way
 yourself:
 
 ```bash
-nplc -c main.npl                                   # main.o
+nplc -c main.scm                                   # main.o
 cc -o main main.o clamp.o PREFIX/lib/npl/libnpl_runtime.a -lm
 ```
 
@@ -151,7 +151,7 @@ npli -l ./libclamp.dylib main.scm
   loaded by then. `%c-call` and `%c-procedure` also work in `eval`.
 - npli calls functions of at most 8 arguments.
 
-The complete example is `src/compiler/tests/c-extension/` (`main.npl`,
+The complete example is `src/compiler/tests/c-extension/` (`main.scm`,
 `clamp.c`, `expected.out`). `tools/check_full_compiler.sh` links it by hand,
 `(tools toolchain)` exercises `-L`/`-l`, and `(tools repl-suites)` runs it
 under `npli -l`.
@@ -206,7 +206,7 @@ the libraries it imports.
 - `nplc` builds an executable's stubs itself: it generates them, compiles
   them with `-I PREFIX/include/npl` (or `NPL_INCLUDE`), and links them
   before the `-l` libraries. Only the C library is named on the command
-  line: `nplc main.npl -l sqlite3`.
+  line: `nplc main.scm -l sqlite3`.
 - `npli` loads them from a shared library built from
   `nplc --emit=c-stubs`:
 
@@ -220,7 +220,7 @@ On macOS use `-dynamiclib -undefined dynamic_lookup` instead of `-shared
 -fPIC`. Rebuild the stub library after changing a declaration. A program
 without `define-c-function` has an empty stub file.
 
-The example built by the gate is `src/compiler/tests/c-extension/typed.npl`
+The example built by the gate is `src/compiler/tests/c-extension/typed.scm`
 with the plain C functions in `typed.c` and libc's `strlen` and `abs`.
 
 ## Pointers And Release
@@ -368,7 +368,7 @@ block, while `c-array` wraps an existing pointer.
 
 `make-c-array` and `vector->c-array` without a pointer return an owned
 view; release it with `(foreign-free (c-array-pointer a))`.
-`src/compiler/tests/c-extension/pointers.npl` covers each case.
+`src/compiler/tests/c-extension/pointers.scm` covers each case.
 
 ## Diagnostics
 

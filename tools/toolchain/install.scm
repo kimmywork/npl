@@ -17,7 +17,7 @@
                          (path-join prefix "lib/npl/native/c-struct-layouts.meta")
                          (path-join prefix "share/npl/lib/scheme/base.sld")
                          (path-join prefix "share/npl/lib/npl/internal/frontend.sld")
-                         (path-join prefix "share/npl/src/compiler/main.npl")
+                         (path-join prefix "share/npl/src/compiler/main.scm")
                          (path-join prefix "include/npl/npl.h"))))
         (cond
           ((null? rest) #t)
@@ -29,7 +29,7 @@
              (work (make-temporary-directory))
              (prefix (path-join work "prefix with space"))
              (project (path-join work "project"))
-             (source (string-append root "/src/compiler/tests/driver-hello.npl"))
+             (source (string-append root "/src/compiler/tests/driver-hello.scm"))
              (extension (string-append root "/src/compiler/tests/c-extension"))
              (version (trim-newline (read-text-file (string-append root "/VERSION"))))
              (nplc (path-join prefix "bin/nplc"))
@@ -48,7 +48,7 @@
               (step "tests installed"
                     (not (file-exists? (path-join prefix
                                                   "share/npl/src/compiler/tests"))))
-              (let ((hello (path-join project "hello.npl"))
+              (let ((hello (path-join project "hello.scm"))
                     (script (path-join project "script.scm")))
                 (write-text hello (read-text-file source))
                 (write-text script
@@ -69,7 +69,7 @@
                           (tree-ssa (path-join work "tree.ssa")))
                       (and
                         (step "installed nplc"
-                              (= (run-command (clean-command root work nplc "hello.npl")) 0))
+                              (= (run-command (clean-command root work nplc "hello.scm")) 0))
                         (step "installed hello status"
                               (= (run-process* (list (path-join project "hello"))
                                                #f hello-out
@@ -78,7 +78,7 @@
                         (step "installed hello output"
                               (string=? (read-text-file hello-out) "hello from nplc\n"))
                         (step "installed -c"
-                              (= (run-command (clean-command root work nplc "-c" "hello.npl")) 0))
+                              (= (run-command (clean-command root work nplc "-c" "hello.scm")) 0))
                         (step "installed link"
                               (= (run-command (clean-command root work "cc" "-o" "linked"
                                                              "hello.o" runtime "-lm"))
@@ -100,11 +100,11 @@
                                                              "libdemotyped.a" "typed.o"))
                                  0))
                         (begin
-                          (write-text (path-join project "typed.npl")
-                                      (read-text-file (path-join extension "typed.npl")))
+                          (write-text (path-join project "typed.scm")
+                                      (read-text-file (path-join extension "typed.scm")))
                           #t)
                         (step "typed link"
-                              (= (run-command (clean-command root work nplc "typed.npl"
+                              (= (run-command (clean-command root work nplc "typed.scm"
                                                              "-L" "." "-l" "demotyped"))
                                  0))
                         (step "typed status"
@@ -142,13 +142,13 @@
                               (string=? (trim-newline (read-text-file prompt-out)) "42"))
                         (step "installed SSA status"
                               (= (run-process* (clean-command root work nplc
-                                                              "--emit=ssa" "hello.npl")
+                                                              "--emit=ssa" "hello.scm")
                                                #f installed-ssa
                                                (path-join work "ssa.err"))
                                  0))
                         (step "tree SSA status"
                               (= (run-process* (list (path-join root "build/bin/nplc")
-                                                     "--emit=ssa" "hello.npl")
+                                                     "--emit=ssa" "hello.scm")
                                                #f tree-ssa
                                                (path-join work "ssa2.err"))
                                  0))

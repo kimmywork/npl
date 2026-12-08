@@ -1,4 +1,4 @@
-; Library-declared C primitives (frontend/c-primitives.npl): runtime C
+; Library-declared C primitives (frontend/c-primitives.scm): runtime C
 ; functions that are not PRIMITIVE-TABLE rows, declared without a compiler
 ; change.
 (define-library (libraries c-primitives)

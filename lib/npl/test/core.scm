@@ -367,6 +367,6 @@
     #f))
 ; NOTE: a message/irritants extractor is deliberately NOT defined here.
 ; error-object? is not bound in the importless default environment that the
-; historical (include "framework.npl") suites compile in, so core.scm may only
+; historical (include "framework.scm") suites compile in, so core.scm may only
 ; rely on `guard`. Suites that need to inspect an error object import
 ; (scheme base) and keep a local helper.

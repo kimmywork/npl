@@ -54,7 +54,7 @@
 (define (char-ready? . port) (npl_port_ready_p (input-port-argument port)))
 (define (u8-ready? . port) (npl_byte_ready_p (input-port-argument port)))
 
-; The feature identifiers cond-expand accepts (frontend/platform.npl).
+; The feature identifiers cond-expand accepts (frontend/platform.scm).
 (define (features)
   (let ((plat (npl_platform_features)))
     (append

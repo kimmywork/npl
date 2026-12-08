@@ -1,5 +1,5 @@
 name=inexact-math
-native=native.npl
+native=native.scm
 repl=repl.in
 repl-body=behavior.scm
 guile=guile.scm

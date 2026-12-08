@@ -1,8 +1,8 @@
 name=record-extensions
-native=native.npl
+native=native.scm
 repl=repl.in
 repl-body=behavior.scm
-guile=native.npl
+guile=native.scm
 oracle=none
 expected-out=expected.out
 expected-err=expected.err

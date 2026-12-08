@@ -38,7 +38,7 @@
       (= (checksum) (car (cdr library)))
       #f))
 
-; Frontend hook (src/compiler/frontend/library-definitions.npl): a library
+; Frontend hook (src/compiler/frontend/library-definitions.scm): a library
 ; loaded from source is bound natively when npli was compiled from the same
 ; source, so its definitions and checksum agree.
 (define (eval-native-match? key checksum definitions)
@@ -49,7 +49,7 @@
 
 (frontend-set-native-hook! eval-native-match?)
 
-; Declared C primitives (src/compiler/frontend/c-primitives.npl): the
+; Declared C primitives (src/compiler/frontend/c-primitives.scm): the
 ; frontend names each declared C function by a row name, which is bound in
 ; the environment being expanded to a procedure calling the function. The
 ; symbol resolves through npli itself and the libraries loaded with
@@ -76,7 +76,7 @@
       (string=? (substring symbol 0 8) "npl_cfn_")))
 
 ; define-c-function calls a generated stub (src/compiler/frontend/
-; c-functions.npl), which the user builds with nplc --emit=c-stubs.
+; c-functions.scm), which the user builds with nplc --emit=c-stubs.
 (define (eval-missing-c-symbol symbol)
   (if (eval-c-stub-symbol? symbol)
       (string-append "C stub not found: " symbol

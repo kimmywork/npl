@@ -94,7 +94,7 @@ Open, all non-blocking:
    specify the branch.
 3. **Guile 3.0 oracle gaps.** Guile 3.0 does not make a failed
    `open-input-file` a `file-error?` object, and reports absent irritants as
-   `#f`. The native suite `error-objects.npl` covers these instead; fixtures
+   `#f`. The native suite `error-objects.scm` covers these instead; fixtures
    do not depend on Guile for them.
 4. **Cross-form continuation reentry.** npli evaluates each interaction and
    `load` form separately, so a continuation captured in one form and invoked

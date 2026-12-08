@@ -7,12 +7,12 @@ note: >-
   control-cps-call-with-values, control-cps-apply, the dynamic-wind and handler
   paths) calls control-segment first. Binding the bare `continuation` symbol drops
   the segment boundary under an active delimited-continuation prompt (PR #15
-  src/compiler/frontend/control.npl:511, P1).
+  src/compiler/frontend/control.scm:511, P1).
 files:
-  - src/compiler/frontend/control.npl
-  - src/compiler/frontend/control-capture.npl
-  - src/compiler/frontend/control-handlers.npl
-  - src/compiler/frontend/control-program.npl
+  - src/compiler/frontend/control.scm
+  - src/compiler/frontend/control-capture.scm
+  - src/compiler/frontend/control-handlers.scm
+  - src/compiler/frontend/control-program.scm
 rule:
   any:
     - pattern: (cons (control-symbol $NAME) continuation)

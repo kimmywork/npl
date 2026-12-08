@@ -107,7 +107,7 @@ for name in cross-thread-terminal cross-thread-continuation \
             control-parameter-integrity \
             control-parameter-virtual control-fluids \
             control-fluids-imports; do
-    emit "$WORK/compiler" "$ROOT/tests/unit/$name.npl" "$WORK/$name.ssa"
+    emit "$WORK/compiler" "$ROOT/tests/unit/$name.scm" "$WORK/$name.ssa"
     build_ssa "$WORK/$name.ssa" "$WORK/$name"
     "$WORK/$name" > "$WORK/$name.out" 2>&1
     printf 'PASS: %s (native-only thread increment)\n' "$name"
@@ -129,7 +129,7 @@ done
 run_suite() {
     name=$1
     expected=$2
-    emit "$WORK/compiler" "$TESTS/$name.npl" "$WORK/$name.ssa"
+    emit "$WORK/compiler" "$TESTS/$name.scm" "$WORK/$name.ssa"
     build_ssa "$WORK/$name.ssa" "$WORK/$name"
     set +e
     # GC_THRESHOLD forces a per-suite threshold; otherwise inherit the caller's.
@@ -161,7 +161,7 @@ reject_compile() {
 reject_reader() {
     name=$1
     message=$2
-    reject_compile "reader-errors/$name.npl" "$name" "$message"
+    reject_compile "reader-errors/$name.scm" "$name" "$message"
 }
 
 reject_runtime() {
@@ -180,7 +180,7 @@ reject_runtime() {
 
 run_import() {
     name=$1
-    emit "$WORK/compiler" "$TESTS/imports/$name.npl" "$WORK/import-$name.ssa"
+    emit "$WORK/compiler" "$TESTS/imports/$name.scm" "$WORK/import-$name.ssa"
 }
 
 # reject_import NAME [MESSAGE]: the import fails with the conflict
@@ -190,7 +190,7 @@ reject_import() {
     message=${2:-conflicting imported binding}
     set +e
     "$WORK/compiler" --emit-qbe --stdlib-root "$ROOT/lib" \
-        "$TESTS/imports/$name.npl" > "$WORK/import-$name.out" 2>&1
+        "$TESTS/imports/$name.scm" > "$WORK/import-$name.out" 2>&1
     rc=$?
     set -e
     [ "$rc" -ne 0 ]
@@ -200,7 +200,7 @@ reject_import() {
 reject_literal_mutation() {
     name=$1
     message=$2
-    reject_runtime "contracts/$name.npl" "$name" "$message"
+    reject_runtime "contracts/$name.scm" "$name" "$message"
 }
 
 run_suite dynamic-core "PASS dynamic-core 4"
@@ -224,10 +224,10 @@ run_suite c-structs "PASS c-structs 17"
 # R6: importing core native packages reads the build-time layout cache and
 # never runs a C compiler.
 printf '(import (scheme base) (npl time) (npl unix))\n(define now (current-time))\n' \
-    > "$WORK/cache-import.npl"
+    > "$WORK/cache-import.scm"
 NPL_C_STRUCT_LAYOUTS="$NATIVE/c-struct-layouts.meta" NPL_CC=/usr/bin/false \
     "$WORK/compiler" --emit-qbe --stdlib-root "$ROOT/lib" \
-    "$WORK/cache-import.npl" > "$WORK/cache-import.ssa"
+    "$WORK/cache-import.scm" > "$WORK/cache-import.ssa"
 # R19: NPL_C_STRUCT_LAYOUTS is a colon-separated search path.  The temporary
 # compiler has no installed cache beside it, so this names the core file
 # after the package file; the fallback to the cache beside an installed nplc
@@ -237,7 +237,7 @@ printf '(c-struct-layouts\n  ("struct iovec" (size . 16) (iov_base . 0) (iov_len
 NPL_C_STRUCT_LAYOUTS="$WORK/package-layouts.meta:$NATIVE/c-struct-layouts.meta" \
     NPL_CC=/usr/bin/false \
     "$WORK/compiler" --emit-qbe --stdlib-root "$ROOT/lib" \
-    "$WORK/cache-import.npl" > "$WORK/cache-import-package.ssa"
+    "$WORK/cache-import.scm" > "$WORK/cache-import-package.ssa"
 run_suite srfi-19 "PASS srfi-19 52"
 run_suite srfi-48 "PASS srfi-48 19"
 run_suite srfi-88 "PASS srfi-88 20"
@@ -274,7 +274,7 @@ run_suite libraries "PASS libraries 25"
 run_suite forward-references "PASS forward-references 4"
 run_suite eval "PASS eval 15"
 run_load() {
-    emit "$WORK/compiler" "$TESTS/load.npl" "$WORK/load.ssa"
+    emit "$WORK/compiler" "$TESTS/load.scm" "$WORK/load.ssa"
     build_ssa "$WORK/load.ssa" "$WORK/load"
     "$WORK/load" > "$WORK/load.out"
     printf '42\n' > "$WORK/load.expected"
@@ -339,7 +339,7 @@ NPL_GC_NURSERY_BYTES=65536 NPL_GC_VERIFY=10 "$WORK/hash-tables" \
 cmp "$WORK/hash-tables.expected" "$WORK/hash-tables-verify.out"
 run_suite match "PASS match 17"
 # exit maps #t (and no argument) to 0, #f and non-integers to 1.
-emit "$WORK/compiler" "$TESTS/exit-status.npl" "$WORK/exit-status.ssa"
+emit "$WORK/compiler" "$TESTS/exit-status.scm" "$WORK/exit-status.ssa"
 build_ssa "$WORK/exit-status.ssa" "$WORK/exit-status"
 for case in none:0 true:0 false:1 seven:7 symbol:1 emergency:0 \
             emergency-false:1 value:1; do
@@ -362,10 +362,10 @@ printf 'inner\nouter\n' | cmp - "$WORK/exit-wind.out"
 # Declared C primitives are called directly, like table rows, and a symbol
 # used as a value gets one wrapper.
 # A non-tail if binds its continuation inline; control-segment must keep a
-# semantic frame for it (frontend/control.npl).  Without it the emitted SSA
+# semantic frame for it (frontend/control.scm).  Without it the emitted SSA
 # refers to the raw closure directly and the runtime skips the frame.
 SEG="$TESTS/control-segment"
-emit "$WORK/compiler" "$SEG/probe.npl" "$WORK/control-segment.ssa"
+emit "$WORK/compiler" "$SEG/probe.scm" "$WORK/control-segment.ssa"
 segment_function() {
     awk -v f='function l $_npl_fn_f(' \
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
@@ -379,10 +379,10 @@ grep -F 'call $npl_integer_string_p(' "$WORK/c-primitives.ssa" >/dev/null
 [ "$(grep -c 'function l $_npl_prim_npl_integer_string_p(' \
       "$WORK/c-primitives.ssa")" -eq 1 ]
 # A tail call from a top-level procedure to itself with its own arity is a
-# jump (backend/tail.npl emit-self-jump), not a trampoline request; a call
+# jump (backend/tail.scm emit-self-jump), not a trampoline request; a call
 # with another arity keeps the request and reports the arity error.
 SELF="$ROOT/tests/fixtures/self-tail-calls"
-emit "$WORK/compiler" "$SELF/native.npl" "$WORK/self-tail-calls.ssa"
+emit "$WORK/compiler" "$SELF/native.scm" "$WORK/self-tail-calls.ssa"
 self_function() {
     awk -v f="function l \$_npl_fn_$1(" \
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
@@ -401,11 +401,11 @@ done
 # through a closure request rather than a direct function request.
 self_function bad | grep -qF 'npl_tail_request'
 # A named loop whose name is assigned once jumps back to the start of its
-# body (backend/bindings.npl self-loop-binding?); a reassigned name, a call
+# body (backend/bindings.scm self-loop-binding?); a reassigned name, a call
 # from a nested lambda, and a call with another arity keep the trampoline.
 # The loop is the first lambda its top-level function creates.
 LOOPS="$ROOT/tests/fixtures/named-loops"
-emit "$WORK/compiler" "$LOOPS/native.npl" "$WORK/named-loops.ssa"
+emit "$WORK/compiler" "$LOOPS/native.scm" "$WORK/named-loops.ssa"
 loop_lambda() {
     awk -v f="function l \$_npl_fn_$1(" \
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
@@ -431,15 +431,15 @@ for name in reassigned via_2dlambda bad_2darity; do
         exit 1
     fi
 done
-# Direct-call report (frontend/direct-calls.npl, C2a): the verdict for each
+# Direct-call report (frontend/direct-calls.scm, C2a): the verdict for each
 # program function, and the report must not change the emitted SSA.
 DIRECT="$TESTS/direct-calls"
 NPL_DIRECT_REPORT=1 "$WORK/compiler" --emit-qbe --stdlib-root "$ROOT/lib" \
-    "$DIRECT/probe.npl" > "$WORK/direct-report.ssa" \
+    "$DIRECT/probe.scm" > "$WORK/direct-report.ssa" \
     2> "$WORK/direct-report.txt"
 grep -v '_npl_lib_\|total' "$WORK/direct-report.txt" |
     cmp - "$DIRECT/expected.txt"
-emit "$WORK/compiler" "$DIRECT/probe.npl" "$WORK/direct-plain.ssa"
+emit "$WORK/compiler" "$DIRECT/probe.scm" "$WORK/direct-plain.ssa"
 cmp "$WORK/direct-report.ssa" "$WORK/direct-plain.ssa"
 # Direct entries (design-calls C2b, C2c): a direct-safe function has a
 # direct entry that calls itself directly and checks the stack limit; its
@@ -447,7 +447,7 @@ cmp "$WORK/direct-report.ssa" "$WORK/direct-plain.ssa"
 # raise in a direct body raises through npl_raise_direct. Deep recursion and
 # a collection at a small nursery inside it still work.
 DCALLS="$ROOT/tests/fixtures/direct-calls"
-emit "$WORK/compiler" "$DCALLS/native.npl" "$WORK/direct-calls.ssa"
+emit "$WORK/compiler" "$DCALLS/native.scm" "$WORK/direct-calls.ssa"
 direct_function() {
     awk -v f="function l \$$1(" \
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
@@ -481,7 +481,7 @@ cmp "$DCALLS/expected.out" "$WORK/direct-calls.out"
 # Direct lambdas (design-calls C3): the mapped lambda has a direct entry
 # stored in its closure, and map-one calls it through npl_closure_direct.
 DLAMBDAS="$ROOT/tests/fixtures/direct-lambdas"
-emit "$WORK/compiler" "$DLAMBDAS/native.npl" "$WORK/direct-lambdas.ssa"
+emit "$WORK/compiler" "$DLAMBDAS/native.scm" "$WORK/direct-lambdas.ssa"
 grep -q '^function l \$_lambda_[0-9]*_d(l %npl_env, l %npl_p0)' \
     "$WORK/direct-lambdas.ssa"
 awk -v f='function l $_npl_fn__5fnpl_5flib_5f1_5fmap_5f2done(' \
@@ -490,19 +490,19 @@ awk -v f='function l $_npl_fn__5fnpl_5flib_5f1_5fmap_5f2done(' \
 # Lambdas are flat closures: one npl_make_flat_closure per creation and
 # inline capture loads, no separate environment object (design-calls C1b).
 CAPTURES="$ROOT/tests/fixtures/closure-captures"
-emit "$WORK/compiler" "$CAPTURES/native.npl" "$WORK/closure-captures.ssa"
+emit "$WORK/compiler" "$CAPTURES/native.scm" "$WORK/closure-captures.ssa"
 grep -qF 'call $npl_make_flat_closure(' "$WORK/closure-captures.ssa"
 if grep -qE 'npl_make_environment|npl_environment_ref' \
         "$WORK/closure-captures.ssa"; then
     echo "closure environment built outside the flat closure" >&2
     exit 1
 fi
-# Inline primitives (backend/inline.npl): car and cdr load at +7 and +15
+# Inline primitives (backend/inline.scm): car and cdr load at +7 and +15
 # after a pair-tag test, vector-ref loads from vector+15 after a bounds test,
 # vector-set! and record modifiers store and call the write barrier; the C
 # functions remain only as the failing branch.
 INLINE="$TESTS/inline-primitives"
-emit "$WORK/compiler" "$INLINE/probe.npl" "$WORK/inline.ssa"
+emit "$WORK/compiler" "$INLINE/probe.scm" "$WORK/inline.ssa"
 inline_function() {
     awk -v f="function l \$$1(" \
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
@@ -523,7 +523,7 @@ build_ssa "$WORK/inline.ssa" "$WORK/inline"
 cmp "$INLINE/expected.out" "$WORK/inline.out"
 # docs/ffi.md example: user C functions linked next to the runtime.
 EXTENSION="$TESTS/c-extension"
-emit "$WORK/compiler" "$EXTENSION/main.npl" "$WORK/c-extension.ssa"
+emit "$WORK/compiler" "$EXTENSION/main.scm" "$WORK/c-extension.ssa"
 "$QBE" -o "$WORK/c-extension.s" "$WORK/c-extension.ssa"
 cc -std=c99 -Wall -Werror -I "$ROOT/runtime" -c -o "$WORK/clamp.o" \
     "$EXTENSION/clamp.c"
@@ -531,7 +531,7 @@ cc -o "$WORK/c-extension" "$WORK/c-extension.s" "$WORK/clamp.o" "$RUNTIME" -lm
 "$WORK/c-extension" > "$WORK/c-extension.out"
 cmp "$EXTENSION/expected.out" "$WORK/c-extension.out"
 # (npl ffi) pointers and with-resource over a counted C resource.
-emit "$WORK/compiler" "$EXTENSION/pointers.npl" "$WORK/pointers.ssa"
+emit "$WORK/compiler" "$EXTENSION/pointers.scm" "$WORK/pointers.ssa"
 "$QBE" -o "$WORK/pointers.s" "$WORK/pointers.ssa"
 cc -std=c99 -Wall -Wextra -Werror -I "$ROOT/runtime" -c -o "$WORK/pointers.o" \
     "$EXTENSION/pointers.c"
@@ -539,7 +539,7 @@ cc -o "$WORK/pointers" "$WORK/pointers.s" "$WORK/pointers.o" "$RUNTIME" -lm
 "$WORK/pointers" > "$WORK/pointers.out"
 cmp "$EXTENSION/pointers.out" "$WORK/pointers.out"
 # A C function returning several values (result type values).
-emit "$WORK/compiler" "$EXTENSION/values.npl" "$WORK/values.ssa"
+emit "$WORK/compiler" "$EXTENSION/values.scm" "$WORK/values.ssa"
 "$QBE" -o "$WORK/values.s" "$WORK/values.ssa"
 cc -std=c99 -Wall -Wextra -Werror -I "$ROOT/runtime" -c -o "$WORK/values.o" \
     "$EXTENSION/values.c"
@@ -547,7 +547,7 @@ cc -o "$WORK/values" "$WORK/values.s" "$WORK/values.o" "$RUNTIME" -lm
 "$WORK/values" > "$WORK/values.out"
 cmp "$EXTENSION/values.out" "$WORK/values.out"
 # define-c-function: stubs from --emit=c-stubs, linked with plain C code.
-"$WORK/compiler" --emit=c-stubs --stdlib-root "$ROOT/lib" "$EXTENSION/typed.npl" \
+"$WORK/compiler" --emit=c-stubs --stdlib-root "$ROOT/lib" "$EXTENSION/typed.scm" \
     > "$WORK/typed-stubs.c"
 awk 'BEGIN { feature = 0; include = 0 }
      /^#define _GNU_SOURCE$/ { feature = NR }
@@ -580,26 +580,26 @@ fi
 cc -std=c99 -Wall -Wextra -Wpedantic -Werror -I "$ROOT/runtime" -c \
     -o "$WORK/typed-stubs.o" "$WORK/typed-stubs.c"
 cc -std=c99 -Wall -Wextra -Werror -c -o "$WORK/typed.o" "$EXTENSION/typed.c"
-emit "$WORK/compiler" "$EXTENSION/typed.npl" "$WORK/typed.ssa"
+emit "$WORK/compiler" "$EXTENSION/typed.scm" "$WORK/typed.ssa"
 "$QBE" -o "$WORK/typed.s" "$WORK/typed.ssa"
 cc -o "$WORK/typed" "$WORK/typed.s" "$WORK/typed-stubs.o" "$WORK/typed.o" \
     "$RUNTIME" -lm
 "$WORK/typed" > "$WORK/typed.out"
 cmp "$EXTENSION/typed.out" "$WORK/typed.out"
 # define-c-struct layout probe and a struct: typed function argument.
-"$WORK/compiler" --emit=c-stubs --stdlib-root "$ROOT/lib" "$EXTENSION/structs.npl" \
+"$WORK/compiler" --emit=c-stubs --stdlib-root "$ROOT/lib" "$EXTENSION/structs.scm" \
     > "$WORK/structs-stubs.c"
 cc -std=c99 -Wall -Wextra -Wpedantic -Werror -I "$ROOT/runtime" -c \
     -o "$WORK/structs-stubs.o" "$WORK/structs-stubs.c"
 cc -std=c99 -Wall -Wextra -Werror -c -o "$WORK/time.o" "$EXTENSION/time.c"
-emit "$WORK/compiler" "$EXTENSION/structs.npl" "$WORK/structs.ssa"
+emit "$WORK/compiler" "$EXTENSION/structs.scm" "$WORK/structs.ssa"
 "$QBE" -o "$WORK/structs.s" "$WORK/structs.ssa"
 cc -o "$WORK/structs" "$WORK/structs.s" "$WORK/structs-stubs.o" \
     "$WORK/time.o" "$RUNTIME" -lm
 "$WORK/structs" > "$WORK/structs.out"
 cmp "$EXTENSION/structs.out" "$WORK/structs.out"
 # A program without define-c-function has empty stubs.
-"$WORK/compiler" --emit=c-stubs --stdlib-root "$ROOT/lib" "$EXTENSION/main.npl" \
+"$WORK/compiler" --emit=c-stubs --stdlib-root "$ROOT/lib" "$EXTENSION/main.scm" \
     > "$WORK/no-stubs.c"
 [ ! -s "$WORK/no-stubs.c" ]
 # 1 MiB threshold forces many collections through globals and closures.
@@ -629,101 +629,101 @@ reject_literal_mutation literal-bytevector-mutation \
     "bytevector-u8-set!: cannot mutate a literal"
 reject_literal_mutation literal-string-mutation \
     "string-set!: cannot mutate a literal"
-reject_runtime contracts/multiple-values-in-single-context.npl \
+reject_runtime contracts/multiple-values-in-single-context.scm \
     multiple-values-in-single-context \
     "value context: expected 1 value: 2"
-reject_runtime contracts/zero-values-in-single-context.npl \
+reject_runtime contracts/zero-values-in-single-context.scm \
     zero-values-in-single-context \
     "value context: expected 1 value: 0"
-reject_runtime contracts/value-consumer-arity.npl \
+reject_runtime contracts/value-consumer-arity.scm \
     value-consumer-arity \
     "procedure: wrong number of arguments: 2"
-reject_runtime contracts/dotted-value-consumer-arity.npl \
+reject_runtime contracts/dotted-value-consumer-arity.scm \
     dotted-value-consumer-arity \
     "procedure: wrong number of arguments: 0"
-reject_runtime contracts/continuation-zero-values.npl \
+reject_runtime contracts/continuation-zero-values.scm \
     continuation-zero-values \
     "value context: expected 1 value: 0"
-reject_runtime contracts/continuation-multiple-values.npl \
+reject_runtime contracts/continuation-multiple-values.scm \
     continuation-multiple-values \
     "value context: expected 1 value: 2"
-reject_runtime contracts/dynamic-wind-nonprocedure.npl \
+reject_runtime contracts/dynamic-wind-nonprocedure.scm \
     dynamic-wind-nonprocedure \
     "application: not a procedure"
-reject_runtime contracts/handler-nonprocedure.npl \
+reject_runtime contracts/handler-nonprocedure.scm \
     handler-nonprocedure \
     "with-exception-handler: handler is not a procedure"
-reject_runtime contracts/uncaught-exception.npl \
+reject_runtime contracts/uncaught-exception.scm \
     uncaught-exception "uncaught exception"
-reject_runtime contracts/primitive-error-uncaught.npl \
+reject_runtime contracts/primitive-error-uncaught.scm \
     primitive-error-uncaught "car: expected a pair: 42"
-reject_runtime contracts/handler-secondary-raise.npl \
+reject_runtime contracts/handler-secondary-raise.scm \
     handler-secondary-raise "uncaught exception"
-reject_runtime contracts/parameter-arity.npl \
+reject_runtime contracts/parameter-arity.scm \
     parameter-arity "parameter: expected zero or one argument"
-reject_runtime contracts/parameterize-nonparameter.npl \
+reject_runtime contracts/parameterize-nonparameter.scm \
     parameterize-nonparameter "parameterize: not a parameter"
-reject_runtime contracts/read-char-nonport.npl \
+reject_runtime contracts/read-char-nonport.scm \
     read-char-nonport "read-char: expected a port"
-reject_runtime contracts/write-closed-port.npl \
+reject_runtime contracts/write-closed-port.scm \
     write-closed-port "write-u8: port is closed"
-reject_runtime contracts/write-u8-range.npl \
+reject_runtime contracts/write-u8-range.scm \
     write-u8-range "write-u8: expected a byte"
-reject_runtime contracts/read-char-binary-port.npl \
+reject_runtime contracts/read-char-binary-port.scm \
     read-char-binary-port "read-char: wrong port type"
-reject_runtime contracts/write-bytevector-range.npl \
+reject_runtime contracts/write-bytevector-range.scm \
     write-bytevector-range "write-bytevector: index out of range"
-reject_runtime contracts/write-bytevector-closed.npl \
+reject_runtime contracts/write-bytevector-closed.scm \
     write-bytevector-closed "write-u8: port is closed"
-reject_runtime contracts/open-input-string-type.npl \
+reject_runtime contracts/open-input-string-type.scm \
     open-input-string-type "open-input-string: expected a string"
-reject_runtime contracts/get-output-string-port.npl \
+reject_runtime contracts/get-output-string-port.scm \
     get-output-string-port "get-output-string: expected a string output port"
-reject_runtime contracts/process-improper-arguments.npl \
+reject_runtime contracts/process-improper-arguments.scm \
     process-improper-arguments "run-process: expected a proper list"
-reject_runtime contracts/process-nonstring-argument.npl \
+reject_runtime contracts/process-nonstring-argument.scm \
     process-nonstring-argument "run-process: expected a string"
-reject_compile contracts/library-cycle.npl \
+reject_compile contracts/library-cycle.scm \
     library-cycle "library cycle"
-reject_compile contracts/library-unknown-import.npl \
+reject_compile contracts/library-unknown-import.scm \
     library-unknown-import "only import name not exported"
-reject_compile contracts/library-duplicate.npl \
+reject_compile contracts/library-duplicate.scm \
     library-duplicate "duplicate library"
-reject_compile contracts/library-unimported-standard.npl \
+reject_compile contracts/library-unimported-standard.scm \
     library-unimported-standard "unbound identifier: display"
-reject_compile contracts/c-struct-type.npl \
+reject_compile contracts/c-struct-type.scm \
     c-struct-type "define-c-struct: unknown field type: nope"
-reject_compile contracts/c-struct-probe.npl \
+reject_compile contracts/c-struct-probe.scm \
     c-struct-probe "C probe compilation failed"
-reject_compile contracts/c-primitive-nested.npl \
+reject_compile contracts/c-primitive-nested.scm \
     c-primitive-nested "define-c-primitive is valid at top level only"
-reject_compile contracts/c-primitive-type.npl \
+reject_compile contracts/c-primitive-type.scm \
     c-primitive-type "unknown C primitive type: pear"
-reject_compile contracts/c-primitive-conflict.npl \
+reject_compile contracts/c-primitive-conflict.scm \
     c-primitive-conflict "C primitive declaration conflicts with registered npl_car"
-reject_compile contracts/c-primitive-values-conflict.npl \
+reject_compile contracts/c-primitive-values-conflict.scm \
     c-primitive-values-conflict \
     "C primitive declaration conflicts with registered npl_car"
-reject_compile contracts/record-unknown-field.npl \
+reject_compile contracts/record-unknown-field.scm \
     record-unknown-field "define-record-type: unknown field z"
-reject_compile contracts/record-field-spec.npl \
+reject_compile contracts/record-field-spec.scm \
     record-field-spec "define-record-type field needs an accessor"
-reject_compile contracts/match-repeated-variable.npl \
+reject_compile contracts/match-repeated-variable.scm \
     match-repeated-variable "match: repeated pattern variable"
-reject_compile contracts/c-function-nested.npl \
+reject_compile contracts/c-function-nested.scm \
     c-function-nested "define-c-function is valid at top level only"
-reject_compile contracts/c-function-type.npl \
+reject_compile contracts/c-function-type.scm \
     c-function-type "unknown C function type: float"
-reject_compile contracts/c-function-void-argument.npl \
+reject_compile contracts/c-function-void-argument.scm \
     c-function-void-argument "void is valid only as a define-c-function result"
-reject_compile contracts/c-function-pointer-out-result.npl \
+reject_compile contracts/c-function-pointer-out-result.scm \
     c-function-pointer-out-result \
     "pointer-out is valid only as a define-c-function argument"
-reject_compile contracts/c-function-arrow.npl \
+reject_compile contracts/c-function-arrow.scm \
     c-function-arrow "malformed define-c-function"
-reject_compile contracts/c-function-conflict.npl \
+reject_compile contracts/c-function-conflict.scm \
     c-function-conflict "conflicting define-c-function declarations of demo_f"
-reject_compile contracts/c-primitive-symbol.npl \
+reject_compile contracts/c-primitive-symbol.scm \
     c-primitive-symbol "invalid C symbol: npl-f"
 
 reject_reader bad-dotted "expected ) after dotted datum"
@@ -743,63 +743,63 @@ reject_reader bad-bracket-open "mismatched )"
 reject_reader bad-bracket-extra "unmatched ]"
 reject_reader bad-bracket-dotted "mismatched )"
 
-reject_compile macro-errors/duplicate-pattern-variable.npl \
+reject_compile macro-errors/duplicate-pattern-variable.scm \
     duplicate-pattern-variable "duplicate pattern variable"
-reject_compile macro-errors/non-identifier-literal.npl \
+reject_compile macro-errors/non-identifier-literal.scm \
     non-identifier-literal "syntax literal must be an identifier"
-reject_compile macro-errors/duplicate-literal.npl \
+reject_compile macro-errors/duplicate-literal.scm \
     duplicate-literal "duplicate syntax literal"
-reject_compile macro-errors/malformed-rule.npl \
+reject_compile macro-errors/malformed-rule.scm \
     malformed-rule "syntax rule must contain a pattern and template"
-reject_compile macro-errors/no-matching-rule.npl \
+reject_compile macro-errors/no-matching-rule.scm \
     no-matching-rule "macro use does not match any syntax rule"
-reject_compile macro-errors/syntax-error.npl \
+reject_compile macro-errors/syntax-error.scm \
     syntax-error "rejected macro input"
-reject_compile macro-errors/inconsistent-repetition.npl \
+reject_compile macro-errors/inconsistent-repetition.scm \
     inconsistent-repetition "inconsistent ellipsis repetition lengths"
-reject_compile macro-errors/wrong-ellipsis-depth.npl \
+reject_compile macro-errors/wrong-ellipsis-depth.scm \
     wrong-ellipsis-depth "pattern variable used at wrong ellipsis depth"
-reject_compile macro-errors/ellipsis-without-variable.npl \
+reject_compile macro-errors/ellipsis-without-variable.scm \
     ellipsis-without-variable \
     "ellipsis template has no repeated pattern variable"
-reject_compile macro-errors/misplaced-pattern-ellipsis.npl \
+reject_compile macro-errors/misplaced-pattern-ellipsis.scm \
     misplaced-pattern-ellipsis "misplaced ellipsis in pattern"
-reject_compile macro-errors/misplaced-template-ellipsis.npl \
+reject_compile macro-errors/misplaced-template-ellipsis.scm \
     misplaced-template-ellipsis "misplaced ellipsis in template"
-reject_compile macro-errors/internal-use-before-definition.npl \
+reject_compile macro-errors/internal-use-before-definition.scm \
     internal-use-before-definition \
     "syntax keyword used before its definition"
-reject_compile macro-errors/duplicate-internal-syntax.npl \
+reject_compile macro-errors/duplicate-internal-syntax.scm \
     duplicate-internal-syntax "duplicate internal syntax keyword"
-reject_compile macro-errors/duplicate-local-syntax.npl \
+reject_compile macro-errors/duplicate-local-syntax.scm \
     duplicate-local-syntax "duplicate local syntax keyword"
-reject_compile macro-errors/let-syntax-sibling-reference.npl \
+reject_compile macro-errors/let-syntax-sibling-reference.scm \
     let-syntax-sibling-reference "unknown builtin or unbound: right"
-reject_compile macro-errors/malformed-syntax-binding.npl \
+reject_compile macro-errors/malformed-syntax-binding.scm \
     malformed-syntax-binding "malformed syntax binding"
-reject_compile macro-errors/duplicate-case-datum.npl \
+reject_compile macro-errors/duplicate-case-datum.scm \
     duplicate-case-datum "duplicate case datum"
-reject_compile macro-errors/cond-else-not-last.npl \
+reject_compile macro-errors/cond-else-not-last.scm \
     cond-else-not-last "cond else clause must be last"
-reject_compile macro-errors/case-else-not-last.npl \
+reject_compile macro-errors/case-else-not-last.scm \
     case-else-not-last "malformed case clauses"
-reject_compile macro-errors/malformed-do-binding.npl \
+reject_compile macro-errors/malformed-do-binding.scm \
     malformed-do-binding "macro use does not match any syntax rule: do"
-reject_compile macro-errors/malformed-parameterize-binding.npl \
+reject_compile macro-errors/malformed-parameterize-binding.scm \
     malformed-parameterize-binding \
     "macro use does not match any syntax rule: parameterize"
-reject_compile macro-errors/force-arity.npl \
+reject_compile macro-errors/force-arity.scm \
     force-arity "macro use does not match any syntax rule: force"
-reject_compile macro-errors/delay-arity.npl \
+reject_compile macro-errors/delay-arity.scm \
     delay-arity "macro use does not match any syntax rule: delay"
-reject_compile macro-errors/multiple-ellipsis-pattern.npl \
+reject_compile macro-errors/multiple-ellipsis-pattern.scm \
     multiple-ellipsis-pattern "misplaced ellipsis in pattern"
-reject_compile macro-errors/template-ellipsis-depth.npl \
+reject_compile macro-errors/template-ellipsis-depth.scm \
     template-ellipsis-depth "pattern variable used at wrong ellipsis depth"
 reject_reader backslash-identifier "bad character byte 92"
 reject_reader removed-srfi-directive "unknown directive"
 reject_reader directive-arguments "directive takes no arguments"
-reject_compile contracts/duplicate-definition.npl \
+reject_compile contracts/duplicate-definition.scm \
     duplicate-definition "duplicate top-level definition"
 
 

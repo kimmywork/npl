@@ -5,8 +5,8 @@ message: "test-assert passes for any non-#f value; compare against the expected 
 note: >-
   %test-assert in lib/npl/test/core.scm only fails when the thunk returns #f, so
   an expression that yields a length, symbol, list or number passes for every
-  result (PR #9 src/compiler/tests/control-parameters.npl:97 across four review
-  rounds; PR #14 src/compiler/tests/control-marks.npl:79-197). AGENTS.md forbids
+  result (PR #9 src/compiler/tests/control-parameters.scm:97 across four review
+  rounds; PR #14 src/compiler/tests/control-marks.scm:79-197). AGENTS.md forbids
   tautological assertions. Write (= (p) 4) or (equal? (f) 'expected) instead.
   Two shapes are reported: a bare boolean literal as the whole asserted
   expression (cannot fail), and an expression containing no comparison, no
@@ -16,15 +16,14 @@ note: >-
   predicate is in the *result* position, so a comparison in a nested test
   position can mask a real defect.
 files:
-  - src/compiler/tests/**/*.npl
-  - tests/**/*.npl
+  - src/compiler/tests/**/*.scm
   - tests/**/*.scm
   - src/repl/tests/**/*.scm
 ignores:
   - lib/npl/test/core.scm
   # The SRFI 64 framework self-test deliberately drives pass/fail/skip counts
   # with bare #t/#f assertions; those are the behaviour under test.
-  - tests/unit/framework.npl
+  - tests/unit/framework.scm
 rule:
   kind: list
   all:

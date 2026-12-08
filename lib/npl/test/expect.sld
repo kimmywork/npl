@@ -194,7 +194,7 @@
                                         native
                                         (path-join directory
                                                    (fixture-meta meta "guile"
-                                                                 "native.npl"))))
+                                                                 "native.scm"))))
                               #f guile-out guile-err))))
                   (let ((native-ok
                           (surface-pass? name "native" expected-out

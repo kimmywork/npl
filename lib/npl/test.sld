@@ -1,5 +1,5 @@
 ; SRFI 64-compatible test API.  The implementation is a shared source file so
-; the compiler's historical (include "framework.npl") suites and libraries
+; the compiler's historical (include "framework.scm") suites and libraries
 ; that import (npl test) use exactly one framework.
 (define-library (npl test)
   (export test-begin test-end test-assert test-equal test-eqv test-eq

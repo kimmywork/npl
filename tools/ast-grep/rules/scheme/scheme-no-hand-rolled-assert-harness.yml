@@ -14,10 +14,8 @@ note: >-
   written against a deliberately minimal import set; migrating them is a
   separate change. New suites should use (npl test).
 files:
-  - src/compiler/tests/**/*.npl
   - src/compiler/tests/**/*.scm
-  - src/evaluator/**/*.npl
-  - tests/unit/**/*.npl
+  - src/evaluator/**/*.scm
   - tests/unit/**/*.scm
 rule:
   kind: list

@@ -3,7 +3,7 @@ language: scheme
 severity: error
 message: "Prebinding must compare identifier marks as well as names; reuse identifier-member?."
 files:
-  - src/compiler/frontend/expand.npl
+  - src/compiler/frontend/expand.scm
 rule:
   pattern: (string=? (datum-symbol-name $ID) (datum-symbol-name (car $BOUND)))
   inside:

@@ -19,7 +19,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Syntax the compiler frontend implements directly for every program; these
-# are not library exports in NPL (see src/compiler/frontend/expand.npl).
+# are not library exports in NPL (see src/compiler/frontend/expand.scm).
 CORE_SYNTAX = {
     "base": {"...", "=>", "_", "else", "unquote", "unquote-splicing",
              "begin", "cond-expand", "define", "define-syntax",

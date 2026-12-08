@@ -6,6 +6,6 @@ note: >-
   Use c-stub-comment-text for comment text. The escaped string literal used
   for the diagnostic (c-stub-literal) is safe, but a raw // comment is not.
 files:
-  - src/compiler/backend/c-stubs.npl
+  - src/compiler/backend/c-stubs.scm
 rule:
   pattern: (c-stub-line $PORT (string-append "// " (c-function-entry-name $ENTRY)))

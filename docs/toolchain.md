@@ -39,7 +39,7 @@ This first runs the complete gen1/gen2/gen3 comparison. Only after it succeeds d
 ## Version
 
 `VERSION` holds the release version (also `project(npl VERSION ...)` in
-`CMakeLists.txt` and `src/compiler/common/version.npl`; keep the three
+`CMakeLists.txt` and `src/compiler/common/version.scm`; keep the three
 equal). The source constant is what `nplc --version` and `npli --version`
 print. Because it is part of the compiler source, changing the version
 changes `bootstrap/current.ssa`; regenerate the seed with the relay. Release
@@ -69,7 +69,7 @@ PREFIX/share/npl/src/compiler/   frontend sources included by (npl internal fron
 PREFIX/include/npl/npl.h         runtime ABI for C functions (docs/ffi.md)
 ```
 
-`nplc` resolves each tool and library at run time: an explicit option first, then an environment variable, then this layout relative to its own executable. Nothing host-specific is compiled into the canonical SSA; emitting from a different working directory or from an installed `nplc` gives byte-identical output (checked by `(tools toolchain)` in `tools/run-tests.npl`).
+`nplc` resolves each tool and library at run time: an explicit option first, then an environment variable, then this layout relative to its own executable. Nothing host-specific is compiled into the canonical SSA; emitting from a different working directory or from an installed `nplc` gives byte-identical output (checked by `(tools toolchain)` in `tools/run-tests.scm`).
 
 | Setting | Option | Environment | Fallback |
 |---|---|---|---|
@@ -83,21 +83,21 @@ PREFIX/include/npl/npl.h         runtime ABI for C functions (docs/ffi.md)
 Output kinds:
 
 ```bash
-nplc program.npl                     # executable ./program (default --emit=exe)
-nplc program.npl -o out              # executable out
-nplc -c program.npl                  # object program.o   (--emit=obj)
-nplc -S program.npl                  # assembly program.s (--emit=asm)
-nplc --emit=ssa program.npl          # QBE SSA on standard output
-nplc --emit=ssa program.npl -o p.ssa # QBE SSA to a file
-nplc --emit=c-stubs program.npl      # define-c-function C stubs, for npli (docs/ffi.md)
-nplc --native=static program.npl     # self-contained executable (default)
-nplc --native=shared program.npl     # executable + shared runtime/packages
-nplc --keep-temps program.npl        # keep and report intermediate files
-nplc program.npl -L lib -l clamp     # also link lib/libclamp (C functions, docs/ffi.md)
+nplc program.scm                     # executable ./program (default --emit=exe)
+nplc program.scm -o out              # executable out
+nplc -c program.scm                  # object program.o   (--emit=obj)
+nplc -S program.scm                  # assembly program.s (--emit=asm)
+nplc --emit=ssa program.scm          # QBE SSA on standard output
+nplc --emit=ssa program.scm -o p.ssa # QBE SSA to a file
+nplc --emit=c-stubs program.scm      # define-c-function C stubs, for npli (docs/ffi.md)
+nplc --native=static program.scm     # self-contained executable (default)
+nplc --native=shared program.scm     # executable + shared runtime/packages
+nplc --keep-temps program.scm        # keep and report intermediate files
+nplc program.scm -L lib -l clamp     # also link lib/libclamp (C functions, docs/ffi.md)
 nplc --version                       # print the release version
 ```
 
-A program is its top-level forms, run in order as in `npli` (R7RS 5.1); `main` is an ordinary name. A program that reaches its end exits with status 0, and `(exit n)` ends it earlier with status `n`. `nplc` generates the C `main` (`src/compiler/frontend/control-program.npl`). Programs for the removed frozen stage0 `nplc0` used `(define (main) ...)`; see `docs/bootstrap.md`.
+A program is its top-level forms, run in order as in `npli` (R7RS 5.1); `main` is an ordinary name. A program that reaches its end exits with status 0, and `(exit n)` ends it earlier with status `n`. `nplc` generates the C `main` (`src/compiler/frontend/control-program.scm`). Programs for the removed frozen stage0 `nplc0` used `(define (main) ...)`; see `docs/bootstrap.md`.
 
 `-lNAME`/`-l NAME` and `-LDIR`/`-L DIR` reach the executable link in command-line order. Native packages are linked only when the program imports them: static mode uses their archives; shared mode uses the shared runtime and their shared objects. Static output has no `libnpl_*` dynamic dependency; shared output records relocatable `@loader_path`/`$ORIGIN` rpaths and can be moved with its prefix.
 
@@ -107,7 +107,7 @@ SSA to standard output is emitted in-process; this is the relay path. File-produ
 
 ## npli
 
-`npli` is the REPL and program runner, built by `nplc` from `src/repl/main.npl` over the shared evaluator. A script file may start with a shebang (`#!/usr/bin/env npli` or `#! /path/to/npli`); npli replaces that first line with spaces before reading the file, so line numbers stay stable. `#!fold-case` and other reader directives are not treated as shebangs. This applies only to files run by npli, not to `read` or to nplc source files.
+`npli` is the REPL and program runner, built by `nplc` from `src/repl/main.scm` over the shared evaluator. A script file may start with a shebang (`#!/usr/bin/env npli` or `#! /path/to/npli`); npli replaces that first line with spaces before reading the file, so line numbers stay stable. `#!fold-case` and other reader directives are not treated as shebangs. This applies only to files run by npli, not to `read` or to nplc source files.
 
 ```bash
 npli                                  # interactive REPL (--no-prompt for transcripts)
@@ -152,7 +152,7 @@ Measured on macOS arm64; single samples on a loaded host.
 | Strict relay | ~4-5 min (was 902 s on 2026-09-07) |
 | `tools/run_tests.sh`, with relay | 11 min |
 
-Cell allocation is limited to `set!` targets (`collect-assigned`), and closures capture only referenced free variables (`lambda-captures`). Both analyses skip literal data and ignore shadowing, so they over-approximate safely. Data-segment globals are registered as GC roots by `$npl_global_inits`; `src/compiler/tests/gc-roots.npl` guards this.
+Cell allocation is limited to `set!` targets (`collect-assigned`), and closures capture only referenced free variables (`lambda-captures`). Both analyses skip literal data and ignore shadowing, so they over-approximate safely. Data-segment globals are registered as GC roots by `$npl_global_inits`; `src/compiler/tests/gc-roots.scm` guards this.
 
 The collector is generational and non-moving (`runtime/alloc.c`, `runtime/gc.c`): young objects are collected when `NPL_GC_NURSERY_BYTES` (default 1 MiB; 0 disables the nursery) have been allocated, and the whole heap when it reaches `NPL_GC_THRESHOLD_BYTES` (default 128 MiB, doubling with live data). Runtime stores into existing objects go through `npl_gc_write_barrier`; `NPL_GC_VERIFY=N` checks barriers and dangling references at every Nth collection. Measured 2026-10-21 (host load ~8): self-compilation 13.3-13.6 s CPU and 0.27 GB peak RSS, against 16.6-16.7 s and 2.65 GB without the nursery at the former 1 GiB threshold; all nine bench workloads take equal or less CPU, with identical output.
 

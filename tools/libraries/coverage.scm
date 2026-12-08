@@ -3,7 +3,7 @@
     ; Keep the whole symbol name in a hash set.  Export names such as
     ; file-info:size are written exactly that way in tests, so splitting
     ; names is unnecessary; the set keeps membership and memory linear.
-    ; Datum labels can make a test literal cyclic (reader-datum.npl), so the
+    ; Datum labels can make a test literal cyclic (reader-datum.scm), so the
     ; walkers carry a seen set and stop at a revisited pair/vector.
     (define (coverage-add-symbols value table seen)
       (cond
@@ -89,7 +89,7 @@
                       (cons (car rest) out))))))
 
     (define (coverage-source? path)
-      (if (extension path ".npl") #t (extension path ".scm")))
+      (if (extension path ".scm") #t (extension path ".scm")))
 
     (define (coverage-source-files directory)
       (let loop ((names (directory-files directory #t)) (files '()))
@@ -138,7 +138,7 @@
     ; Only test code counts: unit tests, expect fixtures, property tests,
     ; the compiler's suites, the evaluator's core tests, and the library
     ; checker's tests.  The gate's own
-    ; assertion list (tools/run-tests.npl `report` forms) is the test for
+    ; assertion list (tools/run-tests.scm `report` forms) is the test for
     ; the tools/*.sld checks.  Implementation code that merely calls a name
     ; (tools, src/repl, lib) never counts.
     (define (coverage-all-test-files root)
@@ -148,10 +148,10 @@
         (coverage-source-files (path-join root "tests/unit"))
         (coverage-compiler-source-files
           (path-join root "src/compiler/tests"))
-        (list (path-join root "src/evaluator/core-tests.npl")
-              (path-join root "tools/libraries-tests.npl")
-              (path-join root "tools/ci-changes-tests.npl")
-              (path-join root "tools/run-tests.npl"))))
+        (list (path-join root "src/evaluator/core-tests.scm")
+              (path-join root "tools/libraries-tests.scm")
+              (path-join root "tools/ci-changes-tests.scm")
+              (path-join root "tools/run-tests.scm"))))
 
     (define (coverage-percent part total)
       (if (= total 0) 0 (quotient (* part 100) total)))
@@ -329,7 +329,7 @@
               (newline)))
         (if ok overall-ok #f)))
 
-    ; tools/export-origins.npl --coverage-baseline writes the current gaps.
+    ; tools/export-origins.scm --coverage-baseline writes the current gaps.
     (define (write-coverage-baseline root)
       (let* ((entries (coverage-symbol-entries (coverage-library-paths root)
                                                (coverage-test-symbols

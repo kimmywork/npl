@@ -3,7 +3,7 @@
  * npl.h (NplVal arguments and result) into NPL procedures. All such
  * functions share one ABI, so fixed trampolines for 0..8 arguments cover
  * them without libffi. Library naming, search paths, and error policy are
- * NPL: src/repl/main.npl loads libraries (npli -l) and
+ * NPL: src/repl/main.scm loads libraries (npli -l) and
  * lib/scheme/internal/evaluator-session.scm binds declared C primitives.
  *
  * Symbols resolve through the whole process (RTLD_DEFAULT): the host's own
@@ -81,7 +81,7 @@ NplVal npl_pointer_to_integer(NplVal value)
 }
 
 /* ---- C type conversions for generated stubs ----
- * nplc --emit=c-stubs (src/compiler/frontend/c-functions.npl) chooses the
+ * nplc --emit=c-stubs (src/compiler/frontend/c-functions.scm) chooses the
  * conversion and the C range for each declared type; these check and
  * convert. Integers outside the fixnum range go through their decimal
  * text, which is rare and keeps the bignum representation private. */

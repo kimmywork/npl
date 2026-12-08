@@ -12,7 +12,7 @@ note: >-
 files:
   - lib/**/*.scm
   - lib/**/*.sld
-  - src/**/*.npl
+  - src/**/*.scm
 ignores:
   - src/compiler/tests/**
   - tests/**

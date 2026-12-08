@@ -35,8 +35,8 @@ npl_escape() {
         '        (npl internal repl-io)' \
         '        (only (npl internal primitive) read-file))'
     printf '(define REPL-STDLIB "%s")\n' "$(npl_escape "$ROOT/lib")"
-    printf '(include "%s")\n' "$(npl_escape "$ROOT/src/repl/main.npl")"
-} > "$work/repl.npl"
+    printf '(include "%s")\n' "$(npl_escape "$ROOT/src/repl/main.scm")"
+} > "$work/repl.scm"
 
 # npli is the dynamic runtime: the runtime and core native packages are
 # shared objects beside the executable.  This is one runtime instance, so
@@ -44,7 +44,7 @@ npl_escape() {
 # runtime symbols.
 RUNTIME_DIR="$ROOT/build/lib/npl"
 NATIVE="$ROOT/build/lib/npl/native"
-"$ROOT/build/bin/nplc" --native=shared -c "$work/repl.npl" -o "$work/repl.o"
+"$ROOT/build/bin/nplc" --native=shared -c "$work/repl.scm" -o "$work/repl.o"
 case "$(uname -s)" in
     Darwin)
         extra=()

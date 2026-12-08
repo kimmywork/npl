@@ -7,7 +7,7 @@ note: >-
   executable fails with a sharing violation. Check (file-exists? destination)
   and compare contents before calling (open-binary-output-file ...).
 files:
-  - src/compiler/driver-shared.npl
+  - src/compiler/driver-shared.scm
 rule:
   pattern: (open-binary-output-file $$$ARGS)
   inside:

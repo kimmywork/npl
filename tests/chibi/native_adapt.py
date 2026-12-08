@@ -8,7 +8,7 @@ uses of the suite's definition-producing macros stay as written. The one
 top-level begin that mixes a definition-producing macro with a test keeps
 its definitions and wraps only the test.
 
-Usage: native_adapt.py r7rs-tests.scm out.npl
+Usage: native_adapt.py r7rs-tests.scm out.scm
 """
 import re
 import sys

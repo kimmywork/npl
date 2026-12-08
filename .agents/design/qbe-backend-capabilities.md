@@ -27,11 +27,11 @@ Types, Constants and Vals, Linkage, Definitions, Memory, Call, and Phi.
 | C variadics (`...`, `vastart`, `vaarg`), special `env`, `blit` | Not emitted by the current backend | NPL rest arguments and closure environments use its own argc/argv and ordinary `l` parameter ABI. |
 | SIMD, atomic operations | No corresponding general IL facilities in this QBE | Repeated aggregate fields are not SIMD; atomics still need runtime mechanisms. |
 
-Emission sources: [state](../../src/compiler/backend/state.npl),
-[program](../../src/compiler/backend/program.npl),
-[expression](../../src/compiler/backend/expression.npl),
-[tail](../../src/compiler/backend/tail.npl), and
-[numeric](../../src/compiler/backend/numeric.npl).
+Emission sources: [state](../../src/compiler/backend/state.scm),
+[program](../../src/compiler/backend/program.scm),
+[expression](../../src/compiler/backend/expression.scm),
+[tail](../../src/compiler/backend/tail.scm), and
+[numeric](../../src/compiler/backend/numeric.scm).
 The numeric source comment saying QBE data has no floating scalar kind is
 inaccurate: the grammar and probe accept `d d_2.5`. The emitted `l` bits are
 valid and preserve the captured IEEE representation; no behavior fix is needed.
@@ -42,8 +42,8 @@ NPL records use `BOX_RECORD` and the `NplVector` layout: a header, length and
 capacity, a runtime type identity in slot zero, then tagged `NplVal` fields.
 Constructors allocate through `npl_make_record`; the backend already inlines
 guarded field loads/stores and the mutation write barrier. See
-[record expansion](../../src/compiler/frontend/expand-record.npl),
-[inline emission](../../src/compiler/backend/inline.npl),
+[record expansion](../../src/compiler/frontend/expand-record.scm),
+[inline emission](../../src/compiler/backend/inline.scm),
 [runtime representation](../../runtime/npl.h), and
 [record runtime](../../runtime/value.c).
 
@@ -54,13 +54,13 @@ a language/runtime representation decision; ordinary record fields accept
 arbitrary values. Preserve the shared frontend and evaluator semantics.
 
 `define-c-struct` is currently a descriptor for a foreign memory view.
-[Layout probing](../../src/compiler/frontend/c-structs.npl) records `sizeof`
+[Layout probing](../../src/compiler/frontend/c-structs.scm) records `sizeof`
 and requested fields' `offsetof`; field type codes come from declarations.
 Declarations may expose only a subset of the actual fields. No complete
 ordered member tree or alignment is recorded, and nested/array field types
-are not supported. [Typed function signatures](../../src/compiler/frontend/c-functions.npl)
+are not supported. [Typed function signatures](../../src/compiler/frontend/c-functions.scm)
 accept `struct:name` arguments but not struct results.
-[C stubs](../../src/compiler/backend/c-stubs.npl) validate the struct view and
+[C stubs](../../src/compiler/backend/c-stubs.scm) validate the struct view and
 pass its address as `void *`; C handles the native ABI.
 
 By-value FFI is a useful separate extension, not a reinterpretation of
@@ -79,7 +79,7 @@ and npli must keep the same validation, lifetime, and result semantics.
 
 ## Vectors, arrays, and static storage
 
-[Literal emission](../../src/compiler/backend/data.npl) already creates
+[Literal emission](../../src/compiler/backend/data.scm) already creates
 static vectors, bytevectors, strings, pairs, and shared/cyclic datum graphs.
 For `'#(10 20)` and `'#u8(1 2 255)`, the observed output is:
 

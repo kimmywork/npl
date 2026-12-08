@@ -11,22 +11,21 @@ note: >-
   helpers an explicit name (e.g. path-separator-byte?).
   Near-miss alias spellings were added after PR #12, where duplicating
   path-separator? under a different name escaped this rule and then drifted: the
-  copy in src/compiler/frontend/source.npl repeats the unvalidated Windows
+  copy in src/compiler/frontend/source.scm repeats the unvalidated Windows
   drive-letter check that lib/npl/util.sld also has. path-separator-byte? is
   deliberately NOT matched: it is the sanctioned distinct byte-level helper.
 files:
   - lib/**/*.sld
   - lib/**/*.scm
-  - src/**/*.npl
+  - src/**/*.scm
   - tools/**/*.sld
   - tools/**/*.scm
-  - tools/**/*.npl
 ignores:
   - lib/npl/util.sld
   - lib/npl/test/util.sld
   # The bootstrap frontend cannot import (npl util); its low-level path helpers
   # are a documented exception and must keep distinct names (path-separator-byte?).
-  - src/compiler/frontend/source.npl
+  - src/compiler/frontend/source.scm
   - src/compiler/tests/**
   - tests/**
 rule:

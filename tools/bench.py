@@ -78,7 +78,7 @@ def prepare(name, body, work, repeat):
         with open(path, "w") as out:
             out.write(text)
         return path
-    native = write(name + ".npl", IMPORTS + body + main)
+    native = write(name + ".scm", IMPORTS + body + main)
     script = write(name + ".scm", IMPORTS + body + main)
     racket = write(name + ".rkt", RACKET_HEADER + body + main)
     exe = os.path.join(work, name)

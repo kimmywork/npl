@@ -61,9 +61,9 @@ jobs:
             if ! git rev-parse --verify "origin/${{ github.base_ref }}" >/dev/null 2>&1; then
               git fetch --no-tags origin "${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
             fi
-            ./build/bin/npli ./tools/ci-changes.npl --base "origin/${{ github.base_ref }}" | tee -a "$GITHUB_OUTPUT"
+            ./build/bin/npli ./tools/ci-changes.scm --base "origin/${{ github.base_ref }}" | tee -a "$GITHUB_OUTPUT"
           else
-            ./build/bin/npli ./tools/ci-changes.npl --all | tee -a "$GITHUB_OUTPUT"
+            ./build/bin/npli ./tools/ci-changes.scm --all | tee -a "$GITHUB_OUTPUT"
           fi
 
       - name: Pack build tree

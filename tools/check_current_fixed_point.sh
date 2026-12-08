@@ -18,7 +18,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUILD="$ROOT/build"
 QBE="$BUILD/qbe/qbe"
 RUNTIME="$BUILD/runtime/libnpl_runtime.a"
-SOURCE="$ROOT/src/compiler/main.npl"
+SOURCE="$ROOT/src/compiler/main.scm"
 CURRENT="$ROOT/bootstrap/current.ssa"
 
 WORK=""

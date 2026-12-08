@@ -85,7 +85,7 @@ static void raise_error_object(NplVal object)
 }
 
 /* (raise object) in the direct entry of a compiled function (compiler
- * frontend/direct-calls.npl): a non-continuable raise, delivered as a
+ * frontend/direct-calls.scm): a non-continuable raise, delivered as a
  * primitive error is, so the direct frames are discarded and the innermost
  * trampoline calls the handler. Returns its argument only to give the
  * call a value; it never returns. */
