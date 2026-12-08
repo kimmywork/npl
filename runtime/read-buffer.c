@@ -6,6 +6,7 @@
 #include "npl.h"
 #include "read-buffer.h"
 #include <stdlib.h>
+#include <string.h>
 
 static void free_read_buffer(void *argument)
 {
@@ -40,6 +41,22 @@ void npl_read_buffer_push(NplReadBuffer *buffer, int code)
     }
     buffer->length += npl_utf8_encode_internal(
         (uint32_t)code, (uint8_t *)buffer->data + buffer->length);
+}
+
+void npl_read_buffer_push_bytes(NplReadBuffer *buffer, const char *bytes,
+                                size_t length)
+{
+    if (length == 0) return;
+    if (buffer->length + length + 1 >= buffer->capacity) {
+        size_t next = buffer->capacity ? buffer->capacity : 32;
+        while (next <= buffer->length + length + 1) next *= 2;
+        char *grown = (char *)realloc(buffer->data, next);
+        if (!grown) npl_runtime_oom_internal();
+        buffer->data = grown;
+        buffer->capacity = next;
+    }
+    memcpy(buffer->data + buffer->length, bytes, length);
+    buffer->length += length;
 }
 
 void npl_read_buffer_finish(NplReadBuffer *buffer)

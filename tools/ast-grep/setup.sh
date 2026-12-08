@@ -32,6 +32,10 @@ case "$OS:$ARCH" in
         OUT="$CACHE_DIR/scheme-linux-x86_64.so"
         "$CC_BIN" -shared -fPIC -O2 -I "$REPO_DIR/src" "$REPO_DIR/src/parser.c" -o "$OUT"
         ;;
+    Linux:aarch64|Linux:arm64)
+        OUT="$CACHE_DIR/scheme-linux-aarch64.so"
+        "$CC_BIN" -shared -fPIC -O2 -I "$REPO_DIR/src" "$REPO_DIR/src/parser.c" -o "$OUT"
+        ;;
     Darwin:arm64)
         OUT="$CACHE_DIR/scheme-macos-arm64.dylib"
         "$CC_BIN" -shared -fPIC -O2 -I "$REPO_DIR/src" "$REPO_DIR/src/parser.c" -o "$OUT"

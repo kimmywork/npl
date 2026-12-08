@@ -1,0 +1,19 @@
+id: c-no-unsafe-passwd-group
+valid:
+  - |
+    int f(uid_t uid, struct passwd *pwd, char *buf, size_t len, struct passwd **out) {
+        return getpwuid_r(uid, pwd, buf, len, out);
+    }
+  - |
+    int g(const char *name, struct group *grp, char *buf, size_t len, struct group **out) {
+        return getgrnam_r(name, grp, buf, len, out);
+    }
+invalid:
+  - |
+    struct passwd *f(uid_t uid) { return getpwuid(uid); }
+  - |
+    struct passwd *f(const char *name) { return getpwnam(name); }
+  - |
+    struct group *f(gid_t gid) { return getgrgid(gid); }
+  - |
+    struct group *f(const char *name) { return getgrnam(name); }

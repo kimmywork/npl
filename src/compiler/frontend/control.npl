@@ -107,36 +107,35 @@
                                   (if (string=? name "virtual-thread-yield!") #t
                                       (string=? name "virtual-thread-block!")))))))))))
 
-(define (control-transfer-procedure name)
-  (let ((arguments (control-symbol (control-fresh-name "_npl_arguments_"))))
-    (cons 212
-      (cons arguments
-        (cons
-          (cons (control-transfer-call name arguments) ())
-          ())))))
+(define (control-transfer-params count acc)
+  (if (= count 0)
+      (rev acc)
+      (control-transfer-params
+        (- count 1)
+        (cons (control-symbol (control-fresh-name "_npl_arg_")) acc))))
 
-;; Call name with the list arguments: fixed-arity operators take their
-;; operands from the list directly.
-(define (control-transfer-call name arguments)
+(define (control-transfer-procedure name)
   (if (string=? name "values")
-      (cons (control-symbol "npl_list_to_values") (cons arguments ()))
-      (cons (control-symbol name)
-            (control-transfer-operands
-              arguments (control-transfer-arity name) ()))))
+      (let ((arguments (control-symbol (control-fresh-name "_npl_arguments_"))))
+        (cons 212
+          (cons arguments
+            (cons
+              (cons (cons (control-symbol "npl_list_to_values")
+                          (cons arguments ()))
+                    ())
+              ()))))
+      (let ((params (control-transfer-params (control-transfer-arity name) ())))
+        (cons 212
+          (cons params
+            (cons
+              (cons (cons (control-symbol name) params) ())
+              ()))))))
 
 (define (control-transfer-arity name)
   (if (string=? name "dynamic-wind") 3
       (if (string=? name "call-with-values") 2
           (if (string=? name "with-exception-handler") 2
               (if (string=? name "virtual-thread-yield!") 0 1)))))
-
-(define (control-transfer-operands arguments count acc)
-  (if (= count 0)
-      (rev acc)
-      (control-transfer-operands
-        (cons (control-symbol "cdr") (cons arguments ()))
-        (- count 1)
-        (cons (cons (control-symbol "car") (cons arguments ())) acc))))
 
 (define (control-transform-simple expression)
   (cond

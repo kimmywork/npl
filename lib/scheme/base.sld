@@ -108,4 +108,18 @@
   (include "ordered-chain.scm"
            "integer.scm" "rational.scm" "complex.scm" "real.scm" "list.scm"
            "vector.scm" "string.scm"
-           "error.scm" "text-io.scm"))
+           "error.scm" "text-io.scm")
+  (begin
+    (define (make-parameter value . rest)
+      (cond
+        ((null? rest) (npl_make_parameter '() value))
+        ((null? (cdr rest))
+         (let ((converter (car rest)))
+           (call-with-values
+             (lambda () (converter value))
+             (lambda (converted)
+               (npl_make_parameter converter converted)))))
+        (else (error "make-parameter: too many arguments"))))
+    (define (make-promise value) (npl_promise_op 0 value))
+    (define (promise? value) (npl_promise_op 1 value))
+    (define (force value) ((npl_promise_op 0 value)))))

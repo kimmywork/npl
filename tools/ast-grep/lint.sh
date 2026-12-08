@@ -7,10 +7,11 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OS=$(uname -s)
 ARCH=$(uname -m)
 case "$OS:$ARCH" in
-    Linux:x86_64)  LIB="$ROOT/.cache/ast-grep/scheme-linux-x86_64.so" ;;
-    Darwin:arm64)  LIB="$ROOT/.cache/ast-grep/scheme-macos-arm64.dylib" ;;
-    Darwin:x86_64) LIB="$ROOT/.cache/ast-grep/scheme-macos-x86_64.dylib" ;;
-    *)             LIB="" ;;
+    Linux:x86_64)              LIB="$ROOT/.cache/ast-grep/scheme-linux-x86_64.so" ;;
+    Linux:aarch64|Linux:arm64) LIB="$ROOT/.cache/ast-grep/scheme-linux-aarch64.so" ;;
+    Darwin:arm64)              LIB="$ROOT/.cache/ast-grep/scheme-macos-arm64.dylib" ;;
+    Darwin:x86_64)             LIB="$ROOT/.cache/ast-grep/scheme-macos-x86_64.dylib" ;;
+    *)                         LIB="" ;;
 esac
 
 if [ -n "$LIB" ] && [ ! -f "$LIB" ]; then

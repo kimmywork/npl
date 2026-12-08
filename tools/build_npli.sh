@@ -48,18 +48,20 @@ NATIVE="$ROOT/build/lib/npl/native"
 case "$(uname -s)" in
     Darwin)
         extra=()
+        core_libs=(-lnpl_time -lnpl_unix)
         rpath=(-Wl,-rpath,@loader_path/../lib/npl
                -Wl,-rpath,@loader_path/../lib/npl/native)
         ;;
     *)
         extra=(-ldl -rdynamic)
+        core_libs=(-Wl,--no-as-needed -lnpl_time -lnpl_unix -Wl,--as-needed)
         rpath=(-Wl,-rpath,'$ORIGIN/../lib/npl'
                -Wl,-rpath,'$ORIGIN/../lib/npl/native')
         ;;
 esac
 "${NPL_CC:-${CC:-cc}}" -o "$OUTPUT" "$work/repl.o" \
     -L"$RUNTIME_DIR" -lnpl_runtime \
-    -L"$NATIVE" -lnpl_time -lnpl_unix "${rpath[@]}" \
+    -L"$NATIVE" "${core_libs[@]}" "${rpath[@]}" \
     ${extra[@]+"${extra[@]}"} -lm
 # The pre-rename binary is no longer produced or used.
 rm -f "$ROOT/build/bin/npl-repl"

@@ -20,5 +20,5 @@ rule:
         field: arguments
         has:
           kind: field_identifier
-          regex: ^(st_size|st_ino|st_dev|st_blocks|st_rdev|st_blksize|st_atim|st_mtim|st_ctim|st_atimespec|st_mtimespec|st_ctimespec)$
+          regex: ^(st_size|st_ino|st_dev|st_blocks|st_rdev|st_blksize|st_atim|st_mtim|st_ctim|st_atimespec|st_mtimespec|st_ctimespec|st_atime|st_mtime|st_ctime|nFileSizeHigh|nFileSizeLow|dwLowDateTime|dwHighDateTime)$
           stopBy: end

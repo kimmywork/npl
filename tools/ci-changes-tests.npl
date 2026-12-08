@@ -15,6 +15,7 @@
   (test-equal "all-ci-suites enables libraries" #t (flag-of all "libraries"))
   (test-equal "all-ci-suites enables runtime" #t (flag-of all "runtime"))
   (test-equal "all-ci-suites enables toolchain" #t (flag-of all "toolchain"))
+  (test-equal "all-ci-suites enables fixed_point" #t (flag-of all "fixed_point"))
   (test-equal "all-ci-suites enables repl" #t (flag-of all "repl"))
   (test-equal "all-ci-suites enables compiler" #t (flag-of all "compiler"))
   (test-equal "all-ci-suites enables fixtures" #t (flag-of all "fixtures"))

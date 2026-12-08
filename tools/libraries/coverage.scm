@@ -160,16 +160,17 @@
     ; files) count.  Re-exports from a dependency have no local definition.
     (define (coverage-local-exports path)
       (let* ((parsed (parse-library path))
-             (exports (map export-internal-name (car parsed)))
+             (specs (car parsed))
              (body (car (cdr (cdr parsed))))
              (defs (definition-name-list
                      (collect-defs body (path-directory path)))))
-        (let loop ((rest exports) (out '()))
+        (let loop ((rest specs) (out '()))
           (if (null? rest)
               (reverse out)
-              (if (member (car rest) defs)
-                  (loop (cdr rest) (cons (car rest) out))
-                  (loop (cdr rest) out))))))
+              (let ((spec (car rest)))
+                (if (member (export-internal-name spec) defs)
+                    (loop (cdr rest) (cons (export-external-name spec) out))
+                    (loop (cdr rest) out)))))))
 
     (define COVERAGE-TARGET 80)
     (define COVERAGE-BASELINE "tools/libraries/coverage-baseline.scm")

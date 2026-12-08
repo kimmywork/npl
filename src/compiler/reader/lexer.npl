@@ -81,14 +81,20 @@
 (define (push-symbol s i acc)
   (let ((j (sym-run-end s i)))
     (let ((nm (substring s i j)))
-      (let ((value (npl_number_from_string nm)))
-        (if (eq? value #f)
-            (if (if (if (= (string-byte-ref s i) 43) #t (= (string-byte-ref s i) 45))
-                    (if (< (+ i 1) j) (lex-cls? (string-byte-ref s (+ i 1)) 6) #f)
-                    #f)
-                (fatal "invalid exact number")
-                (lex-loop s j (cons (symbol-token nm) acc)))
-            (lex-loop s j (cons (token 5 value) acc)))))))
+      (if (and (< j (string-length s))
+               (= (string-byte-ref s j) 124))
+          (let ((folded (if (cell-get LEX-FOLD-CASE)
+                            (npl_string_full_case nm 2)
+                            nm)))
+            (lex-bar-symbol s (+ j 1) (cons folded ()) acc 19))
+          (let ((value (npl_number_from_string nm)))
+            (if (eq? value #f)
+                (if (if (if (= (string-byte-ref s i) 43) #t (= (string-byte-ref s i) 45))
+                        (if (< (+ i 1) j) (lex-cls? (string-byte-ref s (+ i 1)) 6) #f)
+                        #f)
+                    (fatal "invalid exact number")
+                    (lex-loop s j (cons (symbol-token nm) acc)))
+                (lex-loop s j (cons (token 5 value) acc))))))))
 
 (define (step-token s i acc)
   (cond
@@ -248,7 +254,13 @@
   (if (not (< j (string-length s))) (fatal "bad # syntax"))
   (case (string-byte-ref s j)
     ((116) (lex-boolean s j "true" 8 acc))
+    ((84) (if (cell-get LEX-FOLD-CASE)
+              (lex-boolean s j "true" 8 acc)
+              (do-bad-char s j)))
     ((102) (lex-boolean s j "false" 9 acc))
+    ((70) (if (cell-get LEX-FOLD-CASE)
+              (lex-boolean s j "false" 9 acc)
+              (do-bad-char s j)))
     ((92) (lex-char s (+ j 1) acc))
     ((98 66 111 79 100 68 120 88 101 69 105 73)
      (push-radix-number s (- j 1) acc))
@@ -258,6 +270,9 @@
      (lex-loop s (+ j 1) (cons (token 18 ()) acc)))
     ((40) (lex-loop s (+ j 1) (cons (token 14 ()) acc)))
     ((117) (lex-bytevector-open s j acc))
+    ((85) (if (cell-get LEX-FOLD-CASE)
+              (lex-bytevector-open s j acc)
+              (do-bad-char s j)))
     ((58)
      (if (if (< (+ j 1) (string-length s))
              (= (string-byte-ref s (+ j 1)) 124)
@@ -280,11 +295,13 @@
 ;; #t / #true and #f / #false (R7RS 2.1).
 (define (lex-boolean s j long kind acc)
   (let ((end (sym-run-end s (+ j 1))))
-    (if (if (= end (+ j 1))
-            #t
-            (string=? (substring s j end) long))
-        (lex-loop s end (cons (token kind ()) acc))
-        (fatal "invalid boolean literal"))))
+    (let ((text (substring s j end)))
+      (let ((normalized (if (cell-get LEX-FOLD-CASE)
+                            (npl_string_full_case text 2)
+                            text)))
+        (if (or (= end (+ j 1)) (string=? normalized long))
+            (lex-loop s end (cons (token kind ()) acc))
+            (fatal "invalid boolean literal"))))))
 
 ;; Position after the |# that closes a nested #| comment (R7RS 2.2).
 (define (skip-block-comment s i depth)
@@ -460,6 +477,23 @@
   ; instead of repeatedly appending to a growing string (quadratic).
   (if (null? pieces) "" (apply string-append (rev pieces))))
 
+(define (lex-bar-symbol-tail s j out acc kind)
+  (if (not (< j (string-length s)))
+      (lex-loop s j (cons (token kind (concat-pieces out)) acc))
+      (let ((code (string-byte-ref s j)))
+        (cond
+          ((= code 124)
+           (lex-bar-symbol s (+ j 1) out acc kind))
+          ((or (lex-cls? code 7) (lex-cls? code 6))
+           (let ((end (sym-run-end s j)))
+             (let ((piece (substring s j end)))
+               (let ((folded (if (cell-get LEX-FOLD-CASE)
+                                 (npl_string_full_case piece 2)
+                                 piece)))
+                 (lex-bar-symbol-tail s end (cons folded out) acc kind)))))
+          (else
+           (lex-loop s j (cons (token kind (concat-pieces out)) acc)))))))
+
 ;; |...| symbols (R7RS 2.1): characters up to the closing bar, with the
 ;; string escapes \x..; \| \\ \n \t \r \a \b.
 (define (lex-bar-symbol s j out acc kind)
@@ -468,7 +502,7 @@
     (cond
       ; token 19: a |...| symbol, which is never the dot of a pair
       ((= code 124)
-       (lex-loop s (+ j 1) (cons (token kind (concat-pieces out)) acc)))
+       (lex-bar-symbol-tail s (+ j 1) out acc kind))
       ((= code 92)
        (if (not (< (+ j 1) (string-length s))) (fatal "unterminated |symbol|"))
        (let ((escaped (string-byte-ref s (+ j 1))))
@@ -619,51 +653,40 @@
       (if (= code 41) ")"
           (if (= code 91) "[" "]"))))
 
+(define (lexer-error-or-exit message)
+  (if (null? (cell-get FRONTEND-ERROR-HANDLER))
+      (begin
+        (display "nplc: " (current-error-port))
+        (display message (current-error-port))
+        (newline (current-error-port))
+        (exit 20))
+      (fatal message)))
+
 (define (paren-close-error code line col)
-  (begin
-    (display "nplc: unmatched " (current-error-port))
-    (display (paren-code-text code) (current-error-port))
-    (display " at line " (current-error-port))
-    (display line (current-error-port))
-    (display " col " (current-error-port))
-    (display col (current-error-port))
-    (newline (current-error-port))
-    (exit 20)))
+  (lexer-error-or-exit
+    (string-append "unmatched " (paren-code-text code)
+                   " at line " (number->string line)
+                   " col " (number->string col))))
 
 (define (paren-mismatch-error code line col open)
-  (begin
-    (display "nplc: mismatched " (current-error-port))
-    (display (paren-code-text code) (current-error-port))
-    (display " at line " (current-error-port))
-    (display line (current-error-port))
-    (display " col " (current-error-port))
-    (display col (current-error-port))
-    (display "; expected " (current-error-port))
-    (display (paren-code-text (if (= (car (cdr (cdr open))) 40) 41 93))
-             (current-error-port))
-    (display " for " (current-error-port))
-    (display (paren-code-text (car (cdr (cdr open)))) (current-error-port))
-    (display " at line " (current-error-port))
-    (display (car open) (current-error-port))
-    (display " col " (current-error-port))
-    (display (car (cdr open)) (current-error-port))
-    (newline (current-error-port))
-    (exit 20)))
+  (lexer-error-or-exit
+    (string-append "mismatched " (paren-code-text code)
+                   " at line " (number->string line)
+                   " col " (number->string col)
+                   "; expected "
+                   (paren-code-text (if (= (car (cdr (cdr open))) 40) 41 93))
+                   " for " (paren-code-text (car (cdr (cdr open))))
+                   " at line " (number->string (car open))
+                   " col " (number->string (car (cdr open))))))
 
 (define (paren-open-error open)
-  (begin
-    (display "nplc: unmatched " (current-error-port))
-    (display (paren-code-text (car (cdr (cdr open)))) (current-error-port))
-    (display " at line " (current-error-port))
-    (display (car open) (current-error-port))
-    (display " col " (current-error-port))
-    (display (car (cdr open)) (current-error-port))
-    (display "; expected " (current-error-port))
-    (display (paren-code-text (if (= (car (cdr (cdr open))) 40) 41 93))
-             (current-error-port))
-    (display " before end of input" (current-error-port))
-    (newline (current-error-port))
-    (exit 20)))
+  (lexer-error-or-exit
+    (string-append "unmatched " (paren-code-text (car (cdr (cdr open))))
+                   " at line " (number->string (car open))
+                   " col " (number->string (car (cdr open)))
+                   "; expected "
+                   (paren-code-text (if (= (car (cdr (cdr open))) 40) 41 93))
+                   " before end of input")))
 
 ; The line and column of byte INDEX, scanning from the start of the source.
 (define (bad-char-position s index line col)
@@ -676,20 +699,22 @@
 
 (define (do-bad-char s index)
   (let ((position (bad-char-position s index 1 1)))
-    (display "nplc: bad character byte " (current-error-port))
-    (display (string-byte-ref s index) (current-error-port))
-    (display " at line " (current-error-port))
-    (display (car position) (current-error-port))
-    (display " col " (current-error-port))
-    (display (car (cdr position)) (current-error-port))
-    (newline (current-error-port))
-    (if (if (= index 1)
-            (if (= (string-byte-ref s 0) 35)
-                (= (string-byte-ref s index) 33)
-                #f)
-            #f)
-        (begin
-          (display "nplc: shebang lines are supported only by npli"
-                   (current-error-port))
-          (newline (current-error-port))))
-    (exit 20)))
+    (let ((message
+            (string-append "bad character byte "
+                           (number->string (string-byte-ref s index))
+                           " at line " (number->string (car position))
+                           " col " (number->string (car (cdr position))))))
+      (if (null? (cell-get FRONTEND-ERROR-HANDLER))
+          (begin
+            (display "nplc: " (current-error-port))
+            (display message (current-error-port))
+            (newline (current-error-port))
+            (if (and (= index 1)
+                     (= (string-byte-ref s 0) 35)
+                     (= (string-byte-ref s index) 33))
+                (begin
+                  (display "nplc: shebang lines are supported only by npli"
+                           (current-error-port))
+                  (newline (current-error-port))))
+            (exit 20))
+          (fatal message)))))

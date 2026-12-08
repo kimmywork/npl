@@ -13,7 +13,7 @@
 (bag? npl/data/bag npl/data/collection)
 (call/cc npl/control primitive)
 (set! npl/control/fluids primitive)
-(make-parameter npl/control/parameters primitive)
+(make-parameter npl/control/parameters scheme/base)
 (call-with-current-continuation npl/control primitive)
 (current-time npl/thread npl/time)
 (time? npl/thread npl/time)

@@ -209,8 +209,16 @@
     (define (bag-remove predicate bag-value)
       (bag-filter (lambda (element) (not (predicate element))) bag-value))
     (define (bag-remove! . args) (apply bag-remove args))
-    (define (bag-partition predicate bag)
-      (values (bag-filter predicate bag) (bag-remove predicate bag)))
+    (define (bag-partition predicate bag-value)
+      (let ((yes (bag (bag-key-comparator bag-value)))
+            (no (bag (bag-key-comparator bag-value))))
+        (bag-for-each-unique
+          (lambda (element count)
+            (if (predicate element)
+                (bag-increment! yes element count)
+                (bag-increment! no element count)))
+          bag-value)
+        (values yes no)))
     (define (bag-partition! . args) (apply bag-partition args))
 
     (define (bag-copy bag)

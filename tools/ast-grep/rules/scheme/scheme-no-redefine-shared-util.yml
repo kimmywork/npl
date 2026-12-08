@@ -18,6 +18,9 @@ files:
   - lib/**/*.sld
   - lib/**/*.scm
   - src/**/*.npl
+  - tools/**/*.sld
+  - tools/**/*.scm
+  - tools/**/*.npl
 ignores:
   - lib/npl/util.sld
   - lib/npl/test/util.sld
@@ -33,10 +36,15 @@ rule:
         kind: symbol
         regex: ^define$
         nthChild: 1
-    - has:
-        kind: list
-        nthChild: 2
-        has:
-          kind: symbol
-          nthChild: 1
-          regex: ^(path-separator\?|path-sep\?|path-join|join-path|path-dir|path-directory|path-normalize|normalize-path|path-root|path-prefix|absolute-path\?|path-absolute\?|exact-natural\?|read-text-file|write-text|text-lines|file-size|file-empty\?|file-equal\?|trim-newline|remove-tree)$
+    - any:
+        - has:
+            kind: list
+            nthChild: 2
+            has:
+              kind: symbol
+              nthChild: 1
+              regex: ^(path-separator\?|path-sep\?|path-join|join-path|path-dir|path-directory|path-normalize|normalize-path|path-root|path-prefix|absolute-path\?|path-absolute\?|exact-natural\?|read-text-file|write-text|text-lines|file-size|file-empty\?|file-equal\?|trim-newline|remove-tree)$
+        - has:
+            kind: symbol
+            nthChild: 2
+            regex: ^(path-separator\?|path-sep\?|path-join|join-path|path-dir|path-directory|path-normalize|normalize-path|path-root|path-prefix|absolute-path\?|path-absolute\?|exact-natural\?|read-text-file|write-text|text-lines|file-size|file-empty\?|file-equal\?|trim-newline|remove-tree)$

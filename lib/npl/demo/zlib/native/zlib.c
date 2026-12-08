@@ -19,7 +19,8 @@ static const NplBytevector *bytevector_arg(NplVal value)
 
 static NplBytevector *bytevector_mutable(NplVal value)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_BYTEVECTOR)
+    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_BYTEVECTOR ||
+        (npl_header(value)->flags & NPL_FLAG_LITERAL))
         return NULL;
     return (NplBytevector *)npl_header(value);
 }

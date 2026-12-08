@@ -105,6 +105,8 @@ NplVal npl_read_curly_infix(NplDatumReader *reader)
         if (code == '.') {
             (void)npl_reader_get(reader);
             if (npl_datum_delimiter(npl_reader_peek(reader))) {
+                if (count == 0)
+                    npl_read_error("misplaced dot in curly-infix list");
                 npl_reader_skip_space(reader);
                 NplVal tail = npl_read_datum_inner(reader, 0);
                 npl_gc_root(&tail);

@@ -40,6 +40,23 @@ static char *unix_path(NplVal value, const char *who)
     return npl_c_string_internal(npl_require_bytes_internal(value, who));
 }
 
+static int64_t unix_require_fixnum(NplVal value, const char *who)
+{
+    if (!npl_is_fixnum(value))
+        npl_primitive_error(who, "expected an exact integer", value);
+    return npl_fixnum_value(value);
+}
+
+static void unix_cleanup_glob(void *argument)
+{
+    globfree((glob_t *)argument);
+}
+
+static void unix_cleanup_dir(void *argument)
+{
+    closedir((DIR *)argument);
+}
+
 /* Raise a posix error object; the runtime owns the layout and the symbolic
  * errno name (runtime/error.c). */
 static void unix_raise(const char *who, int code, NplVal irritant)
@@ -72,12 +89,14 @@ NplVal npl_unix_glob(NplVal pattern_value)
                             pattern_value);
     {
         NplVal result = npl_nil();
+        npl_cleanup_push(unix_cleanup_glob, &matches);
         npl_gc_root(&result);
         for (size_t index = matches.gl_pathc; index > 0; index--)
             result = npl_cons(
                 npl_string(matches.gl_pathv[index - 1],
                            (uint32_t)strlen(matches.gl_pathv[index - 1])),
                 result);
+        npl_cleanup_pop();
         globfree(&matches);
         npl_gc_unroot(&result);
         return result;
@@ -192,15 +211,14 @@ NplVal npl_unix_directory_files(NplVal path_value, NplVal dotfiles_value)
 {
     char *path = unix_path(path_value, "directory-files");
     DIR *directory = opendir(path);
+    int open_code = errno;
+    free(path);
     NplVal result = npl_nil();
     NplVal head;
     struct dirent *entry;
     int include_dotfiles = npl_is_true(dotfiles_value);
-    if (!directory) {
-        int code = errno;
-        free(path);
-        unix_raise("directory-files", code, path_value);
-    }
+    if (!directory) unix_raise("directory-files", open_code, path_value);
+    npl_cleanup_push(unix_cleanup_dir, directory);
     npl_gc_root(&result);
     while ((entry = readdir(directory)) != NULL) {
         if (strcmp(entry->d_name, ".") == 0 ||
@@ -212,8 +230,8 @@ NplVal npl_unix_directory_files(NplVal path_value, NplVal dotfiles_value)
                                      (uint32_t)strlen(entry->d_name)),
                           result);
     }
+    npl_cleanup_pop();
     closedir(directory);
-    free(path);
     /* readdir returns reverse order; reverse the list for deterministic
      * output without exposing readdir's filesystem order. */
     {
@@ -280,8 +298,9 @@ static NplVal unix_fixnum_result(const char *who, int status, int code,
 
 NplVal npl_unix_create_directory(NplVal path, NplVal mode)
 {
+    mode_t mode_bits = (mode_t)unix_require_fixnum(mode, "create-directory");
     char *name = unix_path(path, "create-directory");
-    int status = mkdir(name, (mode_t)npl_fixnum_value(mode));
+    int status = mkdir(name, mode_bits);
     int code = errno;
     free(name);
     return unix_fixnum_result("create-directory", status, code, path);
@@ -289,8 +308,9 @@ NplVal npl_unix_create_directory(NplVal path, NplVal mode)
 
 NplVal npl_unix_create_fifo(NplVal path, NplVal mode)
 {
+    mode_t mode_bits = (mode_t)unix_require_fixnum(mode, "create-fifo");
     char *name = unix_path(path, "create-fifo");
-    int status = mkfifo(name, (mode_t)npl_fixnum_value(mode));
+    int status = mkfifo(name, mode_bits);
     int code = errno;
     free(name);
     return unix_fixnum_result("create-fifo", status, code, path);
@@ -299,7 +319,9 @@ NplVal npl_unix_create_fifo(NplVal path, NplVal mode)
 NplVal npl_unix_create_hard_link(NplVal old_path, NplVal new_path)
 {
     char *old_name = unix_path(old_path, "create-hard-link");
+    npl_cleanup_push(free, old_name);
     char *new_name = unix_path(new_path, "create-hard-link");
+    npl_cleanup_pop();
     int status = link(old_name, new_name);
     int code = errno;
     free(old_name);
@@ -310,7 +332,9 @@ NplVal npl_unix_create_hard_link(NplVal old_path, NplVal new_path)
 NplVal npl_unix_create_symlink(NplVal old_path, NplVal new_path)
 {
     char *old_name = unix_path(old_path, "create-symlink");
+    npl_cleanup_push(free, old_name);
     char *new_name = unix_path(new_path, "create-symlink");
+    npl_cleanup_pop();
     int status = symlink(old_name, new_name);
     int code = errno;
     free(old_name);
@@ -333,7 +357,9 @@ NplVal npl_unix_read_symlink(NplVal path_value)
 NplVal npl_unix_rename_file(NplVal old_path, NplVal new_path)
 {
     char *old_name = unix_path(old_path, "rename-file");
+    npl_cleanup_push(free, old_name);
     char *new_name = unix_path(new_path, "rename-file");
+    npl_cleanup_pop();
     int status = rename(old_name, new_name);
     int code = errno;
     free(old_name);
@@ -343,9 +369,10 @@ NplVal npl_unix_rename_file(NplVal old_path, NplVal new_path)
 
 NplVal npl_unix_set_file_owner(NplVal path, NplVal uid, NplVal gid)
 {
+    uid_t owner = (uid_t)unix_require_fixnum(uid, "set-file-owner");
+    gid_t group = (gid_t)unix_require_fixnum(gid, "set-file-owner");
     char *name = unix_path(path, "set-file-owner");
-    int status = chown(name, (uid_t)npl_fixnum_value(uid),
-                       (gid_t)npl_fixnum_value(gid));
+    int status = chown(name, owner, group);
     int code = errno;
     free(name);
     return unix_fixnum_result("set-file-owner", status, code, path);
@@ -353,8 +380,9 @@ NplVal npl_unix_set_file_owner(NplVal path, NplVal uid, NplVal gid)
 
 NplVal npl_unix_set_file_mode(NplVal path, NplVal mode)
 {
+    mode_t mode_bits = (mode_t)unix_require_fixnum(mode, "set-file-mode");
     char *name = unix_path(path, "set-file-mode");
-    int status = chmod(name, (mode_t)npl_fixnum_value(mode));
+    int status = chmod(name, mode_bits);
     int code = errno;
     free(name);
     return unix_fixnum_result("set-file-mode", status, code, path);
@@ -425,7 +453,9 @@ NplVal npl_unix_real_path(NplVal path_value)
     free(path);
     if (!resolved) unix_raise("real-path", code, path_value);
     {
+        npl_cleanup_push(free, resolved);
         NplVal result = npl_string(resolved, (uint32_t)strlen(resolved));
+        npl_cleanup_pop();
         free(resolved);
         return result;
     }
@@ -464,18 +494,19 @@ NplVal npl_unix_create_temp_file(NplVal prefix_value)
     if (!template) npl_runtime_oom_internal();
     memcpy(template, prefix, length);
     memcpy(template + length, "XXXXXX", 7);
+    free(prefix);
     descriptor = mkstemp(template);
     if (descriptor < 0) {
         int code = errno;
         free(template);
-        free(prefix);
         unix_raise("create-temp-file", code, prefix_value);
     }
     close(descriptor);
     {
+        npl_cleanup_push(free, template);
         NplVal result = npl_string(template, (uint32_t)strlen(template));
+        npl_cleanup_pop();
         free(template);
-        free(prefix);
         return result;
     }
 }
@@ -489,7 +520,7 @@ NplVal npl_unix_umask(void)
 
 NplVal npl_unix_set_umask(NplVal mask)
 {
-    umask((mode_t)npl_fixnum_value(mask));
+    umask((mode_t)unix_require_fixnum(mask, "set-file-mode-creation-mask!"));
     return npl_unspecified();
 }
 
@@ -517,9 +548,10 @@ NplVal npl_unix_pid(void)
 
 NplVal npl_unix_nice(NplVal delta)
 {
+    int adjust = (int)unix_require_fixnum(delta, "nice");
     int value;
     errno = 0;
-    value = nice((int)npl_fixnum_value(delta));
+    value = nice(adjust);
     if (value == -1 && errno != 0)
         unix_raise("nice", errno, delta);
     return npl_fixnum(value);
@@ -536,6 +568,7 @@ NplVal npl_unix_getgroups(void)
     gid_t *groups;
     NplVal result = npl_nil();
     if (count < 0) unix_raise("user-supplementary-gids", errno, npl_nil());
+    if (count == 0) return npl_nil();
     groups = (gid_t *)malloc(sizeof(gid_t) * (size_t)count);
     if (!groups) npl_runtime_oom_internal();
     if (getgroups(count, groups) < 0) {
@@ -543,11 +576,13 @@ NplVal npl_unix_getgroups(void)
         free(groups);
         unix_raise("user-supplementary-gids", code, npl_nil());
     }
+    npl_cleanup_push(free, groups);
     npl_gc_root(&result);
     while (count > 0) {
         count--;
         result = npl_cons(npl_fixnum((int64_t)groups[count]), result);
     }
+    npl_cleanup_pop();
     free(groups);
     npl_gc_unroot(&result);
     return result;
@@ -561,16 +596,38 @@ static NplVal unix_string_or_empty(const char *text)
 
 NplVal npl_unix_user_info(NplVal key)
 {
-    struct passwd *entry;
-    NplVal fields[6];
-    if (npl_is_fixnum(key))
-        entry = getpwuid((uid_t)npl_fixnum_value(key));
-    else {
-        char *name = unix_path(key, "user-info");
-        entry = getpwnam(name);
-        free(name);
+    struct passwd pwd;
+    struct passwd *entry = NULL;
+    size_t bufsize = 1024;
+    char *buffer = NULL;
+    char *name = NULL;
+    int is_uid = npl_is_fixnum(key);
+    uid_t uid = is_uid ? (uid_t)npl_fixnum_value(key) : 0;
+    if (!is_uid) name = unix_path(key, "user-info");
+    for (;;) {
+        char *next = (char *)realloc(buffer, bufsize);
+        if (!next) {
+            free(buffer);
+            free(name);
+            npl_runtime_oom_internal();
+        }
+        buffer = next;
+        int rc = is_uid ? getpwuid_r(uid, &pwd, buffer, bufsize, &entry)
+                        : getpwnam_r(name, &pwd, buffer, bufsize, &entry);
+        if (rc == ERANGE && bufsize < (1u << 20)) {
+            bufsize *= 2;
+            continue;
+        }
+        if (rc != 0) entry = NULL;
+        break;
     }
-    if (!entry) return npl_false();
+    free(name);
+    if (!entry) {
+        free(buffer);
+        return npl_false();
+    }
+    npl_cleanup_push(free, buffer);
+    NplVal fields[6];
     for (int i = 0; i < 6; i++) {
         fields[i] = npl_false();
         npl_gc_root(&fields[i]);
@@ -583,21 +640,45 @@ NplVal npl_unix_user_info(NplVal key)
     fields[5] = unix_string_or_empty(entry->pw_gecos);
     NplVal result = npl_make_vector(6, fields);
     for (int i = 5; i >= 0; i--) npl_gc_unroot(&fields[i]);
+    npl_cleanup_pop();
+    free(buffer);
     return result;
 }
 
 NplVal npl_unix_group_info(NplVal key)
 {
-    struct group *entry;
-    NplVal fields[2];
-    if (npl_is_fixnum(key))
-        entry = getgrgid((gid_t)npl_fixnum_value(key));
-    else {
-        char *name = unix_path(key, "group-info");
-        entry = getgrnam(name);
-        free(name);
+    struct group grp;
+    struct group *entry = NULL;
+    size_t bufsize = 1024;
+    char *buffer = NULL;
+    char *name = NULL;
+    int is_gid = npl_is_fixnum(key);
+    gid_t gid = is_gid ? (gid_t)npl_fixnum_value(key) : 0;
+    if (!is_gid) name = unix_path(key, "group-info");
+    for (;;) {
+        char *next = (char *)realloc(buffer, bufsize);
+        if (!next) {
+            free(buffer);
+            free(name);
+            npl_runtime_oom_internal();
+        }
+        buffer = next;
+        int rc = is_gid ? getgrgid_r(gid, &grp, buffer, bufsize, &entry)
+                        : getgrnam_r(name, &grp, buffer, bufsize, &entry);
+        if (rc == ERANGE && bufsize < (1u << 20)) {
+            bufsize *= 2;
+            continue;
+        }
+        if (rc != 0) entry = NULL;
+        break;
     }
-    if (!entry) return npl_false();
+    free(name);
+    if (!entry) {
+        free(buffer);
+        return npl_false();
+    }
+    npl_cleanup_push(free, buffer);
+    NplVal fields[2];
     for (int i = 0; i < 2; i++) {
         fields[i] = npl_false();
         npl_gc_root(&fields[i]);
@@ -606,14 +687,16 @@ NplVal npl_unix_group_info(NplVal key)
     fields[1] = npl_fixnum((int64_t)entry->gr_gid);
     NplVal result = npl_make_vector(2, fields);
     for (int i = 1; i >= 0; i--) npl_gc_unroot(&fields[i]);
+    npl_cleanup_pop();
+    free(buffer);
     return result;
 }
 
 NplVal npl_unix_time(NplVal kind)
 {
     struct timespec value;
-    clockid_t clock = npl_fixnum_value(kind) ? CLOCK_MONOTONIC
-                                             : CLOCK_REALTIME;
+    clockid_t clock = unix_require_fixnum(kind, "time") ? CLOCK_MONOTONIC
+                                                        : CLOCK_REALTIME;
     NplVal fields[2];
     if (clock_gettime(clock, &value) != 0)
         unix_raise("time", errno, kind);
@@ -625,7 +708,9 @@ NplVal npl_unix_time(NplVal kind)
 NplVal npl_unix_set_environment(NplVal name_value, NplVal value_value)
 {
     char *name = unix_path(name_value, "set-environment-variable!");
+    npl_cleanup_push(free, name);
     char *value = unix_path(value_value, "set-environment-variable!");
+    npl_cleanup_pop();
     int status = setenv(name, value, 1);
     int code = errno;
     /* libc caches the TZ database; localtime/mktime do not pick up a new
@@ -704,13 +789,32 @@ NplVal npl_unix_open_file(NplVal path_value, NplVal kind_value,
         if (bits & 8) flags |= O_NOFOLLOW;
         if (bits & 16) flags |= O_TRUNC;
     }
+    if (!npl_is_fixnum(mode_value)) {
+        free(path);
+        npl_primitive_error("open-file", "expected integer mode", mode_value);
+    }
+    int vbuf_mode;
+    if (unix_symbol_is(buffering_value, "buffer-none"))
+        vbuf_mode = _IONBF;
+    else if (unix_symbol_is(buffering_value, "buffer-line"))
+        vbuf_mode = _IOLBF;
+    else if (unix_symbol_is(buffering_value, "buffer-block"))
+        vbuf_mode = _IOFBF;
+    else {
+        free(path);
+        npl_primitive_error("open-file", "invalid buffer mode",
+                            buffering_value);
+    }
     descriptor = open(path, flags, (mode_t)npl_fixnum_value(mode_value));
     {
         int code = errno;
         free(path);
         if (descriptor < 0) unix_raise("open-file", code, path_value);
     }
-    return npl_port_from_fd(descriptor, input, output, textual);
+    NplVal port = npl_port_from_fd(descriptor, input, output, textual);
+    NplPort *port_box = (NplPort *)npl_header(port);
+    if (port_box->stream) setvbuf(port_box->stream, NULL, vbuf_mode, 0);
+    return port;
 }
 
 NplVal npl_unix_fd_port(NplVal fd_value, NplVal kind_value)

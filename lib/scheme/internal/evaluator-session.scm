@@ -102,12 +102,13 @@
 
 (define (eval-expand expression environment)
   (let ((previous (car EVAL-EXPANSION-ENVIRONMENT)))
-    (set-car! EVAL-EXPANSION-ENVIRONMENT environment)
-    (let ((forms (frontend-expand-datum
-                   (eval-environment-frontend-session environment)
-                   expression)))
-      (set-car! EVAL-EXPANSION-ENVIRONMENT previous)
-      forms)))
+    (dynamic-wind
+      (lambda () (set-car! EVAL-EXPANSION-ENVIRONMENT environment))
+      (lambda ()
+        (frontend-expand-datum
+          (eval-environment-frontend-session environment)
+          expression))
+      (lambda () (set-car! EVAL-EXPANSION-ENVIRONMENT previous)))))
 
 ; (procedure . opcode) for (scheme base)'s numeric procedures, as bound by
 ; eval-bind-native!; opcodes follow eval-make-fast-2.
@@ -240,23 +241,39 @@
     (eval-environment-set-mutable! environment #f)
     environment))
 
-(define (eval-definition-form? expression)
-  (if (pair? expression)
-      (memq (car expression) '(define define-syntax define-values
-                               define-record-type import begin-for-syntax))
-      #f))
+(define (eval-definition-head? head)
+  (memq head '(define define-syntax define-values define-record-type
+               import begin-for-syntax for-syntax
+               define-c-primitive define-c-struct define-c-function
+               define-native-package)))
 
 ; A value binding shadows a definition keyword: the shared frontend resolves
 ; the head binding before treating a form as a phase/definition form (as
-; head-is-core? does for compiled code).  Rejecting by raw head symbol would
-; make (begin-for-syntax 1 2) an immutable-environment error in a frozen
-; environment that imports begin-for-syntax as a procedure.
+; head-is-core? does for compiled code).  Also inspect (begin ...) forms
+; recursively so (begin (define-syntax ...)) cannot bypass immutability.
 (define (eval-frozen-definition? expression environment)
-  (if (eval-definition-form? expression)
-      (not (frontend-head-value-bound?
-             (eval-environment-frontend-session environment)
-             (symbol->string (car expression))))
-      #f))
+  (if (not (pair? expression))
+      #f
+      (let ((head (car expression))
+            (session (eval-environment-frontend-session environment)))
+        (cond
+          ((and (symbol? head) (eval-definition-head? head))
+           (not (frontend-head-value-bound? session (symbol->string head))))
+          ((and (eq? head 'begin)
+                (not (frontend-head-value-bound? session "begin")))
+           (let loop ((rest (cdr expression)))
+             (cond
+               ((not (pair? rest)) #f)
+               ((eval-frozen-definition? (car rest) environment) #t)
+               (else (loop (cdr rest))))))
+          (else #f)))))
+
+(define (eval-contains-top-define? forms)
+  (let loop ((rest forms))
+    (cond
+      ((null? rest) #f)
+      ((and (pair? (car rest)) (eq? (car (car rest)) 204)) #t)
+      (else (loop (cdr rest))))))
 
 ; Every value of the last form is returned (it runs in tail position).
 (define (eval-run-forms forms environment)
@@ -282,7 +299,11 @@
 (define (eval-frozen-expression expression environment)
   (if (eval-frozen-definition? expression environment)
       (error "eval: immutable environment")
-      (eval-expanded (eval-expand expression environment) environment)))
+      (let ((forms (eval-expand expression environment)))
+        (if (and (not (frontend-error? forms))
+                 (eval-contains-top-define? forms))
+            (error "eval: immutable environment")
+            (eval-expanded forms environment)))))
 
 (define (eval-in-environment expression environment)
   (if (eval-environment? environment)

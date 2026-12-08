@@ -97,11 +97,8 @@
       (letrec
           ((constant-stream
             (stream-lambda (items)
-              (if (null? (cdr items))
-                  (stream-cons (car items) (constant-stream items))
-                  (stream-cons (car items)
-                               (constant-stream
-                                (append (cdr items) (list (car items)))))))))
+              (let ((rest (if (null? (cdr items)) objects (cdr items))))
+                (stream-cons (car items) (constant-stream rest))))))
         (constant-stream objects))))
 
 (define (stream-drop count stream)

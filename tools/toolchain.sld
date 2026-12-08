@@ -13,7 +13,7 @@
           (npl process)
           (npl unix)
           (only (npl test util) read-text-file write-text text-lines
-                file-equal? with-directory)
+                file-equal? with-directory trim-newline remove-tree)
           (only (npl test expect) run-fixture-directory))
     (include "toolchain/install.scm")
   (begin
@@ -36,13 +36,6 @@
     (define (cleanup-file path)
       (if (file-exists? path) (delete-file path) #f))
 
-    (define (trim-trailing-newline text)
-      (if (= (string-length text) 0)
-          text
-          (if (char=? (string-ref text (- (string-length text) 1)) #\newline)
-              (substring text 0 (- (string-length text) 1))
-              text)))
-
     (define (toolchain-skip-build?)
       (let ((value (get-environment-variable "NPL_NO_BUILD")))
         (if value (string=? value "1") #f)))
@@ -52,70 +45,70 @@
             (work (make-temporary-directory))
             (nursery (get-environment-variable "NPL_GC_NURSERY_BYTES"))
             (verify (get-environment-variable "NPL_GC_VERIFY")))
-        (let ((built (if (toolchain-skip-build?)
-                         (file-exists? (string-append build "/runtime/gc_stress"))
-                         (if (= (run-command "cmake" "-S" root "-B" build
-                                             "-G" "Ninja") 0)
-                             (= (run-command "ninja" "-C" build "gc_stress") 0)
-                             #f))))
-          (if (not built)
-              (begin
-                (display "gc_stress build failed")
-                (newline)
-                #f)
-              (let* ((first-out (path-join work "first.out"))
-                     (first-err (path-join work "first.err"))
-                     (first-status
-                       (run-process* (list (string-append build
-                                                             "/runtime/gc_stress"))
-                                        #f first-out first-err))
-                     (first-text (read-text-file first-out))
-                     (first-ok
-                       (if (= first-status 0)
-                           (string-contains first-text
-                                             "PASS: 1000000 allocations")
-                           #f)))
-                (display first-text)
-                (set-environment-variable! "NPL_GC_NURSERY_BYTES" "65536")
-                (set-environment-variable! "NPL_GC_VERIFY" "1")
-                (let* ((second-out (path-join work "second.out"))
-                       (second-err (path-join work "second.err"))
-                       (second-status
-                         (run-process* (list (string-append build
-                                                               "/runtime/gc_stress"))
-                                          #f second-out second-err))
-                       (second-text (read-text-file second-out))
-                       (second-ok
-                         (if (= second-status 0)
-                             (if (string-contains second-text
-                                                   "PASS: 1000000 allocations")
+        (dynamic-wind
+          (lambda () #f)
+          (lambda ()
+            (let ((built (if (toolchain-skip-build?)
+                             (file-exists? (string-append build "/runtime/gc_stress"))
+                             (if (= (run-command "cmake" "-S" root "-B" build
+                                                 "-G" "Ninja") 0)
+                                 (= (run-command "ninja" "-C" build "gc_stress") 0)
+                                 #f))))
+              (if (not built)
+                  (begin
+                    (display "gc_stress build failed")
+                    (newline)
+                    #f)
+                  (let* ((first-out (path-join work "first.out"))
+                         (first-err (path-join work "first.err"))
+                         (first-status
+                           (run-process* (list (string-append build
+                                                              "/runtime/gc_stress"))
+                                         #f first-out first-err))
+                         (first-text (read-text-file first-out))
+                         (first-ok
+                           (if (= first-status 0)
+                               (string-contains first-text
+                                                "PASS: 1000000 allocations")
+                               #f)))
+                    (display first-text)
+                    (set-environment-variable! "NPL_GC_NURSERY_BYTES" "65536")
+                    (set-environment-variable! "NPL_GC_VERIFY" "1")
+                    (let* ((second-out (path-join work "second.out"))
+                           (second-err (path-join work "second.err"))
+                           (second-status
+                             (run-process* (list (string-append build
+                                                                "/runtime/gc_stress"))
+                                           #f second-out second-err))
+                           (second-text (read-text-file second-out))
+                           (second-ok
+                             (if (= second-status 0)
                                  (if (string-contains second-text
-                                                       " minor collections")
-                                     (if (string-contains
-                                           second-text ", 0 minor collections")
-                                         #f
-                                         #t)
+                                                      "PASS: 1000000 allocations")
+                                     (if (string-contains second-text
+                                                          " minor collections")
+                                         (if (string-contains
+                                               second-text ", 0 minor collections")
+                                             #f
+                                             #t)
+                                         #f)
                                      #f)
-                                 #f)
-                             #f)))
-                  (display second-text)
-                  (if nursery
-                      (set-environment-variable! "NPL_GC_NURSERY_BYTES" nursery)
-                      (delete-environment-variable! "NPL_GC_NURSERY_BYTES"))
-                  (if verify
-                      (set-environment-variable! "NPL_GC_VERIFY" verify)
-                      (delete-environment-variable! "NPL_GC_VERIFY"))
-                  (cleanup-file first-out)
-                  (cleanup-file first-err)
-                  (cleanup-file second-out)
-                  (cleanup-file second-err)
-                  (delete-directory work)
-                  (if (if first-ok second-ok #f)
-                      (begin
-                        (display "runtime GC: PASS")
-                        (newline)
-                        #t)
-                      #f)))))))
+                                 #f)))
+                      (display second-text)
+                      (if (and first-ok second-ok)
+                          (begin
+                            (display "runtime GC: PASS")
+                            (newline)
+                            #t)
+                          #f))))))
+          (lambda ()
+            (if nursery
+                (set-environment-variable! "NPL_GC_NURSERY_BYTES" nursery)
+                (delete-environment-variable! "NPL_GC_NURSERY_BYTES"))
+            (if verify
+                (set-environment-variable! "NPL_GC_VERIFY" verify)
+                (delete-environment-variable! "NPL_GC_VERIFY"))
+            (remove-tree work)))))
 
     (define (check-runtime-threads root)
       (let* ((build (string-append root "/build"))
@@ -440,16 +433,6 @@
       (newline)
       #f)
 
-    (define (delete-tree directory)
-      (let loop ((names (directory-files directory #t)))
-        (if (null? names)
-            (delete-directory directory)
-            (let ((path (path-join directory (car names))))
-              (if (file-info-directory? (file-info path #f))
-                  (delete-tree path)
-                  (delete-file path))
-              (loop (cdr names))))))
-
     (define (with-tempdir directory thunk)
       (let ((saved (get-environment-variable "TMPDIR")))
         (dynamic-wind
@@ -465,7 +448,7 @@
              (source (string-append root "/src/compiler/tests/driver-hello.npl"))
              (extension (string-append root "/src/compiler/tests/c-extension"))
              (runtime (string-append root "/build/lib/npl/libnpl_runtime.a"))
-             (version (trim-trailing-newline
+             (version (trim-newline
                         (read-text-file (string-append root "/VERSION"))))
              (work (make-temporary-directory))
              (space (path-join work "path with spaces"))
@@ -483,195 +466,217 @@
                 (display "driver check failed: ")
                 (display name)
                 (newline))))
-        (create-directory space)
-        (create-directory tmp)
-        (write-text expected "hello from nplc\n")
-        (let ((version-out (path-join work "version"))
-              (version-err (path-join work "version.err")))
-          (run-process* (list nplc "--version") #f version-out version-err)
-          (check "version"
-                 (string=? (trim-trailing-newline (read-text-file version-out))
-                           (string-append "nplc " version))))
-        (let* ((spaced-source (path-join space "source program.npl"))
-               (spaced-output (path-join space "native program")))
-          (write-text spaced-source (read-text-file source))
-          (with-tempdir tmp
-            (lambda ()
-              (check "spaced compile"
-                     (= (run-command nplc spaced-source "-o" spaced-output) 0))
-              (let ((out (path-join work "native.out")))
-                (run-process* (list spaced-output) #f out
-                                 (path-join work "native.err"))
-                (check "spaced output" (file-equal? expected out)))))
-          (with-tempdir tmp
-            (lambda ()
-              (with-directory
-                space
-                (lambda ()
-                  (check "default output"
-                         (= (run-command nplc "source program.npl") 0))))))
-          (let ((stem-out (path-join work "stem.out")))
-            (run-process* (list (path-join space "source program")) #f stem-out
-                             (path-join work "stem.err"))
-            (check "default stem output" (file-equal? expected stem-out)))
-          (let ((stdout-ssa (path-join work "stdout.ssa"))
-                (file-ssa (path-join work "file.ssa"))
-                (alias-ssa (path-join work "alias.ssa")))
-            (run-process* (list nplc "--emit=ssa" source) #f stdout-ssa
-                             (path-join work "ssa.err"))
-            (with-tempdir tmp
-              (lambda ()
-                (check "file SSA"
-                       (= (run-command nplc "--emit=ssa" source "-o" file-ssa)
-                          0))))
-            (run-process* (list nplc "--emit-qbe" source) #f alias-ssa
-                             (path-join work "alias.err"))
-            (check "SSA stdout/file" (file-equal? stdout-ssa file-ssa))
-            (check "SSA alias" (file-equal? stdout-ssa alias-ssa))
-            (let ((assembly (path-join work "hello.s"))
-                  (object (path-join work "hello.o"))
-                  (linked (path-join work "linked")))
+        (dynamic-wind
+          (lambda () #f)
+          (lambda ()
+            (create-directory space)
+            (create-directory tmp)
+            (write-text expected "hello from nplc\n")
+            (let ((version-out (path-join work "version"))
+                  (version-err (path-join work "version.err")))
+              (check "version status"
+                     (= (run-process* (list nplc "--version") #f version-out version-err) 0))
+              (check "version"
+                     (string=? (trim-newline (read-text-file version-out))
+                               (string-append "nplc " version))))
+            (let* ((spaced-source (path-join space "source program.npl"))
+                   (spaced-output (path-join space "native program")))
+              (write-text spaced-source (read-text-file source))
               (with-tempdir tmp
                 (lambda ()
-                  (check "assembly"
-                         (= (run-command nplc "-S" source "-o" assembly) 0))
-                  (check "object"
-                         (= (run-command nplc "-c" source "-o" object) 0))))
-              (check "assembly file" (file-exists? assembly))
-              (check "object file" (file-exists? object))
-              (check "link object"
-                     (= (run-command cc "-o" linked object runtime "-lm") 0))
-              (let ((out (path-join work "linked.out")))
-                (run-process* (list linked) #f out (path-join work "linked.err"))
-                (check "linked output" (file-equal? expected out)))))
-          (let ((clamp-object (path-join work "clamp.o"))
-                (lib-dir (path-join work "c lib"))
-                (extension-out (path-join work "extension.out")))
-            (create-directory lib-dir)
-            (check "clamp object"
-                   (= (run-command cc "-std=c99" "-Wall" "-Werror" "-I"
-                                   (string-append root "/runtime") "-c" "-o"
-                                   clamp-object (path-join extension "clamp.c"))
-                      0))
-            (check "clamp archive"
-                   (= (run-command "ar" "rcs" (path-join lib-dir "libdemoclamp.a")
-                                   clamp-object)
-                      0))
-            (with-tempdir tmp
+                  (check "spaced compile"
+                         (= (run-command nplc spaced-source "-o" spaced-output) 0))
+                  (let ((out (path-join work "native.out")))
+                    (check "spaced status"
+                           (= (run-process* (list spaced-output) #f out
+                                            (path-join work "native.err"))
+                              0))
+                    (check "spaced output" (file-equal? expected out)))))
+              (with-tempdir tmp
+                (lambda ()
+                  (with-directory
+                    space
+                    (lambda ()
+                      (check "default output"
+                             (= (run-command nplc "source program.npl") 0))))))
+              (let ((stem-out (path-join work "stem.out")))
+                (check "default stem status"
+                       (= (run-process* (list (path-join space "source program")) #f stem-out
+                                        (path-join work "stem.err"))
+                          0))
+                (check "default stem output" (file-equal? expected stem-out)))
+              (let ((stdout-ssa (path-join work "stdout.ssa"))
+                    (file-ssa (path-join work "file.ssa"))
+                    (alias-ssa (path-join work "alias.ssa")))
+                (check "stdout SSA status"
+                       (= (run-process* (list nplc "--emit=ssa" source) #f stdout-ssa
+                                        (path-join work "ssa.err"))
+                          0))
+                (with-tempdir tmp
+                  (lambda ()
+                    (check "file SSA"
+                           (= (run-command nplc "--emit=ssa" source "-o" file-ssa)
+                              0))))
+                (check "alias SSA status"
+                       (= (run-process* (list nplc "--emit-qbe" source) #f alias-ssa
+                                        (path-join work "alias.err"))
+                          0))
+                (check "SSA stdout/file" (file-equal? stdout-ssa file-ssa))
+                (check "SSA alias" (file-equal? stdout-ssa alias-ssa))
+                (let ((assembly (path-join work "hello.s"))
+                      (object (path-join work "hello.o"))
+                      (linked (path-join work "linked")))
+                  (with-tempdir tmp
+                    (lambda ()
+                      (check "assembly"
+                             (= (run-command nplc "-S" source "-o" assembly) 0))
+                      (check "object"
+                             (= (run-command nplc "-c" source "-o" object) 0))))
+                  (check "assembly file" (file-exists? assembly))
+                  (check "object file" (file-exists? object))
+                  (check "link object"
+                         (= (run-command cc "-o" linked object runtime "-lm") 0))
+                  (let ((out (path-join work "linked.out")))
+                    (check "linked status"
+                           (= (run-process* (list linked) #f out (path-join work "linked.err")) 0))
+                    (check "linked output" (file-equal? expected out)))))
+              (let ((clamp-object (path-join work "clamp.o"))
+                    (lib-dir (path-join work "c lib"))
+                    (extension-out (path-join work "extension.out")))
+                (create-directory lib-dir)
+                (check "clamp object"
+                       (= (run-command cc "-std=c99" "-Wall" "-Werror" "-I"
+                                       (string-append root "/runtime") "-c" "-o"
+                                       clamp-object (path-join extension "clamp.c"))
+                          0))
+                (check "clamp archive"
+                       (= (run-command "ar" "rcs" (path-join lib-dir "libdemoclamp.a")
+                                       clamp-object)
+                          0))
+                (with-tempdir tmp
+                  (lambda ()
+                    (check "extension link"
+                           (= (run-command nplc (path-join extension "main.npl")
+                                           "-L" lib-dir "-l" "democlamp" "-o"
+                                           (path-join work "extension"))
+                              0))))
+                (check "extension status"
+                       (= (run-process* (list (path-join work "extension")) #f extension-out
+                                        (path-join work "extension.err"))
+                          0))
+                (check "extension output"
+                       (file-equal? (path-join extension "expected.out") extension-out)))
+              (let ((typed-object (path-join work "typed.o"))
+                    (typed-lib (path-join work "c lib")))
+                (check "typed object"
+                       (= (run-command cc "-std=c99" "-Wall" "-Werror" "-c" "-o"
+                                       typed-object (path-join extension "typed.c"))
+                          0))
+                (check "typed archive"
+                       (= (run-command "ar" "rcs" (path-join typed-lib "libdemotyped.a")
+                                       typed-object)
+                          0))
+                (with-tempdir tmp
+                  (lambda ()
+                    (check "typed link"
+                           (= (run-command nplc (path-join extension "typed.npl")
+                                           "-L" typed-lib "-l" "demotyped" "-o"
+                                           (path-join work "typed"))
+                              0))))
+                (let ((out (path-join work "typed.out")))
+                  (check "typed status"
+                         (= (run-process* (list (path-join work "typed")) #f out
+                                          (path-join work "typed.err"))
+                            0))
+                  (check "typed output"
+                         (file-equal? (path-join extension "typed.out") out)))))
+            (with-directory
+              "/tmp"
               (lambda ()
-                (check "extension link"
-                       (= (run-command nplc (path-join extension "main.npl")
-                                      "-L" lib-dir "-l" "democlamp" "-o"
-                                      (path-join work "extension"))
+                (check "outside repository"
+                       (= (run-command nplc source "-o" (path-join work "outside"))
                           0))))
-            (run-process* (list (path-join work "extension")) #f extension-out
-                             (path-join work "extension.err"))
-            (check "extension output"
-                   (file-equal? (path-join extension "expected.out") extension-out)))
-          (let ((typed-object (path-join work "typed.o"))
-                (typed-lib (path-join work "c lib")))
-            (check "typed object"
-                   (= (run-command cc "-std=c99" "-Wall" "-Werror" "-c" "-o"
-                                   typed-object (path-join extension "typed.c"))
-                      0))
-            (check "typed archive"
-                   (= (run-command "ar" "rcs" (path-join typed-lib "libdemotyped.a")
-                                   typed-object)
-                      0))
-            (with-tempdir tmp
-              (lambda ()
-                (check "typed link"
-                       (= (run-command nplc (path-join extension "typed.npl")
-                                      "-L" typed-lib "-l" "demotyped" "-o"
-                                      (path-join work "typed"))
-                          0))))
-            (let ((out (path-join work "typed.out")))
-              (run-process* (list (path-join work "typed")) #f out
-                               (path-join work "typed.err"))
-              (check "typed output"
-                     (file-equal? (path-join extension "typed.out") out)))))
-        (with-directory
-          "/tmp"
+            (let ((outside-out (path-join work "outside.out")))
+              (check "outside status"
+                     (= (run-process* (list (path-join work "outside")) #f outside-out
+                                      (path-join work "outside.err"))
+                        0))
+              (check "outside output" (file-equal? expected outside-out)))
+            (let ((rejected (path-join work "rejected"))
+                  (rejected-err (path-join work "rejected.err")))
+              (with-tempdir tmp
+                (lambda ()
+                  (check "compile error status"
+                         (not (= (run-process*
+                                   (list nplc (path-join root
+                                                         "src/compiler/tests/contracts/library-unknown-import.npl")
+                                         "-o" rejected)
+                                   #f (path-join work "rejected.out") rejected-err)
+                                 0)))))
+              (check "compile error diagnostic"
+                     (string-contains (read-text-file rejected-err)
+                                      "only import name not exported"))
+              (check "compile error output absent" (not (file-exists? rejected))))
+            (let ((qbe-err (path-join work "qbe.err")))
+              (with-tempdir tmp
+                (lambda ()
+                  (check "missing qbe status"
+                         (= (run-process*
+                              (list nplc "--qbe" (path-join work "missing-qbe")
+                                    source "-o" (path-join work "qbe-failure"))
+                              #f (path-join work "qbe.out") qbe-err)
+                            127))))
+              (check "missing qbe diagnostic"
+                     (string-contains (read-text-file qbe-err) "nplc: qbe failed")))
+            (let loop ((options '("--emit=dylib" "--emit=staticlib"
+                                  "--emit=bogus" "--bogus")))
+              (if (null? options)
+                  #t
+                  (let ((err (path-join work "option.err")))
+                    (check (string-append "option " (car options))
+                           (= (run-process* (list nplc (car options) source)
+                                            #f (path-join work "option.out") err)
+                              2))
+                    (check (string-append "option diagnostic " (car options))
+                           (> (file-info:size (file-info err #t)) 0))
+                    (loop (cdr options)))))
+            (let ((err (path-join work "option.err")))
+              (check "-l value"
+                     (= (run-process* (list nplc source "-l")
+                                      #f (path-join work "option.out") err)
+                        2))
+              (check "-l diagnostic"
+                     (string-contains (read-text-file err) "nplc: -l needs a value")))
+            (check "help"
+                   (let ((help-out (path-join work "help.out")))
+                     (and (= (run-process* (list nplc "--help") #f help-out
+                                           (path-join work "help.err"))
+                             0)
+                          (string-contains (read-text-file help-out) "usage: nplc"))))
+            (let ((keep-err (path-join work "keep.err")))
+              (with-tempdir tmp
+                (lambda ()
+                  (check "keep temps"
+                         (= (run-process*
+                              (list nplc "--keep-temps" source "-o"
+                                    (path-join work "kept"))
+                              #f (path-join work "keep.out") keep-err)
+                            0))))
+              (let ((kept (line-after-prefix (read-text-file keep-err)
+                                             "nplc: kept temporaries in ")))
+                (if kept
+                    (begin
+                      (check "kept source"
+                             (file-exists? (path-join kept "source.ssa")))
+                      (check "kept assembly"
+                             (file-exists? (path-join kept "source.s")))
+                      (remove-tree kept))
+                    (check "kept directory" #f))))
+            (check "no temporary leftovers" (empty-directory? tmp))
+            (if ok
+                (begin (display "unified nplc driver: PASS") (newline) #t)
+                #f))
           (lambda ()
-            (check "outside repository"
-                   (= (run-command nplc source "-o" (path-join work "outside"))
-                      0))))
-        (let ((outside-out (path-join work "outside.out")))
-          (run-process* (list (path-join work "outside")) #f outside-out
-                           (path-join work "outside.err"))
-          (check "outside output" (file-equal? expected outside-out)))
-        (let ((rejected (path-join work "rejected"))
-              (rejected-err (path-join work "rejected.err")))
-          (with-tempdir tmp
-            (lambda ()
-              (check "compile error status"
-                     (not (= (run-process*
-                               (list nplc (path-join root
-                                                     "src/compiler/tests/contracts/library-unknown-import.npl")
-                                     "-o" rejected)
-                               #f (path-join work "rejected.out") rejected-err)
-                             0)))))
-          (check "compile error diagnostic"
-                 (string-contains (read-text-file rejected-err)
-                                   "only import name not exported"))
-          (check "compile error output absent" (not (file-exists? rejected))))
-        (let ((qbe-err (path-join work "qbe.err")))
-          (with-tempdir tmp
-            (lambda ()
-              (check "missing qbe status"
-                     (= (run-process*
-                          (list nplc "--qbe" (path-join work "missing-qbe")
-                                source "-o" (path-join work "qbe-failure"))
-                          #f (path-join work "qbe.out") qbe-err)
-                        127))))
-          (check "missing qbe diagnostic"
-                 (string-contains (read-text-file qbe-err) "nplc: qbe failed")))
-        (let loop ((options '("--emit=dylib" "--emit=staticlib"
-                              "--emit=bogus" "--bogus")))
-          (if (null? options)
-              #t
-              (let ((err (path-join work "option.err")))
-                (check (string-append "option " (car options))
-                       (= (run-process* (list nplc (car options) source)
-                                           #f (path-join work "option.out") err)
-                          2))
-                (check (string-append "option diagnostic " (car options))
-                       (> (file-info:size (file-info err #t)) 0))
-                (loop (cdr options)))))
-        (let ((err (path-join work "option.err")))
-          (check "-l value"
-                 (= (run-process* (list nplc source "-l")
-                                     #f (path-join work "option.out") err)
-                    2))
-          (check "-l diagnostic"
-                 (string-contains (read-text-file err) "nplc: -l needs a value")))
-        (check "help"
-               (let ((help-out (path-join work "help.out")))
-                 (run-process* (list nplc "--help") #f help-out
-                                  (path-join work "help.err"))
-                 (string-contains (read-text-file help-out) "usage: nplc")))
-        (let ((keep-err (path-join work "keep.err")))
-          (with-tempdir tmp
-            (lambda ()
-              (check "keep temps"
-                     (= (run-process*
-                          (list nplc "--keep-temps" source "-o"
-                                (path-join work "kept"))
-                          #f (path-join work "keep.out") keep-err)
-                        0))))
-          (let ((kept (line-after-prefix (read-text-file keep-err)
-                                         "nplc: kept temporaries in ")))
-            (if kept
-                (begin
-                  (check "kept source"
-                         (file-exists? (path-join kept "source.ssa")))
-                  (check "kept assembly"
-                         (file-exists? (path-join kept "source.s")))
-                  (delete-tree kept))
-                (check "kept directory" #f))))
-        (check "no temporary leftovers" (empty-directory? tmp))
-        (if ok
-            (begin (display "unified nplc driver: PASS") (newline) #t)
-            #f)))
+            (remove-tree work)))))
 )
 )

@@ -315,12 +315,32 @@ redirect_fail:
 
 /* ---- Temporary directory & executable path ---- */
 
+static int win32_getenv_utf8(const wchar_t *name, char *buf, size_t cap)
+{
+    wchar_t wbuf[MAX_PATH + 1];
+    DWORD n = GetEnvironmentVariableW(name, wbuf, MAX_PATH + 1);
+    if (n == 0 || n > MAX_PATH) return 0;
+    char *u = wide_to_utf8(wbuf);
+    if (!u) return 0;
+    if (u[0] == '\0') {
+        free(u);
+        return 0;
+    }
+    strncpy(buf, u, cap - 1);
+    buf[cap - 1] = '\0';
+    free(u);
+    return 1;
+}
+
 char *npl_win32_make_temp_dir(char *root_buf, size_t root_cap)
 {
     char temp_root[MAX_PATH * 3];
-    const char *root = getenv("TMPDIR");
-    if (!root || root[0] == '\0') root = getenv("TEMP");
-    if (!root || root[0] == '\0') root = getenv("TMP");
+    const char *root = NULL;
+    if (win32_getenv_utf8(L"TMPDIR", temp_root, sizeof(temp_root)) ||
+        win32_getenv_utf8(L"TEMP", temp_root, sizeof(temp_root)) ||
+        win32_getenv_utf8(L"TMP", temp_root, sizeof(temp_root))) {
+        root = temp_root;
+    }
     if (!root || root[0] == '\0') {
         wchar_t wtmp[MAX_PATH + 1];
         DWORD n = GetTempPathW(MAX_PATH + 1, wtmp);
@@ -565,10 +585,23 @@ int npl_win32_stream_ready(FILE *stream)
     return 1;
 }
 
+typedef struct Win32AlarmState {
+    DWORD millis;
+    HANDLE cancel_event;
+} Win32AlarmState;
+
+static SRWLOCK g_alarm_lock = SRWLOCK_INIT;
+static HANDLE g_alarm_cancel_event = NULL;
+
 static DWORD WINAPI alarm_watchdog_thread(LPVOID param)
 {
-    DWORD millis = (DWORD)(uintptr_t)param;
-    Sleep(millis);
+    Win32AlarmState *state = (Win32AlarmState *)param;
+    DWORD millis = state->millis;
+    HANDLE cancel_event = state->cancel_event;
+    free(state);
+    DWORD wait_res = WaitForSingleObject(cancel_event, millis);
+    CloseHandle(cancel_event);
+    if (wait_res == WAIT_OBJECT_0) return 0;
     static const char msg[] = "npl: watchdog alarm expired\n";
     npl_win32_write_stderr(msg, sizeof(msg) - 1);
     TerminateProcess(GetCurrentProcess(), 124);
@@ -577,11 +610,41 @@ static DWORD WINAPI alarm_watchdog_thread(LPVOID param)
 
 void npl_win32_alarm(unsigned seconds)
 {
-    if (seconds == 0) return;
-    DWORD millis = seconds > 4000000u ? 4000000000u : (DWORD)(seconds * 1000u);
-    HANDLE thread = CreateThread(NULL, 0, alarm_watchdog_thread,
-                                 (LPVOID)(uintptr_t)millis, 0, NULL);
-    if (thread) CloseHandle(thread);
+    AcquireSRWLockExclusive(&g_alarm_lock);
+    if (g_alarm_cancel_event) {
+        SetEvent(g_alarm_cancel_event);
+        CloseHandle(g_alarm_cancel_event);
+        g_alarm_cancel_event = NULL;
+    }
+    if (seconds > 0) {
+        HANDLE ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+        HANDLE dup = NULL;
+        if (ev && DuplicateHandle(GetCurrentProcess(), ev,
+                                  GetCurrentProcess(), &dup,
+                                  0, FALSE, DUPLICATE_SAME_ACCESS)) {
+            Win32AlarmState *state =
+                (Win32AlarmState *)malloc(sizeof(Win32AlarmState));
+            if (state) {
+                state->millis = seconds > 4000000u
+                    ? 4000000000u : (DWORD)(seconds * 1000u);
+                state->cancel_event = dup;
+                HANDLE thread = CreateThread(NULL, 0, alarm_watchdog_thread,
+                                             state, 0, NULL);
+                if (thread) {
+                    CloseHandle(thread);
+                    g_alarm_cancel_event = ev;
+                    ev = NULL;
+                } else {
+                    free(state);
+                    CloseHandle(dup);
+                }
+            } else {
+                CloseHandle(dup);
+            }
+        }
+        if (ev) CloseHandle(ev);
+    }
+    ReleaseSRWLockExclusive(&g_alarm_lock);
 }
 
 /* ---- Shared-DLL executable slot indirection ---- */

@@ -117,12 +117,19 @@
            (indices-in-bounds? (array-dimensions value) indices)))
 
     (define (flat-index shape indices)
-      (let loop ((i 0) (index 0))
-        (if (= i (vector-length shape))
+      (let ((rank (vector-length shape)))
+        (let loop ((i 0) (rest indices) (index 0))
+          (if (= i rank)
+              index
+              (loop (+ i 1) (cdr rest)
+                    (+ (* index (vector-ref shape i)) (car rest)))))))
+
+    (define (flat-index-list dimensions indices)
+      (let loop ((dims dimensions) (rest indices) (index 0))
+        (if (null? dims)
             index
-            (loop (+ i 1)
-                  (+ (* index (vector-ref shape i))
-                     (list-ref indices i))))))
+            (loop (cdr dims) (cdr rest)
+                  (+ (* index (car dims)) (car rest))))))
 
     (define (array-ref value . indices)
       (cond ((array-literal? value)
@@ -135,9 +142,8 @@
                                    (array-dimensions-list value)
                                    indices)
                     (vector-ref (array-content value)
-                                (flat-index (list->vector
-                                             (array-dimensions-list value))
-                                            indices)))
+                                (flat-index-list (array-dimensions-list value)
+                                                 indices)))
                    ((eq? (array-kind value) 'shared)
                     (check-indices "array-ref"
                                    (array-dimensions-list value)
@@ -183,9 +189,8 @@
                     (check-prototype-element "array-set!"
                                              (array-proto value) item)
                     (vector-set! (array-content value)
-                                 (flat-index (list->vector
-                                              (array-dimensions-list value))
-                                             indices)
+                                 (flat-index-list (array-dimensions-list value)
+                                                  indices)
                                  item)
                     item)
                    ((eq? (array-kind value) 'shared)

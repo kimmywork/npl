@@ -347,7 +347,13 @@
 
     (define JULIAN_DAY_AT_EPOCH 2440587.5)
 
+    (define (require-time-type who value expected)
+      (if (not (and (time? value) (eq? (time-type value) expected)))
+          (error who (string-append "expected " (symbol->string expected))
+                 value)))
+
     (define (time-utc->julian-day value)
+      (require-time-type "time-utc->julian-day" value 'time-utc)
       (+ (/ (time-second value) 86400)
          (/ (time-nanosecond value) 86400000000000)
          JULIAN_DAY_AT_EPOCH))
@@ -373,9 +379,7 @@
       (julian-day->time-utc (+ value 2400000.5)))
 
     (define (julian-day->date value . rest)
-      (time-utc->date (julian-day->time-utc value)
-                      (if (null? rest) (date-zone-offset (current-date))
-                          (car rest))))
+      (apply time-utc->date (julian-day->time-utc value) rest))
 
     (define (modified-julian-day->date value . rest)
       (apply julian-day->date (+ value 2400000.5) rest))
@@ -403,26 +407,26 @@
                         (- (time-nanosecond u) (time-nanosecond m)))))
 
     (define (date->time-tai value) (retype (date->time-utc value) 'time-tai))
-    (define (time-utc->time-tai value) (retype value 'time-tai))
-    (define (time-tai->time-utc value) (retype value 'time-utc))
+    (define (time-utc->time-tai value)
+      (require-time-type "time-utc->time-tai" value 'time-utc)
+      (retype value 'time-tai))
+    (define (time-tai->time-utc value)
+      (require-time-type "time-tai->time-utc" value 'time-tai)
+      (retype value 'time-utc))
     (define (time-utc->time-monotonic value)
+      (require-time-type "time-utc->time-monotonic" value 'time-utc)
       (retype (subtract-duration value (monotonic-to-utc-delta))
               'time-monotonic))
     (define (time-monotonic->time-utc value)
+      (require-time-type "time-monotonic->time-utc" value 'time-monotonic)
       (retype (add-duration value (monotonic-to-utc-delta))
               'time-utc))
     (define (date->time-monotonic value)
       (time-utc->time-monotonic (date->time-utc value)))
     (define (time-tai->date value . rest)
-      (apply time-utc->date (time-tai->time-utc value)
-             (if (null? rest)
-                 (list (date-zone-offset (current-date)))
-                 rest)))
+      (apply time-utc->date (time-tai->time-utc value) rest))
     (define (time-monotonic->date value . rest)
-      (apply time-utc->date (time-monotonic->time-utc value)
-             (if (null? rest)
-                 (list (date-zone-offset (current-date)))
-                 rest)))
+      (apply time-utc->date (time-monotonic->time-utc value) rest))
     (define (time-tai->julian-day value)
       (time-utc->julian-day (time-tai->time-utc value)))
     (define (time-monotonic->julian-day value)
@@ -573,42 +577,42 @@
       (if (not (date? value))
           (error "date->string: expected a date" value))
       (let ((format (if (null? rest) "~c" (car rest))))
-        (let loop ((index 0) (out ""))
+        (let loop ((index 0) (pieces '()))
           (if (= index (string-length format))
-              out
+              (apply string-append (reverse pieces))
               (let ((character (string-ref format index)))
                 (if (char=? character #\~)
                     (if (>= (+ index 1) (string-length format))
                         (error "date->string: trailing ~" format)
                         (loop (+ index 2)
-                              (string-append
-                                out
-                                (date-format-spec
-                                  value
-                                  (string-ref format (+ index 1))))))
+                              (cons (date-format-spec
+                                      value
+                                      (string-ref format (+ index 1)))
+                                    pieces)))
                     (loop (+ index 1)
-                          (string-append out (string character)))))))))
+                          (cons (string character) pieces))))))))
 
     ; ---- parsing ----------------------------------------------------------
 
-    (define (string-prefix-ci? text prefix)
-      (let ((length (if (< (string-length text) (string-length prefix))
-                        (string-length text)
-                        (string-length prefix))))
-        (if (= length 0)
-            #f
-            (let loop ((index 0))
-              (cond
-                ((= index length) #t)
-                ((char-ci=? (string-ref text index) (string-ref prefix index))
-                 (loop (+ index 1)))
-                (else #f))))))
+    (define (string-ci-equal-range? text expected length)
+      (let loop ((index 0))
+        (cond
+          ((= index length) #t)
+          ((char-ci=? (string-ref text index) (string-ref expected index))
+           (loop (+ index 1)))
+          (else #f))))
+
+    (define (alpha-name-match? text full)
+      (let ((len (string-length text))
+            (flen (string-length full)))
+        (or (and (= len flen) (string-ci-equal-range? text full flen))
+            (and (= len 3) (>= flen 3) (string-ci-equal-range? text full 3)))))
 
     (define (alpha-name-index text names start)
       (let loop ((index 0))
         (if (= index (vector-length names))
             #f
-            (if (string-prefix-ci? text (vector-ref names index))
+            (if (alpha-name-match? text (vector-ref names index))
                 index
                 (loop (+ index 1))))))
 
@@ -720,12 +724,18 @@
            (cdr read)))
         ((char=? spec #\p)
          (let ((start (skip-spaces input index)))
-           (if (if (< start (string-length input))
-                   (char-ci=? (string-ref input start) #\p)
-                   #f)
-               (vector-set! state 9 #t)
-               (vector-set! state 9 #f))
-           (+ start 2)))
+           (if (> (+ start 2) (string-length input))
+               (error "string->date: expected AM or PM" input start))
+           (let ((c0 (string-ref input start))
+                 (c1 (string-ref input (+ start 1))))
+             (cond
+               ((and (char-ci=? c0 #\p) (char-ci=? c1 #\m))
+                (vector-set! state 9 #t)
+                (+ start 2))
+               ((and (char-ci=? c0 #\a) (char-ci=? c1 #\m))
+                (vector-set! state 9 #f)
+                (+ start 2))
+               (else (error "string->date: expected AM or PM" input start))))))
         ((char=? spec #\m)
          (let ((read (read-digits input (skip-spaces input index))))
            (vector-set! state 1 (car read))

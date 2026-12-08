@@ -341,6 +341,17 @@
           (npl_mark_scope_end token)
           (apply values results))))))
 
+(define (eval-unredefined-primitive? name scope environment)
+  (and (not (string=? name "apply"))
+       (frontend-primitive-row name)
+       (not (eval-scope-lookup name scope 0))
+       (or (eval-internal-primitive name)
+           (let ((cell (eval-environment-cell environment name)))
+             (or (not cell)
+                 (eq? (car cell) EVAL-UNBOUND)
+                 (let ((native (assoc name (eval-native-definitions "npl/internal/primitive"))))
+                   (and native (eq? (car cell) (cdr native)))))))))
+
 (define (eval-compile-application expression scope environment tail)
   (if (eval-proper-list? expression)
       (let ((code (eval-application-of
@@ -349,8 +360,8 @@
                     scope environment)))
         (if (or tail
                 (and (eval-core-symbol? (car expression))
-                     (not (string=? (cdr (car expression)) "apply"))
-                     (frontend-primitive-row (cdr (car expression)))))
+                     (eval-unredefined-primitive?
+                       (cdr (car expression)) scope environment)))
             code (eval-call-boundary code)))
       (error "malformed application")))
 

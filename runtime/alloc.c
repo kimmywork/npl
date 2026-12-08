@@ -539,14 +539,17 @@ void npl_gc_mark_roots_internal(void)
     npl_control_mark_roots();
     npl_virtual_thread_mark_roots();
     npl_pending_thread_mark_roots();
-    npl_symbol_mark_roots();
-    npl_keyword_mark_roots();
-    if (g_minor)
+    if (g_minor) {
+        npl_symbol_mark_minor_roots();
         for (size_t i = 0; i < g_remembered_count; i++) {
             npl_parameter_extents_prune(g_remembered[i]);
             npl_gc_visit_children_internal(g_remembered[i],
                                            npl_gc_mark_candidate_internal);
         }
+    } else {
+        npl_symbol_mark_roots();
+        npl_keyword_mark_roots();
+    }
 }
 
 void npl_gc_drain_internal(void)
@@ -847,6 +850,9 @@ size_t npl_gc_allocated(void)
 { return __atomic_load_n(&g_allocated, __ATOMIC_RELAXED); }
 size_t npl_gc_threshold(void)
 { return __atomic_load_n(&g_threshold, __ATOMIC_RELAXED); }
-size_t npl_gc_live_objects(void) { return g_live_objects; }
-size_t npl_gc_collections(void) { return g_collections; }
-size_t npl_gc_minor_collections(void) { return g_minor_collections; }
+size_t npl_gc_live_objects(void)
+{ return __atomic_load_n(&g_live_objects, __ATOMIC_RELAXED); }
+size_t npl_gc_collections(void)
+{ return __atomic_load_n(&g_collections, __ATOMIC_RELAXED); }
+size_t npl_gc_minor_collections(void)
+{ return __atomic_load_n(&g_minor_collections, __ATOMIC_RELAXED); }

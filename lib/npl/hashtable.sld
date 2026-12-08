@@ -2,13 +2,12 @@
 ; (docs/reference/srfi-125.html, .agents/archive/design/design-data.md
 ; section 3) over the runtime tables of runtime/hashtable.c.
 ;
-; Without SRFI 128, the constructors take an equality predicate and an
-; optional hash function; a comparator argument is an error. eq?, eqv?,
-; equal?, and string=? select the built-in kinds, which hash in C and ignore
-; a given hash function (SRFI 125 allows this for refinements of equal?);
-; string-ci=? and any other predicate with a hash function make a general
-; table. With no argument, make-hash-table uses equal?. The same predicate
-; stands for a comparator in hash-table=? and hash-table-map.
+; Constructors accept an SRFI 128 comparator or an equality predicate with
+; an optional hash function. eq?, eqv?, equal?, and string=? select the
+; built-in kinds, which hash in C; string-ci=? and any other predicate with
+; a hash function make a general table. With no argument, make-hash-table
+; uses equal?. hash-table=? and hash-table-map also accept a comparator or
+; an equality predicate.
 ;
 ; Tables made by hash-table and copied without mutable? are immutable;
 ; their mutators raise error objects. Iteration order is the slot order.

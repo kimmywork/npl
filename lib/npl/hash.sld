@@ -8,7 +8,12 @@
           (only (npl internal primitive) npl_hash_value))
   (begin
     (define (bounded-hash value . bound)
-      (if (pair? bound) (modulo value (car bound)) value))
+      (if (pair? bound)
+          (let ((limit (car bound)))
+            (if (and (exact-integer? limit) (> limit 0))
+                (modulo value limit)
+                (error "hash: expected a positive exact integer bound" limit)))
+          value))
     (define (hash object . bound)
       (apply bounded-hash (npl_hash_value 2 object) bound))
     (define (string-hash string . bound)

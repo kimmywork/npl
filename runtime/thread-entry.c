@@ -125,6 +125,8 @@ void *npl_thread_entry(void *argument)
     NplVal handler = npl_make_closure(thread_uncaught, npl_nil(), 2);
     context->initial_handler = npl_handler_push_initial(handler);
 
+    size_t saved_roots = npl_gc_root_count_internal();
+    int saved_cleanup = npl_cleanup_depth();
     if (setjmp(thread->terminate_jump) == 0) {
         /* The jump target is live now. Publish `armed` under the scheduler
          * lock so npl_thread_terminate can start forwarding cancellations to
@@ -157,6 +159,8 @@ void *npl_thread_entry(void *argument)
      * before jumping. Re-include before allocating terminated_exception so
      * the heap allocation participates normally in STW coordination. */
     npl_shared_release_all();
+    npl_cleanup_release_to(saved_cleanup);
+    npl_gc_restore_root_count_internal(saved_roots);
     if (context->blocked || context->blocked_depth > 0) {
         context->blocked_depth = 1;
         npl_gc_block_end();
