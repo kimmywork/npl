@@ -175,6 +175,78 @@ static NplVal async_thunk(NplVal environment, int64_t argc, NplVal *argv)
     return npl_nil();
 }
 
+/* ---- phase 3: the production scheduler ----
+ *
+ * Phases 1 and 2 run with forced migration, which pins every park to the
+ * next carrier and disables stealing, so they never touch the injection
+ * queue or a steal. This phase turns that off and runs many virtual threads
+ * that mix plain yields, sleeps and blocking work: work is stolen between
+ * the per-carrier queues and every external resume (timer expiry, helper
+ * completion) goes through the injection queue. Nothing about the order is
+ * deterministic here; what must hold is that every thread runs every step
+ * exactly once and terminates. A lost wakeup shows up as a hang (the alarm)
+ * and a double resume as a wrong count. */
+#define NPHASE3 64
+#define PHASE3_STEPS 6
+
+static NplVal g_phase3[NPHASE3];
+static int g_phase3_steps[NPHASE3];
+
+static NplVal phase3_work(NplVal environment, int64_t argc, NplVal *argv)
+{
+    (void)argc;
+    if (!npl_is_false(npl_vthread_current()))
+        fail("phase 3 blocking work ran on a carrier instead of a helper");
+    NplVal result = npl_fixnum(0);
+    npl_tail_request_closure(argv[0], 1, &result);
+    return npl_nil();
+}
+
+static NplVal phase3_step(NplVal environment, int64_t argc, NplVal *argv)
+{
+    (void)argc;
+    (void)argv;
+    int index = (int)npl_fixnum_value(environment);
+    int step_index = __sync_fetch_and_add(&g_phase3_steps[index], 1);
+    /* Churn the heap so a collection can land in any scheduling state. */
+    for (int i = 0; i < 8; i++)
+        (void)npl_cons(npl_fixnum(i), environment);
+    if (step_index + 1 >= PHASE3_STEPS) {
+        NplVal result = npl_fixnum(index);
+        NplVal root = npl_vthread_root();
+        npl_tail_request_closure(root, 1, &result);
+        return npl_nil();
+    }
+    NplVal token = npl_make_closure(phase3_step, environment, 1);
+    switch (step_index % 3) {
+    case 1: {
+        /* An absolute SRFI 18 time one millisecond out. */
+        NplVal now = npl_current_time();
+        NplVal deadline =
+            npl_thread_time(((NplTime *)npl_header(now))->seconds + 0.001);
+        npl_vthread_arm_sleep(deadline);
+        npl_vthread_park(token);
+        break;
+    }
+    case 2: {
+        NplVal work = npl_make_closure(phase3_work, environment, 1);
+        npl_vthread_await(work, token);
+        break;
+    }
+    default:
+        npl_vthread_park(token);
+        break;
+    }
+    return npl_nil();
+}
+
+static NplVal phase3_thunk(NplVal environment, int64_t argc, NplVal *argv)
+{
+    (void)argc;
+    (void)argv;
+    return phase3_step(environment, 0, NULL);
+}
+
 int main(int argc, char **argv)
 {
     int carriers = (argc > 1) ? atoi(argv[1]) : 1;
@@ -284,6 +356,32 @@ int main(int argc, char **argv)
             fail("async migration count");
     }
 
+    /* Phase 3: production scheduling on the same carriers. */
+    npl_virtual_thread_set_force_migrate(0);
+    for (int i = 0; i < NPHASE3; i++) {
+        g_phase3_steps[i] = 0;
+        npl_gc_root(&g_phase3[i]);
+        NplVal environment = npl_fixnum(i);
+        NplVal procedure = npl_make_closure(phase3_thunk, environment, 1);
+        npl_gc_root(&procedure);
+        g_phase3[i] = npl_vthread_make(procedure, npl_false(), npl_nil());
+        npl_gc_unroot(&procedure);
+        npl_vthread_start(g_phase3[i]);
+    }
+    for (int i = 0; i < NPHASE3; i++) {
+        NplVal result = npl_vthread_join(g_phase3[i]);
+        if (!npl_is_fixnum(result) || npl_fixnum_value(result) != i)
+            fail("phase 3 end-result");
+        if (!npl_is_false(npl_vthread_end_exception(g_phase3[i])))
+            fail("phase 3 end-exception");
+        if (g_phase3_steps[i] != PHASE3_STEPS)
+            fail("phase 3 step count");
+        if (npl_vthread_park_count(g_phase3[i]) != PHASE3_STEPS - 1)
+            fail("phase 3 park count");
+        if (npl_vthread_resume_count(g_phase3[i]) != PHASE3_STEPS - 1)
+            fail("phase 3 one-shot resume count");
+    }
+
     __atomic_store_n(&g_gc_done, 1, __ATOMIC_RELEASE);
     /* pthread_join is an unwrapped C wait: keep GC excluded while blocked,
  * otherwise the collector's world stop waits for this thread forever. */
@@ -299,6 +397,7 @@ int main(int argc, char **argv)
         return 1;
     }
     printf("PASS: %d carrier(s), one-shot tokens, dynamic-state isolation "
-           "across migration, GC-surviving suspended tokens\n", carriers);
+           "across migration, GC-surviving suspended tokens, "
+           "%d production-mode threads\n", carriers, NPHASE3);
     return 0;
 }

@@ -268,6 +268,10 @@ int npl_vthread_park_count(NplVal value);
 int npl_vthread_resume_count(NplVal value);
 int npl_vthread_migration_count(NplVal value);
 void npl_virtual_thread_set_carriers(int count);
+/* Disable the deterministic round-robin migration mode that
+ * npl_virtual_thread_defer_start turns on, so a harness can exercise the
+ * production scheduler (work stealing and the injection queue). */
+void npl_virtual_thread_set_force_migrate(int enabled);
 void npl_virtual_thread_defer_start(void);
 void npl_virtual_thread_run(void);
 void npl_virtual_thread_shutdown(void);
