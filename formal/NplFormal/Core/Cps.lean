@@ -269,61 +269,387 @@ def tmErr : Except String Tm → String → Bool
   | .error s, t => s == t
   | .ok _, _ => false
 
+/-!
+## Universal CPS semantic preservation and structural theorems
+-/
+
+/-- First-order expression fragment accepted by `atom` (no `lam`, `app`, or `ife`). -/
+inductive FirstOrderAtom : Src → Prop where
+  | lit (n : Int) : FirstOrderAtom (.lit n)
+  | bool (b : Bool) : FirstOrderAtom (.bool b)
+  | var (x : Name) : FirstOrderAtom (.var x)
+  | add {a b : Src} : FirstOrderAtom a → FirstOrderAtom b → FirstOrderAtom (.add a b)
+
+/-- First-order core expression fragment (arbitrary nesting of `lit`, `bool`, `var`,
+    `add`, and `if` with atomic first-order tests). -/
+inductive FirstOrderSrc : Src → Prop where
+  | atom {e : Src} : FirstOrderAtom e → FirstOrderSrc e
+  | ife {t c alt : Src} :
+      FirstOrderAtom t → FirstOrderSrc c → FirstOrderSrc alt → FirstOrderSrc (.ife t c alt)
+
+/-- Structural value relation on first-order values (integers and booleans). -/
+inductive FirstOrderRel : SV → CV → Prop where
+  | int (n : Int) : FirstOrderRel (.int n) (.int n)
+  | bool (b : Bool) : FirstOrderRel (.bool b) (.bool b)
+
+/-- Environment correspondence on first-order bindings. -/
+def EnvRel (ρs : List (Name × SV)) (ρc : List (Name × CV)) : Prop :=
+  ∀ x sv, lookupSV ρs x = some sv → ∃ cv, lookupCV ρc x = some cv ∧ FirstOrderRel sv cv
+
+theorem firstOrderRel_false {sv : SV} {cv : CV} (h : FirstOrderRel sv cv) :
+    sv.false? = cv.false? := by
+  cases h with
+  | int _ => rfl
+  | bool b => cases b <;> rfl
+
+/-- Every `FirstOrderAtom` succeeds under `atom` and preserves evaluation universally. -/
+theorem atom_preserves_first_order {e : Src} (hfo : FirstOrderAtom e) :
+    ∀ (t : Tm) (fuel : Nat) (ρs : List (Name × SV)) (ρc : List (Name × CV)) (sv : SV),
+      EnvRel ρs ρc →
+      atom e = .ok t →
+      evalSrc (fuel + 1) ρs e = .ok sv →
+      ∃ cv, evalTm (fuel + 1) ρc t = .ok cv ∧ FirstOrderRel sv cv := by
+  induction hfo with
+  | lit n =>
+    intro t fuel ρs ρc sv _ ha he
+    simp only [atom, Except.ok.injEq] at ha
+    subst ha
+    simp only [evalSrc, Except.ok.injEq] at he
+    subst he
+    exact ⟨.int n, by simp [evalTm], .int n⟩
+  | bool b =>
+    intro t fuel ρs ρc sv _ ha he
+    simp only [atom, Except.ok.injEq] at ha
+    subst ha
+    simp only [evalSrc, Except.ok.injEq] at he
+    subst he
+    exact ⟨.bool b, by simp [evalTm], .bool b⟩
+  | var x =>
+    intro t fuel ρs ρc sv hρ ha he
+    simp only [atom, Except.ok.injEq] at ha
+    subst ha
+    simp only [evalSrc] at he
+    cases hl : lookupSV ρs x with
+    | none => simp [hl] at he
+    | some v =>
+      simp only [hl, Except.ok.injEq] at he
+      subst he
+      rcases hρ x v hl with ⟨cv, hcv, hrel⟩
+      exact ⟨cv, by simp [evalTm, hcv], hrel⟩
+  | @add a b ha_fo hb_fo iha ihb =>
+    intro t fuel ρs ρc sv hρ ha he
+    simp only [atom] at ha
+    cases haa : atom a with
+    | error e => simp [haa] at ha
+    | ok ta =>
+      simp only [haa] at ha
+      cases hab : atom b with
+      | error e => simp [hab] at ha
+      | ok tb =>
+        simp only [hab, Except.ok.injEq] at ha
+        subst ha
+        cases fuel with
+        | zero => simp [evalSrc] at he
+        | succ f =>
+          simp only [evalSrc] at he
+          cases hea : evalSrc (f + 1) ρs a with
+          | error e => simp [hea] at he
+          | ok va =>
+            simp only [hea] at he
+            cases heb : evalSrc (f + 1) ρs b with
+            | error e => simp [heb] at he
+            | ok vb =>
+              simp only [heb] at he
+              cases va with
+              | int x =>
+                cases vb with
+                | int y =>
+                  simp only [Except.ok.injEq] at he
+                  subst he
+                  rcases iha ta f ρs ρc (.int x) hρ haa hea with ⟨cva, hcva, hrela⟩
+                  rcases ihb tb f ρs ρc (.int y) hρ hab heb with ⟨cvb, hcvb, hrelb⟩
+                  cases hrela
+                  cases hrelb
+                  exact ⟨.int (x + y), by simp [evalTm, hcva, hcvb], .int (x + y)⟩
+                | bool _ | clos _ _ _ => simp at he
+              | bool _ | clos _ _ _ => simp at he
+
+private theorem evalTm_mono :
+    ∀ (fuel : Nat) (ρ : List (Name × CV)) (t : Tm) (v : CV),
+      evalTm fuel ρ t = .ok v → evalTm (fuel + 1) ρ t = .ok v := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro _ _ _ h
+    simp [evalTm] at h
+  | succ f ih =>
+    intro ρ t v h
+    cases t with
+    | halt => simpa [evalTm] using h
+    | lit n => simpa [evalTm] using h
+    | bool b => simpa [evalTm] using h
+    | var x => simpa [evalTm] using h
+    | lam p k body => simpa [evalTm] using h
+    | add a b =>
+      simp only [evalTm] at h ⊢
+      cases ha : evalTm f ρ a with
+      | error e => simp [ha] at h
+      | ok va =>
+        simp only [ha] at h
+        cases hb : evalTm f ρ b with
+        | error e => simp [hb] at h
+        | ok vb =>
+          simp only [hb] at h
+          rw [ih ρ a va ha, ih ρ b vb hb]
+          exact h
+    | ife cond c alt =>
+      simp only [evalTm] at h ⊢
+      cases hc : evalTm f ρ cond with
+      | error e => simp [hc] at h
+      | ok vc =>
+        simp only [hc] at h
+        rw [ih ρ cond vc hc]
+        cases hvf : vc.false? with
+        | true =>
+          simp only [hvf, ite_true] at h ⊢
+          exact ih ρ alt v h
+        | false =>
+          simp only [hvf, Bool.false_eq_true, ite_false] at h ⊢
+          exact ih ρ c v h
+    | ret k val =>
+      simp only [evalTm] at h ⊢
+      cases hk : evalTm f ρ k with
+      | error e => simp [hk] at h
+      | ok vk =>
+        simp only [hk] at h
+        rw [ih ρ k vk hk]
+        cases vk with
+        | halt => exact ih ρ val v h
+        | clos p _ body ρ' =>
+          cases hv : evalTm f ρ val with
+          | error e => simp [hv] at h
+          | ok vv =>
+            simp only [hv] at h
+            rw [ih ρ val vv hv]
+            exact ih ((p, vv) :: ρ') body v h
+        | _ => simp at h
+    | call fn arg k =>
+      simp only [evalTm] at h ⊢
+      cases hf : evalTm f ρ fn with
+      | error e => simp [hf] at h
+      | ok vf =>
+        simp only [hf] at h
+        cases ha : evalTm f ρ arg with
+        | error e => simp [ha] at h
+        | ok va =>
+          simp only [ha] at h
+          cases hk : evalTm f ρ k with
+          | error e => simp [hk] at h
+          | ok vk =>
+            simp only [hk] at h
+            rw [ih ρ fn vf hf, ih ρ arg va ha, ih ρ k vk hk]
+            cases vf with
+            | clos p c body ρ' =>
+              exact ih ((p, va) :: (c, vk) :: ρ') body v h
+            | _ => simp at h
+
+/-- Universal CPS semantic preservation theorem for all first-order core programs. -/
+theorem cps_preserves_first_order_halt {e : Src} (hfo : FirstOrderSrc e) :
+    ∀ (t : Tm) (fuel : Nat) (ρs : List (Name × SV)) (ρc : List (Name × CV)) (sv : SV),
+      EnvRel ρs ρc →
+      cps e .halt = .ok t →
+      evalSrc (fuel + 1) ρs e = .ok sv →
+      ∃ cv, evalTm (fuel + 2) ρc t = .ok cv ∧ FirstOrderRel sv cv := by
+  induction hfo with
+  | atom hatom =>
+    intro t fuel ρs ρc sv hρ hc he
+    cases hatom with
+    | lit n =>
+      simp only [cps, Except.ok.injEq] at hc; subst hc
+      simp only [evalSrc, Except.ok.injEq] at he; subst he
+      exact ⟨.int n, by simp [evalTm], .int n⟩
+    | bool b =>
+      simp only [cps, Except.ok.injEq] at hc; subst hc
+      simp only [evalSrc, Except.ok.injEq] at he; subst he
+      exact ⟨.bool b, by simp [evalTm], .bool b⟩
+    | var x =>
+      simp only [cps, Except.ok.injEq] at hc; subst hc
+      simp only [evalSrc] at he
+      cases hl : lookupSV ρs x with
+      | none => simp [hl] at he
+      | some v =>
+        simp only [hl, Except.ok.injEq] at he; subst he
+        rcases hρ x v hl with ⟨cv, hcv, hrel⟩
+        exact ⟨cv, by simp [evalTm, hcv], hrel⟩
+    | @add a b ha hb =>
+      simp only [cps] at hc
+      cases haa : atom a with
+      | error e => simp [haa] at hc
+      | ok ta =>
+        simp only [haa] at hc
+        cases hab : atom b with
+        | error e => simp [hab] at hc
+        | ok tb =>
+          simp only [hab, Except.ok.injEq] at hc; subst hc
+          have hwhole : atom (.add a b) = .ok (.add ta tb) := by simp [atom, haa, hab]
+          rcases atom_preserves_first_order (.add ha hb) (.add ta tb) fuel ρs ρc sv hρ hwhole he with
+            ⟨cv, hcv, hrel⟩
+          exact ⟨cv, by simp [evalTm, hcv], hrel⟩
+  | @ife cond c alt htest _ _ ihc iha =>
+    intro t fuel ρs ρc sv hρ hc he
+    have hcases : ∃ tt tc ta, atom cond = .ok tt ∧ cps c .halt = .ok tc ∧ cps alt .halt = .ok ta ∧
+        t = .ife tt tc ta := by
+      cases htest with
+      | lit n =>
+        simp only [cps, atom] at hc
+        cases hcc : cps c .halt with
+        | error e => simp [hcc] at hc
+        | ok tc =>
+          simp only [hcc] at hc
+          cases hca : cps alt .halt with
+          | error e => simp [hca] at hc
+          | ok ta =>
+            simp only [hca, Except.ok.injEq] at hc
+            exact ⟨.lit n, tc, ta, by simp [atom], rfl, rfl, hc.symm⟩
+      | bool b =>
+        simp only [cps, atom] at hc
+        cases hcc : cps c .halt with
+        | error e => simp [hcc] at hc
+        | ok tc =>
+          simp only [hcc] at hc
+          cases hca : cps alt .halt with
+          | error e => simp [hca] at hc
+          | ok ta =>
+            simp only [hca, Except.ok.injEq] at hc
+            exact ⟨.bool b, tc, ta, by simp [atom], rfl, rfl, hc.symm⟩
+      | var x =>
+        simp only [cps, atom] at hc
+        cases hcc : cps c .halt with
+        | error e => simp [hcc] at hc
+        | ok tc =>
+          simp only [hcc] at hc
+          cases hca : cps alt .halt with
+          | error e => simp [hca] at hc
+          | ok ta =>
+            simp only [hca, Except.ok.injEq] at hc
+            exact ⟨.var x, tc, ta, by simp [atom], rfl, rfl, hc.symm⟩
+      | @add a b ha hb =>
+        simp only [cps] at hc
+        cases hat : atom (.add a b) with
+        | error e => simp [hat] at hc
+        | ok tt =>
+          simp only [hat] at hc
+          cases hcc : cps c .halt with
+          | error e => simp [hcc] at hc
+          | ok tc =>
+            simp only [hcc] at hc
+            cases hca : cps alt .halt with
+            | error e => simp [hca] at hc
+            | ok ta =>
+              simp only [hca, Except.ok.injEq] at hc
+              exact ⟨tt, tc, ta, rfl, rfl, rfl, hc.symm⟩
+    rcases hcases with ⟨tt, tc, ta, hat, hcc, hca, rfl⟩
+    cases fuel with
+    | zero => simp [evalSrc] at he
+    | succ f =>
+      simp only [evalSrc] at he
+      cases het : evalSrc (f + 1) ρs cond with
+      | error e => simp [het] at he
+      | ok vt =>
+        simp only [het] at he
+        rcases atom_preserves_first_order htest tt f ρs ρc vt hρ hat het with ⟨cvt, hcvt, hrelt⟩
+        have hcvt' : evalTm (f + 2) ρc tt = .ok cvt := evalTm_mono (f + 1) ρc tt cvt hcvt
+        have hfalse : vt.false? = cvt.false? := firstOrderRel_false hrelt
+        cases hvf : vt.false? with
+        | true =>
+          simp only [hvf, ite_true] at he
+          rcases iha ta f ρs ρc sv hρ hca he with ⟨cv, hcv, hrel⟩
+          have hcvf : cvt.false? = true := hfalse.symm.trans hvf
+          exact ⟨cv, by simp [evalTm, hcvt', hcvf, hcv], hrel⟩
+        | false =>
+          simp only [hvf, Bool.false_eq_true, ite_false] at he
+          rcases ihc tc f ρs ρc sv hρ hcc he with ⟨cv, hcv, hrel⟩
+          have hcvf : cvt.false? = false := hfalse.symm.trans hvf
+          exact ⟨cv, by simp [evalTm, hcvt', hcvf, hcv], hrel⟩
+
+/-- Universal structural theorem: every tail application reuses the current continuation. -/
+theorem cps_tail_app_reuses_cont (f a : Src) (tf ta k : Tm)
+    (hf : atom f = .ok tf) (ha : atom a = .ok ta) :
+    cps (.app f a) k = .ok (.call tf ta k) := by
+  simp [cps, hf, ha]
+
+/-- Universal structural theorem: `if` with a boolean test shares the continuation across branches. -/
+theorem cps_if_shares_cont (b : Bool) (c alt : Src) (tc ta k : Tm)
+    (hc : cps c k = .ok tc) (ha : cps alt k = .ok ta) :
+    cps (.ife (.bool b) c alt) k = .ok (.ife (.bool b) tc ta) := by
+  simp [cps, atom, hc, ha]
+
 theorem lambda_gains_a_continuation :
     tmOk (cps (.lam "x" (.var "x")) .halt)
         (.ret .halt (.lam "x" "k" (.ret (.var "k") (.var "x")))) = true := by
-  native_decide
+  simp [cps, contName, freshName, freshName.go, namesSrc, tmOk]; decide
 
 theorem primitive_is_not_passed_a_continuation :
     tmOk (cps (.add (.lit 2) (.lit 3)) .halt)
         (.ret .halt (.add (.lit 2) (.lit 3))) = true := by
-  native_decide
+  simp [cps, atom, tmOk]; decide
 
 theorem if_shares_the_continuation :
     tmOk (cps (.ife (.bool false) (.lit 1) (.lit 2)) .halt)
         (.ife (.bool false) (.ret .halt (.lit 1)) (.ret .halt (.lit 2))) = true := by
-  native_decide
+  simp [cps, atom, tmOk]; decide
 
 theorem tail_call_reuses_the_continuation :
     tmOk (cps (.app (.var "f") (.var "x")) .halt)
         (.call (.var "f") (.var "x") .halt) = true := by
-  native_decide
+  simp [cps, atom, tmOk]; decide
 
 theorem nontail_call_gets_a_fresh_continuation :
     tmOk (cps (.ife (.app (.var "f") (.var "x")) (.lit 1) (.lit 2)) .halt)
         (.call (.var "f") (.var "x")
           (.lam "t" "k"
             (.ife (.var "t") (.ret .halt (.lit 1)) (.ret .halt (.lit 2))))) = true := by
-  native_decide
+  simp [cps, atom, freshName, freshName.go, namesTm, tmOk]; decide
 
 theorem complex_operand_is_rejected :
     tmErr (cps (.add (.app (.var "f") (.var "x")) (.lit 1)) .halt)
         "not simple" = true := by
-  native_decide
+  simp [cps, atom, tmErr]
 
 theorem cps_preserves_if_add :
     srcInt (evalSrc 12 [] sample) = some 5 ∧
       cpsInt (do let t ← cps sample .halt; evalTm 12 [] t) = some 5 := by
-  native_decide
+  simp [sample, cps, atom, evalSrc, evalTm, SV.false?, CV.false?, srcInt, cpsInt,
+        bind, Except.bind]
 
 theorem cps_preserves_identity :
     srcInt (evalSrc 12 [] idApp) = some 7 ∧
       cpsInt (do let t ← cps idApp .halt; evalTm 12 [] t) = some 7 := by
-  native_decide
+  simp [idApp, cps, atom, contName, freshName, freshName.go, namesSrc,
+        evalSrc, evalTm, lookupSV, lookupCV, srcInt, cpsInt, bind, Except.bind]
 
 theorem fresh_continuation_selects_the_alternate :
     srcInt (evalSrc 12 [] nontail) = some 2 ∧
       cpsInt (do let t ← cps nontail .halt; evalTm 16 [] t) = some 2 := by
-  native_decide
+  simp [nontail, cps, atom, contName, freshName, freshName.go, namesSrc, namesTm,
+        evalSrc, evalTm, lookupCV, SV.false?, CV.false?, srcInt, cpsInt,
+        bind, Except.bind]
 
 theorem continuation_parameter_avoids_the_source_name :
     srcInt (evalSrc 12 [] kApp) = some 7 ∧
       cpsInt (do let t ← cps kApp .halt; evalTm 16 [] t) = some 7 := by
-  native_decide
+  have hk : contName "k" (.var "k") = "k1" := by decide
+  simp [kApp, cps, atom, hk, evalSrc, evalTm, lookupSV, lookupCV, srcInt, cpsInt,
+        bind, Except.bind]
 
 theorem nontail_result_avoids_an_outer_binding :
     srcInt (evalSrc 24 [] outerT) = some 7 ∧
       cpsInt (do let t ← cps outerT .halt; evalTm 32 [] t) = some 7 := by
-  native_decide
+  have hk1 : contName "x" (.bool false) = "k" := by decide
+  have hk2 : contName "t" (.ife (.app (.lam "x" (.bool false)) (.lit 0)) (.lit 1) (.var "t")) = "k" := by decide
+  have ht : freshName "t" (namesTm (.ret (.var "k") (.lit 1)) ++
+      (namesTm (.ret (.var "k") (.var "t")) ++ namesTm (.var "k"))) = "t1" := by decide
+  simp [outerT, cps, atom, hk1, hk2, ht, evalSrc, evalTm, lookupSV, lookupCV,
+        SV.false?, CV.false?, srcInt, cpsInt, bind, Except.bind, List.append_assoc]
 
 end NplFormal.Core

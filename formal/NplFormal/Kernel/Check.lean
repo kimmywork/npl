@@ -204,9 +204,10 @@ theorem kernel_string :
     hyg [] [] (expand 40 startGen [] basicMacros stringUse) =
       obsClass stringOk := by native_decide
 
-/-- npli returns the last `begin` expression. The model rejects the extra values. -/
+/-- R7RS §4.2.3: non-final `begin` expressions discard any number of values;
+    both `npli` and the model return `0`. -/
 theorem begin_discards_extra_values :
-    run0 beginForm = "values:2" ∧ obsClass beginValues = "int:0" := by
+    run0 beginForm = obsClass beginValues := by
   native_decide
 
 end NplFormal.Kernel

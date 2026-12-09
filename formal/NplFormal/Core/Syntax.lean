@@ -137,7 +137,7 @@ theorem Code.all_complete (c : Code) : c ∈ Code.all := by
   cases c <;> decide
 
 theorem Code.values_nodup : (Code.all.map Code.value).Nodup := by
-  native_decide
+  decide
 
 inductive Lit where
   | bool (b : Bool)
