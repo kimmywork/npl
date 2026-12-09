@@ -697,6 +697,16 @@ int npl_io_poller_wait_native(npl_io_fd_t fd, int events, int timeout_ms)
         if (sync_fd_interest_locked(p, fd) != 0) {
             self->io_waiter = NULL;
             complete_waiter_locked(p, w, NPL_IO_RES_ERROR, &resumes);
+        } else if (__atomic_load_n(&self->cancel_requested, __ATOMIC_ACQUIRE) ||
+                   __atomic_load_n(&self->interrupt_pending, __ATOMIC_ACQUIRE)) {
+            /* A cancellation that landed after the check above cannot have
+             * woken this wait: npl_io_poller_wake_thread scans for a linked
+             * waiter, and this one did not exist yet. Without this re-check a
+             * thread terminated in that window sleeps here forever, and
+             * thread-terminate! -- which waits for acknowledgement -- hangs
+             * with it. */
+            self->io_waiter = NULL;
+            complete_waiter_locked(p, w, NPL_IO_RES_INTERRUPTED, &resumes);
         } else {
             poller_wakeup(p);
             while (!__atomic_load_n(&w->completed, __ATOMIC_ACQUIRE))

@@ -39,6 +39,7 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/stack.c
   ${RUNTIME_SRC_DIR}/string.c
   ${RUNTIME_SRC_DIR}/symbol.c
+  ${RUNTIME_SRC_DIR}/test-deadline.c
   ${RUNTIME_SRC_DIR}/thread.c
   ${RUNTIME_SRC_DIR}/thread-sched.c
   ${RUNTIME_SRC_DIR}/thread-entry.c
@@ -125,6 +126,7 @@ add_library(npl_runtime_shared_objects OBJECT
   ${RUNTIME_SRC_DIR}/stack.c
   ${RUNTIME_SRC_DIR}/string.c
   ${RUNTIME_SRC_DIR}/symbol.c
+  ${RUNTIME_SRC_DIR}/test-deadline.c
   ${RUNTIME_SRC_DIR}/thread.c
   ${RUNTIME_SRC_DIR}/thread-sched.c
   ${RUNTIME_SRC_DIR}/thread-entry.c

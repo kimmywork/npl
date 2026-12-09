@@ -183,6 +183,35 @@
               (loop (+ i 1)
                     (if (eq? outcome 'closed) (+ finished 1) finished)))))))))
 
+;; A lost wakeup in the window between "the wait decided to block" and "the
+;; waiter is linked" used to leave thread-terminate! waiting forever: the
+;; waker scans for a linked waiter, finds none, and the target sleeps with no
+;; deadline. thread-terminate! is synchronous, so that is a hang, not a
+;; failure. Repeat it enough times to have a chance at the window, and bound
+;; the whole thing by the runner's per-program deadline.
+(test-equal "native-terminate-wakeup-hammer"
+  '(100 0)
+  (let loop ((i 0) (timeouts 0))
+    (if (= i 100)
+        (list i timeouts)
+        (call-with-values make-connected-pair
+          (lambda (srv cli conn)
+            (let ((th (make-thread (lambda () (socket-read-line cli)) 'waiter)))
+              (thread-start! th)
+              ;; Alternating yield shifts where the target is when the
+              ;; termination request lands.
+              (when (odd? i) (thread-yield!))
+              (thread-terminate! th)
+              (let ((outcome (guard (e ((terminated-thread-exception? e)
+                                        'terminated)
+                                       (#t 'raised))
+                               (thread-join! th 5 (lambda () 'timeout)))))
+                (socket-close cli)
+                (socket-close conn)
+                (tcp-close srv)
+                (loop (+ i 1)
+                      (if (eq? outcome 'timeout) (+ timeouts 1) timeouts)))))))))
+
 ;; The lease has to come back when the wait ends, not when the thread
 ;; finishes: a long-lived virtual thread that waits on many sockets would
 ;; otherwise hold every one of those descriptors open until it terminates.

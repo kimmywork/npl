@@ -712,6 +712,8 @@ static void runtime_init_once(void)
      * control and io/port initializers add the process-wide roots on top. */
     npl_control_init();
     npl_io_init();
+    /* A test program bounded itself before it started running anything. */
+    npl_test_arm_deadline();
     /* Publish only now: a second thread that skipped the guard in
      * npl_alloc_object must see a fully configured heap and roots. */
     __atomic_store_n(&g_runtime_initialized, 1, __ATOMIC_RELEASE);

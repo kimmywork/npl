@@ -19,6 +19,12 @@
         (tools toolchain))
 
 (define ROOT (current-directory))
+; Every program the suites spawn is bounded, so a test that loses a wakeup or
+; deadlocks fails in two minutes with a message naming it, instead of stalling
+; the job until the CI harness timeout. The runner itself is not bounded: it
+; arms nothing at its own init and only exports this to children.
+(child-process-deadline! 120)
+
 ; Guile encodes non-ASCII output according to the locale; keep the gate
 ; independent of the caller's environment unless NPL_TEST_LC_ALL overrides it.
 (if (get-environment-variable "NPL_TEST_LC_ALL")

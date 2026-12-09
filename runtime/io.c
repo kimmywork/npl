@@ -151,6 +151,52 @@ static size_t process_argument_count(NplVal arguments)
     return count;
 }
 
+/* A wall-clock deadline for programs this process spawns. It is exported as
+ * NPL_TEST_DEADLINE_SECONDS in the child's environment and armed by the
+ * child's own runtime init, so a hung test fails with a message in seconds
+ * instead of stalling the whole job until the harness timeout. The runner
+ * itself never arms it: it reads the variable at its own init, before this is
+ * ever set. */
+static int g_child_deadline_seconds = 0;
+
+void npl_process_set_child_deadline(int seconds)
+{
+    g_child_deadline_seconds = (seconds > 0) ? seconds : 0;
+}
+
+static void child_deadline_export(void)
+{
+    if (g_child_deadline_seconds <= 0) return;
+    char text[16];
+    int length = snprintf(text, sizeof(text), "%d", g_child_deadline_seconds);
+    if (length <= 0) return;
+#ifdef _WIN32
+    (void)SetEnvironmentVariableA("NPL_TEST_DEADLINE_SECONDS", text);
+#else
+    (void)setenv("NPL_TEST_DEADLINE_SECONDS", text, 1);
+#endif
+}
+
+static void child_deadline_clear(void)
+{
+    if (g_child_deadline_seconds <= 0) return;
+#ifdef _WIN32
+    (void)SetEnvironmentVariableA("NPL_TEST_DEADLINE_SECONDS", NULL);
+#else
+    (void)unsetenv("NPL_TEST_DEADLINE_SECONDS");
+#endif
+}
+
+NplVal npl_process_set_deadline_prim(NplVal seconds)
+{
+    if (!npl_is_fixnum(seconds) || npl_fixnum_value(seconds) < 0 ||
+        npl_fixnum_value(seconds) > 3600)
+        npl_primitive_error("child-process-deadline!",
+                            "expected seconds between 0 and 3600", seconds);
+    npl_process_set_child_deadline((int)npl_fixnum_value(seconds));
+    return npl_unspecified();
+}
+
 #ifdef _WIN32
 static NplVal run_process_win32(NplVal arguments, const char *who,
                                 NplVal input_path, NplVal output_path,
@@ -173,8 +219,10 @@ static NplVal run_process_win32(NplVal arguments, const char *who,
         ? npl_c_string_internal(process_string(error_path, who)) : NULL;
 
     int exit_code = 1;
+    child_deadline_export();
     int status = npl_win32_spawn_wait(argv, in_file, out_file, err_file,
                                       &exit_code);
+    child_deadline_clear();
     for (size_t index = 0; index < count; index++) free(argv[index]);
     free(argv);
     free(in_file);
@@ -236,8 +284,10 @@ NplVal npl_process_run(NplVal arguments, NplVal output_path)
     }
 
     pid_t child = 0;
+    child_deadline_export();
     int spawn_status = posix_spawnp(
         &child, argv[0], actions_pointer, NULL, argv, environ);
+    child_deadline_clear();
     if (actions_pointer) posix_spawn_file_actions_destroy(actions_pointer);
     for (size_t index = 0; index < count; index++) free(argv[index]);
     free(argv);

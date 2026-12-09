@@ -1268,6 +1268,13 @@ NplVal npl_command_line(void);                /* R7RS: command name + arguments 
 NplVal npl_set_command_line(NplVal arguments);
 NplVal npl_read_file(NplVal path);            /* whole file as string; aborts on error */
 NplVal npl_process_run(NplVal arguments, NplVal output_path);
+/* Wall-clock deadline for spawned programs: exported to the child as
+ * NPL_TEST_DEADLINE_SECONDS and armed by the child's runtime init. */
+void npl_process_set_child_deadline(int seconds);
+/* Arm the deadline the environment asks for, if any. Called once at runtime
+ * init. See runtime/test-deadline.c. */
+void npl_test_arm_deadline(void);
+NplVal npl_process_set_deadline_prim(NplVal seconds);
 NplVal npl_process_run_full(NplVal arguments, NplVal input_path,
                            NplVal output_path, NplVal error_path);
 NplVal npl_get_environment_variable(NplVal name);
