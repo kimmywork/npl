@@ -15,8 +15,11 @@ NplVal npl_little_endian_p(void)
 
 /* ---- Value constructors ---- */
 
+/* A pair's four words are all written below, so the payload need not be
+ * cleared first -- and cons is the hottest allocation in the runtime. */
 NplVal npl_cons(NplVal car, NplVal cdr) {
-    NplPair *p = (NplPair *)npl_alloc_object(sizeof(NplPair));
+    NplPair *p = (NplPair *)npl_alloc_object_uninit(sizeof(NplPair));
+    p->header.tag = BOX_PAIR;
     p->header.flags = 0;
     p->car = car;
     p->cdr = cdr;
@@ -31,7 +34,7 @@ NplVal npl_string_p(NplVal value)
 
 
 NplVal npl_float(double v) {
-    NplFloat *f = (NplFloat *)npl_alloc_object(sizeof(NplFloat));
+    NplFloat *f = (NplFloat *)npl_alloc_object_uninit(sizeof(NplFloat));
     f->header.tag = BOX_FLOAT;
     f->header.flags = 0;
     f->value = v;

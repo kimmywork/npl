@@ -33,6 +33,26 @@ static int large_block_reuse(void)
     return 0;
 }
 
+/* The nursery has to follow the survival rate: a cycle that keeps most of
+ * what it scanned must make the next nursery larger, or the collector copies
+ * the same live data again and again. The configured size is the floor. */
+static int nursery_grows_with_survivors(void)
+{
+    size_t before = npl_gc_nursery_bytes();
+    NplVal hold = npl_nil();
+    npl_gc_root(&hold);
+    /* Roughly 600 KiB of live pairs, allocated young, so the next minor
+     * collection sees them as survivors. */
+    for (int i = 0; i < 20000; i++)
+        hold = npl_cons(npl_fixnum(i), hold);
+    /* Unrooted garbage that drives young bytes past the nursery trigger. */
+    for (int i = 0; i < 40000; i++)
+        (void)npl_cons(npl_fixnum(i), npl_nil());
+    size_t after = npl_gc_nursery_bytes();
+    npl_gc_unroot(&hold);
+    return after > before;
+}
+
 int main(void)
 {
     npl_runtime_init();
@@ -73,6 +93,11 @@ int main(void)
     }
 
     if (large_block_reuse() != 0) return 1;
+    if (!nursery_grows_with_survivors()) {
+        fprintf(stderr, "gc stress: nursery did not grow with survivors "
+                        "(%zu bytes)\n", npl_gc_nursery_bytes());
+        return 1;
+    }
 
     npl_gc_unroot(&retained);
     printf("PASS: 1000000 allocations, %zu collections, %zu minor collections, "

@@ -85,6 +85,10 @@ size_t g_collections = 0;
 size_t g_minor_collections = 0;
 size_t g_young_bytes = 0;
 size_t g_nursery_bytes = NPL_GC_NURSERY_DEFAULT;
+/* The configured starting size. Adaptation grows above it to hold the
+ * survivor share at about a quarter, but never shrinks below it: a smaller
+ * nursery than the user asked for only adds collection frequency. */
+size_t g_nursery_floor = NPL_GC_NURSERY_DEFAULT;
 int g_gc_running = 0;
 
 typedef struct NplChunkIndexEntry NplChunkIndexEntry;
@@ -392,7 +396,8 @@ static void record_young_region_locked(const NplRegion *region, size_t *index)
  * (limit - cursor) >= NPL_META_SIZE + size. A tail too small to hold a free
  * block's metadata is absorbed into this block, so the buffer always ends on
  * a block boundary. */
-static NplAllocMeta *tlab_take(NplThreadContext *context, size_t size)
+static NplAllocMeta *tlab_take(NplThreadContext *context, size_t size,
+                               int zero_payload)
 {
     unsigned char *cursor = context->tlab_cursor;
     size_t total = NPL_META_SIZE + size;
@@ -411,7 +416,7 @@ static NplAllocMeta *tlab_take(NplThreadContext *context, size_t size)
     meta->owner = context->tlab_chunk;
     meta->magic = NPL_META_MAGIC_LIVE;
     meta->size = size;
-    memset(npl_meta_object(meta), 0, capacity);
+    if (zero_payload) memset(npl_meta_object(meta), 0, capacity);
     return meta;
 }
 
@@ -557,7 +562,8 @@ static void carve_buffer_locked(size_t total, size_t tlab, NplRegion *out)
     chunk->used += tlab;
 }
 
-static void *alloc_under_lock(NplThreadContext *context, size_t size, int keep)
+static void *alloc_under_lock(NplThreadContext *context, size_t size, int keep,
+                              int zero_payload)
 {
     size_t total = NPL_META_SIZE + size;
     size_t tlab = __atomic_load_n(&g_tlab_bytes, __ATOMIC_RELAXED);
@@ -584,7 +590,7 @@ static void *alloc_under_lock(NplThreadContext *context, size_t size, int keep)
         (void)__atomic_fetch_add(&g_young_bytes,
                                  (size_t)(region.end - region.begin),
                                  __ATOMIC_RELAXED);
-        NplAllocMeta *meta = tlab_take(context, size);
+        NplAllocMeta *meta = tlab_take(context, size, zero_payload);
         void *object = npl_meta_object(meta);
         npl_heap_retire_locked(context);   /* seals just this region */
         context->tlab_cursor = save_cursor;
@@ -606,7 +612,34 @@ static void *alloc_under_lock(NplThreadContext *context, size_t size, int keep)
     (void)__atomic_fetch_add(&g_young_bytes,
                              (size_t)(region.end - region.begin),
                              __ATOMIC_RELAXED);
-    return npl_meta_object(tlab_take(context, size));
+    return npl_meta_object(tlab_take(context, size, zero_payload));
+}
+
+/* Allocate an object whose constructor writes every field. Skipping the
+ * payload clear saves a write of the block on every allocation; it is only
+ * correct where no field can stay unset, so the zeroing default stays for
+ * everything else. */
+void *npl_alloc_object_uninit(size_t size)
+{
+    if (!__atomic_load_n(&g_runtime_initialized, __ATOMIC_ACQUIRE)) {
+        int valid = __atomic_load_n(&g_init_thread_valid, __ATOMIC_ACQUIRE);
+        if (!(valid && pthread_equal(g_init_thread, pthread_self())))
+            npl_runtime_init();
+    }
+    npl_safepoint_poll_inline();
+    size = align_up(size, NPL_ALIGN);
+    NplThreadContext *context = npl_ctx();
+    if (tlab_usable(context) && context->tlab_cursor &&
+        (size_t)(context->tlab_limit - context->tlab_cursor) >=
+            NPL_META_SIZE + size)
+        return npl_meta_object(tlab_take(context, size, 0));
+
+    int keep = tlab_usable(context);
+    maybe_collect(context, size);
+    npl_heap_lock();
+    void *object = alloc_under_lock(context, size, keep, 0);
+    npl_heap_unlock();
+    return object;
 }
 
 void *npl_alloc_object(size_t size)
@@ -620,19 +653,19 @@ void *npl_alloc_object(size_t size)
     }
     /* Poll before touching the heap: the collector waits for mutators to
      * park while holding neither the heap nor the coordinator lock that a
-     * poll needs. */
-    npl_safepoint_poll();
+     * poll needs. The inline filter keeps the common case to two loads. */
+    npl_safepoint_poll_inline();
     size = align_up(size, NPL_ALIGN);
     NplThreadContext *context = npl_ctx();
     if (tlab_usable(context) && context->tlab_cursor &&
         (size_t)(context->tlab_limit - context->tlab_cursor) >=
             NPL_META_SIZE + size)
-        return npl_meta_object(tlab_take(context, size));
+        return npl_meta_object(tlab_take(context, size, 1));
 
     int keep = tlab_usable(context);
     maybe_collect(context, size);
     npl_heap_lock();
-    void *object = alloc_under_lock(context, size, keep);
+    void *object = alloc_under_lock(context, size, keep, 1);
     npl_heap_unlock();
     return object;
 }
@@ -668,10 +701,9 @@ static void runtime_init_once(void)
      * NPL_TLAB_BYTES: bytes per thread-local buffer, 0 = none. */
     g_min_threshold = env_bytes("NPL_GC_THRESHOLD_BYTES",
                                 NPL_GC_MIN_THRESHOLD, 0);
-    __atomic_store_n(&g_nursery_bytes,
-                     env_bytes("NPL_GC_NURSERY_BYTES",
-                               NPL_GC_NURSERY_DEFAULT, 1),
-                     __ATOMIC_RELAXED);
+    g_nursery_floor = env_bytes("NPL_GC_NURSERY_BYTES",
+                                NPL_GC_NURSERY_DEFAULT, 1);
+    __atomic_store_n(&g_nursery_bytes, g_nursery_floor, __ATOMIC_RELAXED);
     __atomic_store_n(&g_tlab_bytes,
                      env_bytes("NPL_TLAB_BYTES", NPL_TLAB_DEFAULT, 1),
                      __ATOMIC_RELAXED);

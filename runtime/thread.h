@@ -117,6 +117,15 @@ typedef struct NplThreadContext {
     int root_count;
     int root_capacity;
 
+    /* This thread's remembered set: old objects it stored a young pointer
+     * into. A store already holds the heap lock, so the common barrier is a
+     * push into this thread's own array instead of a contention point that
+     * every other mutator also writes. The collector merges them while the
+     * world is stopped. */
+    NplHeader **remembered;
+    size_t remembered_count;
+    size_t remembered_capacity;
+
     /* Dynamic state: one independent chain per thread. */
     NplVal current_wind;
     NplVal current_handler;
@@ -271,4 +280,21 @@ void npl_gc_block_begin_at(uintptr_t marker);
 void npl_gc_block_begin_frame(void);
 #define npl_gc_block_begin() npl_gc_block_begin_frame()
 
+
+/* Safepoint fast path. A world stop and a cancellation request are both rare,
+ * so one relaxed load of each decides the common case; only when one is set
+ * does the out-of-line poll take the coordinator lock. Generated code already
+ * guards its own polls with a load of npl_gc_stop_requested, but the runtime
+ * calls npl_safepoint_poll from every allocation, and that call is not free.
+ * This is compiled into the caller, so the fast path is two loads and a
+ * branch. */
+static inline void npl_safepoint_poll_inline(void)
+{
+    NplThreadContext *context = npl_ctx();
+    if (__builtin_expect(
+            __atomic_load_n(&context->cancellation_requested, __ATOMIC_RELAXED) == 0 &&
+            __atomic_load_n(NPL_GC_STOP_PTR(), __ATOMIC_RELAXED) == 0, 1))
+        return;
+    npl_safepoint_poll();
+}
 #endif /* NPL_THREAD_H */

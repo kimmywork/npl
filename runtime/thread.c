@@ -202,6 +202,20 @@ void npl_thread_detach(void)
      * cannot seal it for us, and every chunk walk needs whole blocks. */
     npl_heap_retire_current();
 
+    /* Hand this thread's remembered set to the collector before the context
+     * goes away. The REMEMBERED flag stays on those objects, so dropping the
+     * entries would make a later store skip them. */
+    if (context->remembered_count > 0) {
+        npl_heap_lock();
+        npl_gc_take_remembered_internal(context->remembered,
+                                        context->remembered_count);
+        npl_heap_unlock();
+    }
+    free(context->remembered);
+    context->remembered = NULL;
+    context->remembered_count = 0;
+    context->remembered_capacity = 0;
+
     /* A detached foreign thread must not retain NPL values. Clear the
  * dynamic chains and release the per-thread root array. */
     context->attached = 0;

@@ -22,9 +22,11 @@
 
 static NplAllocMeta *g_mark_stack = NULL;
 static int g_minor = 0;
-static NplHeader **g_remembered = NULL;
-static size_t g_remembered_count = 0;
-static size_t g_remembered_capacity = 0;
+/* Entries handed over by a thread that detached with a non-empty set. The
+ * collector drains them like any other remembered set. */
+static NplHeader **g_orphans = NULL;
+static size_t g_orphan_count = 0;
+static size_t g_orphan_capacity = 0;
 static int g_poison_freed = 0;
 
 int npl_gc_minor_due_internal(void)
@@ -71,6 +73,19 @@ static void mark_thread_roots(NplThreadContext *context, void *data)
     }
 }
 
+/* Scan one thread's remembered set. The world is stopped, so no mutator can
+ * add to it while this runs. */
+static void mark_remembered_context(NplThreadContext *context, void *data)
+{
+    (void)data;
+    for (size_t i = 0; i < context->remembered_count; i++) {
+        NplHeader *object = context->remembered[i];
+        npl_parameter_extents_prune(object);
+        npl_gc_visit_children_internal(object,
+                                       npl_gc_mark_candidate_internal);
+    }
+}
+
 void npl_gc_mark_roots_internal(void)
 {
     npl_thread_foreach(mark_thread_roots, NULL);
@@ -79,9 +94,10 @@ void npl_gc_mark_roots_internal(void)
     npl_pending_thread_mark_roots();
     if (g_minor) {
         npl_symbol_mark_minor_roots();
-        for (size_t i = 0; i < g_remembered_count; i++) {
-            npl_parameter_extents_prune(g_remembered[i]);
-            npl_gc_visit_children_internal(g_remembered[i],
+        npl_thread_foreach(mark_remembered_context, NULL);
+        for (size_t i = 0; i < g_orphan_count; i++) {
+            npl_parameter_extents_prune(g_orphans[i]);
+            npl_gc_visit_children_internal(g_orphans[i],
                                            npl_gc_mark_candidate_internal);
         }
     } else {
@@ -115,23 +131,49 @@ void npl_gc_write_barrier_value(NplVal holder, NplVal value)
 }
 
 /* Caller holds the heap lock. Two mutators can pass an unlocked flag check
- * for the same object; re-check here so it is enqueued at most once. */
+ * for the same object; re-check here so it is enqueued at most once.
+ *
+ * The entry goes into the *storing thread's* array. The heap lock is already
+ * held, so this is a push, not a second contention point that every mutator
+ * writes to and the collector has to drain in one place. */
 static void remember_locked(NplHeader *object)
 {
     if (__atomic_load_n(&object->flags, __ATOMIC_RELAXED) &
         NPL_FLAG_REMEMBERED)
         return;
-    if (g_remembered_count == g_remembered_capacity) {
-        size_t capacity = g_remembered_capacity ? g_remembered_capacity * 2
-                                                : 1024;
+    NplThreadContext *context = npl_ctx();
+    if (context->remembered_count == context->remembered_capacity) {
+        size_t capacity = context->remembered_capacity
+                              ? context->remembered_capacity * 2
+                              : 64;
         NplHeader **grown = (NplHeader **)realloc(
-            g_remembered, capacity * sizeof(NplHeader *));
+            context->remembered, capacity * sizeof(NplHeader *));
         if (!grown) npl_runtime_oom_internal();
-        g_remembered = grown;
-        g_remembered_capacity = capacity;
+        context->remembered = grown;
+        context->remembered_capacity = capacity;
     }
     __atomic_fetch_or(&object->flags, NPL_FLAG_REMEMBERED, __ATOMIC_RELAXED);
-    g_remembered[g_remembered_count++] = object;
+    context->remembered[context->remembered_count++] = object;
+}
+
+/* A detaching thread hands its entries over instead of dropping them: the
+ * REMEMBERED flag stays set on those objects, so a later store would skip
+ * them and leave a young child unscanned. Caller holds the heap lock. */
+void npl_gc_take_remembered_internal(NplHeader **entries, size_t count)
+{
+    if (count == 0) return;
+    if (g_orphan_count + count > g_orphan_capacity) {
+        size_t capacity = g_orphan_capacity ? g_orphan_capacity * 2 : 64;
+        while (capacity < g_orphan_count + count) capacity *= 2;
+        NplHeader **grown = (NplHeader **)realloc(
+            g_orphans, capacity * sizeof(NplHeader *));
+        if (!grown) npl_runtime_oom_internal();
+        g_orphans = grown;
+        g_orphan_capacity = capacity;
+    }
+    memcpy(g_orphans + g_orphan_count, entries,
+           count * sizeof(NplHeader *));
+    g_orphan_count += count;
 }
 
 void npl_gc_remember_internal(NplHeader *object)
@@ -247,12 +289,21 @@ static void sweep_chunk(NplChunk *chunk)
     if (run) npl_heap_add_free_block(run);
 }
 
+static void clear_remembered_context(NplThreadContext *context, void *data)
+{
+    (void)data;
+    for (size_t i = 0; i < context->remembered_count; i++)
+        context->remembered[i]->flags &= ~(uint32_t)NPL_FLAG_REMEMBERED;
+    context->remembered_count = 0;
+}
+
 /* Every survivor is now old: no remembered entries and no young regions. */
 static void end_young_generation(void)
 {
-    for (size_t i = 0; i < g_remembered_count; i++)
-        g_remembered[i]->flags &= ~(uint32_t)NPL_FLAG_REMEMBERED;
-    g_remembered_count = 0;
+    npl_thread_foreach(clear_remembered_context, NULL);
+    for (size_t i = 0; i < g_orphan_count; i++)
+        g_orphans[i]->flags &= ~(uint32_t)NPL_FLAG_REMEMBERED;
+    g_orphan_count = 0;
     g_young_region_count = 0;
     __atomic_store_n(&g_young_bytes, 0, __ATOMIC_RELAXED);
 }
@@ -262,9 +313,41 @@ static void end_young_generation(void)
  * nursery rather than in the heap. Adjacent dead blocks merge into one free
  * block; `run` survives across region boundaries so two buffers carved back
  * to back still coalesce. */
+/* Nursery sizing. A minor collection costs one walk of the nursery, and what
+ * it reclaims is the difference between what was allocated and what survived.
+ * Keeping the nursery at four times the survivors aims for roughly three
+ * quarters garbage per cycle: a much smaller nursery collects too often, a
+ * much larger one copies work forward for nothing. The bounds and the factor
+ * of two of hysteresis keep it from oscillating between cycles.
+ *
+ * NPL_GC_NURSERY_BYTES still sets the starting point and pins the value when
+ * it is set to 0. */
+#define NPL_NURSERY_MIN_BYTES (256u * 1024u)
+#define NPL_NURSERY_MAX_BYTES (64u * 1024u * 1024u)
+
+static void adapt_nursery(size_t survivors)
+{
+    size_t current = __atomic_load_n(&g_nursery_bytes, __ATOMIC_RELAXED);
+    if (current == 0) return;   /* minor collections disabled */
+    size_t target = survivors > SIZE_MAX / 4 ? SIZE_MAX : survivors * 4;
+    size_t floor = __atomic_load_n(&g_nursery_floor, __ATOMIC_RELAXED);
+    if (target < floor) target = floor;
+    if (target < NPL_NURSERY_MIN_BYTES) target = NPL_NURSERY_MIN_BYTES;
+    if (target > NPL_NURSERY_MAX_BYTES) target = NPL_NURSERY_MAX_BYTES;
+    if (target > current && target < current * 2) return;
+    if (target <= current && current < target * 2) return;
+    __atomic_store_n(&g_nursery_bytes, target, __ATOMIC_RELAXED);
+}
+
+size_t npl_gc_nursery_bytes(void)
+{
+    return __atomic_load_n(&g_nursery_bytes, __ATOMIC_RELAXED);
+}
+
 void npl_gc_sweep_minor_internal(void)
 {
     NplAllocMeta *run = NULL;
+    size_t survivors = 0;
     for (size_t index = 0; index < g_young_region_count; index++) {
         unsigned char *cursor = g_young_regions[index].begin;
         unsigned char *end = g_young_regions[index].end;
@@ -278,6 +361,7 @@ void npl_gc_sweep_minor_internal(void)
                 header->flags |= NPL_FLAG_OLD;
                 meta->marked = 0;
                 meta->link.mark_next = NULL;
+                survivors += NPL_META_SIZE + meta->capacity;
                 if (run) {
                     npl_heap_add_free_block(run);
                     run = NULL;
@@ -303,6 +387,7 @@ void npl_gc_sweep_minor_internal(void)
         }
     }
     if (run) npl_heap_add_free_block(run);
+    adapt_nursery(survivors);
     end_young_generation();
     g_minor_collections++;
     g_minor = 0;

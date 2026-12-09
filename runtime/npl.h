@@ -1184,6 +1184,11 @@ size_t npl_gc_threshold(void);
 size_t npl_gc_live_objects(void);
 size_t npl_gc_collections(void);
 size_t npl_gc_minor_collections(void);
+/* The young-bytes budget the next minor collection aims at. It follows the
+ * survival rate of the previous one (see gc-sweep.c). */
+size_t npl_gc_nursery_bytes(void);
+/* Hand a detaching thread's remembered set to the collector. Heap lock held. */
+void npl_gc_take_remembered_internal(NplHeader **entries, size_t count);
 /* Old objects holding a young pointer outside the remembered set (a missed
  * write barrier); NPL_GC_VERIFY=1 checks this before every collection. */
 size_t npl_gc_verify_barriers(int report);
@@ -1295,6 +1300,9 @@ char *npl_fixnum_to_string(int64_t v);
 
 /* Internal module interfaces. */
 void *npl_alloc_object(size_t size);
+/* Same allocation without clearing the payload. Only for a constructor that
+ * writes every field of the object it is building. */
+void *npl_alloc_object_uninit(size_t size);
 void npl_gc_collect_minor_internal(void);
 int npl_gc_minor_due_internal(void);
 void npl_runtime_oom_internal(void);
