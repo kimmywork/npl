@@ -41,7 +41,7 @@ def obsClass : Obs → String
   | .raw text => "raw:" ++ text
 
 def run (σ : List V) (ρ : Env) (form : Form) : String :=
-  modelClass (evalF pipeFuel σ ρ [] form)
+  modelClass (evalF pipeFuel σ ρ [] [] form)
 
 def run0 (form : Form) : String := run [] [] form
 
@@ -90,7 +90,7 @@ def addForm : Form :=
 def callForm : Form :=
   .callWithValues
     (.values [.core (.lit (.int 1)), .core (.lit (.int 2))])
-    (.core (.lam ["a", "b"] (.app (.var "+") [.var "a", .var "b"])))
+    (.core (.var "+"))
 
 theorem kernel_if_add :
     run plusEnv plusRho ifAddForm = obsClass ifAdd := by native_decide

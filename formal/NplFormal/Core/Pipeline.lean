@@ -18,6 +18,9 @@ Rules taken from `evaluator-compile.scm` and `forms.scm`:
   are single-value contexts. `with-continuation-mark` passes the body's
   values through (`call-with-values` around tag 225)
 * tag 225 pushes a fresh mark frame; tag 227 adds to the current frame
+* a top-level `define` extends one global environment. A closure keeps
+  its lexical bindings and resolves other names in that environment
+  when it is called, so a later definition is visible
 -/
 
 namespace NplFormal.Core
@@ -129,106 +132,115 @@ def addMark (μ : Marks) (k v : V) : Marks :=
   | [] => [[(k, v)]]
   | frame :: rest => ((k, v) :: frame) :: rest
 
+def resolve (lexical global : Env) (x : Name) : Option Loc :=
+  match lookup lexical x with
+  | some loc => some loc
+  | none => lookup global x
+
 mutual
 
-def evalF : Nat → List V → Env → Marks → Form →
+def evalF : Nat → List V → Env → Env → Marks → Form →
     Except Error (List V × List V × Marks)
-  | 0, _, _, _, _ => .error .fuel
-  | fuel + 1, σ, ρ, μ, form =>
+  | 0, _, _, _, _, _ => .error .fuel
+  | fuel + 1, σ, ρ, γ, μ, form =>
     match form with
     | .core e =>
-      match evalCore fuel σ ρ e with
+      match evalCore fuel σ ρ γ e with
       | .error err => .error err
       | .ok (v, σ') => .ok ([v], σ', μ)
     | .quote d => .ok ([.datum d], σ, μ)
     | .letb bs body =>
-      match evalFormInits fuel σ ρ μ bs with
+      match evalFormInits fuel σ ρ γ μ bs with
       | .error err => .error err
       | .ok (bound, σ1) =>
         let (σ2, ext) := allocV σ1 bound
-        evalFormSeq fuel σ2 (ext ++ ρ) μ body
+        evalFormSeq fuel σ2 (ext ++ ρ) γ μ body
     | .letrec bs body =>
       let (σ1, locs, ext) := allocUnspec σ (bs.map (·.1))
-      match evalRec fuel false σ1 (ext ++ ρ) μ bs locs with
+      match evalRec fuel false σ1 (ext ++ ρ) γ μ bs locs with
       | .error err => .error err
       | .ok (vals, σ2) =>
         match writeAll σ2 locs vals with
         | .error err => .error err
-        | .ok σ3 => evalFormSeq fuel σ3 (ext ++ ρ) μ body
+        | .ok σ3 => evalFormSeq fuel σ3 (ext ++ ρ) γ μ body
     | .letrecStar bs body =>
       let (σ1, locs, ext) := allocUnspec σ (bs.map (·.1))
-      match evalRec fuel true σ1 (ext ++ ρ) μ bs locs with
+      match evalRec fuel true σ1 (ext ++ ρ) γ μ bs locs with
       | .error err => .error err
-      | .ok (_, σ2) => evalFormSeq fuel σ2 (ext ++ ρ) μ body
+      | .ok (_, σ2) => evalFormSeq fuel σ2 (ext ++ ρ) γ μ body
     | .defineVar _ _ => .error .definition
     | .defineFun _ _ _ => .error .definition
     | .prim op args =>
-      match evalOnes fuel σ ρ μ args with
+      match evalOnes fuel σ ρ γ μ args with
       | .error err => .error err
       | .ok (vs, σ1) =>
         match applyPrim op vs with
         | .error err => .error err
         | .ok v => .ok ([v], σ1, μ)
     | .values args =>
-      match evalOnes fuel σ ρ μ args with
+      match evalOnes fuel σ ρ γ μ args with
       | .error err => .error err
       | .ok (vs, σ1) => .ok (vs, σ1, μ)
     | .callWithValues producer consumer =>
-      match evalF fuel σ ρ μ producer with
+      match evalF fuel σ ρ γ μ producer with
       | .error err => .error err
       | .ok (vs, σ1, _) =>
-        match evalF fuel σ1 ρ μ consumer with
+        match evalF fuel σ1 ρ γ μ consumer with
         | .error err => .error err
         | .ok (cs, σ2, _) =>
           match one cs with
           | .error err => .error err
+          | .ok (.prim op) =>
+            match applyPrim op vs with
+            | .error err => .error err
+            | .ok v => .ok ([v], σ2, μ)
           | .ok (.base (.clos params body env)) =>
             match bindV params vs σ2 with
             | .error err => .error err
             | .ok (σ3, ext) =>
-              match evalCore fuel σ3 (ext ++ env) body with
+              match evalCore fuel σ3 (ext ++ env) γ body with
               | .error err => .error err
               | .ok (v, σ4) => .ok ([v], σ4, μ)
           | .ok _ => .error .notProcedure
     | .ite test consequent alternate =>
-      match evalF fuel σ ρ μ test with
+      match evalF fuel σ ρ γ μ test with
       | .error err => .error err
       | .ok (vs, σ1, _) =>
         match one vs with
         | .error err => .error err
         | .ok v =>
-          if v.isFalse then evalF fuel σ1 ρ μ alternate
-          else evalF fuel σ1 ρ μ consequent
-    | .begin body => evalFormSeq fuel σ ρ μ body
+          if v.isFalse then evalF fuel σ1 ρ γ μ alternate
+          else evalF fuel σ1 ρ γ μ consequent
+    | .begin body => evalFormSeq fuel σ ρ γ μ body
     | .wcm key value body tail =>
-      match evalF fuel σ ρ μ key with
+      match evalF fuel σ ρ γ μ key with
       | .error err => .error err
       | .ok (ks, σ1, _) =>
         match one ks with
         | .error err => .error err
         | .ok k =>
-          match evalF fuel σ1 ρ μ value with
+          match evalF fuel σ1 ρ γ μ value with
           | .error err => .error err
           | .ok (vs, σ2, _) =>
             match one vs with
             | .error err => .error err
             | .ok v =>
               let μ' := if tail then addMark μ k v else [(k, v)] :: μ
-              match evalF fuel σ2 ρ μ' body with
+              match evalF fuel σ2 ρ γ μ' body with
               | .error err => .error err
               | .ok (rs, σ3, μ3) =>
                 .ok (rs, σ3, if tail then μ3 else μ)
     | .cwim key missing proc =>
-      match evalF fuel σ ρ μ key with
+      match evalF fuel σ ρ γ μ key with
       | .error err => .error err
       | .ok (ks, σ1, _) =>
         match one ks with
         | .error err => .error err
         | .ok k =>
           match findMark μ k with
-          | none => evalF fuel σ1 ρ μ missing
+          | none => evalF fuel σ1 ρ γ μ missing
           | some v =>
-            match evalF fuel σ1 ρ μ proc with
+            match evalF fuel σ1 ρ γ μ proc with
             | .error err => .error err
             | .ok (ps, σ2, _) =>
               match one ps with
@@ -237,20 +249,20 @@ def evalF : Nat → List V → Env → Marks → Form →
                 match bindV params [v] σ2 with
                 | .error err => .error err
                 | .ok (σ3, ext) =>
-                  match evalCore fuel σ3 (ext ++ env) body with
+                  match evalCore fuel σ3 (ext ++ env) γ body with
                   | .error err => .error err
                   | .ok (r, σ4) => .ok ([r], σ4, μ)
               | .ok _ => .error .notProcedure
     | .markFrames => .ok ([.base (.int μ.length)], σ, μ)
-termination_by n _ _ _ _ => n
+termination_by n _ _ _ _ _ => n
 
-def evalCore : Nat → List V → Env → Expr → Except Error (V × List V)
-  | 0, _, _, _ => .error .fuel
-  | fuel + 1, σ, ρ, e =>
+def evalCore : Nat → List V → Env → Env → Expr → Except Error (V × List V)
+  | 0, _, _, _, _ => .error .fuel
+  | fuel + 1, σ, ρ, γ, e =>
     match e with
     | .lit l => .ok (.base (.ofLit l), σ)
     | .var x =>
-      match lookup ρ x with
+      match resolve ρ γ x with
       | none => .error (.unbound x)
       | some loc =>
         match σ[loc]? with
@@ -258,10 +270,10 @@ def evalCore : Nat → List V → Env → Expr → Except Error (V × List V)
         | some v => .ok (v, σ)
     | .lam params body => .ok (.base (.clos params body ρ), σ)
     | .app fn args =>
-      match evalCore fuel σ ρ fn with
+      match evalCore fuel σ ρ γ fn with
       | .error err => .error err
       | .ok (fv, σ1) =>
-        match evalCoreArgs fuel σ1 ρ args with
+        match evalCoreArgs fuel σ1 ρ γ args with
         | .error err => .error err
         | .ok (vs, σ2) =>
           match fv with
@@ -272,123 +284,123 @@ def evalCore : Nat → List V → Env → Expr → Except Error (V × List V)
           | .base (.clos params body ρ') =>
             match bindV params vs σ2 with
             | .error err => .error err
-            | .ok (σ3, ext) => evalCore fuel σ3 (ext ++ ρ') body
+            | .ok (σ3, ext) => evalCore fuel σ3 (ext ++ ρ') γ body
           | _ => .error .notProcedure
     | .ife test consequent alternate =>
-      match evalCore fuel σ ρ test with
+      match evalCore fuel σ ρ γ test with
       | .error err => .error err
       | .ok (vt, σt) =>
-        if vt.isFalse then evalCore fuel σt ρ alternate
-        else evalCore fuel σt ρ consequent
-    | .begin es => evalCoreSeq fuel σ ρ es
+        if vt.isFalse then evalCore fuel σt ρ γ alternate
+        else evalCore fuel σt ρ γ consequent
+    | .begin es => evalCoreSeq fuel σ ρ γ es
     | .letb bs body =>
-      match evalCoreInits fuel σ ρ bs with
+      match evalCoreInits fuel σ ρ γ bs with
       | .error err => .error err
       | .ok (vs, σ1) =>
         let (σ2, ext) := allocV σ1 vs
-        evalCore fuel σ2 (ext ++ ρ) body
+        evalCore fuel σ2 (ext ++ ρ) γ body
     | .set x value =>
-      match lookup ρ x with
+      match resolve ρ γ x with
       | none => .error (.unbound x)
       | some loc =>
-        match evalCore fuel σ ρ value with
+        match evalCore fuel σ ρ γ value with
         | .error err => .error err
         | .ok (v, σ1) =>
           match setV? σ1 loc v with
           | none => .error .dangling
           | some σ2 => .ok (.base .unspecified, σ2)
-termination_by n _ _ _ => n
+termination_by n _ _ _ _ => n
 
-def evalCoreArgs : Nat → List V → Env → List Expr →
+def evalCoreArgs : Nat → List V → Env → Env → List Expr →
     Except Error (List V × List V)
-  | _, σ, _, [] => .ok ([], σ)
-  | 0, _, _, _ :: _ => .error .fuel
-  | fuel + 1, σ, ρ, e :: es =>
-    match evalCore fuel σ ρ e with
+  | _, σ, _, _, [] => .ok ([], σ)
+  | 0, _, _, _, _ :: _ => .error .fuel
+  | fuel + 1, σ, ρ, γ, e :: es =>
+    match evalCore fuel σ ρ γ e with
     | .error err => .error err
     | .ok (v, σ1) =>
-      match evalCoreArgs fuel σ1 ρ es with
+      match evalCoreArgs fuel σ1 ρ γ es with
       | .error err => .error err
       | .ok (vs, σ2) => .ok (v :: vs, σ2)
-termination_by n _ _ _ => n
+termination_by n _ _ _ _ => n
 
-def evalCoreSeq : Nat → List V → Env → List Expr → Except Error (V × List V)
-  | _, σ, _, [] => .ok (.base .unspecified, σ)
-  | 0, _, _, _ :: _ => .error .fuel
-  | fuel + 1, σ, ρ, e :: es =>
-    if es.isEmpty then evalCore fuel σ ρ e
+def evalCoreSeq : Nat → List V → Env → Env → List Expr → Except Error (V × List V)
+  | _, σ, _, _, [] => .ok (.base .unspecified, σ)
+  | 0, _, _, _, _ :: _ => .error .fuel
+  | fuel + 1, σ, ρ, γ, e :: es =>
+    if es.isEmpty then evalCore fuel σ ρ γ e
     else
-      match evalCore fuel σ ρ e with
+      match evalCore fuel σ ρ γ e with
       | .error err => .error err
-      | .ok (_, σ1) => evalCoreSeq fuel σ1 ρ es
-termination_by n _ _ _ => n
+      | .ok (_, σ1) => evalCoreSeq fuel σ1 ρ γ es
+termination_by n _ _ _ _ => n
 
-def evalCoreInits : Nat → List V → Env → List (Name × Expr) →
-    Except Error (List (Name × V) × List V)
-  | _, σ, _, [] => .ok ([], σ)
-  | 0, _, _, _ :: _ => .error .fuel
-  | fuel + 1, σ, ρ, (x, e) :: rest =>
-    match evalCore fuel σ ρ e with
-    | .error err => .error err
-    | .ok (v, σ1) =>
-      match evalCoreInits fuel σ1 ρ rest with
-      | .error err => .error err
-      | .ok (vs, σ2) => .ok ((x, v) :: vs, σ2)
-termination_by n _ _ _ => n
-
-def evalFormInits : Nat → List V → Env → Marks → List (Name × Form) →
+def evalCoreInits : Nat → List V → Env → Env → List (Name × Expr) →
     Except Error (List (Name × V) × List V)
   | _, σ, _, _, [] => .ok ([], σ)
   | 0, _, _, _, _ :: _ => .error .fuel
-  | fuel + 1, σ, ρ, μ, (x, e) :: rest =>
-    match evalF fuel σ ρ μ e with
+  | fuel + 1, σ, ρ, γ, (x, e) :: rest =>
+    match evalCore fuel σ ρ γ e with
+    | .error err => .error err
+    | .ok (v, σ1) =>
+      match evalCoreInits fuel σ1 ρ γ rest with
+      | .error err => .error err
+      | .ok (vs, σ2) => .ok ((x, v) :: vs, σ2)
+termination_by n _ _ _ _ => n
+
+def evalFormInits : Nat → List V → Env → Env → Marks → List (Name × Form) →
+    Except Error (List (Name × V) × List V)
+  | _, σ, _, _, _, [] => .ok ([], σ)
+  | 0, _, _, _, _, _ :: _ => .error .fuel
+  | fuel + 1, σ, ρ, γ, μ, (x, e) :: rest =>
+    match evalF fuel σ ρ γ μ e with
     | .error err => .error err
     | .ok (vs, σ1, _) =>
       match one vs with
       | .error err => .error err
       | .ok v =>
-        match evalFormInits fuel σ1 ρ μ rest with
+        match evalFormInits fuel σ1 ρ γ μ rest with
         | .error err => .error err
         | .ok (bound, σ2) => .ok ((x, v) :: bound, σ2)
-termination_by n _ _ _ _ => n
+termination_by n _ _ _ _ _ => n
 
-def evalFormSeq : Nat → List V → Env → Marks → List Form →
+def evalFormSeq : Nat → List V → Env → Env → Marks → List Form →
     Except Error (List V × List V × Marks)
-  | _, σ, _, μ, [] => .ok ([.base .unspecified], σ, μ)
-  | 0, _, _, _, _ :: _ => .error .fuel
-  | fuel + 1, σ, ρ, μ, e :: es =>
-    match evalF fuel σ ρ μ e with
+  | _, σ, _, _, μ, [] => .ok ([.base .unspecified], σ, μ)
+  | 0, _, _, _, _, _ :: _ => .error .fuel
+  | fuel + 1, σ, ρ, γ, μ, e :: es =>
+    match evalF fuel σ ρ γ μ e with
     | .error err => .error err
     | .ok (vs, σ1, _) =>
       if es.isEmpty then .ok (vs, σ1, μ)
       else
         match one vs with
         | .error err => .error err
-        | .ok _ => evalFormSeq fuel σ1 ρ μ es
-termination_by n _ _ _ _ => n
+        | .ok _ => evalFormSeq fuel σ1 ρ γ μ es
+termination_by n _ _ _ _ _ => n
 
-def evalOnes : Nat → List V → Env → Marks → List Form →
+def evalOnes : Nat → List V → Env → Env → Marks → List Form →
     Except Error (List V × List V)
-  | _, σ, _, _, [] => .ok ([], σ)
-  | 0, _, _, _, _ :: _ => .error .fuel
-  | fuel + 1, σ, ρ, μ, e :: es =>
-    match evalF fuel σ ρ μ e with
+  | _, σ, _, _, _, [] => .ok ([], σ)
+  | 0, _, _, _, _, _ :: _ => .error .fuel
+  | fuel + 1, σ, ρ, γ, μ, e :: es =>
+    match evalF fuel σ ρ γ μ e with
     | .error err => .error err
     | .ok (vs, σ1, _) =>
       match one vs with
       | .error err => .error err
       | .ok v =>
-        match evalOnes fuel σ1 ρ μ es with
+        match evalOnes fuel σ1 ρ γ μ es with
         | .error err => .error err
         | .ok (rest, σ2) => .ok (v :: rest, σ2)
-termination_by n _ _ _ _ => n
+termination_by n _ _ _ _ _ => n
 
-def evalRec : Nat → Bool → List V → Env → Marks →
+def evalRec : Nat → Bool → List V → Env → Env → Marks →
     List (Name × Form) → List Loc → Except Error (List V × List V)
-  | _, _, σ, _, _, [], [] => .ok ([], σ)
-  | 0, _, _, _, _, _, _ => .error .fuel
-  | fuel + 1, seq, σ, ρ, μ, (_, e) :: rest, loc :: locs =>
-    match evalF fuel σ ρ μ e with
+  | _, _, σ, _, _, _, [], [] => .ok ([], σ)
+  | 0, _, _, _, _, _, _, _ => .error .fuel
+  | fuel + 1, seq, σ, ρ, γ, μ, (_, e) :: rest, loc :: locs =>
+    match evalF fuel σ ρ γ μ e with
     | .error err => .error err
     | .ok (vs, σ1, _) =>
       match one vs with
@@ -402,11 +414,11 @@ def evalRec : Nat → Bool → List V → Env → Marks →
             Except.ok σ1 : Except Error (List V)) with
         | .error err => .error err
         | .ok σ2 =>
-          match evalRec fuel seq σ2 ρ μ rest locs with
+          match evalRec fuel seq σ2 ρ γ μ rest locs with
           | .error err => .error err
           | .ok (vs', σ3) => .ok (v :: vs', σ3)
-  | _, _, _, _, _, _, _ => .error .dangling
-termination_by n _ _ _ _ _ _ => n
+  | _, _, _, _, _, _, _, _ => .error .dangling
+termination_by n _ _ _ _ _ _ _ => n
 
 end
 
@@ -415,7 +427,7 @@ def evalProg : Nat → List V → Env → List Form →
   | 0, _, _, _ => .error .fuel
   | _ + 1, σ, ρ, [] => .ok ([.base .unspecified], σ, ρ)
   | fuel + 1, σ, ρ, .defineVar x e :: rest =>
-    match evalF fuel σ ρ [] e with
+    match evalF fuel σ [] ρ [] e with
     | .error err => .error err
     | .ok (vs, σ1, _) =>
       match one vs with
@@ -432,17 +444,17 @@ def evalProg : Nat → List V → Env → List Form →
   | fuel + 1, σ, ρ, .defineFun x params body :: rest =>
     match lookup ρ x with
     | some loc =>
-      let v : V := .base (.clos params body ρ)
+      let v : V := .base (.clos params body [])
       match setV? σ loc v with
       | none => .error .dangling
       | some σ2 => evalProg fuel σ2 ρ rest
     | none =>
       let loc := σ.length
       let ρ' := (x, loc) :: ρ
-      let v : V := .base (.clos params body ρ')
+      let v : V := .base (.clos params body [])
       evalProg fuel (σ ++ [v]) ρ' rest
   | fuel + 1, σ, ρ, e :: rest =>
-    match evalF fuel σ ρ [] e with
+    match evalF fuel σ [] ρ [] e with
     | .error err => .error err
     | .ok (vs, σ1, _) =>
       if rest.isEmpty then .ok (vs, σ1, ρ)
@@ -518,59 +530,59 @@ theorem letstar_sees_previous_binding :
   native_decide
 
 theorem letstar_form_sees_previous :
-    headInt (evalF pipeFuel [] [] []
+    headInt (evalF pipeFuel [] [] [] []
         (expandLetStar
           [("x", .core (.lit (.int 1))), ("y", .core (.var "x"))]
           [.core (.var "y")])) = some 1 := by
   native_decide
 
 theorem let_form_does_not_see_sibling :
-    errKind (evalF pipeFuel [] [] []
+    errKind (evalF pipeFuel [] [] [] []
         (.letb [("x", .core (.lit (.int 1))), ("y", .core (.var "x"))]
           [.core (.var "y")])) = some "unbound:x" := by
   native_decide
 
 theorem core_let_is_still_parallel :
-    headInt (evalF pipeFuel [] [] []
+    headInt (evalF pipeFuel [] [] [] []
         (.core (.letb [("x", .lit (.int 0))]
           (.letb [("x", .lit (.int 1)), ("y", .var "x")] (.var "y"))))) =
       some 0 := by
   native_decide
 
 theorem letrec_does_not_see_sibling :
-    isUnspec (evalF pipeFuel [] [] [] (xy false)) = true := by
+    isUnspec (evalF pipeFuel [] [] [] [] (xy false)) = true := by
   native_decide
 
 theorem letrec_star_sees_previous :
-    headInt (evalF pipeFuel [] [] [] (xy true)) = some 1 := by
+    headInt (evalF pipeFuel [] [] [] [] (xy true)) = some 1 := by
   native_decide
 
 theorem one_binding_agrees :
-    headInt (evalF pipeFuel [] [] [] (oneBind false)) = some 1 ∧
-      headInt (evalF pipeFuel [] [] [] (oneBind true)) = some 1 := by
+    headInt (evalF pipeFuel [] [] [] [] (oneBind false)) = some 1 ∧
+      headInt (evalF pipeFuel [] [] [] [] (oneBind true)) = some 1 := by
   native_decide
 
 theorem one_binding_self_read_agrees :
-    isUnspec (evalF pipeFuel [] [] [] (selfBind false)) = true ∧
-      isUnspec (evalF pipeFuel [] [] [] (selfBind true)) = true := by
+    isUnspec (evalF pipeFuel [] [] [] [] (selfBind false)) = true ∧
+      isUnspec (evalF pipeFuel [] [] [] [] (selfBind true)) = true := by
   native_decide
 
 theorem letrec_closure_sees_assignment :
-    headInt (evalF pipeFuel [] [] [] (recLam false)) = some 1 ∧
-      headInt (evalF pipeFuel [] [] [] (recLam true)) = some 1 := by
+    headInt (evalF pipeFuel [] [] [] [] (recLam false)) = some 1 ∧
+      headInt (evalF pipeFuel [] [] [] [] (recLam true)) = some 1 := by
   native_decide
 
 theorem internal_defines_are_sequential :
-    headInt (evalF pipeFuel [] [] [] twoDefs) = some 1 := by
+    headInt (evalF pipeFuel [] [] [] [] twoDefs) = some 1 := by
   native_decide
 
 theorem define_in_expression_context :
-    errKind (evalF pipeFuel [] [] []
+    errKind (evalF pipeFuel [] [] [] []
         (.defineVar "x" (.core (.lit (.int 1))))) = some "definition" := by
   native_decide
 
 theorem define_after_expression_errors :
-    errKind (evalF pipeFuel [] [] []
+    errKind (evalF pipeFuel [] [] [] []
         (elabBody
           [.core (.lit (.int 1)), .defineVar "x" (.core (.lit (.int 2)))])) =
       some "definition" := by
@@ -588,34 +600,34 @@ theorem toplevel_function :
   native_decide
 
 theorem quote_is_a_datum :
-    isDatumInt 1 (evalF pipeFuel [] [] [] (.quote (.int 1))) = true := by
+    isDatumInt 1 (evalF pipeFuel [] [] [] [] (.quote (.int 1))) = true := by
   native_decide
 
 theorem car_of_quote :
-    isDatumInt 1 (evalF pipeFuel [] [] []
+    isDatumInt 1 (evalF pipeFuel [] [] [] []
         (.prim .car [.quote (.cons (.int 1) .nil)])) = true := by
   native_decide
 
 theorem add_accepts_a_quoted_int :
-    headInt (evalF pipeFuel [] [] []
+    headInt (evalF pipeFuel [] [] [] []
         (.prim .add [.quote (.int 2), .core (.lit (.int 3))])) = some 5 := by
   native_decide
 
 theorem values_need_a_single_value_context :
-    errKind (evalF pipeFuel [] [] []
+    errKind (evalF pipeFuel [] [] [] []
         (.ite (.values [.core (.lit (.int 1)), .core (.lit (.int 2))])
           (.core (.lit (.int 0))) (.core (.lit (.int 0))))) = some "values:2" := by
   native_decide
 
 theorem begin_discards_only_one_value :
-    errKind (evalF pipeFuel [] [] []
+    errKind (evalF pipeFuel [] [] [] []
         (.begin
           [.values [.core (.lit (.int 1)), .core (.lit (.int 2))],
             .core (.lit (.int 0))])) = some "values:2" := by
   native_decide
 
 theorem call_with_values_adds :
-    headInt (evalF pipeFuel [.prim .add] [("+", 0)] []
+    headInt (evalF pipeFuel [.prim .add] [("+", 0)] [] []
         (.callWithValues
           (.values [.core (.lit (.int 1)), .core (.lit (.int 2))])
           (.core (.lam ["a", "b"]
@@ -623,15 +635,43 @@ theorem call_with_values_adds :
   native_decide
 
 theorem nontail_mark_pushes_a_frame :
-    headInt (evalF pipeFuel [] [] [] (nestedMarks false)) = some 2 := by
+    headInt (evalF pipeFuel [] [] [] [] (nestedMarks false)) = some 2 := by
   native_decide
 
 theorem tail_mark_reuses_the_frame :
-    headInt (evalF pipeFuel [] [] [] (nestedMarks true)) = some 1 := by
+    headInt (evalF pipeFuel [] [] [] [] (nestedMarks true)) = some 1 := by
+  native_decide
+
+theorem call_with_values_accepts_a_primitive :
+    headInt (evalF pipeFuel [.prim .add] [("+", 0)] [] []
+        (.callWithValues
+          (.values [.core (.lit (.int 1)), .core (.lit (.int 2))])
+          (.core (.var "+")))) = some 3 := by
+  native_decide
+
+theorem later_global_is_visible_to_an_earlier_closure :
+    progInt (evalProg pipeFuel [] []
+        [.defineFun "f" [] (.var "x"),
+         .defineVar "x" (.core (.lit (.int 1))),
+         .core (.app (.var "f") [])]) = some 1 := by
+  native_decide
+
+theorem lexical_binding_shadows_a_global :
+    progInt (evalProg pipeFuel [] []
+        [.defineVar "x" (.core (.lit (.int 1))),
+         .core (.letb [("x", .lit (.int 2))] (.var "x"))]) = some 2 := by
+  native_decide
+
+theorem global_assignment_is_visible_to_a_closure :
+    progInt (evalProg pipeFuel [] []
+        [.defineVar "x" (.core (.lit (.int 1))),
+         .defineFun "f" [] (.var "x"),
+         .core (.set "x" (.lit (.int 3))),
+         .core (.app (.var "f") [])]) = some 3 := by
   native_decide
 
 theorem immediate_mark_reads_the_inner_value :
-    headInt (evalF pipeFuel [] [] []
+    headInt (evalF pipeFuel [] [] [] []
         (.wcm (.quote (.sym "k")) (.core (.lit (.int 2)))
           (.cwim (.quote (.sym "k")) (.core (.lit (.int 0)))
             (.core (.lam ["v"] (.var "v"))))

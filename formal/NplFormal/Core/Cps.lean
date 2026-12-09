@@ -13,6 +13,9 @@ The fragment of `control.scm` that this core uses:
 * `+` is not passed a continuation
 * an operand that is itself a call is rejected here; the real pass
   names that intermediate, and this slice does not invent that binding
+* a generated continuation parameter is `"k"`, or `"k"` plus a suffix
+  when that name already occurs in the source lambda. A non-tail test
+  binds its result as `"t"` unless that name occurs in a branch
 -/
 
 namespace NplFormal.Core
@@ -39,6 +42,38 @@ inductive Tm where
   | halt
   deriving DecidableEq, Repr, BEq
 
+def namesSrc : Src → List Name
+  | .lit _ => []
+  | .bool _ => []
+  | .var x => [x]
+  | .ife t c a => namesSrc t ++ namesSrc c ++ namesSrc a
+  | .lam p body => p :: namesSrc body
+  | .app f a => namesSrc f ++ namesSrc a
+  | .add a b => namesSrc a ++ namesSrc b
+
+def namesTm : Tm → List Name
+  | .lit _ => []
+  | .bool _ => []
+  | .var x => [x]
+  | .ife t c a => namesTm t ++ namesTm c ++ namesTm a
+  | .add a b => namesTm a ++ namesTm b
+  | .lam p k body => p :: k :: namesTm body
+  | .call f a k => namesTm f ++ namesTm a ++ namesTm k
+  | .ret k v => namesTm k ++ namesTm v
+  | .halt => []
+
+/-- `base`, or `base` plus a decimal suffix, whichever is not in `used`. -/
+def freshName (base : String) (used : List String) : String :=
+  let rec go : Nat → String
+    | 0 => base ++ "_npl"
+    | n + 1 =>
+      let cand := if n == used.length then base else base ++ toString (used.length - n)
+      if used.contains cand then go n else cand
+  go (used.length + 1)
+
+def contName (p : Name) (body : Src) : Name :=
+  freshName "k" (p :: namesSrc body)
+
 mutual
 
 def atom : Src → Except String Tm
@@ -51,8 +86,9 @@ def atom : Src → Except String Tm
     | .error e, _ => .error e
     | _, .error e => .error e
   | .lam p body =>
-    match cps body (.var "k") with
-    | .ok tb => .ok (.lam p "k" tb)
+    let kname := contName p body
+    match cps body (.var kname) with
+    | .ok tb => .ok (.lam p kname tb)
     | .error e => .error e
   | .ife _ _ _ => .error "not simple"
   | .app _ _ => .error "not simple"
@@ -69,8 +105,9 @@ def cps (e : Src) (k : Tm) : Except String Tm :=
     | .error e, _ => .error e
     | _, .error e => .error e
   | .lam p body =>
-    match cps body (.var "k") with
-    | .ok tb => .ok (.ret k (.lam p "k" tb))
+    let kname := contName p body
+    match cps body (.var kname) with
+    | .ok tb => .ok (.ret k (.lam p kname tb))
     | .error e => .error e
   | .app f a =>
     match atom f, atom a with
@@ -80,7 +117,8 @@ def cps (e : Src) (k : Tm) : Except String Tm :=
   | .ife (.app f a) c alt =>
     match atom f, atom a, cps c k, cps alt k with
     | .ok tf, .ok ta, .ok tc, .ok talt =>
-      .ok (.call tf ta (.lam "t" "k" (.ife (.var "t") tc talt)))
+      let result := freshName "t" (namesTm tc ++ namesTm talt ++ namesTm k)
+      .ok (.call tf ta (.lam result "k" (.ife (.var result) tc talt)))
     | .error e, _, _, _ => .error e
     | _, .error e, _, _ => .error e
     | _, _, .error e, _ => .error e
@@ -208,6 +246,13 @@ def idApp : Src := .app (.lam "x" (.var "x")) (.lit 7)
 def nontail : Src :=
   .ife (.app (.lam "x" (.bool false)) (.lit 0)) (.lit 1) (.lit 2)
 
+def kApp : Src := .app (.lam "k" (.var "k")) (.lit 7)
+
+def outerT : Src :=
+  .app (.lam "t"
+      (.ife (.app (.lam "x" (.bool false)) (.lit 0)) (.lit 1) (.var "t")))
+    (.lit 7)
+
 def srcInt : Except String SV → Option Int
   | .ok (.int n) => some n
   | _ => none
@@ -269,6 +314,16 @@ theorem cps_preserves_identity :
 theorem fresh_continuation_selects_the_alternate :
     srcInt (evalSrc 12 [] nontail) = some 2 ∧
       cpsInt (do let t ← cps nontail .halt; evalTm 16 [] t) = some 2 := by
+  native_decide
+
+theorem continuation_parameter_avoids_the_source_name :
+    srcInt (evalSrc 12 [] kApp) = some 7 ∧
+      cpsInt (do let t ← cps kApp .halt; evalTm 16 [] t) = some 7 := by
+  native_decide
+
+theorem nontail_result_avoids_an_outer_binding :
+    srcInt (evalSrc 24 [] outerT) = some 7 ∧
+      cpsInt (do let t ← cps outerT .halt; evalTm 32 [] t) = some 7 := by
   native_decide
 
 end NplFormal.Core

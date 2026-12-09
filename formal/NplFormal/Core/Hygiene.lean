@@ -609,7 +609,7 @@ def evalExpanded (fuel : Nat) (σ : List V) (ρ : Env)
     (e : Except String (Gen × Form)) : Option Int :=
   match e with
   | .ok (_, form) =>
-    match evalF fuel σ ρ [] form with
+    match evalF fuel σ ρ [] [] form with
     | .ok ([.base (.int n)], _, _) => some n
     | .ok ([.datum (.int n)], _, _) => some n
     | _ => none
