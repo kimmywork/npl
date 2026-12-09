@@ -54,7 +54,7 @@ void npl_gc_mark_candidate_internal(NplVal value)
     if (g_minor && (((NplHeader *)npl_meta_object(meta))->flags & NPL_FLAG_OLD))
         return;
     meta->marked = 1;
-    meta->mark_next = g_mark_stack;
+    meta->link.mark_next = g_mark_stack;
     g_mark_stack = meta;
 }
 
@@ -94,7 +94,7 @@ void npl_gc_drain_internal(void)
 {
     while (g_mark_stack) {
         NplAllocMeta *meta = g_mark_stack;
-        g_mark_stack = meta->mark_next;
+        g_mark_stack = meta->link.mark_next;
         npl_parameter_extents_prune((NplHeader *)npl_meta_object(meta));
         npl_gc_visit_children_internal((NplHeader *)npl_meta_object(meta),
                        npl_gc_mark_candidate_internal);
@@ -217,7 +217,7 @@ static void sweep_chunk(NplChunk *chunk)
                 header->flags = (header->flags | NPL_FLAG_OLD) &
                                 ~(uint32_t)NPL_FLAG_REMEMBERED;
                 meta->marked = 0;
-                meta->mark_next = NULL;
+                meta->link.mark_next = NULL;
                 if (run) {
                     npl_heap_add_free_block(run);
                     run = NULL;
@@ -241,7 +241,7 @@ static void sweep_chunk(NplChunk *chunk)
             run->capacity += NPL_META_SIZE + meta->capacity;
         } else {
             run = meta;
-            run->mark_next = NULL;
+            run->link.mark_next = NULL;
         }
     }
     if (run) npl_heap_add_free_block(run);
@@ -277,7 +277,7 @@ void npl_gc_sweep_minor_internal(void)
             if (meta->marked) {
                 header->flags |= NPL_FLAG_OLD;
                 meta->marked = 0;
-                meta->mark_next = NULL;
+                meta->link.mark_next = NULL;
                 if (run) {
                     npl_heap_add_free_block(run);
                     run = NULL;
@@ -292,7 +292,7 @@ void npl_gc_sweep_minor_internal(void)
             g_live_objects--;
             if (g_poison_freed) memset(header, 0xdb, meta->capacity);
             meta->magic = NPL_META_MAGIC_FREE;
-            meta->mark_next = NULL;
+            meta->link.mark_next = NULL;
             if (run && (unsigned char *)run + NPL_META_SIZE + run->capacity ==
                            (unsigned char *)meta) {
                 run->capacity += NPL_META_SIZE + meta->capacity;

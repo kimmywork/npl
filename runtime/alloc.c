@@ -74,6 +74,13 @@ size_t g_allocated = 0;
 size_t g_threshold = NPL_GC_MIN_THRESHOLD;
 size_t g_min_threshold = NPL_GC_MIN_THRESHOLD;
 size_t g_live_objects = 0;
+size_t npl_heap_chunk_count(void)
+{
+    size_t count = 0;
+    for (NplChunk *chunk = g_chunks; chunk; chunk = chunk->next) count++;
+    return count;
+}
+
 size_t g_collections = 0;
 size_t g_minor_collections = 0;
 size_t g_young_bytes = 0;
@@ -237,20 +244,9 @@ static size_t free_bin_upper_bound(size_t bin)
 void npl_heap_add_free_block(NplAllocMeta *meta)
 {
     size_t bin = free_bin_index(meta->capacity);
-    meta->free_next = g_free_bins[bin];
+    meta->link.free_next = g_free_bins[bin];
     g_free_bins[bin] = meta;
     g_free_bin_mask[bin / 64] |= UINT64_C(1) << (bin % 64);
-}
-
-static unsigned highest_set_bit(uint64_t word)
-{
-#if defined(__GNUC__) || defined(__clang__)
-    return 63u - (unsigned)__builtin_clzll(word);
-#else
-    unsigned bit = 0;
-    while (word >>= 1) bit++;
-    return bit;
-#endif
 }
 
 static unsigned lowest_set_bit(uint64_t word)
@@ -288,10 +284,10 @@ static NplAllocMeta *take_from_bin(size_t bin, size_t size)
 {
     NplAllocMeta **link = &g_free_bins[bin];
     while (*link && (*link)->capacity < size)
-        link = &(*link)->free_next;
+        link = &(*link)->link.free_next;
     if (!*link) return NULL;
     NplAllocMeta *meta = *link;
-    *link = meta->free_next;
+    *link = meta->link.free_next;
     if (!g_free_bins[bin])
         g_free_bin_mask[bin / 64] &= ~(UINT64_C(1) << (bin % 64));
     return meta;
@@ -315,8 +311,13 @@ static NplAllocMeta *take_free_block(size_t size)
     size_t first = free_bin_index(size);
     /* A log bin holds a capacity range, so blocks in the bin containing
      * `size` may be smaller than `size`. Start one bin up, where every block
-     * is guaranteed large enough, and pop the head: no linear walk. */
-    if (first >= NPL_FREE_EXACT_BINS) first++;
+     * is guaranteed large enough, and pop the head: no linear walk. The top
+     * bin is the exception: free_bin_index already returns it for a request
+     * of 1 MiB or more, and there is no bin above it, so skipping would
+     * leave every freed block that large unusable and force a fresh chunk on
+     * each request. */
+    if (first >= NPL_FREE_EXACT_BINS && first + 1 < NPL_FREE_BIN_COUNT)
+        first++;
     for (size_t bin = next_free_bin(first);
          bin < NPL_FREE_BIN_COUNT; bin = next_free_bin(bin + 1)) {
         NplAllocMeta *meta = take_from_bin(bin, size);
@@ -505,7 +506,13 @@ static void maybe_collect(const NplThreadContext *context, size_t size)
  * from mapping chunk after chunk. */
 static void carve_buffer_locked(size_t total, size_t tlab, NplRegion *out)
 {
-    size_t floor = total > NPL_TLAB_MIN_BYTES ? total : NPL_TLAB_MIN_BYTES;
+    /* The floor is the smallest region still worth carving. It must never
+     * exceed the configured buffer size: with NPL_TLAB_BYTES set below
+     * NPL_TLAB_MIN_BYTES, a floor of NPL_TLAB_MIN_BYTES would accept a tail
+     * larger than the buffer the caller asked for, and would search the free
+     * bins for a block bigger than anything it can use. */
+    size_t min_tlab = tlab < NPL_TLAB_MIN_BYTES ? tlab : NPL_TLAB_MIN_BYTES;
+    size_t floor = total > min_tlab ? total : min_tlab;
     NplChunk *chunk = g_chunks;
     if (chunk) {
         size_t room = chunk->map_size - chunk->used;

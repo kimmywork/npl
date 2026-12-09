@@ -59,16 +59,29 @@ struct NplChunk {
  * The 64-bit magic is what lets find_managed_meta reject the arbitrary
  * interior addresses a conservative stack scan produces, so it stays even
  * though every other field could be narrower.
+ *
+ * `link` is shared on purpose: a free block sits on a size bin and a live
+ * block sits on the mark stack, and find_managed_meta only ever returns a
+ * block whose magic says LIVE, so a block is never on both. Folding the two
+ * links together takes the record from 56 to 44 bytes, which the 16-byte
+ * alignment rounds to 48 instead of 64 -- a quarter of the per-object
+ * metadata, and a fifth of the footprint of a 16-byte object.
+ *
+ * 48 is where this stops. Reaching 32 would mean dropping `owner` and
+ * `size` together (either alone lands back on 48 after alignment): `owner`
+ * would become a chunk-index lookup on the allocation path, and `size` is
+ * what keeps g_allocated from drifting by every tail a buffer absorbs.
  */
 struct NplAllocMeta {
     uint64_t magic;
-    NplAllocMeta *free_next;
-    NplAllocMeta *mark_next;
+    union {
+        NplAllocMeta *free_next;
+        NplAllocMeta *mark_next;
+    } link;
     NplChunk *owner;
     size_t size;
     size_t capacity;
     uint32_t marked;
-    uint32_t reserved;
 };
 
 /* A contiguous run of blocks carved for one thread-local buffer. `end`
@@ -109,6 +122,9 @@ extern size_t g_young_bytes;
 extern size_t g_nursery_bytes;
 extern int g_gc_running;
 
+/* Mapped chunks in the heap. A diagnostic: a workload that frees and
+ * reallocates the same large size must not grow this. */
+size_t npl_heap_chunk_count(void);
 /* Put a free block on its size bin. Heap lock held. */
 void npl_heap_add_free_block(NplAllocMeta *meta);
 /* The metadata of a live managed object, or NULL. Allocates nothing. */
