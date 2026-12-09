@@ -303,7 +303,9 @@ if(NPL_ENABLE_UI)
         add_custom_command(TARGET npl_ui POST_BUILD
           COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${_npl_wgpu_runtime}" "${CMAKE_BINARY_DIR}/bin"
-          COMMENT "Copying wgpu_native.dll to ${CMAKE_BINARY_DIR}/bin")
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${_npl_wgpu_link}" "${NPL_NATIVE_DIR}"
+          COMMENT "Copying wgpu_native.dll and import library")
       endif()
     endif()
     add_custom_command(TARGET npl_ui POST_BUILD
