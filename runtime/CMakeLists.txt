@@ -11,7 +11,6 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/dynamic-context.c
   ${RUNTIME_SRC_DIR}/coordinator.c
   ${RUNTIME_SRC_DIR}/diag.c
-  ${RUNTIME_SRC_DIR}/diag.c
   ${RUNTIME_SRC_DIR}/error.c
   ${RUNTIME_SRC_DIR}/ffi.c
   ${RUNTIME_SRC_DIR}/ffi-memory.c
@@ -99,6 +98,7 @@ add_library(npl_runtime_shared_objects OBJECT
   ${RUNTIME_SRC_DIR}/control.c
   ${RUNTIME_SRC_DIR}/dynamic-context.c
   ${RUNTIME_SRC_DIR}/coordinator.c
+  ${RUNTIME_SRC_DIR}/diag.c
   ${RUNTIME_SRC_DIR}/error.c
   ${RUNTIME_SRC_DIR}/ffi.c
   ${RUNTIME_SRC_DIR}/ffi-memory.c
@@ -165,6 +165,14 @@ set_target_properties(npl_runtime_shared_objects PROPERTIES POSITION_INDEPENDENT
 
 add_library(npl_runtime_shared SHARED $<TARGET_OBJECTS:npl_runtime_shared_objects>)
 target_include_directories(npl_runtime_shared PUBLIC ${RUNTIME_SRC_DIR})
+# A source file added to the static list but not to the shared one links fine
+# on macOS and Linux and then dies at load with a missing symbol -- the script
+# mode child is what finds out. Make it a link error instead.
+if(APPLE)
+  target_link_options(npl_runtime_shared PRIVATE -Wl,-undefined,error)
+elseif(NOT WIN32)
+  target_link_options(npl_runtime_shared PRIVATE -Wl,--no-undefined)
+endif()
 if(WIN32)
   target_link_libraries(npl_runtime_shared PUBLIC m -Wl,-Bstatic pthread -Wl,-Bdynamic psapi ws2_32)
   target_link_options(npl_runtime_shared PRIVATE -Wl,--export-all-symbols)
