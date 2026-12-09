@@ -106,6 +106,43 @@ static void sleep_ms(int ms)
 #endif
 }
 
+/* Two waiters on one descriptor, and three waiters registered out of
+ * deadline order: the per-descriptor list and the deadline heap are the only
+ * things that make these come out right. */
+static sock_t g_pair[2];
+static int g_wait_result[2];
+static int g_wait_done;
+static int g_expire_order[3];
+static int g_expire_count;
+static int g_expire_result[3];
+
+static void *waiter_worker(void *arg)
+{
+    int index = (int)(intptr_t)arg;
+    (void)npl_thread_attach();
+    g_wait_result[index] =
+        npl_io_poller_wait_native((npl_io_fd_t)g_pair[1], NPL_IO_READ, 2000);
+    __sync_fetch_and_add(&g_wait_done, 1);
+    npl_thread_detach();
+    return NULL;
+}
+
+static void *expiring_worker(void *arg)
+{
+    int index = (int)(intptr_t)arg;
+    /* 300ms, 60ms, 150ms: registered in this order, must expire in the
+     * other. */
+    static const int timeouts[3] = { 300, 60, 150 };
+    (void)npl_thread_attach();
+    int result = npl_io_poller_wait_native((npl_io_fd_t)g_pair[0],
+                                           NPL_IO_READ, timeouts[index]);
+    g_expire_result[index] = result;
+    int slot = __sync_fetch_and_add(&g_expire_count, 1);
+    if (slot < 3) g_expire_order[slot] = index;
+    npl_thread_detach();
+    return NULL;
+}
+
 static void *delayed_worker(void *arg)
 {
     DelayedAction *act = (DelayedAction *)arg;
@@ -153,8 +190,42 @@ int main(void)
     CHECK(r3 == NPL_IO_RES_CLOSED, "cancel wait returned CLOSED");
     pthread_join(t3, NULL);
 
+    /* 4. Two waiters on one descriptor. A single readiness event has to
+     * complete both, and the aggregate interest has to stay registered while
+     * either is pending. */
+    make_tcp_pair(g_pair);
+    g_wait_done = 0;
+    pthread_t waiters[2];
+    for (int i = 0; i < 2; i++)
+        CHECK(pthread_create(&waiters[i], NULL, waiter_worker,
+                             (void *)(intptr_t)i) == 0, "waiter pthread_create");
+    sleep_ms(100);
+    {
+        const char msg[] = "ping";
+        (void)send(g_pair[0], msg, 4, 0);
+    }
+    for (int i = 0; i < 2; i++) pthread_join(waiters[i], NULL);
+    CHECK(g_wait_done == 2, "both waiters on one descriptor completed");
+    CHECK(g_wait_result[0] == NPL_IO_RES_READY, "waiter 0 saw READY");
+    CHECK(g_wait_result[1] == NPL_IO_RES_READY, "waiter 1 saw READY");
+
+    /* 5. Deadlines decide the expiry order, not registration order. */
+    g_expire_count = 0;
+    pthread_t expiring[3];
+    for (int i = 0; i < 3; i++)
+        CHECK(pthread_create(&expiring[i], NULL, expiring_worker,
+                             (void *)(intptr_t)i) == 0, "expiring pthread_create");
+    for (int i = 0; i < 3; i++) pthread_join(expiring[i], NULL);
+    CHECK(g_expire_count == 3, "all three deadline waiters completed");
+    for (int i = 0; i < 3; i++)
+        CHECK(g_expire_result[i] == NPL_IO_RES_TIMEOUT, "deadline wait timed out");
+    CHECK(g_expire_order[0] == 1 && g_expire_order[1] == 2 &&
+          g_expire_order[2] == 0, "waiters expired in deadline order");
+
     CLOSESOCK(pair[0]);
     CLOSESOCK(pair[1]);
+    CLOSESOCK(g_pair[0]);
+    CLOSESOCK(g_pair[1]);
     npl_io_poller_shutdown();
     printf("io_poller_test: PASS\n");
     return 0;

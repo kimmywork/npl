@@ -10,6 +10,7 @@
 #define NPL_THREAD_SCHED_H
 
 #include "npl.h"
+#include "io-waiter.h"
 #include "thread.h"
 #include <pthread.h>
 #include <setjmp.h>
@@ -75,6 +76,10 @@ typedef struct {
     int registered;            /* thread_entry published its context root */
     int armed;                 /* terminate_jump is live (setjmp returned 0) */
     NplThreadContext *context; /* owner context, for cancellation wakeups */
+    /* The poller waiter this thread is blocked in, or NULL. Written and read
+     * under the poller lock, and cleared before the waiter's stack frame
+     * dies. */
+    NplIoWaiter *io_waiter;
 } NplThread;
 
 /* a virtual thread is a one-shot scheduler continuation mounted on a
@@ -129,6 +134,13 @@ typedef struct NplVirtualThread {
     int io_wait_timeout_ms;                    /* timeout in ms, or < 0 */
     int io_wait_armed;                         /* 1 if io_wait is armed */
     int io_wait_cancelled;                     /* armed, then the fd was closed */
+    /* The waiter this thread is registered with in the io-poller, or 0. Set
+     * and cleared under the poller lock, which is what lets
+     * npl_io_poller_wake_vthread find it without a scan. */
+    int io_wait_registered;
+    /* The waiter itself: parking on I/O allocates nothing, and completing
+     * frees nothing. */
+    NplIoWaiter io_waiter;
 } NplVirtualThread;
 
 typedef struct {

@@ -179,6 +179,7 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
     vt->io_wait_timeout_ms = 0;
     vt->io_wait_armed = 0;
     vt->io_wait_cancelled = 0;
+    vt->io_wait_registered = 0;
 
     NplVal value = boxed(vt);
     npl_gc_root(&value);

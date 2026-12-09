@@ -18,6 +18,7 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
   ${RUNTIME_SRC_DIR}/io.c
+  ${RUNTIME_SRC_DIR}/io-fd-table.c
   ${RUNTIME_SRC_DIR}/io-poller.c
   ${RUNTIME_SRC_DIR}/keyword.c
   ${RUNTIME_SRC_DIR}/lexer.c
@@ -103,6 +104,7 @@ add_library(npl_runtime_shared_objects OBJECT
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
   ${RUNTIME_SRC_DIR}/io.c
+  ${RUNTIME_SRC_DIR}/io-fd-table.c
   ${RUNTIME_SRC_DIR}/io-poller.c
   ${RUNTIME_SRC_DIR}/keyword.c
   ${RUNTIME_SRC_DIR}/lexer.c

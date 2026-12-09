@@ -13,18 +13,8 @@
 #define NPL_IO_POLLER_H
 
 #include "npl.h"
+#include "io-waiter.h"
 #include <stdint.h>
-
-#define NPL_IO_READ  1
-#define NPL_IO_WRITE 2
-
-#define NPL_IO_RES_READY        1
-#define NPL_IO_RES_TIMEOUT      0
-#define NPL_IO_RES_CLOSED      -1
-#define NPL_IO_RES_ERROR       -2
-#define NPL_IO_RES_INTERRUPTED -3
-
-typedef intptr_t npl_io_fd_t;
 
 struct NplVirtualThread;
 
@@ -37,7 +27,8 @@ void npl_io_poller_shutdown(void);
 int npl_io_poller_wait_native(npl_io_fd_t fd, int events, int timeout_ms);
 
 /* Register an armed virtual thread with the poller. Called from
- * npl_vthread_park() after the virtual thread is suspended. */
+ * npl_vthread_park() after the virtual thread is suspended. The waiter is
+ * the record's embedded one, so this allocates nothing. */
 void npl_io_poller_register_vthread(npl_io_fd_t fd, int events, int timeout_ms,
                                     struct NplVirtualThread *vt);
 
