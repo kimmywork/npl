@@ -2,12 +2,12 @@
 
 ;; Compiled allocation-free direct loop must observe both GC world-stop
 ;; requests and cooperative thread-terminate! on its backedge safepoint poll.
-(define started (make-atomic-flag))
+(define started (make-atomic-box #f))
 
 (define (spin-direct n acc)
   (if (= n 0)
       (begin
-        (atomic-flag-test-and-set! started (memory-order release))
+        (atomic-box-set! started #t (memory-order release))
         (spin-direct 1 acc))
       (spin-direct (+ n 1) (+ acc 1))))
 
@@ -15,8 +15,7 @@
 (thread-start! worker)
 
 (let wait ()
-  (unless (atomic-flag-test-and-set! started (memory-order acquire))
-    (atomic-flag-clear! started (memory-order relaxed))
+  (unless (atomic-box-ref started (memory-order acquire))
     (thread-yield!)
     (wait)))
 
