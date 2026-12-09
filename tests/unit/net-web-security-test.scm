@@ -1,6 +1,7 @@
 ;; Security, buffer-boundary, and malformed-input tests for
 ;; (npl net), (npl http), (npl json), (npl sxml), and (npl uri).
 (import (scheme base)
+        (scheme char)
         (npl test)
         (npl net)
         (npl fs)
@@ -8,6 +9,7 @@
         (npl json)
         (npl sxml)
         (npl uri)
+        (npl thread)
         (npl thread virtual))
 
 (test-begin "net-web-security")
@@ -215,6 +217,232 @@
                       (string=? r2 "HTTP/1.1 400 Bad Request"))))
              (lambda () (http-server-stop srv)))))
     (and fs-nul-rej net-nul-rej port-rej uri-sec xml-sec json-rat hdr-name-rej smuggle-400)))
+
+;; ---- HTTP wire-protocol hardening (RFC 9110 / RFC 9112) ----
+;;
+;; Each case is one malformed or hostile request line / field, sent over a
+;; real socket to a real server. A smuggling vector has to be rejected at the
+;; connection, not merely discouraged by a library helper.
+
+;; string-ci=? is not in (scheme base) here, and the tests only need a
+;; case-insensitive prefix test for header names.
+(define (ci-prefix? s prefix)
+  (and (>= (string-length s) (string-length prefix))
+       (let loop ((i 0))
+         (or (= i (string-length prefix))
+             (and (char=? (char-downcase (string-ref s i))
+                          (char-downcase (string-ref prefix i)))
+                  (loop (+ i 1)))))))
+
+(define (read-response-head conn)
+  (let loop ((acc '()))
+    (let ((line (socket-read-line conn)))
+      (if (or (eof-object? line) (string=? line ""))
+          (reverse acc)
+          (loop (cons line acc))))))
+
+(define (wire-request port raw)
+  (let ((cli (tcp-connect "127.0.0.1" port)))
+    (socket-write-all cli raw)
+    (let ((status (socket-read-line cli)))
+      (let ((head (read-response-head cli)))
+        (socket-close cli)
+        (cons status head)))))
+
+(test-equal "http-wire-hardening"
+  '("HTTP/1.1 400 Bad Request"     ; field name with a space before ':'
+    "HTTP/1.1 400 Bad Request"     ; space inside the method
+    "HTTP/1.1 400 Bad Request"     ; space inside the target
+    "HTTP/1.1 400 Bad Request"     ; HTTP/1.1 without Host
+    "HTTP/1.1 400 Bad Request"     ; two Host fields
+    "HTTP/1.1 200 OK"              ; Connection: keep-alive, Upgrade
+    "HTTP/1.1 200 OK")             ; one leading blank line is ignored
+  (let ((srv (http-server-start
+               "127.0.0.1" 0
+               (lambda (req) (make-http-response 200 '() "ok")))))
+    (let ((port (http-server-port srv)))
+      (dynamic-wind
+        (lambda () (values))
+        (lambda ()
+          (list
+            (car (wire-request port
+                   "GET / HTTP/1.1\r\nHost: a\r\nContent-Length : 5\r\n\r\n"))
+            (car (wire-request port
+                   "GE T / HTTP/1.1\r\nHost: a\r\n\r\n"))
+            (car (wire-request port
+                   "GET /a b HTTP/1.1\r\nHost: a\r\n\r\n"))
+            (car (wire-request port "GET / HTTP/1.1\r\n\r\n"))
+            (car (wire-request port
+                   "GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n"))
+            (car (wire-request port
+                   "GET / HTTP/1.1\r\nHost: a\r\nConnection: keep-alive, Upgrade\r\n\r\n"))
+            (car (wire-request port
+                   "\r\nGET / HTTP/1.1\r\nHost: a\r\n\r\n"))))
+        (lambda () (http-server-stop srv))))))
+
+;; A multi-token Connection header must keep the connection alive: two
+;; pipelined requests on one connection have to get two answers.
+(test-equal "http-connection-token-list"
+  '("HTTP/1.1 200 OK" "HTTP/1.1 200 OK")
+  (let ((srv (http-server-start
+               "127.0.0.1" 0
+               (lambda (req) (make-http-response 200 '() "")))))
+    (let ((port (http-server-port srv)))
+      (dynamic-wind
+        (lambda () (values))
+        (lambda ()
+          (let ((cli (tcp-connect "127.0.0.1" port)))
+            (socket-write-all
+              cli
+              (string-append
+                "GET /one HTTP/1.1\r\nHost: a\r\nConnection: keep-alive, Upgrade\r\n\r\n"
+                "GET /two HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"))
+            (let ((s1 (socket-read-line cli)))
+              (read-response-head cli)
+              (let ((s2 (socket-read-line cli)))
+                (socket-close cli)
+                (list s1 s2)))))
+        (lambda () (http-server-stop srv))))))
+
+;; A 204 response must not carry Content-Length (RFC 9110 §8.6).
+(test-equal "http-204-no-content-length"
+  #f
+  (let ((srv (http-server-start
+               "127.0.0.1" 0
+               (lambda (req) (make-http-response 204 '() "")))))
+    (let ((port (http-server-port srv)))
+      (dynamic-wind
+        (lambda () (values))
+        (lambda ()
+          (let* ((response (wire-request port "GET / HTTP/1.1\r\nHost: a\r\n\r\n"))
+                 (head (cdr response)))
+            (let loop ((xs head))
+              (cond
+                ((null? xs) #f)
+                ((ci-prefix? (car xs) "Content-Length:") #t)
+                (else (loop (cdr xs)))))))
+        (lambda () (http-server-stop srv))))))
+
+;; An endless trailer section must be rejected, not read forever.
+(test-equal "http-chunked-trailer-bound"
+  #t
+  (let* ((srv (tcp-listen "127.0.0.1" 0))
+         (port (tcp-local-port srv))
+         (server (make-virtual-thread
+                   (lambda ()
+                     ;; The client hangs up as soon as it rejects the trailer
+                     ;; section, so a write can fail; that is the point of the
+                     ;; test and must not turn into an uncaught exception.
+                     (guard (exn (else #f))
+                       (let ((conn (tcp-accept srv)))
+                         (socket-write-all
+                           conn
+                           "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n")
+                         (let loop ((i 0))
+                           (when (< i 200)
+                             (socket-write-all conn "X-Trailer: v\r\n")
+                             (loop (+ i 1))))
+                         (socket-write-all conn "\r\n")
+                         (socket-close conn)))
+                     (guard (exn (else #f)) (tcp-close srv))))))
+    (virtual-thread-start! server)
+    (let ((rejected
+            (guard (exn (else #t))
+              (http-get (string-append "http://127.0.0.1:"
+                                       (number->string port) "/"))
+              #f)))
+      (guard (exn (else #f)) (virtual-thread-join! server))
+      rejected)))
+
+;; A connection that never sends a request must be closed by the idle
+;; timeout, not held open (and not left pinning a worker).
+(test-equal "http-idle-timeout-closes"
+  #t
+  (let ((srv (http-server-start
+               "127.0.0.1" 0
+               (lambda (req) (make-http-response 200 '() "ok"))
+               8        ; max connections
+               0.2)))   ; idle timeout in seconds
+    (let ((port (http-server-port srv)))
+      (dynamic-wind
+        (lambda () (values))
+        (lambda ()
+          (let ((cli (tcp-connect "127.0.0.1" port)))
+            ;; Say nothing at all: the server's read has to time out.
+            (thread-sleep! 1)
+            (let ((line (socket-read-line cli)))
+              (socket-close cli)
+              (eof-object? line))))
+        (lambda () (http-server-stop srv))))))
+
+;; ---- URI authority and character rules ----
+
+(test-equal "uri-authority-hardening"
+  '(#t #t "example.com" "::1")
+  (list
+    ;; A second '@' means the authority can be read two ways.
+    (guard (exn (else #t)) (string->uri "http://a@trusted.example@evil.example/") #f)
+    ;; A space is not allowed in a URI.
+    (guard (exn (else #t)) (string->uri "http://example.com/a b") #f)
+    ;; Host is case-insensitive and normalized.
+    (uri-host (string->uri "http://ExAmPle.COM/"))
+    (uri-host (string->uri "http://[::1]:80/"))))
+
+;; ---- JSON numeric limits and writer hardening ----
+
+(test-equal "json-number-limit"
+  '(#t #t)
+  (list
+    (parameterize ((json-number-of-character-limit 8))
+      (guard (exn (else #t)) (string->json "1234567890123") #f))
+    (guard (exn (else #t)) (string->json "1e999999999") #f)))
+
+(test-equal "json-writer-hardening"
+  '(#t #t)
+  (list
+    ;; Improper alist is a json error, not a raw type error.
+    (guard (exn (else #t)) (json->string (cons (cons 'a 1) 2)) #f)
+    ;; Depth is bounded on the way out too.
+    (parameterize ((json-nesting-depth-limit 4))
+      (guard (exn (else #t))
+        (json->string (vector (vector (vector (vector (vector 1))))))
+        #f))))
+
+;; ---- SXML/XML 1.0 well-formedness ----
+
+(test-equal "sxml-doctype-and-injection"
+  '((a) (a) #t #t #t #t #t #t)
+  (list
+    ;; A '>' inside a quoted entity value must not end the DOCTYPE, and a
+    ;; comment in the internal subset may contain '>' and ']'.
+    (cadr (xml->sxml "<!DOCTYPE a [ <!ENTITY x \">\"> ]><a/>"))
+    (cadr (xml->sxml "<!DOCTYPE a [ <!-- ] > --> ]><a/>"))
+    ;; A tag name that is not an XML Name cannot be serialized.
+    (guard (exn (else #t)) (sxml->xml (list (string->symbol "a b"))) #f)
+    ;; Neither can an attribute name.
+    (guard (exn (else #t))
+      (sxml->xml (list 'a (list '@ (list (string->symbol "on load") "x"))))
+      #f)
+    ;; '?>' inside a processing instruction would end it early.
+    (guard (exn (else #t)) (sxml->xml (list '*PI* 'xml "a?>b")) #f)
+    ;; Duplicate attributes and a literal '<' in a value are not well formed.
+    (guard (exn (else #t)) (xml->sxml "<a x=\"1\" x=\"2\"/>") #f)
+    (guard (exn (else #t)) (xml->sxml "<a x=\"<\"/>") #f)
+    ;; '--' in a comment, ']]>' in text, and two root elements are errors.
+    (and (guard (exn (else #t)) (xml->sxml "<a><!-- x -- y --></a>") #f)
+         (guard (exn (else #t)) (xml->sxml "<a>x]]>y</a>") #f)
+         (guard (exn (else #t)) (xml->sxml "<a/><b/>") #f))))
+
+;; An attribute value holding a newline must survive a round trip: the parser
+;; normalizes a literal one to a space, so the writer has to emit &#xA;.
+(test-equal "sxml-attr-newline-roundtrip"
+  #t
+  (let* ((value (string-append "a" (string #\newline) "b"))
+         (xml (sxml->string (list 'a (list '@ (list 'x value)))))
+         (back (xml->sxml xml)))
+    (let* ((attrs (cadr (cadr back)))
+           (pair (assq 'x (cdr attrs))))
+      (string=? (cadr pair) value))))
 
 (test-end "net-web-security")
 (finish-tests "net-web-security")

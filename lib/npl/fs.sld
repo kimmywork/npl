@@ -99,20 +99,39 @@
             (unless (or (string=? parent norm) (string=? parent ".")
                         (fs-directory? parent))
               (make-directory* parent)))
+          ;; Two threads creating the same tree both pass the check above and
+          ;; one of their mkdir calls loses with EEXIST. If the name is a
+          ;; directory now, the other thread did the work and this is not an
+          ;; error.
           (unless (fs-directory? norm)
-            (fs-make-directory norm)))))
+            (guard (exn
+                     (else
+                      (unless (fs-directory? norm) (raise exn))))
+              (fs-make-directory norm))))))
+
 
     (define (delete-directory* path)
       (let ((st (fs-lstat path)))
         (when st
-          (if (eq? (fs-stat-type st) 'directory)
-              (begin
-                (for-each
-                  (lambda (entry)
-                    (delete-directory* (path-join path entry)))
-                  (fs-list-directory path))
-                (fs-remove-directory path))
-              (fs-delete-file path)))))
+          (cond
+            ;; A link is removed itself, never the tree it names. Following
+            ;; it here also raised on a dangling or over-long target, which a
+            ;; recursive delete has no business doing. On Windows a junction
+            ;; is a directory reparse point, so RemoveDirectoryW removes the
+            ;; link where DeleteFileW fails.
+            ((eq? (fs-stat-type st) 'symlink)
+             (cond-expand
+               (windows
+                (guard (exn (else (fs-delete-file path)))
+                  (fs-remove-directory path)))
+               (else (fs-delete-file path))))
+            ((eq? (fs-stat-type st) 'directory)
+             (for-each
+               (lambda (entry)
+                 (delete-directory* (path-join path entry)))
+               (fs-list-directory path))
+             (fs-remove-directory path))
+            (else (fs-delete-file path))))))
 
     (define (directory-walk root proc)
       (let walk ((dir root))
@@ -153,9 +172,20 @@
     (define (write-file-string path str)
       (write-file-bytevector path (string->utf8 str)))
 
+    ;; realpath raises on a dangling link, and fs-exists? uses lstat, so a
+    ;; destination that is a dangling symlink looked present and then made
+    ;; this raise ENOENT before any copying happened. Compare only paths that
+    ;; resolve.
+    (define (same-file? src dst)
+      (and (fs-exists? src)
+           (fs-exists? dst)
+           (let ((resolved (guard (exn (else #f)) (fs-realpath dst))))
+             (and resolved
+                  (string=? (guard (exn (else "")) (fs-realpath src))
+                            resolved)))))
+
     (define (copy-file src dst)
-      (when (and (fs-exists? src) (fs-exists? dst)
-                 (string=? (fs-realpath src) (fs-realpath dst)))
+      (when (same-file? src dst)
         (error "copy-file: source and destination are the same file" src dst))
       (let ((in (open-binary-input-file src)))
         (dynamic-wind

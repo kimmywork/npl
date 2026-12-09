@@ -53,6 +53,16 @@
            (loop (+ i 1) (+ i 1)
                  (cond
                    ((and (= i 0) (null? acc)) (cons "/" acc))
+                   ;; A drive-letter absolute path has a root of its own:
+                   ;; `C:\a\b` splits to `("C:\\" "a" "b")`, not
+                   ;; `("C:" "a" "b")`, so joining the parts back gives the
+                   ;; same absolute path. `C:foo` (drive-relative) keeps
+                   ;; `"C:"` because it names a directory on that drive.
+                   ((and (cond-expand
+                           (windows (and (= i 2) (char=? (string-ref path 1) #\:)))
+                           (else #f))
+                         (null? acc))
+                    (cons (substring path 0 3) acc))
                    ((string=? part "") acc)
                    (else (cons part acc))))))
         (else (loop start (+ i 1) acc))))))

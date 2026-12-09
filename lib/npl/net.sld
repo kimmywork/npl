@@ -8,6 +8,7 @@
           tcp-listen tcp-accept tcp-connect tcp-close tcp-local-port
           socket-read socket-write socket-write-all
           socket-read-exact socket-read-line
+          socket-timeout socket-timeout-set!
           socket-close socket-shutdown
           udp-open udp-bind! udp-local-port
           udp-send-to udp-receive-from udp-close
@@ -80,15 +81,25 @@
       (id listener-id))
 
     (define-record-type <tcp-socket>
-      (%make-tcp-socket id rbuf rpos rlen)
+      (%make-tcp-socket id rbuf rpos rlen timeout)
       tcp-socket?
       (id tcp-socket-id)
       (rbuf tcp-socket-rbuf tcp-socket-rbuf-set!)
       (rpos tcp-socket-rpos tcp-socket-rpos-set!)
-      (rlen tcp-socket-rlen tcp-socket-rlen-set!))
+      (rlen tcp-socket-rlen tcp-socket-rlen-set!)
+      ;; Milliseconds to wait for readiness, or #f to wait as long as it
+      ;; takes. A server sets this so one idle peer cannot pin a connection
+      ;; (and a worker) forever.
+      (timeout tcp-socket-timeout socket-timeout-set!))
 
     (define (make-tcp-socket id)
-      (%make-tcp-socket id #f 0 0))
+      (%make-tcp-socket id #f 0 0 #f))
+
+    ;; Milliseconds to wait for readiness on a socket, or #f.
+    (define (socket-timeout sock)
+      (cond
+        ((tcp-socket? sock) (tcp-socket-timeout sock))
+        (else #f)))
 
     (define RBUF-SIZE 8192)
 
@@ -98,21 +109,22 @@
             (tcp-socket-rbuf-set! sock bv)
             bv)))
 
-    (define (raw-recv-blocking id bv start len)
+    (define (raw-recv-blocking id bv start len timeout)
       (let loop ()
         (let ((res (%net-recv id bv start len)))
           (if (eq? res 'would-block)
-              (let ((w (wait-io id IO-READ #f)))
-                (cond
-                  ((>= w 0) (loop))
-                  ((= w -1) (error "socket-read: socket closed"))
-                  ((= w -3) (error "socket-read: interrupted"))
-                  (else (error "socket-read: poller error" w))))
+              (let ((w (wait-io id IO-READ timeout)))
+                (if (= w 0)
+                    (error "socket-read: timed out" timeout)
+                    (begin
+                      (wait-io-ready-or-error w "socket-read")
+                      (loop))))
               res))))
 
     (define (tcp-fill-buf! sock)
       (let* ((buf (tcp-ensure-rbuf! sock))
-             (n (raw-recv-blocking (tcp-socket-id sock) buf 0 RBUF-SIZE)))
+             (n (raw-recv-blocking (tcp-socket-id sock) buf 0 RBUF-SIZE
+                                   (tcp-socket-timeout sock))))
         (tcp-socket-rpos-set! sock 0)
         (tcp-socket-rlen-set! sock n)
         n))
@@ -138,13 +150,24 @@
     ;; descriptor the OS had already handed to an unrelated socket. The
     ;; native path additionally holds a lease across the wait, so the
     ;; descriptor cannot be closed underneath it.
-    (define (wait-io id events timeout-ms)
-      (if (current-virtual-thread)
-          (let ((armed (%net-io-arm-wait id events timeout-ms)))
-            (if (< armed 0)
-                -1
-                (virtual-thread-yield!)))
-          (%net-io-wait id events timeout-ms)))
+    (define (wait-io id events . maybe-timeout)
+      (let ((timeout-ms (if (null? maybe-timeout) #f (car maybe-timeout))))
+        (if (current-virtual-thread)
+            (let ((armed (%net-io-arm-wait id events timeout-ms)))
+              (if (< armed 0)
+                  -1
+                  (virtual-thread-yield!)))
+            (%net-io-wait id events timeout-ms))))
+
+    ;; Turn a wait result into "ready", or raise the matching error. `who` is
+    ;; the operation; a zero result means the socket stayed unreadable for the
+    ;; configured timeout.
+    (define (wait-io-ready-or-error res who)
+      (cond
+        ((>= res 0) res)
+        ((= res -1) (error (string-append who ": socket closed")))
+        ((= res -3) (error (string-append who ": interrupted")))
+        (else (error (string-append who ": poller error") res))))
 
     (define tcp-listen
       (case-lambda
@@ -231,7 +254,8 @@
               (tcp-socket-rpos-set! sock (+ rpos take))
               take))
            (else
-            (raw-recv-blocking (socket-id-of sock "socket-read") bv start len))))))
+            (raw-recv-blocking (socket-id-of sock "socket-read") bv start len
+                               (socket-timeout sock)))))))
 
     (define socket-write
       (case-lambda
@@ -239,14 +263,17 @@
          (let ((bv (if (string? data) (string->utf8 data) data)))
            (socket-write sock bv 0 (bytevector-length bv))))
         ((sock bv start len)
-         (let ((id (socket-id-of sock "socket-write")))
+         (let ((id (socket-id-of sock "socket-write"))
+               (timeout (socket-timeout sock)))
            (let loop ()
              (let ((res (%net-send id bv start len)))
                (if (eq? res 'would-block)
-                   (let ((w (wait-io id IO-WRITE #f)))
-                     (if (< w 0)
-                         (error "socket-write: socket closed or interrupted")
-                         (loop)))
+                   (let ((w (wait-io id IO-WRITE timeout)))
+                     (if (= w 0)
+                         (error "socket-write: timed out" timeout)
+                         (begin
+                           (wait-io-ready-or-error w "socket-write")
+                           (loop))))
                    res)))))))
 
     (define (socket-write-all sock data)

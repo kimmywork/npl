@@ -97,10 +97,14 @@ static NplVal stat_impl(NplVal path_val, int follow, const char *who)
 {
     char *path = require_path(path_val, who);
 #ifdef _WIN32
+    npl_cleanup_push(free, path);
     wchar_t *wpath = utf8_to_wide(path, who);
     free(path);
+    npl_cleanup_pop();
     WIN32_FILE_ATTRIBUTE_DATA data;
+    npl_gc_block_begin();
     BOOL ok = GetFileAttributesExW(wpath, GetFileExInfoStandard, &data);
+    npl_gc_block_end();
     free(wpath);
     if (!ok) {
         DWORD err = GetLastError();
@@ -122,7 +126,9 @@ static NplVal stat_impl(NplVal path_val, int follow, const char *who)
     int64_t ctime = filetime_to_unix_sec(data.ftCreationTime);
 #else
     struct stat st;
+    npl_gc_block_begin();
     int rc = follow ? stat(path, &st) : lstat(path, &st);
+    npl_gc_block_end();
     free(path);
     if (rc != 0) {
         if (errno == ENOENT || errno == ENOTDIR) return npl_false();
@@ -179,10 +185,14 @@ NplVal npl_fs_listdir(NplVal path_val)
         pattern[plen++] = '/';
     pattern[plen++] = '*';
     pattern[plen] = '\0';
+    npl_cleanup_push(free, pattern);
     wchar_t *wpat = utf8_to_wide(pattern, "fs-list-directory");
     free(pattern);
+    npl_cleanup_pop();
     WIN32_FIND_DATAW fd;
+    npl_gc_block_begin();
     HANDLE h = FindFirstFileW(wpat, &fd);
+    npl_gc_block_end();
     free(wpat);
     if (h == INVALID_HANDLE_VALUE) {
         npl_gc_unroot(&result);
@@ -199,7 +209,9 @@ NplVal npl_fs_listdir(NplVal path_val)
     npl_cleanup_pop();
     FindClose(h);
 #else
+    npl_gc_block_begin();
     DIR *dir = opendir(path);
+    npl_gc_block_end();
     free(path);
     if (!dir) {
         npl_gc_unroot(&result);
@@ -227,14 +239,20 @@ NplVal npl_fs_mkdir(NplVal path_val, NplVal mode_val)
     int mode = npl_is_fixnum(mode_val) ? (int)npl_fixnum_value(mode_val) : 0755;
 #ifdef _WIN32
     (void)mode;
+    npl_cleanup_push(free, path);
     wchar_t *wpath = utf8_to_wide(path, "fs-make-directory");
     free(path);
+    npl_cleanup_pop();
+    npl_gc_block_begin();
     BOOL ok = CreateDirectoryW(wpath, NULL);
+    npl_gc_block_end();
     free(wpath);
     if (!ok)
         npl_primitive_error("fs-make-directory", "CreateDirectoryW failed", path_val);
 #else
+    npl_gc_block_begin();
     int rc = mkdir(path, (mode_t)mode);
+    npl_gc_block_end();
     free(path);
     if (rc != 0)
         npl_primitive_error("fs-make-directory", strerror(errno), path_val);
@@ -246,14 +264,20 @@ NplVal npl_fs_rmdir(NplVal path_val)
 {
     char *path = require_path(path_val, "fs-remove-directory");
 #ifdef _WIN32
+    npl_cleanup_push(free, path);
     wchar_t *wpath = utf8_to_wide(path, "fs-remove-directory");
     free(path);
+    npl_cleanup_pop();
+    npl_gc_block_begin();
     BOOL ok = RemoveDirectoryW(wpath);
+    npl_gc_block_end();
     free(wpath);
     if (!ok)
         npl_primitive_error("fs-remove-directory", "RemoveDirectoryW failed", path_val);
 #else
+    npl_gc_block_begin();
     int rc = rmdir(path);
+    npl_gc_block_end();
     free(path);
     if (rc != 0)
         npl_primitive_error("fs-remove-directory", strerror(errno), path_val);
@@ -265,14 +289,20 @@ NplVal npl_fs_unlink(NplVal path_val)
 {
     char *path = require_path(path_val, "fs-delete-file");
 #ifdef _WIN32
+    npl_cleanup_push(free, path);
     wchar_t *wpath = utf8_to_wide(path, "fs-delete-file");
     free(path);
+    npl_cleanup_pop();
+    npl_gc_block_begin();
     BOOL ok = DeleteFileW(wpath);
+    npl_gc_block_end();
     free(wpath);
     if (!ok)
         npl_primitive_error("fs-delete-file", "DeleteFileW failed", path_val);
 #else
+    npl_gc_block_begin();
     int rc = unlink(path);
+    npl_gc_block_end();
     free(path);
     if (rc != 0)
         npl_primitive_error("fs-delete-file", strerror(errno), path_val);
@@ -295,13 +325,17 @@ NplVal npl_fs_rename(NplVal old_val, NplVal new_val)
     npl_cleanup_pop(); /* old_p */
     free(old_p);
     free(new_p);
+    npl_gc_block_begin();
     BOOL ok = MoveFileExW(wold, wnew, MOVEFILE_REPLACE_EXISTING);
+    npl_gc_block_end();
     free(wold);
     free(wnew);
     if (!ok)
         npl_primitive_error("fs-rename", "MoveFileExW failed", old_val);
 #else
+    npl_gc_block_begin();
     int rc = rename(old_p, new_p);
+    npl_gc_block_end();
     npl_cleanup_pop(); /* new_p */
     npl_cleanup_pop(); /* old_p */
     free(old_p);
@@ -331,13 +365,17 @@ NplVal npl_fs_symlink(NplVal target_val, NplVal link_val)
     DWORD flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
     if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY))
         flags |= SYMBOLIC_LINK_FLAG_DIRECTORY;
+    npl_gc_block_begin();
     BOOLEAN ok = CreateSymbolicLinkW(wl, wt, flags);
+    npl_gc_block_end();
     free(wt);
     free(wl);
     if (!ok)
         npl_primitive_error("fs-symlink", "CreateSymbolicLinkW failed", link_val);
 #else
+    npl_gc_block_begin();
     int rc = symlink(target, linkp);
+    npl_gc_block_end();
     npl_cleanup_pop(); /* linkp */
     npl_cleanup_pop(); /* target */
     free(target);
@@ -352,30 +390,98 @@ NplVal npl_fs_readlink(NplVal path_val)
 {
     char *path = require_path(path_val, "fs-readlink");
 #ifdef _WIN32
+    npl_cleanup_push(free, path);
     wchar_t *wpath = utf8_to_wide(path, "fs-readlink");
     free(path);
-    HANDLE h = CreateFileW(wpath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    npl_cleanup_pop();
+    /* GetFinalPathNameByHandleW resolves the link, so it fails on a dangling
+     * target and otherwise reports the destination rather than what the link
+     * stores. Ask the filesystem for the reparse point itself, the way
+     * readlink() does on POSIX. */
+    HANDLE h = CreateFileW(wpath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE |
+                           FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                           NULL);
     free(wpath);
     if (h == INVALID_HANDLE_VALUE)
         npl_primitive_error("fs-readlink", "CreateFileW failed", path_val);
-    wchar_t buf[MAX_PATH * 2];
-    DWORD len = GetFinalPathNameByHandleW(h, buf, (DWORD)(sizeof(buf) / sizeof(buf[0])),
-                                          FILE_NAME_NORMALIZED);
+    char buf[16 * 1024];
+    DWORD returned = 0;
+    BOOL ok = DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0, buf,
+                              (DWORD)sizeof(buf), &returned, NULL);
     CloseHandle(h);
-    if (len == 0 || len >= sizeof(buf) / sizeof(buf[0]))
-        npl_primitive_error("fs-readlink", "GetFinalPathNameByHandleW failed", path_val);
-    const wchar_t *p = buf;
-    if (wcsncmp(p, L"\\\\?\\", 4) == 0) p += 4;
-    return wide_to_npl_string(p, "fs-readlink");
+    if (!ok)
+        npl_primitive_error("fs-readlink", "not a symbolic link", path_val);
+    {
+        REPARSE_DATA_BUFFER *reparse = (REPARSE_DATA_BUFFER *)(void *)buf;
+        wchar_t *target;
+        USHORT chars;
+        if (reparse->ReparseTag == IO_REPARSE_TAG_SYMLINK) {
+            chars = reparse->SymbolicLinkReparseBuffer.PrintNameLength /
+                    (USHORT)sizeof(wchar_t);
+            target = reparse->SymbolicLinkReparseBuffer.PrintNameBuffer;
+        } else if (reparse->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT) {
+            chars = reparse->MountPointReparseBuffer.PrintNameLength /
+                    (USHORT)sizeof(wchar_t);
+            target = reparse->MountPointReparseBuffer.PrintNameBuffer;
+        } else {
+            npl_primitive_error("fs-readlink", "not a symbolic link", path_val);
+            return npl_false();
+        }
+        /* A reparse point stores its target with a \??\ prefix; POSIX callers
+         * expect the stored target. */
+        if (chars > 4 && target[0] == L'\\' && target[1] == L'?' &&
+            target[2] == L'?' && target[3] == L'\\') {
+            target += 4;
+            chars = (USHORT)(chars - 4);
+        }
+        {
+            wchar_t *copy = (wchar_t *)malloc(((size_t)chars + 1) *
+                                              sizeof(wchar_t));
+            if (!copy) npl_runtime_oom_internal();
+            memcpy(copy, target, (size_t)chars * sizeof(wchar_t));
+            copy[chars] = L'\0';
+            NplVal s = wide_to_npl_string(copy, "fs-readlink");
+            free(copy);
+            return s;
+        }
+    }
 #else
-    char buf[4096];
-    ssize_t n = readlink(path, buf, sizeof(buf) - 1);
-    free(path);
-    if (n < 0)
-        npl_primitive_error("fs-readlink", strerror(errno), path_val);
-    buf[n] = '\0';
-    return make_str(buf, (size_t)n);
+    /* readlink truncates silently when the buffer is too small, so a target
+     * longer than the initial size used to come back cut off and look
+     * complete. A full buffer means "ask again with a bigger one". */
+    size_t capacity = 256;
+    for (;;) {
+        char *buf = (char *)malloc(capacity);
+        if (!buf) {
+            free(path);
+            npl_runtime_oom_internal();
+        }
+        npl_cleanup_push(free, buf);
+        ssize_t n = readlink(path, buf, capacity);
+        if (n < 0) {
+            int saved = errno;
+            npl_cleanup_release_to(0);
+            free(path);
+            errno = saved;
+            npl_primitive_error("fs-readlink", strerror(errno), path_val);
+        }
+        if ((size_t)n < capacity) {
+            NplVal s = make_str(buf, (size_t)n);
+            npl_cleanup_pop();
+            free(buf);
+            free(path);
+            return s;
+        }
+        npl_cleanup_pop();
+        free(buf);
+        if (capacity >= ((size_t)1 << 20)) {
+            free(path);
+            npl_primitive_error("fs-readlink", "link target is too long",
+                                path_val);
+        }
+        capacity *= 2;
+    }
 #endif
 }
 
@@ -383,15 +489,33 @@ NplVal npl_fs_realpath(NplVal path_val)
 {
     char *path = require_path(path_val, "fs-realpath");
 #ifdef _WIN32
+    npl_cleanup_push(free, path);
     wchar_t *wpath = utf8_to_wide(path, "fs-realpath");
     free(path);
-    wchar_t buf[MAX_PATH * 2];
-    DWORD len = GetFullPathNameW(wpath, (DWORD)(sizeof(buf) / sizeof(buf[0])),
-                                 buf, NULL);
+    npl_cleanup_pop();
+    /* GetFullPathNameW only joins the components; it neither requires the
+     * path to exist nor follows a reparse point, so it answered a path that
+     * stat cannot see. Open the file and ask for its final path, which is
+     * what realpath(3) guarantees. */
+    HANDLE h = CreateFileW(wpath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE |
+                           FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS, NULL);
     free(wpath);
+    if (h == INVALID_HANDLE_VALUE)
+        npl_primitive_error("fs-realpath", "path does not exist", path_val);
+    wchar_t buf[32 * 1024];
+    DWORD len = GetFinalPathNameByHandleW(h, buf,
+                                          (DWORD)(sizeof(buf) / sizeof(buf[0])),
+                                          FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    CloseHandle(h);
     if (len == 0 || len >= sizeof(buf) / sizeof(buf[0]))
-        npl_primitive_error("fs-realpath", "GetFullPathNameW failed", path_val);
-    return wide_to_npl_string(buf, "fs-realpath");
+        npl_primitive_error("fs-realpath", "GetFinalPathNameByHandleW failed",
+                            path_val);
+    {
+        const wchar_t *p = buf;
+        if (wcsncmp(p, L"\\\\?\\", 4) == 0) p += 4;
+        return wide_to_npl_string(p, "fs-realpath");
+    }
 #else
     char *resolved = realpath(path, NULL);
     free(path);
@@ -412,8 +536,10 @@ NplVal npl_fs_chmod(NplVal path_val, NplVal mode_val)
     }
     int mode = (int)npl_fixnum_value(mode_val);
 #ifdef _WIN32
+    npl_cleanup_push(free, path);
     wchar_t *wpath = utf8_to_wide(path, "fs-chmod");
     free(path);
+    npl_cleanup_pop();
     DWORD attrs = GetFileAttributesW(wpath);
     if (attrs == INVALID_FILE_ATTRIBUTES) {
         free(wpath);
@@ -421,12 +547,16 @@ NplVal npl_fs_chmod(NplVal path_val, NplVal mode_val)
     }
     if ((mode & 0200) == 0) attrs |= FILE_ATTRIBUTE_READONLY;
     else attrs &= ~(DWORD)FILE_ATTRIBUTE_READONLY;
+    npl_gc_block_begin();
     BOOL ok = SetFileAttributesW(wpath, attrs);
+    npl_gc_block_end();
     free(wpath);
     if (!ok)
         npl_primitive_error("fs-chmod", "SetFileAttributesW failed", path_val);
 #else
+    npl_gc_block_begin();
     int rc = chmod(path, (mode_t)mode);
+    npl_gc_block_end();
     free(path);
     if (rc != 0)
         npl_primitive_error("fs-chmod", strerror(errno), path_val);
@@ -463,15 +593,21 @@ NplVal npl_fs_chdir(NplVal path_val)
 {
     char *path = require_path(path_val, "fs-change-directory!");
 #ifdef _WIN32
+    npl_cleanup_push(free, path);
     wchar_t *wpath = utf8_to_wide(path, "fs-change-directory!");
     free(path);
+    npl_cleanup_pop();
+    npl_gc_block_begin();
     BOOL ok = SetCurrentDirectoryW(wpath);
+    npl_gc_block_end();
     free(wpath);
     if (!ok)
         npl_primitive_error("fs-change-directory!", "SetCurrentDirectoryW failed",
                             path_val);
 #else
+    npl_gc_block_begin();
     int rc = chdir(path);
+    npl_gc_block_end();
     free(path);
     if (rc != 0)
         npl_primitive_error("fs-change-directory!", strerror(errno), path_val);

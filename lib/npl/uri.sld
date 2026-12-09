@@ -128,6 +128,16 @@
           ((char=? (string-ref s i) ch) i)
           (else (loop (+ i 1))))))
 
+    (define (string-index-char-last s ch start end)
+      (let loop ((i (- end 1)))
+        (cond
+          ((< i start) #f)
+          ((char=? (string-ref s i) ch) i)
+          (else (loop (- i 1))))))
+
+    (define (string-contains-char? s ch)
+      (and (string-index-char s ch 0 (string-length s)) #t))
+
     (define (scheme-char? ch)
       (or (char-alphabetic? ch)
           (char-numeric? ch)
@@ -160,10 +170,24 @@
                     (loop (+ i 1)
                           (+ (* acc 10) (- (char->integer ch) (char->integer #\0))))))))))
 
+    ;; RFC 3986 §3.2: userinfo is everything before the LAST `@` in the
+    ;; authority, and the host may not contain one. Finding the first `@`
+    ;; turned `http://a@trusted.example@evil.example` into userinfo `a` and
+    ;; host `trusted.example@evil.example`, which a resolver that stops at
+    ;; the second `@` reads as evil.example -- the classic parser
+    ;; differential behind SSRF allowlist bypasses.
     (define (parse-authority auth)
       (let* ((len (string-length auth))
-             (at (string-index-char auth #\@ 0 len))
-             (userinfo (and at (substring auth 0 at)))
+             ;; userinfo cannot contain a literal '@' (RFC 3986 §3.2.1), so
+             ;; a second one means the authority is ambiguous.
+             (first-at (string-index-char auth #\@ 0 len))
+             (at (string-index-char-last auth #\@ 0 len))
+             (userinfo
+              (and at
+                   (begin
+                     (when (and first-at (not (= first-at at)))
+                       (error "string->uri: multiple '@' in authority" auth))
+                     (substring auth 0 at))))
              (hostport (if at (substring auth (+ at 1) len) auth))
              (hlen (string-length hostport)))
         (if (and (> hlen 0) (char=? (string-ref hostport 0) #\[))
@@ -171,7 +195,7 @@
             (let ((rb (string-index-char hostport #\] 1 hlen)))
               (if (not rb)
                   (error "string->uri: unterminated IPv6 literal" auth)
-                  (let ((host (substring hostport 1 rb))
+                  (let ((host (string-downcase (substring hostport 1 rb)))
                         (rest-start (+ rb 1)))
                     (cond
                       ((= rest-start hlen)
@@ -181,12 +205,18 @@
                                (parse-port (substring hostport (+ rest-start 1) hlen))))
                       (else
                        (error "string->uri: unexpected characters after IPv6 literal" auth))))))
-            (let ((colon (string-index-char hostport #\: 0 hlen)))
-              (if colon
-                  (values userinfo
-                          (substring hostport 0 colon)
-                          (parse-port (substring hostport (+ colon 1) hlen)))
-                  (values userinfo hostport #f))))))
+            (let* ((colon (string-index-char hostport #\: 0 hlen))
+                   (raw-host (if colon (substring hostport 0 colon) hostport)))
+              ;; Host is case-insensitive (RFC 3986 §3.2.2) and can never
+              ;; contain '@': a second one means the authority was built to
+              ;; be read two ways.
+              (when (string-contains-char? raw-host #\@)
+                (error "string->uri: multiple '@' in authority" auth))
+              (let ((host (string-downcase raw-host)))
+                (if colon
+                    (values userinfo host
+                            (parse-port (substring hostport (+ colon 1) hlen)))
+                    (values userinfo host #f)))))))
 
     (define (string->uri str)
       (unless (string? str)
@@ -195,8 +225,12 @@
         (let check-ctrl ((i 0))
           (when (< i len)
             (let ((cp (char->integer (string-ref str i))))
-              (when (or (< cp 32) (= cp 127))
-                (error "string->uri: control character not allowed in URI" str)))
+              ;; A space is not a control character but is no more legal in
+              ;; a URI (RFC 3986 §2), and letting one through puts a request
+              ;; target's first space back in play for request-line splitting.
+              (when (or (<= cp 32) (= cp 127))
+                (error "string->uri: space or control character not allowed in URI"
+                       str)))
             (check-ctrl (+ i 1)))))
       (let* ((len (string-length str))
              ;; Fragment (#...)

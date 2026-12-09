@@ -27,25 +27,33 @@
         (read-char port)
         (xml-skip-ws port)))
 
-    (define (name-char? ch)
+    ;; XML 1.0 §2.3: NameStartChar excludes digits, '.', '-' and ':', so
+    ;; `<1a>` or `<.b>` is not a name. Reusing one predicate for both
+    ;; positions accepted those and produced tags no XML parser accepts.
+    (define (name-start-char? ch)
       (and (char? ch)
            (or (char-alphabetic? ch)
-               (char-numeric? ch)
                (char=? ch #\_)
-               (char=? ch #\-)
-               (char=? ch #\.)
                (char=? ch #\:))))
+
+    (define (name-char? ch)
+      (and (char? ch)
+           (or (name-start-char? ch)
+               (char-numeric? ch)
+               (char=? ch #\-)
+               (char=? ch #\.))))
 
     (define (read-name port)
       (let ((out (open-output-string)))
+        (let ((first (peek-char port)))
+          (unless (name-start-char? first)
+            (error "xml->sxml: expected XML name"))
+          (write-char (read-char port) out))
         (let loop ()
           (let ((ch (peek-char port)))
             (if (name-char? ch)
                 (begin (write-char (read-char port) out) (loop))
-                (let ((s (get-output-string out)))
-                  (when (string=? s "")
-                    (error "xml->sxml: expected XML name"))
-                  s))))))
+                (get-output-string out))))))
 
     (define (decode-entity name)
       (cond
@@ -97,6 +105,10 @@
                 ((char=? ch #\&)
                  (write-string (read-entity port) out)
                  (loop))
+                ;; XML 1.0 §2.3: a literal '<' in an attribute value is a
+                ;; well-formedness error; it must be `&lt;`.
+                ((char=? ch #\<)
+                 (error "xml->sxml: literal '<' in attribute value"))
                 (else (write-char ch out) (loop))))))))
 
     (define (read-attributes port)
@@ -108,6 +120,11 @@
              (reverse acc))
             (else
              (let ((aname (string->symbol (read-name port))))
+               (when (let check ((xs acc))
+                       (cond ((null? xs) #f)
+                             ((eq? (caar xs) aname) #t)
+                             (else (check (cdr xs)))))
+                 (error "xml->sxml: duplicate attribute" aname))
                (xml-skip-ws port)
                (let ((eq (read-char port)))
                  (unless (and (char? eq) (char=? eq #\=))
@@ -117,13 +134,22 @@
                  (loop (cons (list aname aval) acc)))))))))
 
     (define (skip-comment port)
-      ;; "<!--" already consumed
+      ;; "<!--" already consumed. XML 1.0 §2.5: `--` may not appear inside a
+      ;; comment, so two dashes mean the comment is malformed unless they
+      ;; are the closing pair.
       (let loop ((dashes 0))
         (let ((ch (read-char port)))
           (cond
             ((eof-object? ch) (error "xml->sxml: unterminated comment"))
             ((and (char=? ch #\>) (>= dashes 2)) #t)
-            ((char=? ch #\-) (loop (+ dashes 1)))
+            ((char=? ch #\-)
+             ;; The only legal pair of dashes is the closing one, followed
+             ;; immediately by '>'.
+             (if (>= dashes 1)
+                 (if (char=? (peek-char port) #\>)
+                     (begin (read-char port) #t)
+                     (error "xml->sxml: '--' inside a comment"))
+                 (loop (+ dashes 1))))
             (else (loop 0))))))
 
     (define (read-cdata port)
@@ -143,14 +169,47 @@
                (write-char ch out)
                (loop 0)))))))
 
+    ;; XML 1.0 §2.4: the sequence `]]>` must not appear in character data.
+    (define (check-text-no-cdata-end txt)
+      (let ((len (string-length txt)))
+        (let loop ((i 0))
+          (when (< i (- len 2))
+            (when (and (char=? (string-ref txt i) #\])
+                       (char=? (string-ref txt (+ i 1)) #\])
+                       (char=? (string-ref txt (+ i 2)) #\>))
+              (error "xml->sxml: ']]>' in character data"))
+            (loop (+ i 1)))))
+      txt)
+
     (define (skip-doctype port)
-      ;; "<!DOCTYPE" already consumed; skip balanced brackets until '>'
+      ;; "<!DOCTYPE" already consumed. Counting angle brackets alone is wrong
+      ;; inside the internal subset: a quoted entity value may contain '>'
+      ;; (`<!ENTITY x ">">`) and a comment may contain both. Track quoted
+      ;; strings and comments so only structural brackets affect the depth.
+      (define (skip-quoted quote-ch)
+        (let loop ()
+          (let ((ch (read-char port)))
+            (cond
+              ((eof-object? ch)
+               (error "xml->sxml: unterminated quote in DOCTYPE"))
+              ((char=? ch quote-ch) #t)
+              (else (loop))))))
       (let loop ((depth 1))
         (when (> depth 0)
           (let ((ch (read-char port)))
             (cond
               ((eof-object? ch) (error "xml->sxml: unterminated DOCTYPE"))
-              ((char=? ch #\<) (loop (+ depth 1)))
+              ((char=? ch #\") (skip-quoted #\") (loop depth))
+              ((char=? ch #\') (skip-quoted #\') (loop depth))
+              ((char=? ch #\<)
+               (if (and (char=? (peek-char port) #\!)
+                        (begin (read-char port) #t))
+                   (if (and (char=? (peek-char port) #\-)
+                            (begin (read-char port) #t)
+                            (char=? (peek-char port) #\-))
+                       (begin (read-char port) (skip-comment port) (loop depth))
+                       (loop (+ depth 1)))
+                   (loop (+ depth 1))))
               ((char=? ch #\>) (loop (- depth 1)))
               (else (loop depth)))))))
 
@@ -267,6 +326,7 @@
                   (loop (cons (read-element port depth) acc))))))
             (else
              (let ((txt (read-text port)))
+               (check-text-no-cdata-end txt)
                (if (and (not closing-tag) (string-all-ws? txt))
                    (loop acc)
                    (loop (cons txt acc)))))))))
@@ -280,8 +340,24 @@
             (else #f)))))
 
     (define (xml->sxml input)
-      (let ((port (if (string? input) (open-input-string input) input)))
-        (cons '*TOP* (read-children port #f 0))))
+      (let* ((port (if (string? input) (open-input-string input) input))
+             (children (read-children port #f 0)))
+        ;; XML 1.0 requires exactly one root element. Zero roots (an empty or
+        ;; declaration-only document) and two top-level elements are both
+        ;; errors a lenient reader turns into an SXML tree nobody can
+        ;; serialize back.
+        (let count-elements ((xs children) (n 0))
+          (cond
+            ((null? xs)
+             (unless (= n 1)
+               (error "xml->sxml: document must have exactly one root element"
+                      n)))
+            ((and (pair? (car xs)) (symbol? (caar xs))
+                  (not (eq? (caar xs) '*PI*))
+                  (not (eq? (caar xs) '@)))
+             (count-elements (cdr xs) (+ n 1)))
+            (else (count-elements (cdr xs) n))))
+        (cons '*TOP* children)))
 
     ;; ---- SXML Serializer ----
 
@@ -295,7 +371,29 @@
                 ((char=? ch #\<) (write-string "&lt;" port))
                 ((char=? ch #\>) (write-string "&gt;" port))
                 ((and attr? (char=? ch #\")) (write-string "&quot;" port))
+                ;; An attribute value is normalized by the parser: a literal
+                ;; CR, LF or TAB becomes a space unless it is a character
+                ;; reference, so a value holding one would not round-trip.
+                ((and attr? (char=? ch #\newline))
+                 (write-string "&#xA;" port))
+                ((and attr? (char=? ch #\tab))
+                 (write-string "&#x9;" port))
+                ((and attr? (char=? ch #\return))
+                 (write-string "&#xD;" port))
                 (else (write-char ch port))))
+            (loop (+ i 1))))))
+
+    ;; A tag or attribute name goes into the output verbatim, so it has to be
+    ;; an XML Name: otherwise `<script>` from a data value is markup.
+    (define (assert-xml-name name who)
+      (let ((s (symbol->string name)))
+        (unless (and (> (string-length s) 0)
+                     (name-start-char? (string-ref s 0)))
+          (error who "invalid XML name" name))
+        (let loop ((i 1))
+          (when (< i (string-length s))
+            (unless (name-char? (string-ref s i))
+              (error who "invalid XML name" name))
             (loop (+ i 1))))))
 
     (define (write-node node port)
@@ -304,20 +402,47 @@
         ((and (pair? node) (eq? (car node) '*TOP*))
          (for-each (lambda (c) (write-node c port)) (cdr node)))
         ((and (pair? node) (eq? (car node) '*PI*))
+         (assert-xml-name (cadr node) "sxml->xml")
+         (when (and (pair? (cddr node))
+                    (string? (caddr node))
+                    (let ((len (string-length (caddr node))))
+                      (let loop ((i 0))
+                        (and (< i (- len 1))
+                             (or (and (char=? (string-ref (caddr node) i) #\?)
+                                      (char=? (string-ref (caddr node) (+ i 1)) #\>))
+                                 (loop (+ i 1)))))))
+           ;; `?>` inside the content would end the instruction early and let
+           ;; the rest of the string be parsed as markup.
+           (error "sxml->xml: '?>' not allowed inside a processing instruction"))
          (write-string "<?" port)
          (write-string (symbol->string (cadr node)) port)
-         (when (and (pair? (cddr node)) (not (string=? (caddr node) "")))
+         (when (and (pair? (cddr node))
+                    (string? (caddr node))
+                    (not (string=? (caddr node) "")))
            (write-char #\space port)
            (write-string (caddr node) port))
          (write-string "?>" port))
         ((and (pair? node) (symbol? (car node)))
+         (assert-xml-name (car node) "sxml->xml")
          (let* ((tag (symbol->string (car node)))
                 (attrs (sxml-attrs node))
                 (children (sxml-children node)))
+           ;; Validate every name before the first byte is written: a
+           ;; serializer that emits half an element and then raises leaves
+           ;; the caller's output stream holding broken markup.
+           (for-each
+             (lambda (a)
+               (unless (and (pair? a) (symbol? (car a)))
+                 (error "sxml->xml: attribute must be a (name value) list" a))
+               (assert-xml-name (car a) "sxml->xml"))
+             attrs)
            (write-char #\< port)
            (write-string tag port)
            (for-each
              (lambda (a)
+               (unless (and (pair? a) (symbol? (car a)))
+                 (error "sxml->xml: attribute must be a (name value) list" a))
+               (assert-xml-name (car a) "sxml->xml")
                (write-char #\space port)
                (write-string (symbol->string (car a)) port)
                (write-string "=\"" port)

@@ -128,10 +128,19 @@
     (define (digit? ch)
       (and (char? ch) (char>=? ch #\0) (char<=? ch #\9)))
 
+    ;; json-number-of-character-limit bounds the literal, not just the
+    ;; mantissa: `1e999999999` and a million-digit integer are both a single
+    ;; token, and string->number turns the second into a bignum whose size is
+    ;; quadratic in its digits.
     (define (read-json-number port)
-      (let ((out (open-output-string)))
+      (let ((out (open-output-string))
+            (limit (json-number-of-character-limit)))
         (define (consume!)
-          (let ((c (read-char port))) (write-char c out) c))
+          (let ((c (read-char port)))
+            (when (and limit (> (+ (string-length (get-output-string out)) 1) limit))
+              (json-raise "JSON number exceeds number-of-character-limit"))
+            (write-char c out)
+            c))
         ;; Optional minus
         (when (and (char? (peek-char port)) (char=? (peek-char port) #\-))
           (consume!))
@@ -171,10 +180,18 @@
               (consume!))
             (unless (digit? (peek-char port))
               (json-raise "expected digit in exponent"))
-            (let loop ()
-              (when (digit? (peek-char port))
-                (consume!)
-                (loop))))
+            ;; An exponent of a billion is a valid literal and an
+            ;; unrepresentable number: converting it would allocate until the
+            ;; process dies. 10^308 is the IEEE double limit, so anything
+            ;; beyond it has no value in any supported arithmetic.
+            (let ((digits 0))
+              (let loop ()
+                (when (digit? (peek-char port))
+                  (set! digits (+ digits 1))
+                  (when (> digits 4)
+                    (json-raise "JSON exponent is too large"))
+                  (consume!)
+                  (loop)))))
           (let* ((s (get-output-string out))
                  (n (string->number s)))
             (unless n (json-raise "failed to parse JSON number"))
@@ -291,27 +308,22 @@
                     (current-input-port)))
         ((proc array-start array-end object-start object-end seed port)
          (let ((gen (json-generator port)))
-           (let loop ((seeds (list seed)) (in-obj? '(#f)))
+           (let loop ((seeds (list seed)))
              (let ((tok (gen)))
                (cond
                  ((eof-object? tok) (car seeds))
                  ((eq? tok 'array-start)
-                  (loop (cons (array-start (car seeds)) seeds)
-                        (cons #f in-obj?)))
+                  (loop (cons (array-start (car seeds)) seeds)))
                  ((eq? tok 'array-end)
                   (let ((finished (array-end (car seeds))))
-                    (loop (cons (proc finished (cadr seeds)) (cddr seeds))
-                          (cdr in-obj?))))
+                    (loop (cons (proc finished (cadr seeds)) (cddr seeds)))))
                  ((eq? tok 'object-start)
-                  (loop (cons (object-start (car seeds)) seeds)
-                        (cons #t in-obj?)))
+                  (loop (cons (object-start (car seeds)) seeds)))
                  ((eq? tok 'object-end)
                   (let ((finished (object-end (car seeds))))
-                    (loop (cons (proc finished (cadr seeds)) (cddr seeds))
-                          (cdr in-obj?))))
+                    (loop (cons (proc finished (cadr seeds)) (cddr seeds)))))
                  (else
-                  (loop (cons (proc tok (car seeds)) (cdr seeds))
-                        in-obj?)))))))))
+                  (loop (cons (proc tok (car seeds)) (cdr seeds)))))))))))
 
     (define (read-datum port depth)
       (when (> depth (json-nesting-depth-limit))
@@ -440,7 +452,16 @@
                     (loop (+ i 1) run-start))))))
       (write-char #\" port))
 
+    ;; An improper alist such as `((a . 1) . 2)` is not an object: walking
+    ;; its tail reached the bare `2` and raised a raw car/cdr type error
+    ;; instead of a <json-error>, and a cyclic datum would recurse until the
+    ;; stack died. Depth is bounded like the reader's.
     (define (write-datum obj port null-val)
+      (write-datum-at obj port null-val 0))
+
+    (define (write-datum-at obj port null-val depth)
+      (when (> depth (json-nesting-depth-limit))
+        (json-raise "JSON nesting depth limit exceeded while writing"))
       (cond
         ((eq? obj null-val) (write-string "null" port))
         ((eq? obj #t) (write-string "true" port))
@@ -459,7 +480,7 @@
            (let loop ((i 0))
              (when (< i len)
                (when (> i 0) (write-char #\, port))
-               (write-datum (vector-ref obj i) port null-val)
+               (write-datum-at (vector-ref obj i) port null-val (+ depth 1))
                (loop (+ i 1)))))
          (write-char #\] port))
         ((null? obj) (write-string "{}" port))
@@ -467,6 +488,8 @@
          (write-char #\{ port)
          (let loop ((xs obj) (first #t))
            (unless (null? xs)
+             (unless (pair? xs)
+               (json-raise "JSON object must be a proper alist"))
              (unless first (write-char #\, port))
              (let ((entry (car xs)))
                (unless (pair? entry)
@@ -477,7 +500,7 @@
                    ((string? k) (write-json-string k port))
                    (else (json-raise "JSON object key must be symbol or string"))))
                (write-char #\: port)
-               (write-datum (cdr entry) port null-val))
+               (write-datum-at (cdr entry) port null-val (+ depth 1)))
              (loop (cdr xs) #f)))
          (write-char #\} port))
         (else (json-raise "unsupported datum in json-write"))))

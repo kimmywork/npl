@@ -20,6 +20,7 @@
   (import (scheme base)
           (scheme char)
           (scheme case-lambda)
+          (npl atomic)
           (npl net)
           (npl uri)
           (npl thread virtual))
@@ -41,12 +42,17 @@
       (body http-response-body))
 
     (define-record-type <http-server>
-      (make-http-server listener port running-box accept-vt)
+      (make-http-server listener port running-box accept-vt conn-box
+                        worker-box)
       http-server?
       (listener server-listener)
       (port http-server-port)
       (running-box server-running-box)
-      (accept-vt server-accept-vt))
+      (accept-vt server-accept-vt)
+      ;; Connected peers and their workers, so http-server-stop can tear both
+      ;; down instead of leaving clients attached to a closed listener.
+      (conn-box server-conn-box)
+      (worker-box server-worker-box))
 
     (define make-http-request
       (case-lambda
@@ -174,8 +180,14 @@
              (let ((colon (index-of-char line #\: 0)))
                (unless (and colon (> colon 0))
                  (error "http: malformed header line" line))
-               (let ((k (string-trim (substring line 0 colon)))
-                     (v (string-trim (substring line (+ colon 1) (string-length line)))))
+               ;; RFC 9112 §5.1 forbids whitespace between a field name and
+               ;; its colon, and trimming the name is exactly what lets
+               ;; `Content-Length : 5` through as `Content-Length`. Validate
+               ;; the name as written and trim only the value.
+               (let ((k (substring line 0 colon))
+                     (v (string-trim (substring line (+ colon 1)
+                                                (string-length line)))))
+                 (assert-valid-header-name k "http")
                  (loop (cons (cons k v) acc) (+ count 1)))))))))
 
     (define MAX-BODY-BYTES (* 16 1024 1024))
@@ -194,14 +206,18 @@
               (when (> (+ total size) MAX-BODY-BYTES)
                 (error "http: chunked body exceeds limit" MAX-BODY-BYTES))
               (if (= size 0)
-                  ;; Consume trailing CRLF (and any trailers)
-                  (let drain ()
-                    (let ((t (socket-read-line sock)))
+                  ;; Consume the trailing CRLF and any trailers. The trailer
+                  ;; section is bounded like the header section: an endless
+                  ;; run of trailer lines must not hold the connection open.
+                  (let drain ((trailers 0))
+                    (let ((t (socket-read-line sock 16384)))
                       (when (eof-object? t)
                         (error "http: unexpected EOF in chunked trailer"))
-                      (unless (string=? t "")
-                        (drain)))
-                    (get-output-bytevector out))
+                      (cond
+                        ((string=? t "") (get-output-bytevector out))
+                        ((>= trailers MAX-HEADERS)
+                         (error "http: too many chunked trailers" trailers))
+                        (else (drain (+ trailers 1))))))
                   (let ((chunk (socket-read-exact sock size)))
                     (when (eof-object? chunk)
                       (error "http: unexpected EOF in chunk data"))
@@ -268,6 +284,36 @@
                 (error who "NUL/CR/LF not allowed in HTTP header" s)))
             (loop (+ i 1))))))
 
+    ;; RFC 9110 token characters: printable ASCII minus the separators.
+    ;; A space in a method or request target splits the request line
+    ;; differently for a proxy and for the origin server -- a smuggling
+    ;; primitive -- so neither may contain one.
+    (define (http-token-char? ch)
+      (let ((cp (char->integer ch)))
+        (and (> cp 32) (< cp 127)
+             (not (memv ch (list #\( #\) #\< #\> #\@ #\, #\; #\:
+                                 #\\ #\" #\/ #\[ #\] #\? #\= #\{
+                                 #\}))))))
+
+    (define (assert-http-token s who)
+      (when (= (string-length s) 0)
+        (error who "empty HTTP token"))
+      (let loop ((i 0))
+        (when (< i (string-length s))
+          (unless (http-token-char? (string-ref s i))
+            (error who "invalid character in HTTP token" s))
+          (loop (+ i 1)))))
+
+    (define (assert-request-target s who)
+      (when (= (string-length s) 0)
+        (error who "empty request target" s))
+      (let loop ((i 0))
+        (when (< i (string-length s))
+          (let ((cp (char->integer (string-ref s i))))
+            (when (or (<= cp 32) (= cp 127))
+              (error who "space or control character in request target" s)))
+          (loop (+ i 1)))))
+
     (define (assert-valid-header-name s who)
       (let ((len (string-length s)))
         (when (= len 0)
@@ -287,13 +333,29 @@
           ((ci-string=? (caar xs) name) (loop (cdr xs) acc))
           (else (loop (cdr xs) (cons (car xs) acc))))))
 
+    ;; The status code in the response line this writer was handed, or #f.
+    ;; 1xx, 204 and 304 carry no body at all, and RFC 9110 §8.6 forbids a
+    ;; Content-Length on them: `0` describes a body that cannot exist, and a
+    ;; HEAD-then-GET client can be desynchronized by it.
+    (define (start-line-status start-line)
+      (and (>= (string-length start-line) 12)
+           (let ((code (string->number (substring start-line 9 12))))
+             (and (exact-integer? code) code))))
+
+    (define (status-forbids-body? code)
+      (and code (or (and (>= code 100) (< code 200)) (= code 204)
+                    (= code 304))))
+
     (define (write-headers-and-body sock start-line headers body suppress-body?)
       (assert-no-crlf start-line "http")
       (let* ((body-bv (ensure-bv body))
              (blen (bytevector-length body-bv))
              (te (http-header-ref headers "transfer-encoding"))
              (chunked? (and te (ci-string=? (string-trim te) "chunked")))
-             (hdrs (if (or chunked? (http-header-ref headers "content-length"))
+             (no-body? (status-forbids-body? (start-line-status start-line)))
+             (hdrs (if (or no-body?
+                           chunked?
+                           (http-header-ref headers "content-length"))
                        headers
                        (http-header-set headers "Content-Length"
                                         (number->string blen))))
@@ -338,20 +400,27 @@
 
     ;; ---- HTTP/1.1 Client ----
 
+    ;; RFC 9112 §4: `HTTP-version SP status-code SP [reason-phrase]`, the code
+    ;; being exactly three ASCII digits in 100..599. string->number also
+    ;; accepted `+200`, `2e2` and `620`, which a lenient client then acts on.
     (define (parse-status-line line)
-      (let* ((sp1 (index-of-char line #\space 0))
-             (sp2 (and sp1 (index-of-char line #\space (+ sp1 1)))))
-        (unless sp1 (error "http: malformed status line" line))
-        (let* ((code-str (if sp2
-                             (substring line (+ sp1 1) sp2)
-                             (substring line (+ sp1 1) (string-length line))))
-               (code (string->number code-str))
-               (reason (if sp2
-                           (substring line (+ sp2 1) (string-length line))
-                           "")))
-          (unless (exact-integer? code)
-            (error "http: invalid status code" line))
-          (values code reason))))
+      (let ((len (string-length line)))
+        (unless (and (>= len 12)
+                     (or (string=? (substring line 0 9) "HTTP/1.0 ")
+                         (string=? (substring line 0 9) "HTTP/1.1 "))
+                     (or (= len 12) (char=? (string-ref line 12) #\space)))
+          (error "http: malformed status line" line))
+        (let ((code-str (substring line 9 12)))
+          (let loop ((i 0))
+            (when (< i 3)
+              (let ((ch (string-ref code-str i)))
+                (unless (and (char>=? ch #\0) (char<=? ch #\9))
+                  (error "http: invalid status code" line))
+                (loop (+ i 1)))))
+          (let ((code (string->number code-str)))
+            (unless (and (exact-integer? code) (>= code 100) (<= code 599))
+              (error "http: status code out of range" line))
+            (values code (if (= len 12) "" (substring line 13 len)))))))
 
     (define (uri-request-target u)
       (let ((p (uri-path u))
@@ -364,6 +433,11 @@
              (scheme (uri-scheme u)))
         (unless (or (not scheme) (ci-string=? scheme "http"))
           (error "http: unsupported URI scheme (TLS/https not yet supported)" scheme))
+        (unless (and (string? (uri-host u))
+                     (> (string-length (uri-host u)) 0))
+          (error "http: URI has no host" url-str))
+        (assert-http-token method "http")
+        (assert-request-target (uri-request-target u) "http")
         (let* ((host (uri-host u))
                (port (or (uri-port u) 80))
                (target (uri-request-target u))
@@ -415,10 +489,15 @@
     (define (redirect-status? code)
       (or (= code 301) (= code 302) (= code 303) (= code 307) (= code 308)))
 
+    ;; Host and scheme are case-insensitive (RFC 3986 §3.1, §3.2.2), so
+    ;; `http://Example.COM` and `http://example.com` are one origin; treating
+    ;; them as different stripped credentials from a request that stayed put.
     (define (same-origin? u1 u2)
-      (and (equal? (uri-scheme u1) (uri-scheme u2))
-           (equal? (uri-host u1) (uri-host u2))
-           (equal? (or (uri-port u1) 80) (or (uri-port u2) 80))))
+      (let ((s1 (uri-scheme u1)) (s2 (uri-scheme u2))
+            (h1 (uri-host u1)) (h2 (uri-host u2)))
+        (and (or (and (not s1) (not s2)) (and s1 s2 (ci-string=? s1 s2)))
+             (or (and (not h1) (not h2)) (and h1 h2 (ci-string=? h1 h2)))
+             (equal? (or (uri-port u1) 80) (or (uri-port u2) 80)))))
 
     (define http-request
       (case-lambda
@@ -434,9 +513,17 @@
                  (let* ((prev-u (if (uri? u) u (string->uri u)))
                         (next-u (uri-resolve prev-u loc))
                         (next-url (uri->string next-u))
-                        (next-m (if (= code 303) "GET" m))
-                        (next-b (if (= code 303) #u8() b))
-                        (hdrs1 (if (= code 303)
+                        ;; 303 always becomes GET. 301 and 302 were defined
+                        ;; for HTTP/1.0 clients that turned a POST into a GET,
+                        ;; and resending the body -- possibly to another
+                        ;; origin -- is what the server never agreed to.
+                        ;; 307 and 308 preserve method and body.
+                        (drop-body? (and (or (= code 301) (= code 302)
+                                             (= code 303))
+                                         (ci-string=? m "POST")))
+                        (next-m (if (or (= code 303) drop-body?) "GET" m))
+                        (next-b (if (or (= code 303) drop-body?) #u8() b))
+                        (hdrs1 (if (or (= code 303) drop-body?)
                                    (http-header-remove
                                      (http-header-remove hdrs "content-length")
                                      "content-type")
@@ -445,9 +532,12 @@
                                    hdrs1
                                    (http-header-remove
                                      (http-header-remove
-                                       (http-header-remove hdrs1 "authorization")
-                                       "cookie")
-                                     "host"))))
+                                       (http-header-remove
+                                         (http-header-remove hdrs1
+                                                             "authorization")
+                                         "cookie")
+                                       "host")
+                                     "proxy-authorization"))))
                    (loop next-m next-url hdrs2 next-b (- rem 1)))
                  resp))))))
 
@@ -471,11 +561,74 @@
         (let ((method (substring line 0 sp1))
               (target (substring line (+ sp1 1) sp2))
               (version (substring line (+ sp2 1) (string-length line))))
+          ;; A second space would end `target` early and leave the rest
+          ;; looking like a version, so reject any further space.
+          (when (index-of-char version #\space 0)
+            (error "http: malformed request line" line))
           (unless (or (string=? version "HTTP/1.1") (string=? version "HTTP/1.0"))
             (error "http: unsupported HTTP version" version))
+          (assert-http-token method "http")
+          (assert-request-target target "http")
           (values method target version))))
 
     (define MAX-KEEPALIVE-REQUESTS 1000)
+    (define MAX-LEADING-BLANK-LINES 1)
+
+    ;; RFC 9110 §5.6.1: a comma-separated list of tokens. Comparing the whole
+    ;; header against "keep-alive" missed `Connection: keep-alive, Upgrade`
+    ;; and read it as a plain HTTP/1.1 request -- the opposite of the ask.
+    (define (header-token-list value)
+      (let ((len (string-length value)))
+        (let loop ((start 0) (i 0) (acc '()))
+          (cond
+            ((= i len)
+             (let ((piece (string-trim (substring value start i))))
+               (reverse (if (string=? piece "") acc (cons piece acc)))))
+            ((char=? (string-ref value i) #\,)
+             (let ((piece (string-trim (substring value start i))))
+               (loop (+ i 1) (+ i 1)
+                     (if (string=? piece "") acc (cons piece acc)))))
+            (else (loop start (+ i 1) acc))))))
+
+    (define (token-list-member? tokens token)
+      (let loop ((ts tokens))
+        (cond
+          ((null? ts) #f)
+          ((ci-string=? (car ts) token) #t)
+          (else (loop (cdr ts))))))
+
+    (define (connection-tokens headers)
+      (let ((v (http-header-ref headers "connection")))
+        (if v (header-token-list v) '())))
+
+    ;; RFC 9112 §2.2: one empty line before the request-line must be ignored,
+    ;; not treated as the end of the connection.
+    (define (read-request-line conn)
+      (let loop ((skipped 0))
+        (let ((line (socket-read-line conn 8192)))
+          (cond
+            ((eof-object? line) line)
+            ((string=? line "")
+             (if (< skipped MAX-LEADING-BLANK-LINES)
+                 (loop (+ skipped 1))
+                 line))
+            (else line)))))
+
+    ;; RFC 9112 §3.2: an HTTP/1.1 request carries exactly one non-empty Host,
+    ;; or it was routed by something other than an origin server.
+    (define (host-header-valid? version hdrs)
+      (if (string=? version "HTTP/1.1")
+          (and (= (count-header hdrs "host") 1)
+               (let ((h (http-header-ref hdrs "host")))
+                 (and (string? h) (> (string-length (string-trim h)) 0))))
+          #t))
+
+    (define (request-keep-alive? version hdrs)
+      (let ((tokens (connection-tokens hdrs)))
+        (cond
+          ((token-list-member? tokens "close") #f)
+          ((token-list-member? tokens "keep-alive") #t)
+          (else (string=? version "HTTP/1.1")))))
 
     (define (handle-connection conn handler)
       (dynamic-wind
@@ -484,7 +637,7 @@
           (let loop ((req-count 0))
             (when (< req-count MAX-KEEPALIVE-REQUESTS)
               (let ((req-line (guard (exn (else (eof-object)))
-                                (socket-read-line conn 8192))))
+                                (read-request-line conn))))
                 (unless (or (eof-object? req-line) (string=? req-line ""))
                   (let ((parsed
                           (guard (exn (else #f))
@@ -494,7 +647,9 @@
                                 (let* ((hdrs (read-headers conn))
                                        (body (read-body conn hdrs #f)))
                                   (vector method target version hdrs body)))))))
-                    (if (not parsed)
+                    (if (or (not parsed)
+                            (not (host-header-valid?
+                                   (vector-ref parsed 2) (vector-ref parsed 3))))
                         (guard (exn (else #f))
                           (write-headers-and-body
                             conn "HTTP/1.1 400 Bad Request"
@@ -507,11 +662,7 @@
                                (hdrs (vector-ref parsed 3))
                                (body (vector-ref parsed 4))
                                (req (%make-http-request method target hdrs body))
-                               (conn-hdr (http-header-ref hdrs "connection"))
-                               (keep-alive?
-                                 (if conn-hdr
-                                     (ci-string=? (string-trim conn-hdr) "keep-alive")
-                                     (string=? version "HTTP/1.1")))
+                               (keep-alive? (request-keep-alive? version hdrs))
                                (resp (guard (exn (else
                                                   (make-http-response
                                                     500 "Internal Server Error"
@@ -524,7 +675,9 @@
                                  (and keep-alive?
                                       (< (+ req-count 1) MAX-KEEPALIVE-REQUESTS)
                                       (not (and resp-conn
-                                                (ci-string=? (string-trim resp-conn) "close")))))
+                                                (token-list-member?
+                                                  (header-token-list resp-conn)
+                                                  "close")))))
                                (rhdrs (if resp-conn
                                           rhdrs0
                                           (http-header-set
@@ -545,13 +698,64 @@
                           (when final-keep-alive? (loop (+ req-count 1)))))))))))
         (lambda () (socket-close conn))))
 
+    ;; A connection registry that two workers can update at once: each
+    ;; retries its filter-and-swap until the removal lands.
+    (define (registry-push! box item)
+      (let loop ()
+        (let* ((old (atomic-box-ref box (memory-order acquire)))
+               (cur (atomic-box-compare-and-swap!
+                      box old (cons item old) (memory-order acquire-release))))
+          (unless (eq? cur old) (loop)))))
+
+    ;; `filter` is SRFI 1, not (scheme base), and the compiler-only path
+    ;; does not have it.
+    (define (list-remove xs item)
+      (let loop ((rest xs) (acc '()))
+        (cond
+          ((null? rest) (reverse acc))
+          ((eq? (car rest) item) (loop (cdr rest) acc))
+          (else (loop (cdr rest) (cons (car rest) acc))))))
+
+    (define (registry-remove! box item)
+      (let loop ()
+        (let* ((old (atomic-box-ref box (memory-order acquire)))
+               (new (list-remove old item))
+               (cur (atomic-box-compare-and-swap!
+                      box old new (memory-order acquire-release))))
+          (unless (eq? cur old) (loop)))))
+
+    (define (registry-count box)
+      (length (atomic-box-ref box (memory-order acquire))))
+
+    (define DEFAULT-HTTP-MAX-CONNECTIONS 256)
+    ;; Seconds an idle connection may stay open: this is what bounds a
+    ;; slowloris client that sends one header byte per minute.
+    (define DEFAULT-HTTP-IDLE-TIMEOUT 30)
+
     (define http-server-start
       (case-lambda
         ((port handler) (http-server-start "127.0.0.1" port handler))
         ((host port handler)
+         (http-server-start host port handler DEFAULT-HTTP-MAX-CONNECTIONS
+                            DEFAULT-HTTP-IDLE-TIMEOUT))
+        ((host port handler max-connections)
+         (http-server-start host port handler max-connections
+                            DEFAULT-HTTP-IDLE-TIMEOUT))
+        ((host port handler max-connections idle-timeout)
+         (unless (and (exact-integer? max-connections) (> max-connections 0))
+           (error "http-server-start: max-connections must be positive"
+                  max-connections))
+         (unless (or (eq? idle-timeout #f)
+                     (and (real? idle-timeout) (> idle-timeout 0)))
+           (error "http-server-start: idle-timeout must be positive or #f"
+                  idle-timeout))
          (let* ((listener (tcp-listen host port))
                 (actual-port (tcp-local-port listener))
                 (running (vector #t))
+                (conn-box (make-atomic-box '()))
+                (worker-box (make-atomic-box '()))
+                (idle-ms (and idle-timeout
+                              (max 1 (exact (round (* idle-timeout 1000))))))
                 (accept-vt
                   (make-virtual-thread
                     (lambda ()
@@ -560,14 +764,48 @@
                           (let ((conn (guard (exn (else #f))
                                         (tcp-accept listener))))
                             (when conn
-                              (let ((worker (make-virtual-thread
+                              (if (>= (registry-count conn-box)
+                                      max-connections)
+                                  ;; Refuse without starting a worker: the
+                                  ;; limit has to hold even while workers are
+                                  ;; slow.
+                                  (begin
+                                    (guard (exn (else #f))
+                                      (write-headers-and-body
+                                        conn
+                                        "HTTP/1.1 503 Service Unavailable"
+                                        '(("Content-Type" . "text/plain")
+                                          ("Connection" . "close"))
+                                        "Service Unavailable" #f))
+                                    (guard (exn (else #f))
+                                      (socket-close conn)))
+                                  (begin
+                                    (when idle-ms
+                                      (socket-timeout-set! conn idle-ms))
+                                    (registry-push! conn-box conn)
+                                    (let ((worker
+                                            (make-virtual-thread
                                               (lambda ()
-                                                (handle-connection conn handler)))))
-                                (virtual-thread-start! worker)))
+                                                (dynamic-wind
+                                                  (lambda () (values))
+                                                  (lambda ()
+                                                    (handle-connection
+                                                      conn handler))
+                                                  (lambda ()
+                                                    (registry-remove!
+                                                      conn-box conn)
+                                                    (registry-remove!
+                                                      worker-box
+                                                      (current-virtual-thread))
+                                                    (guard (exn (else #f))
+                                                      (socket-close conn))))))))
+                                      (registry-push! worker-box worker)
+                                      (virtual-thread-start! worker)))))
                             (when (vector-ref running 0)
                               (loop)))))))))
            (virtual-thread-start! accept-vt)
-           (make-http-server listener actual-port running accept-vt)))))
+           (make-http-server listener actual-port running accept-vt
+                             conn-box worker-box)))))
 
     (define (http-server-stop srv)
       (unless (http-server? srv)
@@ -575,7 +813,18 @@
       (vector-set! (server-running-box srv) 0 #f)
       (tcp-close (server-listener srv))
       (guard (exn (else #f))
-        (virtual-thread-join! (server-accept-vt srv))))
+        (virtual-thread-join! (server-accept-vt srv)))
+      ;; The listener is closed and the acceptor is gone, so nothing new can
+      ;; arrive. Close what is still connected -- a keep-alive peer or a slow
+      ;; request would otherwise hold its worker forever -- then wait for the
+      ;; workers whose reads that unblocks.
+      (for-each (lambda (conn)
+                  (guard (exn (else #f)) (socket-close conn)))
+                (atomic-box-ref (server-conn-box srv) (memory-order acquire)))
+      (for-each (lambda (worker)
+                  (guard (exn (else #f)) (virtual-thread-join! worker)))
+                (atomic-box-ref (server-worker-box srv)
+                                (memory-order acquire))))
 
     (define http-serve
       (case-lambda
