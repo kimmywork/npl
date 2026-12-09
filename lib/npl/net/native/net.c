@@ -664,7 +664,10 @@ NplVal npl_net_udp_recv_from(NplVal id_val, NplVal bv_val,
         if (is_would_block(err)) return sym_would_block();
         npl_primitive_error("udp-receive-from", "recvfrom failed", npl_fixnum(err));
     }
-    char host_buf[NI_MAXHOST];
+    /* Only inet_ntop for AF_INET/AF_INET6 fills this, so the portable
+     * INET6_ADDRSTRLEN bound is exact. NI_MAXHOST is not visible on Darwin
+     * under a strict _POSIX_C_SOURCE. */
+    char host_buf[INET6_ADDRSTRLEN];
     host_buf[0] = '\0';
     int port = 0;
     if (ss.ss_family == AF_INET) {

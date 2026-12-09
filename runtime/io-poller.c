@@ -158,6 +158,10 @@ static void poller_wakeup(NplIoPoller *p)
 #endif
 }
 
+#if !defined(__APPLE__)
+/* macOS wakes the poller through an EVFILT_USER event registered with
+ * EV_CLEAR, so kevent() consumes the trigger itself and there is nothing to
+ * drain. Every other backend leaves a readable byte behind. */
 static void poller_drain_wakeup(NplIoPoller *p)
 {
 #ifdef _WIN32
@@ -166,13 +170,12 @@ static void poller_drain_wakeup(NplIoPoller *p)
 #elif defined(__linux__)
     uint64_t val = 0;
     while (read(p->wake_fd, &val, sizeof(val)) > 0) {}
-#elif defined(__APPLE__)
-    (void)p;
 #else
     char buf[64];
     while (read(p->wake_pipe[0], buf, sizeof(buf)) > 0) {}
 #endif
 }
+#endif
 
 #if defined(__linux__) || defined(__APPLE__)
 static int aggregate_events_locked(const NplIoPoller *p, npl_io_fd_t fd)

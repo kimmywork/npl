@@ -25,7 +25,13 @@
  * Work stealing (moving work between the per-carrier queues) and a
  * CPU-derived carrier count are later tuning; set_carriers() selects M.
  */
+#if defined(__APPLE__)
+/* Darwin hides sysconf's _SC_NPROCESSORS_ONLN under a strict _POSIX_C_SOURCE;
+ * _DARWIN_C_SOURCE re-exposes the BSD/Darwin extensions. */
+#define _DARWIN_C_SOURCE
+#else
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "npl.h"
 #include "io-poller.h"

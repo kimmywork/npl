@@ -4,7 +4,12 @@
  *   2. Native thread timeout expiration.
  *   3. Close cancellation (npl_io_poller_cancel_fd) waking a blocked waiter.
  */
+#if defined(__APPLE__)
+/* Darwin hides INADDR_LOOPBACK and friends under a strict _POSIX_C_SOURCE. */
+#define _DARWIN_C_SOURCE
+#else
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN

@@ -16,7 +16,13 @@
  */
 
 #define _GNU_SOURCE
+#if defined(__APPLE__)
+/* Darwin's pthread_get_stackaddr_np / pthread_get_stacksize_np are
+ * non-POSIX extensions: defining _POSIX_C_SOURCE alone hides them. */
+#define _DARWIN_C_SOURCE
+#else
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "npl.h"
 #include "thread.h"
