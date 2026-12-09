@@ -33,6 +33,7 @@
 
 #include "io-poller.h"
 #include "thread-sched.h"
+#include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -188,40 +189,52 @@ static int aggregate_events_locked(const NplIoPoller *p, npl_io_fd_t fd)
 }
 #endif
 
-static void sync_fd_interest_locked(NplIoPoller *p, npl_io_fd_t fd)
+/* Register `fd` for the aggregate interest of its waiters. Returns 0, or -1
+ * when the backend refuses the descriptor. A failure must reach the caller:
+ * a waiter with no deadline blocks in the poll call forever, so a silently
+ * discarded registration error is a permanent hang. */
+static int sync_fd_interest_locked(NplIoPoller *p, npl_io_fd_t fd)
 {
 #ifdef __linux__
-    if (p->epfd < 0) return;
+    if (p->epfd < 0) return -1;
     int mask = aggregate_events_locked(p, fd);
     if (mask == 0) {
         (void)epoll_ctl(p->epfd, EPOLL_CTL_DEL, (int)fd, NULL);
-        return;
+        return 0;
     }
     struct epoll_event ev;
     memset(&ev, 0, sizeof(ev));
     ev.data.fd = (int)fd;
     if (mask & NPL_IO_READ) ev.events |= EPOLLIN;
     if (mask & NPL_IO_WRITE) ev.events |= EPOLLOUT;
-    if (epoll_ctl(p->epfd, EPOLL_CTL_MOD, (int)fd, &ev) != 0 && errno == ENOENT) {
-        (void)epoll_ctl(p->epfd, EPOLL_CTL_ADD, (int)fd, &ev);
-    }
+    if (epoll_ctl(p->epfd, EPOLL_CTL_MOD, (int)fd, &ev) == 0) return 0;
+    if (errno != ENOENT) return -1;
+    return epoll_ctl(p->epfd, EPOLL_CTL_ADD, (int)fd, &ev) == 0 ? 0 : -1;
 #elif defined(__APPLE__)
-    if (p->kqfd < 0) return;
+    if (p->kqfd < 0) return -1;
     int mask = aggregate_events_locked(p, fd);
     struct kevent ev;
-    if (mask & NPL_IO_READ)
+    /* An EV_DELETE for a filter that was never added is expected to fail
+     * with ENOENT; only a failed EV_ADD is a real error. */
+    if (mask & NPL_IO_READ) {
         EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
-    else
+        if (kevent(p->kqfd, &ev, 1, NULL, 0, NULL) != 0) return -1;
+    } else {
         EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
-    (void)kevent(p->kqfd, &ev, 1, NULL, 0, NULL);
-    if (mask & NPL_IO_WRITE)
+        (void)kevent(p->kqfd, &ev, 1, NULL, 0, NULL);
+    }
+    if (mask & NPL_IO_WRITE) {
         EV_SET(&ev, (uintptr_t)fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, NULL);
-    else
+        if (kevent(p->kqfd, &ev, 1, NULL, 0, NULL) != 0) return -1;
+    } else {
         EV_SET(&ev, (uintptr_t)fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
-    (void)kevent(p->kqfd, &ev, 1, NULL, 0, NULL);
+        (void)kevent(p->kqfd, &ev, 1, NULL, 0, NULL);
+    }
+    return 0;
 #else
     (void)p;
     (void)fd;
+    return 0;
 #endif
 }
 
@@ -231,7 +244,7 @@ static void complete_waiter_locked(NplIoPoller *p, NplIoWaiter *w, int result,
     if (!claim_waiter_once(w)) return;
     npl_io_fd_t fd = w->fd;
     waiter_unlink_locked(p, w);
-    sync_fd_interest_locked(p, fd);
+    (void)sync_fd_interest_locked(p, fd);
     w->result = result;
     if (w->is_vthread) {
         /* Reuse detached waiter node for zero-allocation resume delivery. */
@@ -630,6 +643,11 @@ void npl_io_poller_shutdown(void)
     npl_gc_include();
     p->started = 0;
     if (resumes) flush_vt_resumes(resumes);
+    /* Release epfd / wake_fd / kqfd / the Win32 wakeup pair, and let a later
+     * npl_io_poller_init start a fresh poller instead of handing back the
+     * dead one pthread_once already ran. */
+    poller_cleanup_resources(p);
+    g_poller_once = (pthread_once_t)PTHREAD_ONCE_INIT;
 }
 
 int npl_io_poller_wait_native(npl_io_fd_t fd, int events, int timeout_ms)
@@ -666,8 +684,13 @@ int npl_io_poller_wait_native(npl_io_fd_t fd, int events, int timeout_ms)
         w.result = NPL_IO_RES_INTERRUPTED;
     } else {
         waiter_link_locked(p, &w);
-        sync_fd_interest_locked(p, fd);
-        poller_wakeup(p);
+        if (sync_fd_interest_locked(p, fd) != 0) {
+            waiter_unlink_locked(p, &w);
+            w.completed = 1;
+            w.result = NPL_IO_RES_ERROR;
+        } else {
+            poller_wakeup(p);
+        }
         while (!__atomic_load_n(&w.completed, __ATOMIC_ACQUIRE)) {
             pthread_cond_wait(&w.cond, &p->lock);
         }
@@ -711,7 +734,13 @@ void npl_io_poller_register_vthread(npl_io_fd_t fd, int events, int timeout_ms,
         return;
     }
     waiter_link_locked(p, w);
-    sync_fd_interest_locked(p, fd);
+    if (sync_fd_interest_locked(p, fd) != 0) {
+        waiter_unlink_locked(p, w);
+        pthread_mutex_unlock(&p->lock);
+        free(w);
+        npl_vthread_io_resume(vt, NPL_IO_RES_ERROR);
+        return;
+    }
     pthread_mutex_unlock(&p->lock);
     poller_wakeup(p);
 }
@@ -752,25 +781,68 @@ void npl_io_poller_wake_thread(void *thread_ptr)
     if (resumes) flush_vt_resumes(resumes);
 }
 
+/* A virtual thread parked on I/O is a poller waiter like any other, so
+ * thread-interrupt! / thread-terminate! must reach it. Matching only native
+ * waiters left such a thread suspended until its deadline -- or forever when
+ * it had none. */
+void npl_io_poller_wake_vthread(struct NplVirtualThread *vt)
+{
+    if (!vt) return;
+    NplIoPoller *p = &g_poller;
+    NplIoWaiter *resumes = NULL;
+    pthread_mutex_lock(&p->lock);
+    NplIoWaiter *w = p->waiters_head;
+    while (w) {
+        NplIoWaiter *next = w->next;
+        if (w->is_vthread && w->vt == vt) {
+            complete_waiter_locked(p, w, NPL_IO_RES_INTERRUPTED, &resumes);
+        }
+        w = next;
+    }
+    pthread_mutex_unlock(&p->lock);
+    if (resumes) flush_vt_resumes(resumes);
+}
+
+/* A fixnum is 62 bits, so an unchecked cast to int turns 2^32 into 0: that
+ * reads as "expire immediately" for a timeout and as "register nothing" for
+ * an events mask, and a waiter with no deadline then blocks forever. */
+static int require_io_int(NplVal value, const char *who, const char *what)
+{
+    if (!npl_is_fixnum(value))
+        npl_primitive_error(who, what, value);
+    int64_t raw = npl_fixnum_value(value);
+    if (raw < INT_MIN || raw > INT_MAX)
+        npl_primitive_error(who, "integer out of range", value);
+    return (int)raw;
+}
+
+static int require_io_events(NplVal value, const char *who)
+{
+    int events = require_io_int(value, who, "expected fixnum events");
+    if (events == 0 || (events & ~(NPL_IO_READ | NPL_IO_WRITE)) != 0)
+        npl_primitive_error(who, "expected IO-READ and/or IO-WRITE", value);
+    return events;
+}
+
+static int require_io_timeout(NplVal value, const char *who)
+{
+    if (npl_is_false(value)) return -1;
+    return require_io_int(value, who, "expected fixnum or #f timeout");
+}
+
 NplVal npl_io_arm_wait(NplVal fd_val, NplVal events_val, NplVal timeout_ms_val)
 {
     if (!npl_is_fixnum(fd_val))
         npl_primitive_error("io-arm-wait", "expected fixnum fd", fd_val);
-    if (!npl_is_fixnum(events_val))
-        npl_primitive_error("io-arm-wait", "expected fixnum events", events_val);
-    int timeout_ms = -1;
-    if (!npl_is_false(timeout_ms_val)) {
-        if (!npl_is_fixnum(timeout_ms_val))
-            npl_primitive_error("io-arm-wait", "expected fixnum or #f timeout",
-                                timeout_ms_val);
-        timeout_ms = (int)npl_fixnum_value(timeout_ms_val);
-    }
+    int events = require_io_events(events_val, "io-arm-wait");
+    int timeout_ms = require_io_timeout(timeout_ms_val, "io-arm-wait");
     NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
     if (vt) {
         vt->io_wait_fd = (intptr_t)npl_fixnum_value(fd_val);
-        vt->io_wait_events = (int)npl_fixnum_value(events_val);
+        vt->io_wait_events = events;
         vt->io_wait_timeout_ms = timeout_ms;
         vt->io_wait_armed = 1;
+        vt->io_wait_cancelled = 0;
     }
     return npl_unspecified();
 }
@@ -780,18 +852,9 @@ NplVal npl_io_wait_native_prim(NplVal fd_val, NplVal events_val,
 {
     if (!npl_is_fixnum(fd_val))
         npl_primitive_error("io-wait-native", "expected fixnum fd", fd_val);
-    if (!npl_is_fixnum(events_val))
-        npl_primitive_error("io-wait-native", "expected fixnum events", events_val);
-    int timeout_ms = -1;
-    if (!npl_is_false(timeout_ms_val)) {
-        if (!npl_is_fixnum(timeout_ms_val))
-            npl_primitive_error("io-wait-native", "expected fixnum or #f timeout",
-                                timeout_ms_val);
-        timeout_ms = (int)npl_fixnum_value(timeout_ms_val);
-    }
+    int events = require_io_events(events_val, "io-wait-native");
+    int timeout_ms = require_io_timeout(timeout_ms_val, "io-wait-native");
     int res = npl_io_poller_wait_native(
-        (npl_io_fd_t)npl_fixnum_value(fd_val),
-        (int)npl_fixnum_value(events_val),
-        timeout_ms);
+        (npl_io_fd_t)npl_fixnum_value(fd_val), events, timeout_ms);
     return npl_fixnum(res);
 }

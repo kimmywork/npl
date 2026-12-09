@@ -128,6 +128,7 @@ typedef struct NplVirtualThread {
     int io_wait_events;                        /* NPL_IO_READ | NPL_IO_WRITE */
     int io_wait_timeout_ms;                    /* timeout in ms, or < 0 */
     int io_wait_armed;                         /* 1 if io_wait is armed */
+    int io_wait_cancelled;                     /* armed, then the fd was closed */
 } NplVirtualThread;
 
 typedef struct {
@@ -271,5 +272,9 @@ void npl_virtual_thread_defer_start(void);
 void npl_virtual_thread_run(void);
 void npl_virtual_thread_shutdown(void);
 void npl_vthread_io_resume(NplVirtualThread *vt, int result);
+/* npl_io_fd_t is declared in io-poller.h, which cannot be included here
+ * without a cycle; the poller descriptors are pointer-sized on every
+ * supported platform. */
+void npl_vthread_cancel_armed_io(intptr_t fd);
 
 #endif /* NPL_THREAD_SCHED_H */

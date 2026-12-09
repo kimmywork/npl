@@ -48,6 +48,11 @@ void npl_io_poller_cancel_fd(npl_io_fd_t fd);
  * pointer to avoid circular header dependency). */
 void npl_io_poller_wake_thread(void *thread_ptr);
 
+/* Cancel any pending waiter owned by the given virtual thread, so
+ * thread-interrupt! / thread-terminate! reach a virtual thread parked on
+ * network I/O instead of leaving it suspended. */
+void npl_io_poller_wake_vthread(struct NplVirtualThread *vt);
+
 /* Scheme-callable primitives for (npl net). */
 NplVal npl_io_arm_wait(NplVal fd_val, NplVal events_val, NplVal timeout_ms_val);
 NplVal npl_io_wait_native_prim(NplVal fd_val, NplVal events_val,

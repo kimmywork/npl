@@ -36,6 +36,15 @@
       "npl_net_local_port")
     (define-c-primitive (%net-fd (id any)) any
       "npl_net_fd")
+    ;; Handle-based waits: the slot is validated at registration time and the
+    ;; native path holds a lease across the wait, so a concurrent close can
+    ;; never leave a waiter on a closed or reused descriptor.
+    (define-c-primitive (%net-io-arm-wait (id any) (events any)
+                                             (timeout any)) any
+      "npl_net_io_arm_wait")
+    (define-c-primitive (%net-io-wait (id any) (events any)
+                                         (timeout any)) any
+      "npl_net_io_wait")
     (define-c-primitive (%net-recv (id any) (bv any) (start any) (len any)) any
       "npl_net_recv")
     (define-c-primitive (%net-send (id any) (bv any) (start any) (len any)) any
@@ -113,17 +122,22 @@
         ((udp-socket? sock) (udp-socket-id sock))
         (else (error who "expected a socket" sock))))
 
-    ;; Wait until socket fd is ready for events (IO-READ / IO-WRITE).
+    ;; Wait until the socket is ready for events (IO-READ / IO-WRITE).
     ;; Returns: 1 ready, 0 timeout, -1 closed, -2 error, -3 interrupted.
+    ;;
+    ;; Registration goes through the socket handle, never the raw descriptor:
+    ;; %net-fd released its slot lease, so a close landing between reading
+    ;; the descriptor and registering the wait could arm a wait on a
+    ;; descriptor the OS had already handed to an unrelated socket. The
+    ;; native path additionally holds a lease across the wait, so the
+    ;; descriptor cannot be closed underneath it.
     (define (wait-io id events timeout-ms)
-      (let ((fd (%net-fd id)))
-        (if (< fd 0)
-            -1
-            (if (current-virtual-thread)
-                (begin
-                  (%io-arm-wait fd events timeout-ms)
-                  (virtual-thread-yield!))
-                (%io-wait-native fd events timeout-ms)))))
+      (if (current-virtual-thread)
+          (let ((armed (%net-io-arm-wait id events timeout-ms)))
+            (if (< armed 0)
+                -1
+                (virtual-thread-yield!)))
+          (%net-io-wait id events timeout-ms)))
 
     (define tcp-listen
       (case-lambda
@@ -153,12 +167,12 @@
              (id (car pair))
              (status (cdr pair)))
         (when (eq? status 'in-progress)
-          (let ((w (wait-io id IO-WRITE #f)))
-            (if (< w 0)
-                (begin
-                  (%net-close id)
-                  (error "tcp-connect: connection cancelled or failed" host port))
-                (guard (exn (else (%net-close id) (raise exn)))
+          ;; Any raise between here and a completed connect must not leak the
+          ;; half-open socket: close it before re-raising.
+          (guard (exn (else (%net-close id) (raise exn)))
+            (let ((w (wait-io id IO-WRITE #f)))
+              (if (< w 0)
+                  (error "tcp-connect: connection cancelled or failed" host port)
                   (%net-tcp-connect-finish id)))))
         (make-tcp-socket id)))
 
@@ -364,6 +378,8 @@
         ((sock max-bytes)
          (unless (udp-socket? sock)
            (error "udp-receive-from: expected a udp-socket" sock))
+         (when (< max-bytes 0)
+           (error "udp-receive-from: negative max-bytes" max-bytes))
          (let ((id (udp-socket-id sock))
                (bv (make-bytevector max-bytes)))
            (let loop ()

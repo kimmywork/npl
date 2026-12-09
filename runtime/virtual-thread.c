@@ -558,6 +558,17 @@ void npl_vthread_park(NplVal continuation)
     } else if (vt->sleep_armed) {
         vt->sleep_armed = 0;
         timer_insert_locked(vt);
+    } else if (vt->io_wait_armed && vt->io_wait_cancelled) {
+        /* The descriptor was closed after this thread armed but before it
+         * parked. Registering now would wait on a descriptor the OS may
+         * already have handed to an unrelated socket, so resume as closed
+         * instead. */
+        vt->io_wait_armed = 0;
+        vt->io_wait_cancelled = 0;
+        npl_vthread_set_field(vt, &vt->resume_value,
+                              npl_fixnum(NPL_IO_RES_CLOSED));
+        enqueue_to(vt, vt->carrier_index % g_queues_count);
+        if (g_idle_carriers > 0) pthread_cond_signal(&g_work_cond);
     } else if (vt->io_wait_armed) {
         intptr_t io_fd = vt->io_wait_fd;
         int io_ev = vt->io_wait_events;
@@ -838,6 +849,21 @@ static void *timer_entry(void *argument)
     npl_gc_include();
     npl_thread_detach();
     return NULL;
+}
+
+/* Cancel a virtual thread that armed an I/O wait on `fd` but has not parked
+ * yet. npl_io_poller_cancel_fd only reaches waiters already linked into the
+ * poller, so a close landing in the arm-to-park window would otherwise leave
+ * the thread to register on a descriptor the OS may have reused. */
+void npl_vthread_cancel_armed_io(intptr_t fd)
+{
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < g_all_count; i++) {
+        NplVirtualThread *vt = (NplVirtualThread *)npl_header(g_all[i]);
+        if (vt->io_wait_armed && vt->io_wait_fd == (intptr_t)fd)
+            vt->io_wait_cancelled = 1;
+    }
+    pthread_mutex_unlock(&g_lock);
 }
 
 void npl_vthread_io_resume(NplVirtualThread *vt, int result)

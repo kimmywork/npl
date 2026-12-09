@@ -41,6 +41,7 @@ typedef int os_sock_t;
 
 #include "io-poller.h"
 #include "npl.h"
+#include "thread-sched.h"
 #include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -126,6 +127,33 @@ static void set_nonblock_cloexec(os_sock_t s)
     if (flags >= 0) (void)fcntl(s, F_SETFL, flags | O_NONBLOCK);
     int fdflags = fcntl(s, F_GETFD, 0);
     if (fdflags >= 0) (void)fcntl(s, F_SETFD, fdflags | FD_CLOEXEC);
+#endif
+}
+
+/* Darwin has no MSG_NOSIGNAL; writing to a peer that closed its end raises
+ * SIGPIPE and kills the process unless the socket opts out. Linux needs
+ * nothing here because the send paths already pass MSG_NOSIGNAL. */
+/* Releases an OS socket when an unwind skips the caller's own close. */
+static void close_fd_cleanup(void *arg)
+{
+    OS_CLOSESOCK((os_sock_t)(intptr_t)arg);
+}
+
+/* npl_cleanup_push takes void (*)(void *); freeaddrinfo takes the typed
+ * pointer, so route it through a wrapper. */
+static void freeaddrinfo_cleanup(void *arg)
+{
+    freeaddrinfo((struct addrinfo *)arg);
+}
+
+static void set_nosigpipe(os_sock_t s)
+{
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    (void)setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE,
+                     (const char *)&one, sizeof(one));
+#else
+    (void)s;
 #endif
 }
 
@@ -270,7 +298,12 @@ static struct addrinfo *resolve_addr(const char *host, int port, int socktype,
     hints.ai_socktype = socktype;
     if (passive) hints.ai_flags = AI_PASSIVE;
     struct addrinfo *res = NULL;
+    /* getaddrinfo can block on DNS for seconds. Publish a parked snapshot
+     * first so a concurrent collection neither waits for this thread nor
+     * scans a frame it cannot see; no NplVal is live across the call. */
+    npl_gc_block_begin();
     int rc = getaddrinfo(host, port_buf, &hints, &res);
+    npl_gc_block_end();
     if (rc != 0 || !res) {
         npl_primitive_error(who, "address resolution failed",
                             host ? make_str(host, strlen(host))
@@ -311,7 +344,13 @@ NplVal npl_net_tcp_listen(NplVal host_val, NplVal port_val, NplVal backlog_val)
     if (fd == OS_INVALID_SOCK)
         npl_primitive_error("tcp-listen", "bind/listen failed", port_val);
     set_nonblock_cloexec(fd);
-    return npl_fixnum(slot_alloc(fd, family, 0));
+    set_nosigpipe(fd);
+    /* slot_alloc raises when the socket table is exhausted or on OOM; the
+     * socket must not leak when it does. */
+    npl_cleanup_push(close_fd_cleanup, (void *)(intptr_t)fd);
+    int64_t handle = slot_alloc(fd, family, 0);
+    npl_cleanup_pop();
+    return npl_fixnum(handle);
 }
 
 NplVal npl_net_tcp_connect_start(NplVal host_val, NplVal port_val)
@@ -330,6 +369,7 @@ NplVal npl_net_tcp_connect_start(NplVal host_val, NplVal port_val)
         fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd == OS_INVALID_SOCK) continue;
         set_nonblock_cloexec(fd);
+        set_nosigpipe(fd);
         int one = 1;
         (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
                          (const char *)&one, sizeof(one));
@@ -353,7 +393,9 @@ NplVal npl_net_tcp_connect_start(NplVal host_val, NplVal port_val)
     freeaddrinfo(res);
     if (fd == OS_INVALID_SOCK)
         npl_primitive_error("tcp-connect", "connect failed", host_val);
+    npl_cleanup_push(close_fd_cleanup, (void *)(intptr_t)fd);
     int64_t id = slot_alloc(fd, family, 0);
+    npl_cleanup_pop();
     NplVal st = in_progress ? make_sym("in-progress") : make_sym("connected");
     return npl_cons(npl_fixnum(id), st);
 }
@@ -393,10 +435,14 @@ NplVal npl_net_tcp_accept(NplVal id_val)
         npl_primitive_error("tcp-accept", "accept failed", npl_fixnum(err));
     }
     set_nonblock_cloexec(client);
+    set_nosigpipe(client);
     int one = 1;
     (void)setsockopt(client, IPPROTO_TCP, TCP_NODELAY,
                      (const char *)&one, sizeof(one));
-    return npl_fixnum(slot_alloc(client, family, 0));
+    npl_cleanup_push(close_fd_cleanup, (void *)(intptr_t)client);
+    int64_t handle = slot_alloc(client, family, 0);
+    npl_cleanup_pop();
+    return npl_fixnum(handle);
 }
 
 NplVal npl_net_local_port(NplVal id_val)
@@ -516,6 +562,55 @@ NplVal npl_net_shutdown(NplVal id_val, NplVal how_val)
     return npl_unspecified();
 }
 
+/* The descriptor of `handle` while its slot is still open, or 0. Never
+ * raises: a waiter must learn "closed" as a value, not as an exception. */
+static int slot_fd_if_open(int64_t handle, npl_io_fd_t *out)
+{
+    int idx = NET_HANDLE_IDX(handle);
+    uint64_t gen = NET_HANDLE_GEN(handle);
+    int open = 0;
+    pthread_mutex_lock(&g_net_lock);
+    if (handle > 0 && idx > 0 && idx < g_slots_cap && g_slots[idx] &&
+        g_slots[idx]->gen == gen && !g_slots[idx]->closing) {
+        *out = (npl_io_fd_t)g_slots[idx]->fd;
+        open = 1;
+    }
+    pthread_mutex_unlock(&g_net_lock);
+    return open;
+}
+
+/* Arm the current virtual thread's I/O wait on a socket handle. Returns 0
+ * when armed and -1 when the socket is already closed, so a caller never
+ * arms a wait against a descriptor that has been closed or reused. */
+NplVal npl_net_io_arm_wait(NplVal id_val, NplVal events_val,
+                           NplVal timeout_ms_val)
+{
+    int64_t id = require_handle(id_val, "socket-wait");
+    npl_io_fd_t fd;
+    if (!slot_fd_if_open(id, &fd)) return npl_fixnum(NPL_IO_RES_CLOSED);
+    (void)npl_io_arm_wait(npl_fixnum((int64_t)fd), events_val, timeout_ms_val);
+    return npl_fixnum(0);
+}
+
+/* Block the calling native thread on a socket handle. The slot lease is held
+ * across the wait, so a concurrent close defers the OS close until the wait
+ * returns: the descriptor cannot be closed and handed to an unrelated socket
+ * while this thread is still waiting on it. */
+NplVal npl_net_io_wait(NplVal id_val, NplVal events_val, NplVal timeout_ms_val)
+{
+    int64_t id = require_handle(id_val, "socket-wait");
+    npl_io_fd_t fd;
+    if (!slot_fd_if_open(id, &fd)) return npl_fixnum(NPL_IO_RES_CLOSED);
+    NplNetSlot *s = slot_acquire(id, "socket-wait");
+    int events = npl_is_fixnum(events_val)
+                     ? (int)npl_fixnum_value(events_val) : 0;
+    int timeout_ms = npl_is_false(timeout_ms_val)
+                         ? -1 : (int)npl_fixnum_value(timeout_ms_val);
+    int res = npl_io_poller_wait_native(fd, events, timeout_ms);
+    slot_release(id, s);
+    return npl_fixnum(res);
+}
+
 NplVal npl_net_close(NplVal id_val)
 {
     int64_t handle = require_handle(id_val, "socket-close");
@@ -537,8 +632,17 @@ NplVal npl_net_close(NplVal id_val)
         }
     }
     pthread_mutex_unlock(&g_net_lock);
-    if (fd_to_cancel != OS_INVALID_SOCK)
+    if (fd_to_cancel != OS_INVALID_SOCK) {
+        /* Shut the socket down first so a blocked peer sees EOF rather than
+         * a reset, then drain both the registered waiters and the virtual
+         * threads that armed a wait but have not parked yet. The OS close
+         * stays deferred until the held lease is released below, so no
+         * waiter can observe a descriptor the kernel has reused. */
+        if (slot_held && !slot_held->is_udp)
+            (void)shutdown(fd_to_cancel, OS_SHUT_RDWR);
         npl_io_poller_cancel_fd((npl_io_fd_t)fd_to_cancel);
+        npl_vthread_cancel_armed_io((npl_io_fd_t)fd_to_cancel);
+    }
     if (slot_held)
         slot_release(handle, slot_held);
     return npl_unspecified();
@@ -552,6 +656,7 @@ NplVal npl_net_udp_open(NplVal ipv6_val)
     if (fd == OS_INVALID_SOCK)
         npl_primitive_error("udp-open", "socket failed", ipv6_val);
     set_nonblock_cloexec(fd);
+    set_nosigpipe(fd);
     return npl_fixnum(slot_alloc(fd, family, 1));
 }
 
@@ -564,6 +669,9 @@ NplVal npl_net_udp_bind(NplVal id_val, NplVal host_val, NplVal port_val)
     int port = require_port(port_val, "udp-bind!");
     struct addrinfo *res = resolve_addr(host, port, SOCK_DGRAM, 1, "udp-bind!");
     if (host) { npl_cleanup_pop(); free(host); }
+    /* slot_acquire raises on a closed handle; the resolved list must not
+     * leak when it does. */
+    npl_cleanup_push(freeaddrinfo_cleanup, res);
     NplNetSlot *s = slot_acquire(id, "udp-bind!");
     int ok = 0;
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
@@ -573,8 +681,9 @@ NplVal npl_net_udp_bind(NplVal id_val, NplVal host_val, NplVal port_val)
             break;
         }
     }
-    freeaddrinfo(res);
     slot_release(id, s);
+    npl_cleanup_pop();
+    freeaddrinfo(res);
     if (!ok)
         npl_primitive_error("udp-bind!", "bind failed", port_val);
     return npl_unspecified();
@@ -600,25 +709,33 @@ NplVal npl_net_udp_send_to(NplVal id_val, NplVal bv_val, NplVal start_val,
     struct addrinfo *res = resolve_addr(host, port, SOCK_DGRAM, 0, "udp-send-to");
     npl_cleanup_pop();
     free(host);
+    npl_cleanup_push(freeaddrinfo_cleanup, res);
     NplNetSlot *s = slot_acquire(id, "udp-send-to");
     int64_t n = -1;
     int err = 0;
+#ifdef MSG_NOSIGNAL
+    int send_flags = MSG_NOSIGNAL;
+#else
+    int send_flags = 0;
+#endif
     for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
         if (ai->ai_family != s->family) continue;
         do {
 #ifdef _WIN32
             n = (int64_t)sendto(s->fd, (const char *)(bv->data + start),
-                                (int)len, 0, ai->ai_addr, (int)ai->ai_addrlen);
+                                (int)len, send_flags, ai->ai_addr,
+                                (int)ai->ai_addrlen);
 #else
-            n = (int64_t)sendto(s->fd, bv->data + start, (size_t)len, 0,
-                                ai->ai_addr, ai->ai_addrlen);
+            n = (int64_t)sendto(s->fd, bv->data + start, (size_t)len,
+                                send_flags, ai->ai_addr, ai->ai_addrlen);
 #endif
             if (n < 0) err = net_last_err();
         } while (n < 0 && is_eintr(err));
         break;
     }
-    freeaddrinfo(res);
     slot_release(id, s);
+    npl_cleanup_pop();
+    freeaddrinfo(res);
 
     if (n < 0) {
         if (is_would_block(err)) return sym_would_block();
