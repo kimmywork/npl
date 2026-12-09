@@ -23,6 +23,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/io-poller.c
   ${RUNTIME_SRC_DIR}/keyword.c
   ${RUNTIME_SRC_DIR}/lexer.c
+  ${RUNTIME_SRC_DIR}/model-trace.c
   ${RUNTIME_SRC_DIR}/number_read.c
   ${RUNTIME_SRC_DIR}/numeric.c
   ${RUNTIME_SRC_DIR}/parameter.c

@@ -49,6 +49,7 @@
 #include "io-poller.h"
 #include "io-fd-table.h"
 #include "io-waiter.h"
+#include "model-trace.h"
 #include "thread-sched.h"
 #include "virtual-thread-sched.h"
 #include <limits.h>
@@ -238,6 +239,8 @@ static void attach_waiter_locked(NplIoPoller *p, NplIoWaiter *w)
         w->heap_index = -1;
     }
     __atomic_fetch_add(&p->waiters, 1, __ATOMIC_RELAXED);
+    NPL_MODEL_TRACE_EVENT("net_poller", npl_ctx()->id, "waiter_attach",
+                          "armed", "registered");
 }
 
 /* Detach a waiter from both indexes. The descriptor entry goes away with its
@@ -260,6 +263,10 @@ static void complete_waiter_locked(NplIoPoller *p, NplIoWaiter *w, int result,
     if (!claim_waiter_once(w)) return;
     detach_waiter_locked(p, w);
     w->result = result;
+    NPL_MODEL_TRACE_EVENT("net_poller", npl_ctx()->id,
+                          result == NPL_IO_RES_CLOSED ? "waiter_cancel" : "waiter_complete",
+                          "registered",
+                          result == NPL_IO_RES_CLOSED ? "cancelled" : "completed");
     if (w->vt) {
         /* A virtual thread's waiter is embedded in its record, so it is
          * handed back for resume delivery instead of being freed. */
@@ -646,6 +653,8 @@ static void poller_start_locked(NplIoPoller *p)
     if (pthread_create(&p->thread, NULL, poller_main, p) == 0) {
         p->started = 1;
         __atomic_store_n(&p->ready, 1, __ATOMIC_RELEASE);
+        NPL_MODEL_TRACE_EVENT("net_poller", npl_ctx()->id, "poller_init",
+                              "stopped", "ready");
     } else {
         poller_cleanup_resources(p);
     }
@@ -686,6 +695,8 @@ void npl_io_poller_shutdown(void)
     poller_cleanup_resources(p);
     p->started = 0;
     p->shutdown = 0;
+    NPL_MODEL_TRACE_EVENT("net_poller", npl_ctx()->id, "poller_shutdown",
+                          "ready", "stopped");
     pthread_mutex_unlock(&p->lock);
 }
 

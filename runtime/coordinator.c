@@ -30,6 +30,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "diag.h"
+#include "model-trace.h"
 #include "npl.h"
 #include "thread.h"
 #include "thread-sched.h"
@@ -187,6 +188,7 @@ void npl_safepoint_poll(void)
     }
     publish_snapshot(context, marker);
     context->parked = 1;
+    NPL_MODEL_TRACE_EVENT("gc_stw", context->id, "park", "active", "parked");
     mark_parked(context);
     while (g_stop_requested && context->parked_epoch == g_epoch)
         pthread_cond_wait(&g_resume_cond, &g_coord_lock);
@@ -202,6 +204,7 @@ void npl_gc_stop_world(void)
     g_epoch++;
     g_parked_for_epoch = 0;
     g_stop_requested = 1;
+    NPL_MODEL_TRACE_EVENT("gc_stw", npl_ctx()->id, "request_stop", "running", "stopping");
     refresh_stop_flag();
     __sync_synchronize();
     /* The collector is active but does not park. Blocked mutators are
@@ -222,12 +225,14 @@ void npl_gc_stop_world(void)
         if (g_parked_for_epoch >= expected) break;
         pthread_cond_wait(&g_parked_cond, &g_coord_lock);
     }
+    NPL_MODEL_TRACE_EVENT("gc_stw", npl_ctx()->id, "stw_achieved", "stopping", "stw");
     pthread_mutex_unlock(&g_coord_lock);
 }
 
 void npl_gc_start_world(void)
 {
     pthread_mutex_lock(&g_coord_lock);
+    NPL_MODEL_TRACE_EVENT("gc_stw", npl_ctx()->id, "resume_world", "stw", "running");
     g_stop_requested = 0;
     refresh_stop_flag();
     __sync_synchronize();
@@ -331,6 +336,7 @@ void npl_gc_block_begin_at(uintptr_t marker)
             context->blocked_counted = 1;
             g_blocked_mutators++;
         }
+        NPL_MODEL_TRACE_EVENT("gc_stw", context->id, "block_begin", "active", "blocked");
         pthread_cond_broadcast(&g_parked_cond);
     }
     pthread_mutex_unlock(&g_coord_lock);

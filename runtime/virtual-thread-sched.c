@@ -34,6 +34,7 @@
 #include "thread.h"
 #include "thread-sched.h"
 #include "virtual-thread-sched.h"
+#include "model-trace.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -294,6 +295,8 @@ void npl_vthread_sched_push_locked(int index, NplVirtualThread *vt)
     link_tail(queue, vt);
     vt->carrier_index = index;
     pthread_mutex_unlock(&queue->lock);
+    NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)index, "push_local",
+                          "running", "running");
 }
 
 void npl_vthread_sched_push_local(int index, NplVirtualThread *vt)
@@ -303,6 +306,8 @@ void npl_vthread_sched_push_local(int index, NplVirtualThread *vt)
     link_tail(queue, vt);
     vt->carrier_index = index;
     pthread_mutex_unlock(&queue->lock);
+    NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)index, "push_local",
+                          "running", "running");
     /* Only a parked carrier can miss this work, and it finds it by
      * stealing (or, in force-migrate mode, because it owns this queue).
      * The fence pairs with the parker's seq_cst increment: either the
@@ -387,15 +392,27 @@ NplVirtualThread *npl_vthread_sched_park_for_work(int index)
     npl_gc_block_begin();
     npl_vthread_sched_lock();
     g_queues[index].parked = 1;
-    /* seq_cst RMW, not a plain store: a pusher reads this without the lock
-     * and has to see it when its own push landed after this carrier's
-     * claim attempt. */
     __atomic_fetch_add(&g_parked, 1, __ATOMIC_SEQ_CST);
+    NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)index, "announce_park",
+                          "running", "announced_park");
     NplVirtualThread *vt = NULL;
+    int did_sleep = 0;
     while (!npl_vthread_sched_shutting_down()) {
         vt = npl_vthread_sched_claim_locked(index);
         if (vt) break;
+        if (!did_sleep) {
+            did_sleep = 1;
+            NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)index, "commit_park",
+                                  "announced_park", "parked");
+        }
         pthread_cond_wait(&g_queues[index].cond, &g_lock);
+    }
+    if (did_sleep) {
+        NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)index, "wake_carrier",
+                              "parked", "running");
+    } else {
+        NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)index, "recheck_abort",
+                              "announced_park", "running");
     }
     g_queues[index].parked = 0;
     __atomic_fetch_sub(&g_parked, 1, __ATOMIC_SEQ_CST);
