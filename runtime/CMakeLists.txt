@@ -165,14 +165,14 @@ set_target_properties(npl_runtime_shared_objects PROPERTIES POSITION_INDEPENDENT
 
 add_library(npl_runtime_shared SHARED $<TARGET_OBJECTS:npl_runtime_shared_objects>)
 target_include_directories(npl_runtime_shared PUBLIC ${RUNTIME_SRC_DIR})
-# A source file added to the static list but not to the shared one links fine
-# on macOS and Linux and then dies at load with a missing symbol -- the script
-# mode child is what finds out. Make it a link error instead.
-if(APPLE)
-  target_link_options(npl_runtime_shared PRIVATE -Wl,-undefined,error)
-elseif(NOT WIN32)
-  target_link_options(npl_runtime_shared PRIVATE -Wl,--no-undefined)
-endif()
+# Do not ask the linker to reject undefined symbols here. The shared runtime
+# deliberately leaves npl_stack_limit, npl_gc_stop_requested and
+# npl_opaque_zero undefined: generated programs and the C harnesses define
+# them, and the library resolves them from the executable. --no-undefined
+# breaks the Linux toolchain build, and the Apple equivalent is deprecated
+# and ignored. Keeping the two source lists in step is a review concern; a
+# file in one list only fails at load time in script mode, which the unit
+# suite catches.
 if(WIN32)
   target_link_libraries(npl_runtime_shared PUBLIC m -Wl,-Bstatic pthread -Wl,-Bdynamic psapi ws2_32)
   target_link_options(npl_runtime_shared PRIVATE -Wl,--export-all-symbols)
