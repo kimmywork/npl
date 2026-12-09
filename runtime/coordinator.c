@@ -29,6 +29,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include "diag.h"
 #include "npl.h"
 #include "thread.h"
 #include "thread-sched.h"
@@ -146,6 +147,11 @@ static void mark_parked(NplThreadContext *context)
     pthread_cond_broadcast(&g_parked_cond);
 }
 
+int npl_coordinator_diag_blocked(void)
+{
+    return __atomic_load_n(&g_blocked_mutators, __ATOMIC_RELAXED);
+}
+
 void npl_safepoint_poll(void)
 {
     NplThreadContext *context = npl_ctx();
@@ -248,6 +254,11 @@ static void mark_one_stack(NplThreadContext *context, void *data)
     uintptr_t stack_end = context->stack_bottom;
     if (context->stack_os_top > stack_end)
         stack_end = context->stack_os_top;
+    if (npl_diag_stats && stack_end > context->saved_stack_pointer) {
+        uintptr_t bytes = stack_end - context->saved_stack_pointer;
+        NPL_DIAG_ADD(stack_scan_bytes_total, bytes);
+        NPL_DIAG_MAX(stack_scan_bytes_max, bytes);
+    }
     npl_gc_mark_words_internal(context->saved_stack_pointer, stack_end);
     uintptr_t begin = (uintptr_t)(void *)&context->registers;
     npl_gc_mark_words_internal(begin, begin + sizeof(context->registers));

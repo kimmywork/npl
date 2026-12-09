@@ -1118,6 +1118,15 @@ void npl_gc_maybe_collect(void);
  * a safepoint. Generated polls call npl_safepoint_poll(); the collector
  * brackets mark/sweep with npl_gc_stop_world / npl_gc_start_world. */
 void npl_safepoint_poll(void);
+/* Live counts for the diagnostic snapshot. Read without the locks a hung
+ * process may be holding. */
+int npl_thread_diag_attached(void);
+int npl_coordinator_diag_blocked(void);
+int npl_vthread_diag_parked(void);
+size_t npl_io_poller_diag_waiters(void);
+/* Install whatever the NPL_STATS / NPL_PROFILE / NPL_CRASH_BACKTRACE
+ * environment asks for. See runtime/diag.h. */
+void npl_diag_init(void);
 void npl_gc_stop_world(void);
 void npl_gc_start_world(void);
 void npl_gc_mark_parked_stacks(void);

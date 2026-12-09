@@ -10,6 +10,8 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/control.c
   ${RUNTIME_SRC_DIR}/dynamic-context.c
   ${RUNTIME_SRC_DIR}/coordinator.c
+  ${RUNTIME_SRC_DIR}/diag.c
+  ${RUNTIME_SRC_DIR}/diag.c
   ${RUNTIME_SRC_DIR}/error.c
   ${RUNTIME_SRC_DIR}/ffi.c
   ${RUNTIME_SRC_DIR}/ffi-memory.c
@@ -341,6 +343,20 @@ set_target_properties(safepoint_test PROPERTIES
 
 # T2b acceptance: one-shot scheduler continuation, N virtual threads on one
 # carrier, dynamic-state isolation and GC survival of suspended tokens.
+add_executable(diag_test
+  ${RUNTIME_SRC_DIR}/diag_test.c
+  ${RUNTIME_SRC_DIR}/standalone-slots.c
+)
+target_include_directories(diag_test PRIVATE ${RUNTIME_SRC_DIR})
+target_link_libraries(diag_test PRIVATE npl_runtime)
+target_compile_options(diag_test PRIVATE
+  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter
+  -fno-omit-frame-pointer
+)
+set_target_properties(diag_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime
+)
+
 add_executable(virtual_thread_test
   ${RUNTIME_SRC_DIR}/virtual_thread_test.c
   ${RUNTIME_SRC_DIR}/standalone-slots.c

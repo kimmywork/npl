@@ -29,6 +29,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include "diag.h"
 #include "npl.h"
 #include "thread.h"
 #include "thread-sched.h"
@@ -100,6 +101,11 @@ int npl_vthread_sched_force_migrate(void)
 void npl_vthread_sched_force_migrate_set(int enabled)
 {
     __atomic_store_n(&g_force_migrate, enabled ? 1 : 0, __ATOMIC_RELEASE);
+}
+
+int npl_vthread_diag_parked(void)
+{
+    return __atomic_load_n(&g_parked, __ATOMIC_RELAXED);
 }
 
 int npl_vthread_sched_queue_count(void)

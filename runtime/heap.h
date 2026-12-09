@@ -127,6 +127,8 @@ extern int g_gc_running;
 /* Mapped chunks in the heap. A diagnostic: a workload that frees and
  * reallocates the same large size must not grow this. */
 size_t npl_heap_chunk_count(void);
+/* Bytes mapped for chunks. Diagnostic. */
+size_t npl_heap_chunk_bytes(void);
 /* Put a free block on its size bin. Heap lock held. */
 void npl_heap_add_free_block(NplAllocMeta *meta);
 /* The metadata of a live managed object, or NULL. Allocates nothing. */

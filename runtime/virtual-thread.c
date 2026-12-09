@@ -27,6 +27,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "diag.h"
 #include "npl.h"
 #include "io-poller.h"
 #include "thread.h"
@@ -175,6 +176,7 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
         npl_alloc_object(sizeof(NplVirtualThread));
     vt->header.tag = BOX_VIRTUAL_THREAD;
     vt->id = npl_allocate_thread_id();
+    NPL_DIAG_ADD(vthreads_created, 1);
     vt->header.flags = 0;
     vt->name = name;
     vt->end_result = npl_unspecified();

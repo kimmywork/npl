@@ -6,7 +6,9 @@
  * the object graph: the NplVal fields of each heap object type.
  */
 
+#include "diag.h"
 #include "npl.h"
+#include <time.h>
 #include "thread-sched.h"
 #include <setjmp.h>
 #include <sched.h>
@@ -421,6 +423,8 @@ static void collect(int minor)
         npl_collect_unlock();
         return;
     }
+    struct timespec stw_begin;
+    clock_gettime(CLOCK_MONOTONIC, &stw_begin);
     npl_gc_stop_world();
     npl_heap_lock();
 
@@ -453,6 +457,15 @@ static void collect(int minor)
     }
 
     npl_heap_unlock();
+    if (npl_diag_stats) {
+        struct timespec stw_end;
+        clock_gettime(CLOCK_MONOTONIC, &stw_end);
+        uint64_t micros =
+            (uint64_t)(stw_end.tv_sec - stw_begin.tv_sec) * 1000000u +
+            (uint64_t)((stw_end.tv_nsec - stw_begin.tv_nsec) / 1000);
+        NPL_DIAG_ADD(stw_micros_total, micros);
+        NPL_DIAG_MAX(stw_micros_max, micros);
+    }
     npl_gc_start_world();
     npl_collect_unlock();
 }

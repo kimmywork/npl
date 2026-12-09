@@ -31,6 +31,7 @@
  * buffers existed.
  */
 
+#include "diag.h"
 #include "heap.h"
 #include "thread.h"
 #include <pthread.h>
@@ -79,6 +80,14 @@ size_t npl_heap_chunk_count(void)
     size_t count = 0;
     for (NplChunk *chunk = g_chunks; chunk; chunk = chunk->next) count++;
     return count;
+}
+
+size_t npl_heap_chunk_bytes(void)
+{
+    size_t bytes = 0;
+    for (NplChunk *chunk = g_chunks; chunk; chunk = chunk->next)
+        bytes += chunk->map_size;
+    return bytes;
 }
 
 size_t g_collections = 0;
@@ -174,6 +183,7 @@ static NplChunk *map_chunk(size_t need)
     if (mem == MAP_FAILED) npl_runtime_oom_internal();
 #endif
 
+    NPL_DIAG_ADD(chunk_maps, 1);
     NplChunk *chunk = (NplChunk *)mem;
     chunk->next = g_chunks;
     chunk->map_size = map_size;
@@ -301,12 +311,20 @@ static NplAllocMeta *take_from_bin(size_t bin, size_t size)
  * over the bin bitmap keeps this O(bins) instead of O(blocks). */
 static NplAllocMeta *take_largest_free_block(size_t floor)
 {
+    size_t steps = 0;
     for (size_t bin = NPL_FREE_BIN_COUNT; bin-- > 0; ) {
+        steps++;
         if (free_bin_upper_bound(bin) <= floor) break;  /* all smaller too */
         if (!g_free_bins[bin]) continue;
         NplAllocMeta *meta = take_from_bin(bin, floor);
-        if (meta) return meta;
+        if (meta) {
+            NPL_DIAG_ADD(free_bin_steps, steps);
+            NPL_DIAG_MAX(free_bin_steps_max, steps);
+            return meta;
+        }
     }
+    NPL_DIAG_ADD(free_bin_steps, steps);
+    NPL_DIAG_MAX(free_bin_steps_max, steps);
     return NULL;
 }
 
@@ -322,8 +340,10 @@ static NplAllocMeta *take_free_block(size_t size)
      * each request. */
     if (first >= NPL_FREE_EXACT_BINS && first + 1 < NPL_FREE_BIN_COUNT)
         first++;
+    size_t steps = 0;
     for (size_t bin = next_free_bin(first);
          bin < NPL_FREE_BIN_COUNT; bin = next_free_bin(bin + 1)) {
+        steps++;
         NplAllocMeta *meta = take_from_bin(bin, size);
         if (!meta) continue;
         if (meta->capacity >= size + NPL_META_SIZE + NPL_ALIGN) {
@@ -336,8 +356,12 @@ static NplAllocMeta *take_free_block(size_t size)
             npl_heap_add_free_block(remainder);
             meta->capacity = size;
         }
+        NPL_DIAG_ADD(free_bin_steps, steps);
+        NPL_DIAG_MAX(free_bin_steps_max, steps);
         return meta;
     }
+    NPL_DIAG_ADD(free_bin_steps, steps);
+    NPL_DIAG_MAX(free_bin_steps_max, steps);
     return NULL;
 }
 
@@ -571,6 +595,7 @@ static void *alloc_under_lock(NplThreadContext *context, size_t size, int keep,
         /* A dedicated region for a large object, or for a thread that must
          * not hold a buffer. The current buffer is left alone: retiring it
          * here would fragment a working TLAB for no reason. */
+        NPL_DIAG_ADD(large_allocations, 1);
         NplRegion region;
         carve_region_locked(total, &region);
         size_t index;
@@ -603,6 +628,7 @@ static void *alloc_under_lock(NplThreadContext *context, size_t size, int keep,
     }
 
     npl_heap_retire_locked(context);
+    NPL_DIAG_ADD(tlab_refills, 1);
     NplRegion region;
     carve_buffer_locked(total, tlab, &region);
     record_young_region_locked(&region, &context->tlab_region);
@@ -714,6 +740,8 @@ static void runtime_init_once(void)
     npl_io_init();
     /* A test program bounded itself before it started running anything. */
     npl_test_arm_deadline();
+    /* Install the diagnostics the environment asks for (see diag.h). */
+    npl_diag_init();
     /* Publish only now: a second thread that skipped the guard in
      * npl_alloc_object must see a fully configured heap and roots. */
     __atomic_store_n(&g_runtime_initialized, 1, __ATOMIC_RELEASE);

@@ -27,6 +27,23 @@ endif()
 option(NPL_TARGET "target arch: arm64|amd64|rv64" "arm64")
 option(NPL_BOOTSTRAP_STAGE "bootstrap stage to build" 0)
 
+# Sanitizer builds. The conservative stack scan is annotated
+# no_sanitize("address") in runtime/gc.c; everything else is instrumented.
+# The two are mutually exclusive and neither is on by default.
+option(NPL_ENABLE_ASAN "build with AddressSanitizer and UBSan" OFF)
+option(NPL_ENABLE_TSAN "build with ThreadSanitizer" OFF)
+if(NPL_ENABLE_ASAN AND NPL_ENABLE_TSAN)
+  message(FATAL_ERROR "NPL_ENABLE_ASAN and NPL_ENABLE_TSAN are mutually exclusive")
+endif()
+if(NPL_ENABLE_ASAN)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+if(NPL_ENABLE_TSAN)
+  add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=thread)
+endif()
+
 # QBE binary (built in-tree)
 set(QBE_SOURCE_DIR ${CMAKE_SOURCE_DIR}/external/qbe-1.3)
 set(QBE_BIN ${CMAKE_BINARY_DIR}/qbe/qbe${CMAKE_EXECUTABLE_SUFFIX})

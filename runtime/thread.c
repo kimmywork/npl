@@ -36,6 +36,11 @@ NPL_TLS NplThreadContext *npl_tls_current_context = NULL;
 static NplThreadContext *g_registry = NULL;
 static int g_registry_lock = 0;
 static int g_thread_count = 0;
+
+int npl_thread_diag_attached(void)
+{
+    return __sync_fetch_and_add(&g_thread_count, 0);
+}
 static uint64_t g_next_thread_id = 1;
 
 uint64_t npl_allocate_thread_id(void)

@@ -14,6 +14,7 @@
  * counters.
  */
 
+#include "diag.h"
 #include "heap.h"
 #include "thread-sched.h"
 #include <stdio.h>
@@ -73,6 +74,12 @@ static void mark_thread_roots(NplThreadContext *context, void *data)
     }
 }
 
+static void count_remembered_context(NplThreadContext *context, void *data)
+{
+    size_t *total = (size_t *)data;
+    *total += context->remembered_count;
+}
+
 /* Scan one thread's remembered set. The world is stopped, so no mutator can
  * add to it while this runs. */
 static void mark_remembered_context(NplThreadContext *context, void *data)
@@ -93,6 +100,11 @@ void npl_gc_mark_roots_internal(void)
     npl_virtual_thread_mark_roots();
     npl_pending_thread_mark_roots();
     if (g_minor) {
+        if (npl_diag_stats) {
+            size_t peak = 0;
+            npl_thread_foreach(count_remembered_context, &peak);
+            NPL_DIAG_MAX(remembered_peak, peak + g_orphan_count);
+        }
         npl_symbol_mark_minor_roots();
         npl_thread_foreach(mark_remembered_context, NULL);
         for (size_t i = 0; i < g_orphan_count; i++) {

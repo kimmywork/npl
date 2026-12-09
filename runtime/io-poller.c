@@ -45,6 +45,7 @@
 #endif
 #endif
 
+#include "diag.h"
 #include "io-poller.h"
 #include "io-fd-table.h"
 #include "io-waiter.h"
@@ -64,6 +65,7 @@ typedef struct {
     pthread_mutex_t lock;
     NplIoFdTable fds;
     NplIoDeadlineHeap deadlines;
+    size_t waiters;         /* diagnostic: linked waiters */
     int shutdown;
     int started;
     int ready;
@@ -111,8 +113,14 @@ static int claim_waiter_once(NplIoWaiter *w)
         &w->completed, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
 
+size_t npl_io_poller_diag_waiters(void)
+{
+    return __atomic_load_n(&g_poller.waiters, __ATOMIC_RELAXED);
+}
+
 static void poller_wakeup(NplIoPoller *p)
 {
+    NPL_DIAG_ADD(poller_wakeups, 1);
 #ifdef _WIN32
     if (p->wake_wr != INVALID_SOCKET) {
         char b = 1;
@@ -227,6 +235,7 @@ static void attach_waiter_locked(NplIoPoller *p, NplIoWaiter *w)
     } else {
         w->heap_index = -1;
     }
+    __atomic_fetch_add(&p->waiters, 1, __ATOMIC_RELAXED);
 }
 
 /* Detach a waiter from both indexes. The descriptor entry goes away with its
@@ -240,6 +249,7 @@ static void detach_waiter_locked(NplIoPoller *p, NplIoWaiter *w)
         if (!entry->head) npl_io_fd_table_remove(&p->fds, entry);
     }
     npl_io_deadline_heap_remove(&p->deadlines, w);
+    __atomic_fetch_sub(&p->waiters, 1, __ATOMIC_RELAXED);
 }
 
 static void complete_waiter_locked(NplIoPoller *p, NplIoWaiter *w, int result,
@@ -657,6 +667,7 @@ int npl_io_poller_wait_native(npl_io_fd_t fd, int events, int timeout_ms)
 {
     NplIoPoller *p = &g_poller;
     npl_io_poller_init();
+    NPL_DIAG_ADD(poller_waits, 1);
     if (!__atomic_load_n(&p->ready, __ATOMIC_ACQUIRE))
         return NPL_IO_RES_ERROR;
     NplVal self_val = npl_thread_current_object();
@@ -729,6 +740,7 @@ void npl_io_poller_register_vthread(npl_io_fd_t fd, int events, int timeout_ms,
 {
     NplIoPoller *p = &g_poller;
     npl_io_poller_init();
+    NPL_DIAG_ADD(poller_waits, 1);
     if (!__atomic_load_n(&p->ready, __ATOMIC_ACQUIRE)) {
         npl_vthread_io_resume(vt, NPL_IO_RES_ERROR);
         return;
