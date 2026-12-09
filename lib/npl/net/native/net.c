@@ -42,6 +42,7 @@ typedef int os_sock_t;
 #include "io-poller.h"
 #include "npl.h"
 #include "thread-sched.h"
+#include "virtual-thread-sched.h"
 #include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -230,6 +231,16 @@ static NplNetSlot *slot_acquire(int64_t handle, const char *who)
     if (!slot_try_acquire(handle, &s))
         npl_primitive_error(who, "socket is closed or invalid", npl_fixnum(handle));
     return s;
+}
+
+/* 1 when the slot is being closed. Called with a lease held, so `s` is
+ * alive. */
+static int slot_closing(NplNetSlot *s)
+{
+    pthread_mutex_lock(&g_net_lock);
+    int closing = s->closing;
+    pthread_mutex_unlock(&g_net_lock);
+    return closing;
 }
 
 /* Drop one lease. The OS close happens here, and only once the last lease is
@@ -610,6 +621,24 @@ NplVal npl_net_io_arm_wait(NplVal id_val, NplVal events_val,
     npl_cleanup_push(slot_release_cleanup, s);
     (void)npl_io_arm_wait(npl_fixnum((int64_t)s->fd), events_val,
                           timeout_ms_val);
+    /* Pairing with npl_net_close: close writes `closing` and then scans armed
+     * virtual threads; this writes `io_wait_armed` (inside npl_io_arm_wait)
+     * and now reads `closing`. At least one side sees the other, so a close
+     * that lands between the lease and the park cannot leave the wait to
+     * register on a socket that will never become readable -- which is what
+     * an unconnected UDP socket does after shutdown() fails with ENOTCONN. */
+    if (slot_closing(s)) {
+        NplVirtualThread *vt = (NplVirtualThread *)npl_ctx()->logical_thread;
+        if (vt) {
+            npl_vthread_sched_lock();
+            vt->io_wait_armed = 0;
+            vt->io_wait_cancelled = 0;
+            npl_vthread_sched_unlock();
+        }
+        npl_cleanup_pop();
+        slot_release(s);
+        return npl_fixnum(NPL_IO_RES_CLOSED);
+    }
     if (!npl_vthread_io_arm_lease(slot_release_cleanup, s)) {
         /* No virtual thread to own the wait, so nothing was armed and there
          * is nobody to release the lease later. */
@@ -640,6 +669,10 @@ NplVal npl_net_io_wait(NplVal id_val, NplVal events_val, NplVal timeout_ms_val)
      * thread-terminate! can longjmp out of that poll. Without the cleanup the
      * lease would never be released, so a closed socket would keep its
      * descriptor open forever. */
+    if (slot_closing(s)) {
+        slot_release(s);
+        return npl_fixnum(NPL_IO_RES_CLOSED);
+    }
     npl_cleanup_push(slot_release_cleanup, s);
     int res = npl_io_poller_wait_native((npl_io_fd_t)s->fd, events, timeout_ms);
     npl_cleanup_pop();

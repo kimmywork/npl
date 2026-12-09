@@ -338,7 +338,13 @@
     ;; Content-Length on them: `0` describes a body that cannot exist, and a
     ;; HEAD-then-GET client can be desynchronized by it.
     (define (start-line-status start-line)
+      ;; The same writer sends requests and responses. A request line like
+      ;; `POST /ab/204 HTTP/1.1` also has three digits at 9..11, so the
+      ;; prefix must be checked before reading a status out of it: otherwise
+      ;; such a request is treated as "no body" and loses its Content-Length.
       (and (>= (string-length start-line) 12)
+           (or (string=? (substring start-line 0 9) "HTTP/1.0 ")
+               (string=? (substring start-line 0 9) "HTTP/1.1 "))
            (let ((code (string->number (substring start-line 9 12))))
              (and (exact-integer? code) code))))
 

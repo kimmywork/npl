@@ -193,23 +193,14 @@ void npl_thread_detach(void)
     NplThreadContext *context = npl_tls_current_context;
     if (!context) return;
 
-    lock_registry();
-    NplThreadContext **link = &g_registry;
-    while (*link && *link != context) link = &(*link)->next;
-    if (*link) {
-        *link = context->next;
-        __sync_fetch_and_sub(&g_thread_count, 1);
-    }
-    unlock_registry();
-    npl_coordinator_detach_internal(context);
-    /* Now that this thread no longer counts as a mutator, seal its
-     * allocation buffer: the collector can no longer see the context, so it
-     * cannot seal it for us, and every chunk walk needs whole blocks. */
+    /* Seal the buffer and hand the remembered set over while this thread is
+     * still in the registry and still counted as a mutator. Doing it after
+     * the registry removal opens a collection window in which the collector
+     * neither scans this context nor sees its entries in the orphan list, so
+     * a minor collection could miss a young object reachable only from one of
+     * them, and a full collection could sweep a dead old object and then
+     * receive its address through the orphan list. */
     npl_heap_retire_current();
-
-    /* Hand this thread's remembered set to the collector before the context
-     * goes away. The REMEMBERED flag stays on those objects, so dropping the
-     * entries would make a later store skip them. */
     if (context->remembered_count > 0) {
         npl_heap_lock();
         npl_gc_take_remembered_internal(context->remembered,
@@ -220,6 +211,16 @@ void npl_thread_detach(void)
     context->remembered = NULL;
     context->remembered_count = 0;
     context->remembered_capacity = 0;
+
+    lock_registry();
+    NplThreadContext **link = &g_registry;
+    while (*link && *link != context) link = &(*link)->next;
+    if (*link) {
+        *link = context->next;
+        __sync_fetch_and_sub(&g_thread_count, 1);
+    }
+    unlock_registry();
+    npl_coordinator_detach_internal(context);
 
     /* A detached foreign thread must not retain NPL values. Clear the
  * dynamic chains and release the per-thread root array. */

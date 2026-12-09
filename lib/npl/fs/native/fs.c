@@ -15,7 +15,35 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <winioctl.h>
 #include <wchar.h>
+
+/* REPARSE_DATA_BUFFER is a WDK type (ntifs.h); the user-mode SDK does not
+ * define it, so mirror the documented layout here. Names live in PathBuffer
+ * at the byte offsets the header records -- there is no separate
+ * PrintNameBuffer field. */
+typedef struct {
+    ULONG ReparseTag;
+    USHORT ReparseDataLength;
+    USHORT Reserved;
+    union {
+        struct {
+            USHORT SubstituteNameOffset;
+            USHORT SubstituteNameLength;
+            USHORT PrintNameOffset;
+            USHORT PrintNameLength;
+            ULONG Flags;
+            WCHAR PathBuffer[1];
+        } SymbolicLinkReparseBuffer;
+        struct {
+            USHORT SubstituteNameOffset;
+            USHORT SubstituteNameLength;
+            USHORT PrintNameOffset;
+            USHORT PrintNameLength;
+            WCHAR PathBuffer[1];
+        } MountPointReparseBuffer;
+    } Data;
+} NplReparseDataBuffer;
 #else
 #include <dirent.h>
 #include <errno.h>
@@ -398,70 +426,103 @@ NplVal npl_fs_readlink(NplVal path_val)
      * target and otherwise reports the destination rather than what the link
      * stores. Ask the filesystem for the reparse point itself, the way
      * readlink() does on POSIX. */
+    npl_gc_block_begin();
     HANDLE h = CreateFileW(wpath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE |
                            FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
-                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                           FILE_FLAG_BACKUP_SEMANTICS |
+                               FILE_FLAG_OPEN_REPARSE_POINT,
                            NULL);
+    npl_gc_block_end();
     free(wpath);
     if (h == INVALID_HANDLE_VALUE)
         npl_primitive_error("fs-readlink", "CreateFileW failed", path_val);
     char buf[16 * 1024];
     DWORD returned = 0;
+    npl_gc_block_begin();
     BOOL ok = DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0, buf,
                               (DWORD)sizeof(buf), &returned, NULL);
+    npl_gc_block_end();
     CloseHandle(h);
     if (!ok)
         npl_primitive_error("fs-readlink", "not a symbolic link", path_val);
     {
-        REPARSE_DATA_BUFFER *reparse = (REPARSE_DATA_BUFFER *)(void *)buf;
-        wchar_t *target;
-        USHORT chars;
+        NplReparseDataBuffer *reparse = (NplReparseDataBuffer *)(void *)buf;
+        WCHAR *base;
+        USHORT print_offset, print_length;
         if (reparse->ReparseTag == IO_REPARSE_TAG_SYMLINK) {
-            chars = reparse->SymbolicLinkReparseBuffer.PrintNameLength /
-                    (USHORT)sizeof(wchar_t);
-            target = reparse->SymbolicLinkReparseBuffer.PrintNameBuffer;
+            base = reparse->Data.SymbolicLinkReparseBuffer.PathBuffer;
+            print_offset = reparse->Data.SymbolicLinkReparseBuffer.PrintNameOffset;
+            print_length = reparse->Data.SymbolicLinkReparseBuffer.PrintNameLength;
         } else if (reparse->ReparseTag == IO_REPARSE_TAG_MOUNT_POINT) {
-            chars = reparse->MountPointReparseBuffer.PrintNameLength /
-                    (USHORT)sizeof(wchar_t);
-            target = reparse->MountPointReparseBuffer.PrintNameBuffer;
+            base = reparse->Data.MountPointReparseBuffer.PathBuffer;
+            print_offset = reparse->Data.MountPointReparseBuffer.PrintNameOffset;
+            print_length = reparse->Data.MountPointReparseBuffer.PrintNameLength;
         } else {
             npl_primitive_error("fs-readlink", "not a symbolic link", path_val);
             return npl_false();
         }
-        /* A reparse point stores its target with a \??\ prefix; POSIX callers
-         * expect the stored target. */
-        if (chars > 4 && target[0] == L'\\' && target[1] == L'?' &&
-            target[2] == L'?' && target[3] == L'\\') {
-            target += 4;
-            chars = (USHORT)(chars - 4);
+        /* The print name is what a user sees; a junction may carry only the
+         * substitute name. Both are byte offsets into PathBuffer. */
+        if (print_length == 0) {
+            if (reparse->ReparseTag == IO_REPARSE_TAG_SYMLINK) {
+                print_offset =
+                    reparse->Data.SymbolicLinkReparseBuffer.SubstituteNameOffset;
+                print_length =
+                    reparse->Data.SymbolicLinkReparseBuffer.SubstituteNameLength;
+            } else {
+                print_offset =
+                    reparse->Data.MountPointReparseBuffer.SubstituteNameOffset;
+                print_length =
+                    reparse->Data.MountPointReparseBuffer.SubstituteNameLength;
+            }
         }
         {
+            WCHAR *target = base + print_offset / (USHORT)sizeof(WCHAR);
+            USHORT chars = (USHORT)(print_length / sizeof(WCHAR));
+            /* A reparse point stores its target with a \??\ prefix; POSIX
+             * callers expect the stored target. */
+            if (chars > 4 && target[0] == L'\\' && target[1] == L'?' &&
+                target[2] == L'?' && target[3] == L'\\') {
+                target += 4;
+                chars = (USHORT)(chars - 4);
+            }
             wchar_t *copy = (wchar_t *)malloc(((size_t)chars + 1) *
                                               sizeof(wchar_t));
             if (!copy) npl_runtime_oom_internal();
+            npl_cleanup_push(free, copy);
             memcpy(copy, target, (size_t)chars * sizeof(wchar_t));
             copy[chars] = L'\0';
             NplVal s = wide_to_npl_string(copy, "fs-readlink");
+            npl_cleanup_pop();
             free(copy);
             return s;
         }
     }
 #else
     /* readlink truncates silently when the buffer is too small, so a target
-     * longer than the initial size used to come back cut off and look
-     * complete. A full buffer means "ask again with a bigger one". */
+     * longer than the initial size came back cut off and looked complete. A
+     * full buffer means "ask again with a bigger one". */
+    npl_cleanup_push(free, path);
     size_t capacity = 256;
     for (;;) {
         char *buf = (char *)malloc(capacity);
         if (!buf) {
+            npl_cleanup_pop();
             free(path);
             npl_runtime_oom_internal();
         }
         npl_cleanup_push(free, buf);
+        npl_gc_block_begin();
         ssize_t n = readlink(path, buf, capacity);
+        int saved = errno;
+        npl_gc_block_end();
         if (n < 0) {
-            int saved = errno;
-            npl_cleanup_release_to(0);
+            /* Pop only this frame. release_to(0) would also run every cleanup
+             * an outer C caller is holding, turning "not a symlink" into a
+             * use-after-free in that caller. */
+            npl_cleanup_pop();
+            free(buf);
+            npl_cleanup_pop();
             free(path);
             errno = saved;
             npl_primitive_error("fs-readlink", strerror(errno), path_val);
@@ -470,12 +531,14 @@ NplVal npl_fs_readlink(NplVal path_val)
             NplVal s = make_str(buf, (size_t)n);
             npl_cleanup_pop();
             free(buf);
+            npl_cleanup_pop();
             free(path);
             return s;
         }
         npl_cleanup_pop();
         free(buf);
         if (capacity >= ((size_t)1 << 20)) {
+            npl_cleanup_pop();
             free(path);
             npl_primitive_error("fs-readlink", "link target is too long",
                                 path_val);

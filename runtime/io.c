@@ -366,8 +366,10 @@ NplVal npl_process_run_full(NplVal arguments, NplVal input_path,
         npl_primitive_file_error("run-process*", "cannot configure process",
                                  arguments);
     }
+    child_deadline_export();
     spawn_status = posix_spawnp(
         &child, argv[0], &actions, NULL, argv, environ);
+    child_deadline_clear();
     posix_spawn_file_actions_destroy(&actions);
     for (size_t index = 0; index < count; index++) free(argv[index]);
     free(argv);

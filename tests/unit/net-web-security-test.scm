@@ -375,6 +375,50 @@
               (eof-object? line))))
         (lambda () (http-server-stop srv))))))
 
+(define (string-has? s sub)
+  (let ((n (string-length sub)) (m (string-length s)))
+    (let loop ((i 0))
+      (cond ((> (+ i n) m) #f)
+            ((string=? (substring s i (+ i n)) sub) #t)
+            (else (loop (+ i 1)))))))
+
+;; Only a response line has a status code. A POST whose path happens to put
+;; three digits at 9..11 (`/ab/204`) used to be read as a 204 response and
+;; lost its Content-Length, which changes the request body framing.
+(test-equal "http-request-path-with-status-digits"
+  "4"
+  (let ((srv (http-server-start
+               "127.0.0.1" 0
+               (lambda (req)
+                 (make-http-response
+                   200 '()
+                   (number->string (bytevector-length
+                                     (http-request-body req))))))))
+    (dynamic-wind
+      (lambda () (values))
+      (lambda ()
+        (utf8->string
+          (http-response-body
+            (http-post (string-append "http://127.0.0.1:"
+                                      (number->string (http-server-port srv))
+                                      "/ab/204")
+                       "body"))))
+      (lambda () (http-server-stop srv)))))
+
+;; Truncated markup must be reported as a syntax error, not as a char=?
+;; type error from peeking past the end of the input.
+(test-equal "sxml-truncated-input"
+  '(#t #t)
+  (list
+    (guard (e (#t (and (error-object? e)
+                       (string-has? (error-object-message e) "unterminated"))))
+      (xml->sxml "<!-- x --")
+      #f)
+    (guard (e (#t (and (error-object? e)
+                       (string-has? (error-object-message e) "unterminated"))))
+      (xml->sxml "<!DOCTYPE a <!")
+      #f)))
+
 ;; ---- URI authority and character rules ----
 
 (test-equal "uri-authority-hardening"

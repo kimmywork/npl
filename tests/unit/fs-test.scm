@@ -175,5 +175,22 @@
       (lambda ()
         (when (fs-exists? root) (delete-directory* root))))))
 
+;; readlink on something that is not a link is an error, and that error path
+;; must pop only its own cleanup frame: releasing the whole cleanup stack
+;; would free whatever an enclosing runtime operation still holds.
+(test-equal "fs-readlink-non-link-error"
+  'raised
+  (let* ((root (path-join (fs-current-directory) ".tmp-fs-readlink-edge"))
+         (file (path-join root "plain.txt")))
+    (dynamic-wind
+      (lambda () (values))
+      (lambda ()
+        (when (fs-exists? root) (delete-directory* root))
+        (make-directory* root)
+        (write-file-string file "x")
+        (guard (exn (else 'raised)) (fs-readlink file) 'no-error))
+      (lambda ()
+        (when (fs-exists? root) (delete-directory* root))))))
+
 (test-end "npl-fs")
 (finish-tests "npl-fs")

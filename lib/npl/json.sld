@@ -134,11 +134,15 @@
     ;; quadratic in its digits.
     (define (read-json-number port)
       (let ((out (open-output-string))
+            (written 0)
             (limit (json-number-of-character-limit)))
+        ;; A local counter keeps the limit check O(1); rebuilding the output
+        ;; string per character made a long number quadratic.
         (define (consume!)
           (let ((c (read-char port)))
-            (when (and limit (> (+ (string-length (get-output-string out)) 1) limit))
+            (when (and limit (> (+ written 1) limit))
               (json-raise "JSON number exceeds number-of-character-limit"))
+            (set! written (+ written 1))
             (write-char c out)
             c))
         ;; Optional minus

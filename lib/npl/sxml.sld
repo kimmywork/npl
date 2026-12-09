@@ -144,11 +144,18 @@
             ((and (char=? ch #\>) (>= dashes 2)) #t)
             ((char=? ch #\-)
              ;; The only legal pair of dashes is the closing one, followed
-             ;; immediately by '>'.
+             ;; immediately by '>'. peek-char returns eof on truncated input,
+             ;; and char=? on eof raises a type error where the caller needs
+             ;; the syntax error.
              (if (>= dashes 1)
-                 (if (char=? (peek-char port) #\>)
-                     (begin (read-char port) #t)
-                     (error "xml->sxml: '--' inside a comment"))
+                 (let ((next (peek-char port)))
+                   (cond
+                     ((eof-object? next)
+                      (error "xml->sxml: unterminated comment"))
+                     ((char=? next #\>)
+                      (read-char port)
+                      #t)
+                     (else (error "xml->sxml: '--' inside a comment"))))
                  (loop (+ dashes 1))))
             (else (loop 0))))))
 
@@ -202,14 +209,23 @@
               ((char=? ch #\") (skip-quoted #\") (loop depth))
               ((char=? ch #\') (skip-quoted #\') (loop depth))
               ((char=? ch #\<)
-               (if (and (char=? (peek-char port) #\!)
-                        (begin (read-char port) #t))
-                   (if (and (char=? (peek-char port) #\-)
-                            (begin (read-char port) #t)
-                            (char=? (peek-char port) #\-))
-                       (begin (read-char port) (skip-comment port) (loop depth))
-                       (loop (+ depth 1)))
-                   (loop (+ depth 1))))
+               (let ((bang (peek-char port)))
+                 (if (and (char? bang) (char=? bang #\!))
+                     (begin
+                       (read-char port)
+                       (let ((dash (peek-char port)))
+                         (if (and (char? dash) (char=? dash #\-))
+                             (begin
+                               (read-char port)
+                               (let ((dash2 (peek-char port)))
+                                 (if (and (char? dash2) (char=? dash2 #\-))
+                                     (begin
+                                       (read-char port)
+                                       (skip-comment port)
+                                       (loop depth))
+                                     (loop (+ depth 1)))))
+                             (loop (+ depth 1)))))
+                     (loop (+ depth 1)))))
               ((char=? ch #\>) (loop (- depth 1)))
               (else (loop depth)))))))
 

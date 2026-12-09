@@ -309,12 +309,28 @@ static void clear_remembered_context(NplThreadContext *context, void *data)
     context->remembered_count = 0;
 }
 
-/* Every survivor is now old: no remembered entries and no young regions. */
-static void end_young_generation(void)
+static void forget_remembered_context(NplThreadContext *context, void *data)
 {
-    npl_thread_foreach(clear_remembered_context, NULL);
-    for (size_t i = 0; i < g_orphan_count; i++)
-        g_orphans[i]->flags &= ~(uint32_t)NPL_FLAG_REMEMBERED;
+    (void)data;
+    context->remembered_count = 0;
+}
+
+/* Every survivor is now old: no remembered entries and no young regions.
+ *
+ * A minor sweep runs while its entries are still live, so it clears their
+ * flags. A full sweep has already released and poisoned the dead objects, so
+ * touching ->flags on any entry would write freed memory; sweep_chunk has
+ * already cleared REMEMBERED on every survivor, so only the counts have to
+ * go. */
+static void end_young_generation(int clear_flags)
+{
+    if (clear_flags) {
+        npl_thread_foreach(clear_remembered_context, NULL);
+        for (size_t i = 0; i < g_orphan_count; i++)
+            g_orphans[i]->flags &= ~(uint32_t)NPL_FLAG_REMEMBERED;
+    } else {
+        npl_thread_foreach(forget_remembered_context, NULL);
+    }
     g_orphan_count = 0;
     g_young_region_count = 0;
     __atomic_store_n(&g_young_bytes, 0, __ATOMIC_RELAXED);
@@ -400,7 +416,7 @@ void npl_gc_sweep_minor_internal(void)
     }
     if (run) npl_heap_add_free_block(run);
     adapt_nursery(survivors);
-    end_young_generation();
+    end_young_generation(1);
     g_minor_collections++;
     g_minor = 0;
     __atomic_store_n(&g_gc_running, 0, __ATOMIC_RELAXED);
@@ -450,7 +466,7 @@ void npl_gc_sweep_internal(void)
     memset(g_free_bin_mask, 0, sizeof(g_free_bin_mask));
     for (NplChunk *chunk = g_chunks; chunk; chunk = chunk->next)
         sweep_chunk(chunk);
-    end_young_generation();
+    end_young_generation(0);
 
     size_t allocated = __atomic_load_n(&g_allocated, __ATOMIC_RELAXED);
     size_t next = allocated * 2;
