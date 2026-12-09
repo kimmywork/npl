@@ -10,3 +10,4 @@ import NplFormal.Kernel.Check
 import NplFormal.Runtime.GcStw
 import NplFormal.Runtime.NetPoller
 import NplFormal.Runtime.SchedWakeup
+import NplFormal.Ui.Signal
