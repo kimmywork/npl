@@ -105,6 +105,12 @@ typedef struct NplThreadContext {
     uintptr_t stack_high;
     uintptr_t stack_floor;
     uintptr_t window_bytes;
+    /* The top of this thread's stack as reported by the OS (Win32
+     * GetCurrentThreadStackLimits, Darwin pthread_get_stackaddr_np, Linux
+     * pthread_attr_getstack), or 0 when the platform provides no such
+     * bound. Distinct from stack_high on purpose: stack_high falls back to
+     * the attach-time marker, which is NOT a scan bound. */
+    uintptr_t stack_os_top;
 
     /* Per-thread GC root stack. */
     NplVal **roots;

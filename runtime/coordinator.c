@@ -246,8 +246,8 @@ static void mark_one_stack(NplThreadContext *context, void *data)
      * conservative scan validates each candidate, so the wider range is
      * safe. */
     uintptr_t stack_end = context->stack_bottom;
-    if (context->stack_high && context->stack_high > stack_end)
-        stack_end = context->stack_high;
+    if (context->stack_os_top > stack_end)
+        stack_end = context->stack_os_top;
     npl_gc_mark_words_internal(context->saved_stack_pointer, stack_end);
     uintptr_t begin = (uintptr_t)(void *)&context->registers;
     npl_gc_mark_words_internal(begin, begin + sizeof(context->registers));

@@ -1,3 +1,10 @@
+# Normalize every text file to LF in the repository. The working tree follows
+# core.autocrlf / core.eol, so a Windows checkout still gets CRLF while Unix
+# stays LF. Without this the tree carried 37 CRLF blobs among 1456 LF ones, and
+# any tool that rewrote one of those files produced a whole-file diff.
+* text=auto
+
 # The self-hosted compiler seed is QBE IL: QBE rejects a carriage return
-# after `}`, so the committed blob must always use LF line endings.
+# after `}`, so the committed blob must always use LF line endings, and so
+# must the working-tree copy.
 bootstrap/current.ssa text eol=lf
