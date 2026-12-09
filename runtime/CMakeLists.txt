@@ -373,6 +373,17 @@ target_compile_options(hardening_test PRIVATE
 set_target_properties(hardening_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
 
+add_executable(pbt_runtime_test
+  ${RUNTIME_SRC_DIR}/pbt_runtime_test.c
+  ${RUNTIME_SRC_DIR}/standalone-slots.c
+)
+target_include_directories(pbt_runtime_test PRIVATE ${RUNTIME_SRC_DIR})
+target_link_libraries(pbt_runtime_test PRIVATE npl_runtime)
+target_compile_options(pbt_runtime_test PRIVATE
+  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
+set_target_properties(pbt_runtime_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+
 # P0 acceptance: late-loaded native package shares one registry, heap, and TLS
 # context across executable, runtime, and dlopen'd plugin (shared & static).
 if(NOT WIN32)
