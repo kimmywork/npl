@@ -189,6 +189,19 @@ typedef struct NplThreadContext {
     NplVal current_thread_object;
     /* logical thread currently mounted on this carrier. */
     void *logical_thread;
+
+    /* Thread-local allocation buffer (alloc.c). An ordinary mutator bumps
+     * its own region of a chunk with no lock and no shared counter; the
+     * region is sealed at refill, at every collection, and at detach. A
+     * GC-excluded or blocked thread must not hold one: it keeps running
+     * while the collector sweeps. `tlab_cursor` is NULL without a buffer. */
+    unsigned char *tlab_cursor;
+    unsigned char *tlab_limit;
+    void *tlab_chunk;              /* NplChunk *, opaque here */
+    size_t tlab_region;            /* index into the young-region log */
+    size_t tlab_bytes;             /* bytes handed out, not yet flushed */
+    size_t tlab_objects;           /* blocks handed out, not yet flushed */
+
     /* C-side scratch buffers that must be freed when a cancellation or
  * primitive-error longjmp skips their function. Frames are heap allocated
  * so they survive the unwind; npl_shared_release_all releases them. */
@@ -243,13 +256,13 @@ uint64_t npl_gc_block_parks(void);
 /* Capture registers and stack marker in the caller's live frame so a
  * concurrent GC never scans a popped npl_gc_block_begin() frame. */
 void npl_gc_block_begin_at(uintptr_t marker);
-#define npl_gc_block_begin()                                                  \
-    do {                                                                      \
-        NplThreadContext *npl_gb_ctx_ = npl_ctx();                            \
-        uintptr_t npl_gb_marker_ = (uintptr_t)(void *)&npl_gb_ctx_;           \
-        if (npl_gb_ctx_->blocked_depth == 0)                                  \
-            (void)setjmp(npl_gb_ctx_->registers);                             \
-        npl_gc_block_begin_at(npl_gb_marker_);                                \
-    } while (0)
+/* The blocking-call entry point. It is noinline so its marker comes from a
+ * frame strictly BELOW the caller's: the collector scans
+ * [saved_stack_pointer, stack_end), and a marker taken inside the caller's
+ * own frame — as the previous macro did — skipped the caller's locals that
+ * the compiler placed below it, including any unrooted NplVal the caller
+ * holds across the wait. */
+void npl_gc_block_begin_frame(void);
+#define npl_gc_block_begin() npl_gc_block_begin_frame()
 
 #endif /* NPL_THREAD_H */

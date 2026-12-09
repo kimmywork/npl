@@ -15,6 +15,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "thread.h"
+#include "heap.h"
 #ifdef _WIN32
 #include "os-win32.h"
 #endif
@@ -87,6 +88,12 @@ static void init_context(NplThreadContext *context, uintptr_t stack_bottom)
     context->current_thread_object = npl_nil();
     context->cleanup = NULL;
     context->cleanup_depth = 0;
+    context->tlab_cursor = NULL;
+    context->tlab_limit = NULL;
+    context->tlab_chunk = NULL;
+    context->tlab_region = NPL_TLAB_NONE;
+    context->tlab_bytes = 0;
+    context->tlab_objects = 0;
     context->next_segment_id = 1;
     context->next_wind_id = 1;
     context->next_escape_id = 1;
@@ -190,6 +197,10 @@ void npl_thread_detach(void)
     }
     unlock_registry();
     npl_coordinator_detach_internal(context);
+    /* Now that this thread no longer counts as a mutator, seal its
+     * allocation buffer: the collector can no longer see the context, so it
+     * cannot seal it for us, and every chunk walk needs whole blocks. */
+    npl_heap_retire_current();
 
     /* A detached foreign thread must not retain NPL values. Clear the
  * dynamic chains and release the per-thread root array. */
@@ -240,6 +251,45 @@ void npl_thread_foreach(NplThreadVisitor visit, void *data)
 int npl_thread_count(void)
 {
     return __atomic_load_n(&g_thread_count, __ATOMIC_RELAXED);
+}
+
+/* ---- Conservative scan bound ----
+ * These are context accessors, not allocator state: the collector scans
+ * [saved_stack_pointer, stack_bottom) and a longjmp landing restores the
+ * bound it saved. */
+
+uintptr_t npl_gc_swap_stack_bottom(uintptr_t stack_bottom)
+{
+    NplThreadContext *context = CTX;
+    uintptr_t previous = context->stack_bottom;
+#ifdef _WIN32
+    /* On Windows, stack_high is the authoritative OS stack limit from
+     * GetCurrentThreadStackLimits. On Unix, stack_high is only the init
+     * marker and older host frames (e.g. trampoline re-entry) may lie above. */
+    if (context->stack_high && stack_bottom > context->stack_high)
+        stack_bottom = context->stack_high;
+#endif
+    context->stack_bottom = stack_bottom;
+    return previous;
+}
+
+uintptr_t npl_gc_stack_bottom_internal(void)
+{
+    return CTX->stack_bottom;
+}
+
+/* The top of the calling thread's stack, from the OS stack bounds
+ * (stack.c). A collector scanning its own stack must reach this, not the
+ * attach-time marker: npl_thread_attach and runtime_init_once both take
+ * their marker from a frame BELOW the caller's, so scanning only up to
+ * stack_bottom would miss the caller's locals — including any unrooted
+ * NplVal it holds across the collection. */
+uintptr_t npl_gc_stack_high_internal(void)
+{
+    NplThreadContext *context = CTX;
+    if (context->stack_high && context->stack_high > context->stack_bottom)
+        return context->stack_high;
+    return context->stack_bottom;
 }
 
 /* ---- Per-thread GC root stack ----

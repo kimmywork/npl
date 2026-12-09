@@ -1,0 +1,121 @@
+/*
+ * heap.h — allocator metadata shared by alloc.c and gc-sweep.c.
+ *
+ * alloc.c owns the chunks, the free bins, the young-region log and the
+ * thread-local allocation buffers. gc-sweep.c owns marking, sweeping and
+ * verification. Both need the block metadata layout and the process-wide
+ * counters, so those are declared here instead of behind a wider API.
+ *
+ * Every entry ending in _locked requires the heap lock (npl_heap_lock,
+ * coordinator.c). No entry polls a safepoint or takes the coordinator lock:
+ * the collector calls them with the world stopped.
+ */
+#ifndef NPL_HEAP_H
+#define NPL_HEAP_H
+
+#include "npl.h"
+#include "thread.h"
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#define NPL_ALIGN 16u
+#define NPL_CHUNK_SIZE (1024u * 1024u)
+#define NPL_CHUNK_INDEX_SHIFT 20
+#define NPL_CHUNK_INDEX_BUCKETS 65536
+#define NPL_FREE_EXACT_BINS 128
+#define NPL_FREE_BIN_COUNT (NPL_FREE_EXACT_BINS + 1)
+#define NPL_FREE_MASK_WORDS ((NPL_FREE_BIN_COUNT + 63) / 64)
+
+#define NPL_META_MAGIC_LIVE UINT64_C(0x4e504c4d45544131)
+#define NPL_META_MAGIC_FREE UINT64_C(0x4e504c4d45544130)
+
+/* No buffer is attached to a context. */
+#define NPL_TLAB_NONE ((size_t)-1)
+
+typedef struct NplChunk NplChunk;
+typedef struct NplAllocMeta NplAllocMeta;
+typedef struct NplYoungRegion NplYoungRegion;
+
+/* Report a broken heap invariant on stderr and exit. Never returns. */
+void npl_heap_fail_internal(const char *message);
+
+struct NplChunk {
+    NplChunk *next;
+    size_t map_size;
+    size_t used;
+    size_t live_blocks;
+    unsigned char data[];
+};
+
+/*
+ * Private allocator metadata, immediately before the public NplHeader.
+ *
+ * The 64-bit magic is what lets find_managed_meta reject the arbitrary
+ * interior addresses a conservative stack scan produces, so it stays even
+ * though every other field could be narrower.
+ */
+struct NplAllocMeta {
+    uint64_t magic;
+    NplAllocMeta *free_next;
+    NplAllocMeta *mark_next;
+    NplChunk *owner;
+    size_t size;
+    size_t capacity;
+    uint32_t marked;
+    uint32_t reserved;
+};
+
+/* A contiguous run of blocks carved for one thread-local buffer. `end`
+ * shrinks to the used cursor when the buffer is sealed, so a region only
+ * ever covers whole live blocks and the minor sweep can walk it linearly. */
+struct NplYoungRegion {
+    unsigned char *begin;
+    unsigned char *end;
+};
+
+#define NPL_META_SIZE \
+    ((sizeof(NplAllocMeta) + NPL_ALIGN - 1) & ~(NPL_ALIGN - 1))
+
+/* The first block of a chunk starts after its aligned header. */
+#define NPL_CHUNK_HEADER \
+    ((sizeof(NplChunk) + NPL_ALIGN - 1) & ~(NPL_ALIGN - 1))
+
+static inline void *npl_meta_object(NplAllocMeta *meta)
+{
+    return (unsigned char *)meta + NPL_META_SIZE;
+}
+
+/* ---- process-wide heap state, defined in alloc.c ---- */
+extern NplChunk *g_chunks;
+extern NplAllocMeta *g_free_bins[NPL_FREE_BIN_COUNT];
+/* Bit b is set when g_free_bins[b] is non-empty. */
+extern uint64_t g_free_bin_mask[NPL_FREE_MASK_WORDS];
+extern NplYoungRegion *g_young_regions;
+extern size_t g_young_region_count;
+
+extern size_t g_allocated;
+extern size_t g_threshold;
+extern size_t g_min_threshold;
+extern size_t g_live_objects;
+extern size_t g_collections;
+extern size_t g_minor_collections;
+extern size_t g_young_bytes;
+extern size_t g_nursery_bytes;
+extern int g_gc_running;
+
+/* Put a free block on its size bin. Heap lock held. */
+void npl_heap_add_free_block(NplAllocMeta *meta);
+/* The metadata of a live managed object, or NULL. Allocates nothing. */
+NplAllocMeta *npl_heap_find_managed_meta(const void *object);
+/* 1 when `address` falls inside a mapped chunk's used extent. */
+int npl_heap_address_in_chunk(uintptr_t address);
+/* Seal one context's buffer and flush its pending counters. Heap lock held. */
+void npl_heap_retire_locked(NplThreadContext *context);
+/* Seal every registered context's buffer. Heap lock held, world stopped. */
+void npl_heap_retire_all_locked(void);
+/* Seal the calling context's buffer outside a collection. Takes the heap
+ * lock; the caller must still be registered so the collector can see it. */
+void npl_heap_retire_current(void);
+
+#endif /* NPL_HEAP_H */

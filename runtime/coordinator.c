@@ -237,11 +237,17 @@ static void mark_one_stack(NplThreadContext *context, void *data)
     (void)data;
     if (!context->attached || !context->parked || !context->snapshot_valid)
         return;
+    /* Scan up to the thread's real stack top, not the attach-time marker.
+     * A marker taken inside a frame — npl_thread_attach's own local, or the
+     * npl_gc_block_begin macro's — sits BELOW the caller's frame, so
+     * [saved_stack_pointer, stack_bottom) skipped the very frame holding the
+     * unrooted values the collector must find. stack_high comes from the OS
+     * stack bounds (stack.c), so it always covers every live frame; the
+     * conservative scan validates each candidate, so the wider range is
+     * safe. */
     uintptr_t stack_end = context->stack_bottom;
-#ifdef _WIN32
-    if (context->stack_high && stack_end > context->stack_high)
+    if (context->stack_high && context->stack_high > stack_end)
         stack_end = context->stack_high;
-#endif
     npl_gc_mark_words_internal(context->saved_stack_pointer, stack_end);
     uintptr_t begin = (uintptr_t)(void *)&context->registers;
     npl_gc_mark_words_internal(begin, begin + sizeof(context->registers));
@@ -319,13 +325,26 @@ void npl_gc_block_begin_at(uintptr_t marker)
     pthread_mutex_unlock(&g_coord_lock);
 }
 
-void (npl_gc_block_begin)(void)
+/* The blocking-call entry point. noinline: the marker must come from a frame
+ * strictly below the caller's so the collector's scan covers the caller's
+ * whole frame. The frame itself is popped before the wait begins, which is
+ * harmless — it lies below every live frame, and the conservative scan
+ * validates each candidate. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+void npl_gc_block_begin_frame(void)
 {
     NplThreadContext *context = npl_ctx();
-    uintptr_t marker = (uintptr_t)(void *)&context;
+    uintptr_t marker = 0;
     if (context->blocked_depth == 0)
         capture_registers(context);
-    npl_gc_block_begin_at(marker);
+    npl_gc_block_begin_at((uintptr_t)(void *)&marker);
+}
+
+void (npl_gc_block_begin)(void)
+{
+    npl_gc_block_begin_frame();
 }
 
 void npl_gc_block_end(void)

@@ -1301,6 +1301,7 @@ void npl_runtime_oom_internal(void);
 void npl_gc_mark_candidate_internal(NplVal value);
 uintptr_t npl_gc_swap_stack_bottom(uintptr_t stack_bottom);
 uintptr_t npl_gc_stack_bottom_internal(void);
+uintptr_t npl_gc_stack_high_internal(void);
 NplVal npl_box_bytes_internal(const char *bytes, uint32_t len,
                               uint32_t box_tag);
 const NplString *npl_require_bytes_internal(NplVal value, const char *who);

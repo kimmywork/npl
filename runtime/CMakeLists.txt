@@ -14,6 +14,7 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/ffi.c
   ${RUNTIME_SRC_DIR}/ffi-memory.c
   ${RUNTIME_SRC_DIR}/gc.c
+  ${RUNTIME_SRC_DIR}/gc-sweep.c
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
   ${RUNTIME_SRC_DIR}/io.c
@@ -95,6 +96,7 @@ add_library(npl_runtime_shared_objects OBJECT
   ${RUNTIME_SRC_DIR}/ffi.c
   ${RUNTIME_SRC_DIR}/ffi-memory.c
   ${RUNTIME_SRC_DIR}/gc.c
+  ${RUNTIME_SRC_DIR}/gc-sweep.c
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
   ${RUNTIME_SRC_DIR}/io.c

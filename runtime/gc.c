@@ -26,6 +26,7 @@ void npl_gc_mark_roots_internal(void);
 void npl_gc_drain_internal(void);
 void npl_gc_sweep_internal(void);
 uintptr_t npl_gc_stack_bottom_internal(void);
+uintptr_t npl_gc_stack_high_internal(void);
 
 #if defined(__clang__)
 __attribute__((no_sanitize("address")))
@@ -400,7 +401,10 @@ static void verify_failed(size_t count, const char *what)
 static void collect(int minor)
 {
     uintptr_t stack_marker = 0;
-    uintptr_t stack_bottom = npl_gc_stack_bottom_internal();
+    /* Scan to the real stack top, not the attach-time marker: the marker
+     * sits below this thread's caller frames, so scanning only to it would
+     * miss the very locals holding unrooted values across the collection. */
+    uintptr_t stack_bottom = npl_gc_stack_high_internal();
     jmp_buf registers;
     int verify;
 
