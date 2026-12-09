@@ -66,6 +66,42 @@ static pthread_once_t g_carrier_once = PTHREAD_ONCE_INIT;
 static unsigned int g_next_carrier; /* round-robin placement for new threads */
 static int g_defer_start;           /* harness-only: batch before starting */
 
+/* ---- I/O wait lease ----
+ * A resource the armer of an I/O wait holds until the wait ends. It is taken
+ * out under the scheduler lock and run outside it, because the release can
+ * take another lock (a socket slot lease takes the net lock) and no path may
+ * take the scheduler lock while holding that one. */
+static void release_io_lease(NplVirtualThread *vt)
+{
+    void (*release)(void *) = NULL;
+    void *context = NULL;
+    npl_vthread_sched_lock();
+    release = vt->io_wait_release;
+    context = vt->io_wait_release_context;
+    vt->io_wait_release = NULL;
+    vt->io_wait_release_context = NULL;
+    npl_vthread_sched_unlock();
+    if (release) release(context);
+}
+
+int npl_vthread_io_arm_lease(void (*release)(void *context), void *context)
+{
+    NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
+    if (!vt) return 0;
+    void (*previous)(void *) = NULL;
+    void *previous_context = NULL;
+    npl_vthread_sched_lock();
+    previous = vt->io_wait_release;
+    previous_context = vt->io_wait_release_context;
+    vt->io_wait_release = release;
+    vt->io_wait_release_context = context;
+    npl_vthread_sched_unlock();
+    /* Arming twice without an intervening park abandons the first wait; its
+     * lease still has to come back. */
+    if (previous) previous(previous_context);
+    return 1;
+}
+
 /* ---- completion ---- */
 
 /* Publish a finished virtual thread and wake everything parked on it. */
@@ -88,6 +124,9 @@ static void finish_vt(NplVirtualThread *vt, NplVal result, NplVal exception)
     npl_vthread_registry_remove_locked(vt);
     npl_vthread_sched_join_broadcast_locked();
     npl_vthread_sched_unlock();
+    /* A thread that armed an I/O wait and then died without parking still
+     * holds the armer's resource. */
+    release_io_lease(vt);
 }
 
 /* The saved-state/root module publishes a completed virtual thread without
@@ -180,6 +219,8 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
     vt->io_wait_armed = 0;
     vt->io_wait_cancelled = 0;
     vt->io_wait_registered = 0;
+    vt->io_wait_release = NULL;
+    vt->io_wait_release_context = NULL;
 
     NplVal value = boxed(vt);
     npl_gc_root(&value);
@@ -281,6 +322,7 @@ static NplVal raw_continuation(NplVal continuation)
 static void park_blocked(NplVirtualThread *vt)
 {
     int register_io = 0;
+    int abandoned = 0;
     intptr_t io_fd = 0;
     int io_events = 0;
     int io_timeout = 0;
@@ -312,6 +354,7 @@ static void park_blocked(NplVirtualThread *vt)
                               npl_fixnum(NPL_IO_RES_CLOSED));
         int count = npl_vthread_sched_ensure_locked();
         npl_vthread_sched_submit_locked(vt, vt->carrier_index % count);
+        abandoned = 1;
     } else if (vt->io_wait_armed) {
         io_fd = vt->io_wait_fd;
         io_events = vt->io_wait_events;
@@ -321,6 +364,9 @@ static void park_blocked(NplVirtualThread *vt)
     }
     npl_vthread_sched_unlock();
     CTX->logical_thread = NULL;
+    /* The wait never reaches the poller, so nothing else will release the
+     * armer's resource. */
+    if (abandoned) release_io_lease(vt);
     if (register_io)
         npl_io_poller_register_vthread(io_fd, io_events, io_timeout, vt);
 }
@@ -557,6 +603,10 @@ void npl_vthread_io_resume(NplVirtualThread *vt, int result)
         npl_vthread_sched_submit_locked(vt, vt->carrier_index % count);
     }
     npl_vthread_sched_unlock();
+    /* The wait is over, so the descriptor the armer was protecting no longer
+     * needs protecting. This runs on the completion path, on the poller's
+     * thread, and the poller is the last thing that could still touch it. */
+    release_io_lease(vt);
 }
 
 void npl_virtual_thread_set_carriers(int count)

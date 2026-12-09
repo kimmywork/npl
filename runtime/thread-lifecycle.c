@@ -392,6 +392,14 @@ static int terminated_ready(NplThread *self, void *data)
 
 NplVal npl_thread_terminate(NplVal value)
 {
+    if (tagged(value, BOX_VIRTUAL_THREAD)) {
+        /* Virtual threads have no forced cancellation of their own; what
+         * must happen is that one blocked on I/O stops blocking. Releasing
+         * its poller waiter resumes it with NPL_IO_RES_INTERRUPTED and drops
+         * the lease it held on the descriptor. */
+        npl_io_poller_wake_vthread((NplVirtualThread *)npl_header(value));
+        return npl_unspecified();
+    }
     NplThread *target = require_thread(value, "thread-terminate!");
     NplVal current = npl_thread_current_object();
     NplThread *self = (NplThread *)npl_header(current);
@@ -464,6 +472,13 @@ NplVal npl_thread_terminate(NplVal value)
 
 NplVal npl_thread_wake(NplVal value)
 {
+    if (tagged(value, BOX_VIRTUAL_THREAD)) {
+        /* A virtual thread parked on network I/O holds no NplThread, but
+         * interrupting it still has to reach the poller: complete its waiter
+         * with NPL_IO_RES_INTERRUPTED (-3) and re-queue it. */
+        npl_io_poller_wake_vthread((NplVirtualThread *)npl_header(value));
+        return npl_unspecified();
+    }
     NplThread *target = require_thread(value, "thread-interrupt!");
     npl_sched_lock_enter();
     if (target->state != NPL_THREAD_TERMINATED) {

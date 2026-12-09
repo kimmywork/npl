@@ -141,6 +141,14 @@ typedef struct NplVirtualThread {
     /* The waiter itself: parking on I/O allocates nothing, and completing
      * frees nothing. */
     NplIoWaiter io_waiter;
+    /* A resource the armer of this I/O wait holds until the wait ends -- a
+     * socket slot lease, so a concurrent close cannot close the descriptor
+     * underneath a wait that is armed but not yet registered. Runs exactly
+     * once: on resume, on the cancelled resume, or when the thread finishes
+     * with the wait still armed. Both fields are guarded by the scheduler
+     * lock. */
+    void (*io_wait_release)(void *context);
+    void *io_wait_release_context;
 } NplVirtualThread;
 
 typedef struct {
@@ -288,6 +296,11 @@ void npl_virtual_thread_defer_start(void);
 void npl_virtual_thread_run(void);
 void npl_virtual_thread_shutdown(void);
 void npl_vthread_io_resume(NplVirtualThread *vt, int result);
+/* Hand the current virtual thread a resource to release when its armed I/O
+ * wait ends. Returns 0 when there is no current virtual thread, in which
+ * case the caller still owns the resource. Any hook already attached is run
+ * first, so attaching twice never leaks the first one. */
+int npl_vthread_io_arm_lease(void (*release)(void *context), void *context);
 /* npl_io_fd_t is declared in io-poller.h, which cannot be included here
  * without a cycle; the poller descriptors are pointer-sized on every
  * supported platform. */

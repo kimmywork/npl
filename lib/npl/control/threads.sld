@@ -26,6 +26,7 @@
           (only (npl control time) time?)
           (only (npl thread)
                 current-thread thread? thread-start! thread-terminate!)
+          (only (npl thread virtual) virtual-thread?)
           (prefix (only (npl thread)
                         make-thread thread-yield!
                         thread-join! make-mutex mutex-lock! mutex-unlock!
@@ -153,22 +154,29 @@
         (values)))
 
     (define (thread-interrupt! target thunk)
-      (unless (thread? target)
-        (error "thread-interrupt!: expected a thread" target))
       (unless (procedure? thunk)
         (error "thread-interrupt!: expected a thunk" thunk))
-      (let* ((st (ensure-istate! target))
-             (qbox (istate-queue st)))
-        (let push ()
-          (let* ((old (atomic-box-ref qbox (memory-order acquire)))
-                 (cur (atomic-box-compare-and-swap!
-                        qbox old (cons thunk old)
-                        (memory-order acquire-release))))
-            (unless (eq? cur old) (push))))
-        (%thread-wake target)
-        (when (eq? target (current-thread))
-          (deliver-pending-interrupts!))
-        (values)))
+      (if (virtual-thread? target)
+          ;; A virtual thread has no interrupt queue and cannot run `thunk`
+          ;; in its own dynamic context; what it can receive is a wake. Any
+          ;; operation it is blocked on -- in particular an io-poller wait,
+          ;; which completes with NPL_IO_RES_INTERRUPTED (-3) and re-queues
+          ;; the thread -- is interrupted. `thunk` is not run.
+          (begin (%thread-wake target) (values))
+          (let* ((st (ensure-istate! target))
+                 (qbox (istate-queue st)))
+            (unless (thread? target)
+              (error "thread-interrupt!: expected a thread" target))
+            (let push ()
+              (let* ((old (atomic-box-ref qbox (memory-order acquire)))
+                     (cur (atomic-box-compare-and-swap!
+                            qbox old (cons thunk old)
+                            (memory-order acquire-release))))
+                (unless (eq? cur old) (push))))
+            (%thread-wake target)
+            (when (eq? target (current-thread))
+              (deliver-pending-interrupts!))
+            (values))))
 
     (define-record-type mv-box
       (make-mv-box vals)

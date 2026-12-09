@@ -44,6 +44,11 @@ void npl_io_poller_wake_thread(void *thread_ptr);
  * network I/O instead of leaving it suspended. */
 void npl_io_poller_wake_vthread(struct NplVirtualThread *vt);
 
+/* The argument checks the primitives below apply, for a caller that reaches
+ * the poller through a socket handle and must reject the same inputs. */
+int npl_io_require_events(NplVal value, const char *who);
+int npl_io_require_timeout(NplVal value, const char *who);
+
 /* Scheme-callable primitives for (npl net). */
 NplVal npl_io_arm_wait(NplVal fd_val, NplVal events_val, NplVal timeout_ms_val);
 NplVal npl_io_wait_native_prim(NplVal fd_val, NplVal events_val,

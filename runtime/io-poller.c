@@ -49,6 +49,7 @@
 #include "io-fd-table.h"
 #include "io-waiter.h"
 #include "thread-sched.h"
+#include "virtual-thread-sched.h"
 #include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -578,6 +579,10 @@ static void *poller_main(void *arg)
 static void poller_start_once(void)
 {
     NplIoPoller *p = &g_poller;
+    /* npl_io_poller_shutdown leaves p->shutdown set so the old thread stops;
+     * a restarted poller must not inherit that, or its very first loop
+     * iteration breaks out and every later wait returns immediately. */
+    p->shutdown = 0;
     npl_io_fd_table_init(&p->fds);
     npl_io_deadline_heap_init(&p->deadlines);
 #ifdef _WIN32
@@ -644,6 +649,7 @@ void npl_io_poller_shutdown(void)
      * npl_io_poller_init start a fresh poller instead of handing back the
      * dead one pthread_once already ran. */
     poller_cleanup_resources(p);
+    p->shutdown = 0;
     g_poller_once = (pthread_once_t)PTHREAD_ONCE_INIT;
 }
 
@@ -803,7 +809,10 @@ static int require_io_int(NplVal value, const char *who, const char *what)
     return (int)raw;
 }
 
-static int require_io_events(NplVal value, const char *who)
+/* Exported so a caller that reaches the poller through a socket handle
+ * validates its arguments exactly as the primitives below do, instead of
+ * casting a 62-bit fixnum to int and parking on an empty events mask. */
+int npl_io_require_events(NplVal value, const char *who)
 {
     int events = require_io_int(value, who, "expected fixnum events");
     if (events == 0 || (events & ~(NPL_IO_READ | NPL_IO_WRITE)) != 0)
@@ -811,7 +820,7 @@ static int require_io_events(NplVal value, const char *who)
     return events;
 }
 
-static int require_io_timeout(NplVal value, const char *who)
+int npl_io_require_timeout(NplVal value, const char *who)
 {
     if (npl_is_false(value)) return -1;
     return require_io_int(value, who, "expected fixnum or #f timeout");
@@ -821,16 +830,21 @@ NplVal npl_io_arm_wait(NplVal fd_val, NplVal events_val, NplVal timeout_ms_val)
 {
     if (!npl_is_fixnum(fd_val))
         npl_primitive_error("io-arm-wait", "expected fixnum fd", fd_val);
-    int events = require_io_events(events_val, "io-arm-wait");
-    int timeout_ms = require_io_timeout(timeout_ms_val, "io-arm-wait");
+    int events = npl_io_require_events(events_val, "io-arm-wait");
+    int timeout_ms = npl_io_require_timeout(timeout_ms_val, "io-arm-wait");
     NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
-    if (vt) {
-        vt->io_wait_fd = (intptr_t)npl_fixnum_value(fd_val);
-        vt->io_wait_events = events;
-        vt->io_wait_timeout_ms = timeout_ms;
-        vt->io_wait_armed = 1;
-        vt->io_wait_cancelled = 0;
-    }
+    if (!vt) return npl_unspecified();
+    /* Written under the scheduler lock because
+     * npl_vthread_registry_cancel_armed_io_locked reads these fields under
+     * it, from another thread, to find a thread that armed a wait on a
+     * descriptor that is being closed. */
+    npl_vthread_sched_lock();
+    vt->io_wait_fd = (intptr_t)npl_fixnum_value(fd_val);
+    vt->io_wait_events = events;
+    vt->io_wait_timeout_ms = timeout_ms;
+    vt->io_wait_armed = 1;
+    vt->io_wait_cancelled = 0;
+    npl_vthread_sched_unlock();
     return npl_unspecified();
 }
 
@@ -839,8 +853,8 @@ NplVal npl_io_wait_native_prim(NplVal fd_val, NplVal events_val,
 {
     if (!npl_is_fixnum(fd_val))
         npl_primitive_error("io-wait-native", "expected fixnum fd", fd_val);
-    int events = require_io_events(events_val, "io-wait-native");
-    int timeout_ms = require_io_timeout(timeout_ms_val, "io-wait-native");
+    int events = npl_io_require_events(events_val, "io-wait-native");
+    int timeout_ms = npl_io_require_timeout(timeout_ms_val, "io-wait-native");
     int res = npl_io_poller_wait_native(
         (npl_io_fd_t)npl_fixnum_value(fd_val), events, timeout_ms);
     return npl_fixnum(res);

@@ -10,7 +10,10 @@
           socket-read-exact socket-read-line
           socket-close socket-shutdown
           udp-open udp-bind! udp-local-port
-          udp-send-to udp-receive-from udp-close)
+          udp-send-to udp-receive-from udp-close
+          ;; Diagnostic: sockets whose slot has not been closed and drained.
+          ;; A leaked wait lease keeps one alive, so this must return to 0.
+          net-open-socket-count)
   (import (scheme base)
           (scheme case-lambda)
           (npl thread virtual))
@@ -53,6 +56,10 @@
       "npl_net_shutdown")
     (define-c-primitive (%net-close (id any)) any
       "npl_net_close")
+    ;; define-c-primitive needs at least one parameter, so the diagnostic
+    ;; takes an ignored argument.
+    (define-c-primitive (net-open-socket-count (ignored any)) any
+      "npl_net_open_socket_count")
     (define-c-primitive (%net-udp-open (ipv6 any)) any
       "npl_net_udp_open")
     (define-c-primitive (%net-udp-bind (id any) (host any) (port any)) any

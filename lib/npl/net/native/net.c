@@ -52,6 +52,10 @@ typedef int os_sock_t;
 typedef struct {
     os_sock_t fd;
     uint64_t gen;
+    /* Its own table index, so a lease can be released from the slot pointer
+     * alone: a virtual thread's armed wait outlives the call that armed it,
+     * and the handle it was armed from is not available there. */
+    int idx;
     int active_ops;
     int closing;
     int family;
@@ -169,6 +173,7 @@ static int64_t slot_alloc(os_sock_t fd, int family, int is_udp)
     slot->gen = gen;
     for (int i = 1; i < g_slots_cap; i++) {
         if (!g_slots[i]) {
+            slot->idx = i;
             g_slots[i] = slot;
             pthread_mutex_unlock(&g_net_lock);
             return NET_MAKE_HANDLE(gen, i);
@@ -192,12 +197,17 @@ static int64_t slot_alloc(os_sock_t fd, int family, int is_udp)
     g_slots = grown;
     g_slots_cap = new_cap;
     int idx = old_cap > 0 ? old_cap : 1;
+    slot->idx = idx;
     g_slots[idx] = slot;
     pthread_mutex_unlock(&g_net_lock);
     return NET_MAKE_HANDLE(gen, idx);
 }
 
-static NplNetSlot *slot_acquire(int64_t handle, const char *who)
+/* Take a lease on `handle`'s slot without raising. Returns 0 when the socket
+ * is closed, closing, or the handle is stale: a waiter has to learn "closed"
+ * as a value, never as an exception, because the socket can be closed between
+ * the moment a caller decides to wait and the moment it does. */
+static int slot_try_acquire(int64_t handle, NplNetSlot **out)
 {
     int idx = NET_HANDLE_IDX(handle);
     uint64_t gen = NET_HANDLE_GEN(handle);
@@ -205,28 +215,46 @@ static NplNetSlot *slot_acquire(int64_t handle, const char *who)
     if (handle <= 0 || idx <= 0 || idx >= g_slots_cap || !g_slots[idx] ||
         g_slots[idx]->gen != gen || g_slots[idx]->closing) {
         pthread_mutex_unlock(&g_net_lock);
-        npl_primitive_error(who, "socket is closed or invalid", npl_fixnum(handle));
+        return 0;
     }
     NplNetSlot *s = g_slots[idx];
     s->active_ops++;
     pthread_mutex_unlock(&g_net_lock);
+    *out = s;
+    return 1;
+}
+
+static NplNetSlot *slot_acquire(int64_t handle, const char *who)
+{
+    NplNetSlot *s = NULL;
+    if (!slot_try_acquire(handle, &s))
+        npl_primitive_error(who, "socket is closed or invalid", npl_fixnum(handle));
     return s;
 }
 
-static void slot_release(int64_t handle, NplNetSlot *s)
+/* Drop one lease. The OS close happens here, and only once the last lease is
+ * gone, so a descriptor can never be closed and handed to an unrelated socket
+ * while something is still waiting on it. */
+static void slot_release(NplNetSlot *s)
 {
-    int idx = NET_HANDLE_IDX(handle);
     os_sock_t to_close = OS_INVALID_SOCK;
     pthread_mutex_lock(&g_net_lock);
     s->active_ops--;
     if (s->closing && s->active_ops == 0) {
         to_close = s->fd;
-        if (idx > 0 && idx < g_slots_cap && g_slots[idx] == s)
-            g_slots[idx] = NULL;
+        if (s->idx > 0 && s->idx < g_slots_cap && g_slots[s->idx] == s)
+            g_slots[s->idx] = NULL;
         free(s);
     }
     pthread_mutex_unlock(&g_net_lock);
     if (to_close != OS_INVALID_SOCK) OS_CLOSESOCK(to_close);
+}
+
+/* npl_cleanup_push takes void (*)(void *), and a lease can outlive the frame
+ * that took it, so the release is reachable through the slot pointer alone. */
+static void slot_release_cleanup(void *arg)
+{
+    slot_release((NplNetSlot *)arg);
 }
 
 static char *require_cstr(NplVal v, const char *who)
@@ -411,7 +439,7 @@ NplVal npl_net_tcp_connect_finish(NplVal id_val)
     socklen_t len = sizeof(err);
 #endif
     int rc = getsockopt(s->fd, SOL_SOCKET, SO_ERROR, (char *)&err, &len);
-    slot_release(id, s);
+    slot_release(s);
     if (rc != 0 || err != 0)
         npl_primitive_error("tcp-connect", "async connect failed",
                             npl_fixnum(err ? err : net_last_err()));
@@ -429,7 +457,7 @@ NplVal npl_net_tcp_accept(NplVal id_val)
         if (client == OS_INVALID_SOCK) err = net_last_err();
     } while (client == OS_INVALID_SOCK && is_eintr(err));
     int family = s->family;
-    slot_release(id, s);
+    slot_release(s);
     if (client == OS_INVALID_SOCK) {
         if (is_would_block(err)) return sym_would_block();
         npl_primitive_error("tcp-accept", "accept failed", npl_fixnum(err));
@@ -457,7 +485,7 @@ NplVal npl_net_local_port(NplVal id_val)
     socklen_t len = sizeof(ss);
 #endif
     int rc = getsockname(s->fd, (struct sockaddr *)&ss, &len);
-    slot_release(id, s);
+    slot_release(s);
     if (rc != 0)
         npl_primitive_error("tcp-local-port", "getsockname failed", id_val);
     int port = 0;
@@ -504,7 +532,7 @@ NplVal npl_net_recv(NplVal id_val, NplVal bv_val, NplVal start_val, NplVal len_v
 #endif
         if (n < 0) err = net_last_err();
     } while (n < 0 && is_eintr(err));
-    slot_release(id, s);
+    slot_release(s);
 
     if (n < 0) {
         if (is_would_block(err)) return sym_would_block();
@@ -540,7 +568,7 @@ NplVal npl_net_send(NplVal id_val, NplVal bv_val, NplVal start_val, NplVal len_v
 #endif
         if (n < 0) err = net_last_err();
     } while (n < 0 && is_eintr(err));
-    slot_release(id, s);
+    slot_release(s);
 
     if (n < 0) {
         if (is_would_block(err)) return sym_would_block();
@@ -558,37 +586,39 @@ NplVal npl_net_shutdown(NplVal id_val, NplVal how_val)
     else if (how_code == 1) how = OS_SHUT_WR;
     NplNetSlot *s = slot_acquire(id, "socket-shutdown");
     (void)shutdown(s->fd, how);
-    slot_release(id, s);
+    slot_release(s);
     return npl_unspecified();
 }
 
-/* The descriptor of `handle` while its slot is still open, or 0. Never
- * raises: a waiter must learn "closed" as a value, not as an exception. */
-static int slot_fd_if_open(int64_t handle, npl_io_fd_t *out)
-{
-    int idx = NET_HANDLE_IDX(handle);
-    uint64_t gen = NET_HANDLE_GEN(handle);
-    int open = 0;
-    pthread_mutex_lock(&g_net_lock);
-    if (handle > 0 && idx > 0 && idx < g_slots_cap && g_slots[idx] &&
-        g_slots[idx]->gen == gen && !g_slots[idx]->closing) {
-        *out = (npl_io_fd_t)g_slots[idx]->fd;
-        open = 1;
-    }
-    pthread_mutex_unlock(&g_net_lock);
-    return open;
-}
-
 /* Arm the current virtual thread's I/O wait on a socket handle. Returns 0
- * when armed and -1 when the socket is already closed, so a caller never
- * arms a wait against a descriptor that has been closed or reused. */
+ * when armed and NPL_IO_RES_CLOSED when the socket is already closed, so a
+ * caller never arms a wait against a descriptor that has been closed.
+ *
+ * The lease is taken here and handed to the virtual thread, which releases it
+ * when the wait completes, is cancelled, or is abandoned. Without it, a close
+ * landing between this call and the moment the thread parks could run
+ * OS_CLOSESOCK and hand the descriptor to an unrelated socket before the
+ * poller registers it. */
 NplVal npl_net_io_arm_wait(NplVal id_val, NplVal events_val,
                            NplVal timeout_ms_val)
 {
     int64_t id = require_handle(id_val, "socket-wait");
-    npl_io_fd_t fd;
-    if (!slot_fd_if_open(id, &fd)) return npl_fixnum(NPL_IO_RES_CLOSED);
-    (void)npl_io_arm_wait(npl_fixnum((int64_t)fd), events_val, timeout_ms_val);
+    NplNetSlot *s = NULL;
+    if (!slot_try_acquire(id, &s)) return npl_fixnum(NPL_IO_RES_CLOSED);
+    /* Covers the argument validation below: an invalid events mask or timeout
+     * raises, and the lease must not survive it. */
+    npl_cleanup_push(slot_release_cleanup, s);
+    (void)npl_io_arm_wait(npl_fixnum((int64_t)s->fd), events_val,
+                          timeout_ms_val);
+    if (!npl_vthread_io_arm_lease(slot_release_cleanup, s)) {
+        /* No virtual thread to own the wait, so nothing was armed and there
+         * is nobody to release the lease later. */
+        npl_cleanup_pop();
+        slot_release(s);
+        return npl_fixnum(NPL_IO_RES_ERROR);
+    }
+    /* The virtual thread owns the lease from here. */
+    npl_cleanup_pop();
     return npl_fixnum(0);
 }
 
@@ -599,16 +629,36 @@ NplVal npl_net_io_arm_wait(NplVal id_val, NplVal events_val,
 NplVal npl_net_io_wait(NplVal id_val, NplVal events_val, NplVal timeout_ms_val)
 {
     int64_t id = require_handle(id_val, "socket-wait");
-    npl_io_fd_t fd;
-    if (!slot_fd_if_open(id, &fd)) return npl_fixnum(NPL_IO_RES_CLOSED);
-    NplNetSlot *s = slot_acquire(id, "socket-wait");
-    int events = npl_is_fixnum(events_val)
-                     ? (int)npl_fixnum_value(events_val) : 0;
-    int timeout_ms = npl_is_false(timeout_ms_val)
-                         ? -1 : (int)npl_fixnum_value(timeout_ms_val);
-    int res = npl_io_poller_wait_native(fd, events, timeout_ms);
-    slot_release(id, s);
+    /* Validated before the lease is taken, and with the poller's own range
+     * checks: a 62-bit fixnum cast to int turns 2^32 into 0, which reads as
+     * "register nothing" for an events mask and parks this thread forever. */
+    int events = npl_io_require_events(events_val, "socket-wait");
+    int timeout_ms = npl_io_require_timeout(timeout_ms_val, "socket-wait");
+    NplNetSlot *s = NULL;
+    if (!slot_try_acquire(id, &s)) return npl_fixnum(NPL_IO_RES_CLOSED);
+    /* npl_io_poller_wait_native polls a safepoint at both ends, and a
+     * thread-terminate! can longjmp out of that poll. Without the cleanup the
+     * lease would never be released, so a closed socket would keep its
+     * descriptor open forever. */
+    npl_cleanup_push(slot_release_cleanup, s);
+    int res = npl_io_poller_wait_native((npl_io_fd_t)s->fd, events, timeout_ms);
+    npl_cleanup_pop();
+    slot_release(s);
     return npl_fixnum(res);
+}
+
+/* Slots that have not been closed and drained. A lease that is never released
+ * keeps its slot alive, so this is how a leaked lease becomes visible: the
+ * count must return to zero once every socket is closed. */
+NplVal npl_net_open_socket_count(NplVal ignored)
+{
+    (void)ignored;   /* the primitive form requires a parameter */
+    size_t count = 0;
+    pthread_mutex_lock(&g_net_lock);
+    for (int i = 1; i < g_slots_cap; i++)
+        if (g_slots[i]) count++;
+    pthread_mutex_unlock(&g_net_lock);
+    return npl_fixnum((int64_t)count);
 }
 
 NplVal npl_net_close(NplVal id_val)
@@ -644,7 +694,7 @@ NplVal npl_net_close(NplVal id_val)
         npl_vthread_cancel_armed_io((npl_io_fd_t)fd_to_cancel);
     }
     if (slot_held)
-        slot_release(handle, slot_held);
+        slot_release(slot_held);
     return npl_unspecified();
 }
 
@@ -681,7 +731,7 @@ NplVal npl_net_udp_bind(NplVal id_val, NplVal host_val, NplVal port_val)
             break;
         }
     }
-    slot_release(id, s);
+    slot_release(s);
     npl_cleanup_pop();
     freeaddrinfo(res);
     if (!ok)
@@ -733,7 +783,7 @@ NplVal npl_net_udp_send_to(NplVal id_val, NplVal bv_val, NplVal start_val,
         } while (n < 0 && is_eintr(err));
         break;
     }
-    slot_release(id, s);
+    slot_release(s);
     npl_cleanup_pop();
     freeaddrinfo(res);
 
@@ -775,7 +825,7 @@ NplVal npl_net_udp_recv_from(NplVal id_val, NplVal bv_val,
 #endif
         if (n < 0) err = net_last_err();
     } while (n < 0 && is_eintr(err));
-    slot_release(id, s);
+    slot_release(s);
 
     if (n < 0) {
         if (is_would_block(err)) return sym_would_block();

@@ -3,7 +3,9 @@
 (import (scheme base)
         (npl test)
         (npl net)
-        (npl thread virtual))
+        (npl thread)
+        (npl thread virtual)
+        (only (npl control threads) thread-interrupt!))
 
 (test-begin "npl-net")
 
@@ -92,6 +94,174 @@
             (udp-close rx)
             (udp-close tx)
             (list ok-rx ok-port (utf8->string bv))))))))
+
+
+;; Concurrent wait / close / terminate.
+;;
+;; A waiter holds a lease on the socket's slot from the moment it arms until
+;; its wait ends, so a close landing in the arm-to-park window must not be able
+;; to close the descriptor and hand it to an unrelated socket, and a
+;; thread-terminate! that longjmps out of the poller's safepoint poll must not
+;; leak the lease. Both failure modes are silent -- a leaked lease keeps a
+;; descriptor open forever -- so this drives the three paths repeatedly and
+;; requires every wait to come back instead of hanging.
+
+(define (make-connected-pair)
+  (let* ((srv (tcp-listen "127.0.0.1" 0))
+         (port (tcp-local-port srv))
+         (cli (tcp-connect "127.0.0.1" port))
+         (conn (tcp-accept srv)))
+    (values srv cli conn)))
+
+;; A virtual thread parked on network I/O must be reachable by
+;; thread-interrupt! / thread-terminate!: the poller waiter is completed with
+;; NPL_IO_RES_INTERRUPTED (-3) and the thread is re-queued, which makes the
+;; wait raise "socket-read: interrupted" instead of hanging, and releases the
+;; socket lease.
+(define (vthread-io-wake-test wake!)
+  (call-with-values make-connected-pair
+    (lambda (srv cli conn)
+      (let ((done #f)
+            (how 'not-done))
+        (let ((vt (make-virtual-thread
+                    (lambda ()
+                      (guard (e (#t (set! how
+                                          (if (error-object? e)
+                                              (error-object-message e)
+                                              'non-error))))
+                        (socket-read-line cli)
+                        (set! how 'read))
+                      (set! done #t))
+                    'waiter)))
+          (virtual-thread-start! vt)
+          ;; Let the thread arm and park on read.
+          (thread-sleep! 0.3)
+          (wake! vt)
+          (let loop ((tries 0))
+            (if (or done (> tries 100))
+                #f
+                (begin (thread-sleep! 0.02) (loop (+ tries 1)))))
+          (let ((result (list done how)))
+            ;; Release everything; only join once we know it is finished.
+            (socket-close cli)
+            (socket-close conn)
+            (tcp-close srv)
+            (if done (virtual-thread-join! vt) 'still-blocked)
+            result))))))
+
+(test-equal "vthread-io-thread-terminate!"
+  '(#t "socket-read: interrupted")
+  (vthread-io-wake-test thread-terminate!))
+
+(test-equal "vthread-io-thread-interrupt!"
+  '(#t "socket-read: interrupted")
+  (vthread-io-wake-test
+   (lambda (vt) (thread-interrupt! vt (lambda () (values))))))
+
+;; A virtual thread blocked in socket-read-line, closed from under it.
+(test-equal "vthread-wait-then-close"
+  '(20 20)
+  (let loop ((i 0) (finished 0))
+    (if (= i 20)
+        (list finished i)
+        (call-with-values make-connected-pair
+          (lambda (srv cli conn)
+            (let ((vt (make-virtual-thread
+                      (lambda ()
+                        (guard (e (#t 'closed))
+                          (socket-read-line cli)
+                          'read))
+                      'waiter)))
+            (virtual-thread-start! vt)
+            ;; Vary the delay so the close lands before the arm, between the
+            ;; arm and the park, and after the wait is registered.
+            (thread-sleep! (* 0.002 (modulo i 5)))
+            (socket-close cli)
+            (let ((outcome (virtual-thread-join! vt)))
+              (socket-close conn)
+              (tcp-close srv)
+              (loop (+ i 1)
+                    (if (eq? outcome 'closed) (+ finished 1) finished)))))))))
+
+;; The lease has to come back when the wait ends, not when the thread
+;; finishes: a long-lived virtual thread that waits on many sockets would
+;; otherwise hold every one of those descriptors open until it terminates.
+;; The thread here stays alive on a second socket, so the count is observed
+;; while it is still running.
+(test-equal "vthread-lease-released-on-resume"
+  '(2 slept)
+  (call-with-values make-connected-pair
+    (lambda (srv cli conn)
+      (let ((vt (make-virtual-thread
+                  (lambda ()
+                    (guard (e (#t 'closed))
+                      (socket-read-line cli)
+                      'read)
+                    ;; Stay alive without arming another I/O wait, and for
+                    ;; longer than the settle loop below: a lease released
+                    ;; only at termination, or only by the next arm, would
+                    ;; still be held when the count is read.
+                    (virtual-thread-sleep! 3)
+                    'slept)
+                  'waiter)))
+        (virtual-thread-start! vt)
+        ;; Let the thread arm and park first: a close that lands before the
+        ;; arm finds no lease to hold, which would make this test pass even if
+        ;; the lease were never released.
+        (thread-sleep! 0.3)
+        (socket-close cli)
+        ;; srv and conn are still open, so the count settles at 2 once the
+        ;; closed socket's lease comes back.
+        (let ((settled
+                (let loop ((tries 0))
+                  (let ((n (net-open-socket-count #f)))
+                    (if (or (= n 2) (> tries 50))
+                        n
+                        (begin (thread-sleep! 0.02) (loop (+ tries 1))))))))
+          (socket-close conn)
+          (tcp-close srv)
+          (list settled (virtual-thread-join! vt)))))))
+
+;; A native thread blocked in socket-read-line, terminated mid-wait: the
+;; poller wakes it, its post-wait safepoint poll longjmps, and the lease has
+;; to come back through the cleanup landing.
+(test-equal "native-wait-then-terminate"
+  '(10 10)
+  (let loop ((i 0) (finished 0))
+    (if (= i 10)
+        (list finished i)
+        (call-with-values make-connected-pair
+          (lambda (srv cli conn)
+            (let ((th (make-thread
+                      (lambda ()
+                        (guard (e (#t 'raised))
+                          (socket-read-line cli)
+                          'read))
+                      'waiter)))
+              (thread-start! th)
+              (thread-terminate! th)
+              ;; Joining a terminated thread raises terminated-thread-exception;
+              ;; the timeout value is what a wait that never came back would
+              ;; give, and that is the failure this is looking for.
+              (let ((outcome (guard (e ((terminated-thread-exception? e)
+                                        'terminated)
+                                       (#t 'raised))
+                                (thread-join! th 2 (lambda () 'timeout)))))
+                (socket-close cli)
+                (socket-close conn)
+                (tcp-close srv)
+                (loop (+ i 1)
+                      (if (eq? outcome 'terminated)
+                          (+ finished 1)
+                          finished)))))))))
+
+;; Every wait above ended -- by readiness, by a close, or by a terminate -- so
+;; every socket lease must have come back. A lease that leaked on the
+;; terminate path, where the poller's safepoint poll longjmps out of the wait,
+;; would keep its slot alive here.
+(test-equal "no-socket-lease-leaked"
+  0
+  (net-open-socket-count #f))
 
 (test-end "npl-net")
 (finish-tests "npl-net")
