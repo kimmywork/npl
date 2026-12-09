@@ -1,0 +1,6 @@
+name = "npl-formal"
+version = "0.1.0"
+defaultTargets = ["NplFormal"]
+
+[[lean_lib]]
+name = "NplFormal"
