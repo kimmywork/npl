@@ -175,220 +175,47 @@ else()
   install(TARGETS npl_runtime_shared LIBRARY DESTINATION lib/npl)
 endif()
 
-# C-only harnesses have no generated IL, so they must supply the two data
-# slots the generated executable normally defines.  Do NOT link this into
-# npl_runtime itself: generated programs define the same symbols.
-add_executable(gc_stress
-  ${RUNTIME_SRC_DIR}/gc_stress.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(gc_stress PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(gc_stress PRIVATE npl_runtime)
-target_compile_options(gc_stress PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(gc_stress PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+# C-only harnesses live under tests/runtime/ and have no generated IL, so they
+# supply standalone-slots.c.  Do NOT link standalone-slots.c into npl_runtime
+# itself: generated programs define the same symbols.
+set(RUNTIME_TEST_DIR ${CMAKE_SOURCE_DIR}/tests/runtime)
 
-add_executable(numeric_stress
-  ${RUNTIME_SRC_DIR}/numeric_stress.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(numeric_stress PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(numeric_stress PRIVATE npl_runtime)
-target_compile_options(numeric_stress PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(numeric_stress PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+function(npl_add_runtime_test target_name source_file)
+  add_executable(${target_name}
+    ${RUNTIME_TEST_DIR}/${source_file}
+    ${RUNTIME_SRC_DIR}/standalone-slots.c
+  )
+  target_include_directories(${target_name} PRIVATE ${RUNTIME_SRC_DIR})
+  target_link_libraries(${target_name} PRIVATE npl_runtime)
+  target_compile_options(${target_name} PRIVATE
+    -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
+  set_target_properties(${target_name} PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+endfunction()
 
-# T1 acceptance: native TLS current context, per-thread stack limits and
-# dynamic state, explicit attach/detach, and GC visibility of all roots.
-add_executable(thread_test
-  ${RUNTIME_SRC_DIR}/thread_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(thread_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(thread_test PRIVATE npl_runtime)
-target_compile_options(thread_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(thread_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-# T4-D acceptance: concurrent parameterization cell creation, ordinary
-# snapshot sharing, legacy clone/setter synchronization and forced GC.
-add_executable(parameter_test
-  ${RUNTIME_SRC_DIR}/parameter_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(parameter_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(parameter_test PRIVATE npl_runtime)
-target_compile_options(parameter_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2)
-set_target_properties(parameter_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-# Localization topology and uncaptured extent reclamation.
-add_executable(parameter_integrity_test
-  ${RUNTIME_SRC_DIR}/parameter_integrity_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c)
-target_link_libraries(parameter_integrity_test PRIVATE npl_runtime)
-target_compile_options(parameter_integrity_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -O2)
-set_target_properties(parameter_integrity_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-# T2 acceptance: SRFI 18 heap objects, predicates, time, exceptions, and
-# GC visibility of the rooted current-thread object.
-add_executable(thread_object_test
-  ${RUNTIME_SRC_DIR}/thread_object_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(thread_object_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(thread_object_test PRIVATE npl_runtime)
-target_compile_options(thread_object_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(thread_object_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-# T2 acceptance: 1:1 pthread start/join, timeout, cooperative termination,
-# mutex and condition-variable operations.
-add_executable(thread_lifecycle_test
-  ${RUNTIME_SRC_DIR}/thread_lifecycle_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(thread_lifecycle_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(thread_lifecycle_test PRIVATE npl_runtime)
-target_compile_options(thread_lifecycle_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(thread_lifecycle_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-# T1.3 acceptance: a blocking libc call publishes its context for GC.
-add_executable(blocking_io_test
-  ${RUNTIME_SRC_DIR}/blocking_io_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(blocking_io_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(blocking_io_test PRIVATE npl_runtime)
-target_compile_options(blocking_io_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(blocking_io_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-# T1.3 acceptance: shared-object lock under concurrent mutation + GC.
-add_executable(shared_lock_test
-  ${RUNTIME_SRC_DIR}/shared_lock_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(shared_lock_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(shared_lock_test PRIVATE npl_runtime)
-target_compile_options(shared_lock_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(shared_lock_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-# T1.3 acceptance: multiple mutators, world-stop park/resume, scanning of
-# parked threads' C stacks and register snapshots, cancellation, blocking.
-add_executable(safepoint_test
-  ${RUNTIME_SRC_DIR}/safepoint_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(safepoint_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(safepoint_test PRIVATE npl_runtime)
-target_compile_options(safepoint_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(safepoint_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-# T2b acceptance: one-shot scheduler continuation, N virtual threads on one
-# carrier, dynamic-state isolation and GC survival of suspended tokens.
-add_executable(diag_test
-  ${RUNTIME_SRC_DIR}/diag_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(diag_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(diag_test PRIVATE npl_runtime)
-target_compile_options(diag_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter
-  -fno-omit-frame-pointer
-)
-set_target_properties(diag_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime
-)
-
-add_executable(virtual_thread_test
-  ${RUNTIME_SRC_DIR}/virtual_thread_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(virtual_thread_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(virtual_thread_test PRIVATE npl_runtime)
-target_compile_options(virtual_thread_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(virtual_thread_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-# T3 acceptance: SRFI 230 object identity, CAS old-value results, pair
-# snapshots, fixed-point counter histories, publication and GC barriers.
-add_executable(atomic_test
-  ${RUNTIME_SRC_DIR}/atomic_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(atomic_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(atomic_test PRIVATE npl_runtime)
-target_compile_options(atomic_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2)
-set_target_properties(atomic_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-# T3-D measurement probe: locked reference vs weak-order scalar fast paths.
-add_executable(atomic_bench
-  ${RUNTIME_SRC_DIR}/atomic_bench.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(atomic_bench PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(atomic_bench PRIVATE npl_runtime)
-target_compile_options(atomic_bench PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2)
-set_target_properties(atomic_bench PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-add_executable(io_poller_test
-  ${RUNTIME_SRC_DIR}/io_poller_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(io_poller_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(io_poller_test PRIVATE npl_runtime)
-target_compile_options(io_poller_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(io_poller_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-add_executable(hardening_test
-  ${RUNTIME_SRC_DIR}/hardening_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(hardening_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(hardening_test PRIVATE npl_runtime)
-target_compile_options(hardening_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(hardening_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
-
-add_executable(pbt_runtime_test
-  ${RUNTIME_SRC_DIR}/pbt_runtime_test.c
-  ${RUNTIME_SRC_DIR}/standalone-slots.c
-)
-target_include_directories(pbt_runtime_test PRIVATE ${RUNTIME_SRC_DIR})
-target_link_libraries(pbt_runtime_test PRIVATE npl_runtime)
-target_compile_options(pbt_runtime_test PRIVATE
-  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
-set_target_properties(pbt_runtime_test PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+npl_add_runtime_test(gc_stress               gc_stress.c)
+npl_add_runtime_test(numeric_stress          numeric_stress.c)
+npl_add_runtime_test(thread_test             thread_test.c)
+npl_add_runtime_test(parameter_test          parameter_test.c)
+npl_add_runtime_test(parameter_integrity_test parameter_integrity_test.c)
+npl_add_runtime_test(thread_object_test      thread_object_test.c)
+npl_add_runtime_test(thread_lifecycle_test   thread_lifecycle_test.c)
+npl_add_runtime_test(blocking_io_test        blocking_io_test.c)
+npl_add_runtime_test(shared_lock_test        shared_lock_test.c)
+npl_add_runtime_test(safepoint_test          safepoint_test.c)
+npl_add_runtime_test(diag_test               diag_test.c)
+npl_add_runtime_test(virtual_thread_test     virtual_thread_test.c)
+npl_add_runtime_test(atomic_test             atomic_test.c)
+npl_add_runtime_test(atomic_bench            atomic_bench.c)
+npl_add_runtime_test(io_poller_test          io_poller_test.c)
+npl_add_runtime_test(hardening_test          hardening_test.c)
+npl_add_runtime_test(pbt_runtime_test        pbt_runtime_test.c)
 
 # P0 acceptance: late-loaded native package shares one registry, heap, and TLS
 # context across executable, runtime, and dlopen'd plugin (shared & static).
 if(NOT WIN32)
   add_library(late_dlopen_plugin SHARED
-    ${RUNTIME_SRC_DIR}/late_dlopen_plugin.c
+    ${RUNTIME_TEST_DIR}/late_dlopen_plugin.c
   )
   target_include_directories(late_dlopen_plugin PRIVATE ${RUNTIME_SRC_DIR})
   target_compile_options(late_dlopen_plugin PRIVATE
@@ -400,7 +227,7 @@ if(NOT WIN32)
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
 
   add_executable(late_dlopen_test_shared
-    ${RUNTIME_SRC_DIR}/late_dlopen_test.c
+    ${RUNTIME_TEST_DIR}/late_dlopen_test.c
     ${RUNTIME_SRC_DIR}/standalone-slots.c
   )
   target_include_directories(late_dlopen_test_shared PRIVATE ${RUNTIME_SRC_DIR})
@@ -412,7 +239,7 @@ if(NOT WIN32)
     BUILD_RPATH "${CMAKE_BINARY_DIR}/runtime")
 
   add_executable(late_dlopen_test_static
-    ${RUNTIME_SRC_DIR}/late_dlopen_test.c
+    ${RUNTIME_TEST_DIR}/late_dlopen_test.c
     ${RUNTIME_SRC_DIR}/standalone-slots.c
   )
   target_include_directories(late_dlopen_test_static PRIVATE ${RUNTIME_SRC_DIR})

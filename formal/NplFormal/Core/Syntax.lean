@@ -1,3 +1,5 @@
+import NplFormal.Core.TagDefs
+
 /-!
 # NPL core syntax
 
@@ -59,35 +61,35 @@ inductive Code where
   deriving DecidableEq, Repr
 
 def Code.value : Code → Int
-  | .symbol => 100
-  | .string => 101
-  | .char => 102
-  | .vector => 103
-  | .bytevector => 104
-  | .unquoteSplicing => 105
-  | .boolTrue => 108
-  | .boolFalse => 109
-  | .unspecified => 110
-  | .define => 200
-  | .quote => 204
-  | .keyword => 205
-  | .defineFunction => 211
-  | .lambda => 212
-  | .ite => 213
-  | .letb => 214
-  | .begin => 216
-  | .setb => 217
-  | .directFunction => 218
-  | .directLambda => 219
-  | .letStar => 220
-  | .letrec => 221
-  | .letrecStar => 222
-  | .directCall => 223
-  | .continuation => 224
-  | .withContinuationMark => 225
-  | .tailContinuationMark => 227
-  | .tailApplication => 228
-  | .variadicFormals => 230
+  | .symbol => TagDefs.symbol
+  | .string => TagDefs.string
+  | .char => TagDefs.char
+  | .vector => TagDefs.vector
+  | .bytevector => TagDefs.bytevector
+  | .unquoteSplicing => TagDefs.unquoteSplicing
+  | .boolTrue => TagDefs.boolTrue
+  | .boolFalse => TagDefs.boolFalse
+  | .unspecified => TagDefs.unspecified
+  | .define => TagDefs.define
+  | .quote => TagDefs.quote
+  | .keyword => TagDefs.keyword
+  | .defineFunction => TagDefs.defineFunction
+  | .lambda => TagDefs.lambda
+  | .ite => TagDefs.ite
+  | .letb => TagDefs.letb
+  | .begin => TagDefs.begin
+  | .setb => TagDefs.setb
+  | .directFunction => TagDefs.directFunction
+  | .directLambda => TagDefs.directLambda
+  | .letStar => TagDefs.letStar
+  | .letrec => TagDefs.letrec
+  | .letrecStar => TagDefs.letrecStar
+  | .directCall => TagDefs.directCall
+  | .continuation => TagDefs.continuation
+  | .withContinuationMark => TagDefs.withContinuationMark
+  | .tailContinuationMark => TagDefs.tailContinuationMark
+  | .tailApplication => TagDefs.tailApplication
+  | .variadicFormals => TagDefs.variadicFormals
 
 def Code.ofInt? : Int → Option Code
   | 100 => some .symbol

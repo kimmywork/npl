@@ -1,0 +1,43 @@
+{
+  "header_flags": [
+    { "name": "NPL_FLAG_LITERAL", "value": 1, "doc": "Static (data-segment) literal: immortal, never swept by GC, immutable." },
+    { "name": "NPL_FLAG_WIDE", "value": 2, "doc": "String stores 32-bit code points." },
+    { "name": "NPL_FLAG_OUT_OF_LINE", "value": 4, "doc": "String characters live in an out-of-line wide buffer." },
+    { "name": "NPL_FLAG_OLD", "value": 8, "doc": "Object survived a collection and belongs to the old generation." },
+    { "name": "NPL_FLAG_REMEMBERED", "value": 16, "doc": "Old object recorded in a thread-local remembered set." },
+    { "name": "NPL_FLAG_INITIAL_HANDLER", "value": 32, "doc": "Thread's bottom uncaught-exception handler frame (SRFI 18)." },
+    { "name": "NPL_FLAG_PARAMETER_EXTENT", "value": 64, "doc": "Opaque parameterize key: prune dead owner entries during marking." },
+    { "name": "NPL_FLAG_IMMUTABLE", "value": 128, "doc": "Heap-allocated immutable object (GC-managed, may be young)." }
+  ],
+  "ast_tags": [
+    { "lean": "symbol",               "scheme": "AST-TAG-SYMBOL",                 "value": 100 },
+    { "lean": "string",               "scheme": "AST-TAG-STRING",                 "value": 101 },
+    { "lean": "char",                 "scheme": "AST-TAG-CHAR",                   "value": 102 },
+    { "lean": "vector",               "scheme": "AST-TAG-VECTOR",                 "value": 103 },
+    { "lean": "bytevector",           "scheme": "AST-TAG-BYTEVECTOR",             "value": 104 },
+    { "lean": "unquoteSplicing",      "scheme": "AST-TAG-UNQUOTE-SPLICING",       "value": 105 },
+    { "lean": "boolTrue",             "scheme": "AST-TAG-BOOL-TRUE",              "value": 108 },
+    { "lean": "boolFalse",            "scheme": "AST-TAG-BOOL-FALSE",             "value": 109 },
+    { "lean": "unspecified",          "scheme": "AST-TAG-UNSPECIFIED",            "value": 110 },
+    { "lean": "define",               "scheme": "AST-TAG-DEFINE",                 "value": 200 },
+    { "lean": "quote",                "scheme": "AST-TAG-QUOTE",                  "value": 204 },
+    { "lean": "keyword",              "scheme": "AST-TAG-KEYWORD",                "value": 205 },
+    { "lean": "defineFunction",       "scheme": "AST-TAG-DEFINE-FUNCTION",        "value": 211 },
+    { "lean": "lambda",               "scheme": "AST-TAG-LAMBDA",                 "value": 212 },
+    { "lean": "ite",                  "scheme": "AST-TAG-IF",                     "value": 213 },
+    { "lean": "letb",                 "scheme": "AST-TAG-LET",                    "value": 214 },
+    { "lean": "begin",                "scheme": "AST-TAG-BEGIN",                  "value": 216 },
+    { "lean": "setb",                 "scheme": "AST-TAG-SET",                    "value": 217 },
+    { "lean": "directFunction",       "scheme": "AST-TAG-DIRECT-FUNCTION",        "value": 218 },
+    { "lean": "directLambda",         "scheme": "AST-TAG-DIRECT-LAMBDA",          "value": 219 },
+    { "lean": "letStar",              "scheme": "AST-TAG-LET-STAR",               "value": 220 },
+    { "lean": "letrec",               "scheme": "AST-TAG-LETREC",                 "value": 221 },
+    { "lean": "letrecStar",           "scheme": "AST-TAG-LETREC-STAR",            "value": 222 },
+    { "lean": "directCall",           "scheme": "AST-TAG-DIRECT-CALL",            "value": 223 },
+    { "lean": "continuation",         "scheme": "AST-TAG-CONTINUATION",           "value": 224 },
+    { "lean": "withContinuationMark", "scheme": "AST-TAG-WITH-CONTINUATION-MARK", "value": 225 },
+    { "lean": "tailContinuationMark", "scheme": "AST-TAG-TAIL-CONTINUATION-MARK", "value": 227 },
+    { "lean": "tailApplication",      "scheme": "AST-TAG-TAIL-APPLICATION",       "value": 228 },
+    { "lean": "variadicFormals",      "scheme": "AST-TAG-VARIADIC-FORMALS",       "value": 230 }
+  ]
+}
