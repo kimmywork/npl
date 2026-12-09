@@ -23,8 +23,13 @@
 #define NPL_CHUNK_SIZE (1024u * 1024u)
 #define NPL_CHUNK_INDEX_SHIFT 20
 #define NPL_CHUNK_INDEX_BUCKETS 65536
+/* Exact bins cover 16 B .. 2 KiB. Everything larger lands in a log bin, so a
+ * TLAB-sized request never walks a list of blocks that are all too small:
+ * with one overflow bin, every minor collection's survivors fragmented it
+ * and each refill scanned the whole list. */
 #define NPL_FREE_EXACT_BINS 128
-#define NPL_FREE_BIN_COUNT (NPL_FREE_EXACT_BINS + 1)
+#define NPL_FREE_LOG_BINS 10   /* 2-4K, 4-8K, ... 512K-1M, >= 1M */
+#define NPL_FREE_BIN_COUNT (NPL_FREE_EXACT_BINS + NPL_FREE_LOG_BINS)
 #define NPL_FREE_MASK_WORDS ((NPL_FREE_BIN_COUNT + 63) / 64)
 
 #define NPL_META_MAGIC_LIVE UINT64_C(0x4e504c4d45544131)

@@ -60,6 +60,9 @@
 #ifndef NPL_TLAB_DEFAULT
 #define NPL_TLAB_DEFAULT (64u * 1024u)
 #endif
+/* A refill accepts a buffer down to this size rather than mapping a new
+ * chunk, so a fragmented heap still reuses its 4 KiB..64 KiB holes. */
+#define NPL_TLAB_MIN_BYTES (4u * 1024u)
 
 /* ---- process-wide heap state (declared in heap.h) ---- */
 NplChunk *g_chunks = NULL;
@@ -204,9 +207,31 @@ static size_t free_bin_index(size_t capacity)
 {
     size_t units = capacity / NPL_ALIGN;
     if (units == 0) units = 1;
-    return units <= NPL_FREE_EXACT_BINS
-        ? units - 1
-        : NPL_FREE_EXACT_BINS;
+    if (units <= NPL_FREE_EXACT_BINS) return units - 1;
+    size_t bin = NPL_FREE_EXACT_BINS;
+    size_t lower = (size_t)NPL_FREE_EXACT_BINS * NPL_ALIGN;   /* 2 KiB */
+    while (bin + 1 < NPL_FREE_BIN_COUNT && capacity >= lower * 2) {
+        lower *= 2;
+        bin++;
+    }
+    return bin;
+}
+
+/* The smallest capacity a block in `bin` can have. */
+static size_t free_bin_lower_bound(size_t bin)
+{
+    if (bin < NPL_FREE_EXACT_BINS) return (bin + 1) * NPL_ALIGN;
+    size_t lower = (size_t)NPL_FREE_EXACT_BINS * NPL_ALIGN;
+    for (size_t i = NPL_FREE_EXACT_BINS; i < bin; i++) lower *= 2;
+    return lower;
+}
+
+/* One past the largest capacity a block in `bin` can have. */
+static size_t free_bin_upper_bound(size_t bin)
+{
+    if (bin + 1 >= NPL_FREE_BIN_COUNT) return SIZE_MAX;
+    return bin < NPL_FREE_EXACT_BINS ? (bin + 2) * NPL_ALIGN
+                                     : free_bin_lower_bound(bin) * 2;
 }
 
 void npl_heap_add_free_block(NplAllocMeta *meta)
@@ -215,6 +240,17 @@ void npl_heap_add_free_block(NplAllocMeta *meta)
     meta->free_next = g_free_bins[bin];
     g_free_bins[bin] = meta;
     g_free_bin_mask[bin / 64] |= UINT64_C(1) << (bin % 64);
+}
+
+static unsigned highest_set_bit(uint64_t word)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    return 63u - (unsigned)__builtin_clzll(word);
+#else
+    unsigned bit = 0;
+    while (word >>= 1) bit++;
+    return bit;
+#endif
 }
 
 static unsigned lowest_set_bit(uint64_t word)
@@ -261,9 +297,27 @@ static NplAllocMeta *take_from_bin(size_t bin, size_t size)
     return meta;
 }
 
+/* The largest free block with capacity >= floor, or NULL. Scanning downward
+ * over the bin bitmap keeps this O(bins) instead of O(blocks). */
+static NplAllocMeta *take_largest_free_block(size_t floor)
+{
+    for (size_t bin = NPL_FREE_BIN_COUNT; bin-- > 0; ) {
+        if (free_bin_upper_bound(bin) <= floor) break;  /* all smaller too */
+        if (!g_free_bins[bin]) continue;
+        NplAllocMeta *meta = take_from_bin(bin, floor);
+        if (meta) return meta;
+    }
+    return NULL;
+}
+
 static NplAllocMeta *take_free_block(size_t size)
 {
-    for (size_t bin = next_free_bin(free_bin_index(size));
+    size_t first = free_bin_index(size);
+    /* A log bin holds a capacity range, so blocks in the bin containing
+     * `size` may be smaller than `size`. Start one bin up, where every block
+     * is guaranteed large enough, and pop the head: no linear walk. */
+    if (first >= NPL_FREE_EXACT_BINS) first++;
+    for (size_t bin = next_free_bin(first);
          bin < NPL_FREE_BIN_COUNT; bin = next_free_bin(bin + 1)) {
         NplAllocMeta *meta = take_from_bin(bin, size);
         if (!meta) continue;
@@ -345,7 +399,10 @@ static NplAllocMeta *tlab_take(NplThreadContext *context, size_t size)
     size_t capacity = size;
     if (left < NPL_META_SIZE) capacity += left;
     context->tlab_cursor = cursor + NPL_META_SIZE + capacity;
-    context->tlab_bytes += capacity;
+    /* Count the payload, which is what the sweep subtracts from
+     * g_allocated; counting the block capacity instead drifts by every
+     * absorbed tail. */
+    context->tlab_bytes += size;
     context->tlab_objects++;
     NplAllocMeta *meta = (NplAllocMeta *)(void *)cursor;
     memset(meta, 0, NPL_META_SIZE);
@@ -428,8 +485,9 @@ static void maybe_collect(const NplThreadContext *context, size_t size)
     size_t allocated = __atomic_load_n(&g_allocated, __ATOMIC_RELAXED) +
                        context->tlab_bytes;
     size_t threshold = __atomic_load_n(&g_threshold, __ATOMIC_RELAXED);
-    size_t young = __atomic_load_n(&g_young_bytes, __ATOMIC_RELAXED) +
-                   context->tlab_bytes;
+    /* g_young_bytes already counts the whole carved region, so this
+     * context's handed-out bytes are part of it, not on top of it. */
+    size_t young = __atomic_load_n(&g_young_bytes, __ATOMIC_RELAXED);
     size_t nursery = __atomic_load_n(&g_nursery_bytes, __ATOMIC_RELAXED);
     if (allocated + size >= threshold)
         npl_gc_collect();
@@ -440,14 +498,100 @@ static void maybe_collect(const NplThreadContext *context, size_t size)
 /* Carve a region under the heap lock and take one block from it. `keep`
  * leaves the rest of the region as the context's buffer; otherwise the
  * region is sealed again at once, for a thread that must not hold one. */
+/* Carve a buffer for `context`. Prefers a full-size region from the newest
+ * chunk's tail, then whatever tail is left if it is still worth having, then
+ * the largest free block that can serve one, and only then a fresh chunk.
+ * Refusing to wait for a full-size region is what keeps a fragmented heap
+ * from mapping chunk after chunk. */
+static void carve_buffer_locked(size_t total, size_t tlab, NplRegion *out)
+{
+    size_t floor = total > NPL_TLAB_MIN_BYTES ? total : NPL_TLAB_MIN_BYTES;
+    NplChunk *chunk = g_chunks;
+    if (chunk) {
+        size_t room = chunk->map_size - chunk->used;
+        if (room >= tlab) {
+            out->chunk = chunk;
+            out->begin = (unsigned char *)chunk + chunk->used;
+            out->end = out->begin + tlab;
+            chunk->used += tlab;
+            return;
+        }
+        if (room >= floor) {
+            out->chunk = chunk;
+            out->begin = (unsigned char *)chunk + chunk->used;
+            out->end = out->begin + room;
+            chunk->used += room;
+            return;
+        }
+    }
+    NplAllocMeta *block = take_largest_free_block(floor);
+    if (block) {
+        out->chunk = block->owner;
+        out->begin = (unsigned char *)block;
+        size_t capacity = block->capacity;
+        if (capacity >= tlab + NPL_META_SIZE + NPL_ALIGN) {
+            /* Take a full-size buffer and hand the rest back. */
+            NplAllocMeta *rest = (NplAllocMeta *)(
+                (unsigned char *)block + NPL_META_SIZE + tlab);
+            memset(rest, 0, NPL_META_SIZE);
+            rest->magic = NPL_META_MAGIC_FREE;
+            rest->owner = block->owner;
+            rest->capacity = capacity - tlab - NPL_META_SIZE;
+            npl_heap_add_free_block(rest);
+            capacity = tlab;
+        }
+        out->end = out->begin + NPL_META_SIZE + capacity;
+        return;
+    }
+    chunk = map_chunk(tlab);
+    out->chunk = chunk;
+    out->begin = (unsigned char *)chunk + chunk->used;
+    out->end = out->begin + tlab;
+    chunk->used += tlab;
+}
+
 static void *alloc_under_lock(NplThreadContext *context, size_t size, int keep)
 {
     size_t total = NPL_META_SIZE + size;
     size_t tlab = __atomic_load_n(&g_tlab_bytes, __ATOMIC_RELAXED);
-    size_t want = (keep && total < tlab) ? tlab : total;
+    if (!(keep && total < tlab)) {
+        /* A dedicated region for a large object, or for a thread that must
+         * not hold a buffer. The current buffer is left alone: retiring it
+         * here would fragment a working TLAB for no reason. */
+        NplRegion region;
+        carve_region_locked(total, &region);
+        size_t index;
+        record_young_region_locked(&region, &index);
+        unsigned char *save_cursor = context->tlab_cursor;
+        unsigned char *save_limit = context->tlab_limit;
+        void *save_chunk = context->tlab_chunk;
+        size_t save_region = context->tlab_region;
+        size_t save_bytes = context->tlab_bytes;
+        size_t save_objects = context->tlab_objects;
+        context->tlab_chunk = region.chunk;
+        context->tlab_cursor = region.begin;
+        context->tlab_limit = region.end;
+        context->tlab_region = index;
+        context->tlab_bytes = 0;
+        context->tlab_objects = 0;
+        (void)__atomic_fetch_add(&g_young_bytes,
+                                 (size_t)(region.end - region.begin),
+                                 __ATOMIC_RELAXED);
+        NplAllocMeta *meta = tlab_take(context, size);
+        void *object = npl_meta_object(meta);
+        npl_heap_retire_locked(context);   /* seals just this region */
+        context->tlab_cursor = save_cursor;
+        context->tlab_limit = save_limit;
+        context->tlab_chunk = save_chunk;
+        context->tlab_region = save_region;
+        context->tlab_bytes = save_bytes;
+        context->tlab_objects = save_objects;
+        return object;
+    }
+
     npl_heap_retire_locked(context);
     NplRegion region;
-    carve_region_locked(want, &region);
+    carve_buffer_locked(total, tlab, &region);
     record_young_region_locked(&region, &context->tlab_region);
     context->tlab_chunk = region.chunk;
     context->tlab_cursor = region.begin;
@@ -455,10 +599,7 @@ static void *alloc_under_lock(NplThreadContext *context, size_t size, int keep)
     (void)__atomic_fetch_add(&g_young_bytes,
                              (size_t)(region.end - region.begin),
                              __ATOMIC_RELAXED);
-    NplAllocMeta *meta = tlab_take(context, size);
-    void *object = npl_meta_object(meta);
-    if (!keep) npl_heap_retire_locked(context);
-    return object;
+    return npl_meta_object(tlab_take(context, size));
 }
 
 void *npl_alloc_object(size_t size)
