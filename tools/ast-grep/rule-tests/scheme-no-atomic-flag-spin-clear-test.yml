@@ -1,0 +1,14 @@
+id: scheme-no-atomic-flag-spin-clear
+valid:
+  - |
+    (let spin ()
+      (unless (= (atomic-fxbox-ref waiting (memory-order acquire)) 1)
+        (thread-yield!)
+        (spin)))
+invalid:
+  - |
+    (let spin ()
+      (unless (atomic-flag-test-and-set! waiting (memory-order acquire))
+        (atomic-flag-clear! waiting (memory-order relaxed))
+        (thread-yield!)
+        (spin)))

@@ -87,7 +87,11 @@
         (let ((res (%net-recv id bv start len)))
           (if (eq? res 'would-block)
               (let ((w (wait-io id IO-READ #f)))
-                (if (< w 0) 0 (loop)))
+                (cond
+                  ((>= w 0) (loop))
+                  ((= w -1) (error "socket-read: socket closed"))
+                  ((= w -3) (error "socket-read: interrupted"))
+                  (else (error "socket-read: poller error" w))))
               res))))
 
     (define (tcp-fill-buf! sock)
@@ -181,22 +185,32 @@
     (define socket-read
       (case-lambda
         ((sock count)
-         (let* ((bv (make-bytevector count))
-                (n (socket-read sock bv 0 count)))
-           (cond
-             ((= n 0) (eof-object))
-             ((= n count) bv)
-             (else (bytevector-copy bv 0 n)))))
+         (when (< count 0)
+           (error "socket-read: negative count" count))
+         (if (= count 0)
+             #u8()
+             (let* ((bv (make-bytevector count))
+                    (n (socket-read sock bv 0 count)))
+               (cond
+                 ((= n 0) (eof-object))
+                 ((= n count) bv)
+                 (else (bytevector-copy bv 0 n))))))
         ((sock bv start len)
-         (if (and (tcp-socket? sock)
-                  (< (tcp-socket-rpos sock) (tcp-socket-rlen sock)))
-             (let* ((rpos (tcp-socket-rpos sock))
-                    (avail (- (tcp-socket-rlen sock) rpos))
-                    (take (if (< len avail) len avail)))
-               (bytevector-copy! bv start (tcp-socket-rbuf sock) rpos (+ rpos take))
-               (tcp-socket-rpos-set! sock (+ rpos take))
-               take)
-             (raw-recv-blocking (socket-id-of sock "socket-read") bv start len)))))
+         (let ((blen (bytevector-length bv)))
+           (when (or (< start 0) (< len 0) (> start blen) (> len (- blen start)))
+             (error "socket-read: buffer range out of bounds" start len blen)))
+         (cond
+           ((= len 0) 0)
+           ((and (tcp-socket? sock)
+                 (< (tcp-socket-rpos sock) (tcp-socket-rlen sock)))
+            (let* ((rpos (tcp-socket-rpos sock))
+                   (avail (- (tcp-socket-rlen sock) rpos))
+                   (take (if (< len avail) len avail)))
+              (bytevector-copy! bv start (tcp-socket-rbuf sock) rpos (+ rpos take))
+              (tcp-socket-rpos-set! sock (+ rpos take))
+              take))
+           (else
+            (raw-recv-blocking (socket-id-of sock "socket-read") bv start len))))))
 
     (define socket-write
       (case-lambda

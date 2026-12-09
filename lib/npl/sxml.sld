@@ -61,22 +61,27 @@
                 (digits (substring name (if hex? 2 1) (string-length name)))
                 (code (string->number digits (if hex? 16 10))))
            (unless (and (exact-integer? code)
-                        (> code 0)
-                        (<= code #x10FFFF)
-                        (not (and (>= code #xD800) (<= code #xDFFF))))
-             (error "xml->sxml: invalid character reference" name))
+                        (or (= code #x9) (= code #xA) (= code #xD)
+                            (and (>= code #x20) (<= code #xD7FF))
+                            (and (>= code #xE000) (<= code #xFFFD))
+                            (and (>= code #x10000) (<= code #x10FFFF))))
+             (error "xml->sxml: invalid XML 1.0 character reference" name))
            (string (integer->char code))))
         (else (error "xml->sxml: unknown entity reference" name))))
+
+    (define MAX-XML-DEPTH 512)
 
     (define (read-entity port)
       ;; '&' has already been consumed
       (let ((out (open-output-string)))
-        (let loop ()
+        (let loop ((n 0))
+          (when (> n 64)
+            (error "xml->sxml: entity reference too long"))
           (let ((ch (read-char port)))
             (cond
               ((eof-object? ch) (error "xml->sxml: unterminated entity"))
               ((char=? ch #\;) (decode-entity (get-output-string out)))
-              (else (write-char ch out) (loop)))))))
+              (else (write-char ch out) (loop (+ n 1))))))))
 
     (define (read-attr-value port)
       (let ((quote-ch (read-char port)))
@@ -189,7 +194,9 @@
                (write-char (read-char port) out)
                (loop)))))))
 
-    (define (read-element port)
+    (define (read-element port depth)
+      (when (> depth MAX-XML-DEPTH)
+        (error "xml->sxml: maximum nesting depth exceeded" MAX-XML-DEPTH))
       ;; '<' already consumed, next char is name start
       (let* ((tag (string->symbol (read-name port)))
              (attrs (read-attributes port))
@@ -203,13 +210,13 @@
                  (list tag)
                  (list tag (cons '@ attrs)))))
           ((and (char? ch) (char=? ch #\>))
-           (let ((children (read-children port tag)))
+           (let ((children (read-children port tag (+ depth 1))))
              (if (null? attrs)
                  (cons tag children)
                  (cons tag (cons (cons '@ attrs) children)))))
           (else (error "xml->sxml: expected '>' or '/>' in start tag" tag)))))
 
-    (define (read-children port closing-tag)
+    (define (read-children port closing-tag depth)
       (let loop ((acc '()))
         (let ((ch (peek-char port)))
           (cond
@@ -257,7 +264,7 @@
                        (loop acc))
                       (else (error "xml->sxml: unsupported <! markup")))))
                  (else
-                  (loop (cons (read-element port) acc))))))
+                  (loop (cons (read-element port depth) acc))))))
             (else
              (let ((txt (read-text port)))
                (if (and (not closing-tag) (string-all-ws? txt))
@@ -274,7 +281,7 @@
 
     (define (xml->sxml input)
       (let ((port (if (string? input) (open-input-string input) input)))
-        (cons '*TOP* (read-children port #f))))
+        (cons '*TOP* (read-children port #f 0))))
 
     ;; ---- SXML Serializer ----
 

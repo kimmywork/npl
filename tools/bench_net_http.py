@@ -100,23 +100,33 @@ def build_program(impl, name, code, workdir, bins, env):
     raise ValueError(impl)
 
 
+import threading
+
+
 def start_server(cmd, env):
     proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, env=env, bufsize=1
     )
-    deadline = time.monotonic() + 15.0
-    while time.monotonic() < deadline:
-        line = proc.stdout.readline()
-        if not line:
-            err = proc.stderr.read()
-            proc.kill()
-            raise RuntimeError(f"Server exited early: {err}")
-        line = line.strip()
-        if line.startswith("READY "):
-            return proc, int(line.split()[1])
+    result = {"port": None, "lines": []}
+
+    def reader():
+        for line in proc.stdout:
+            s = line.strip()
+            result["lines"].append(s)
+            if s.startswith("READY "):
+                result["port"] = int(s.split()[1])
+                return
+
+    t = threading.Thread(target=reader, daemon=True)
+    t.start()
+    t.join(timeout=15.0)
+    if result["port"] is not None:
+        return proc, result["port"]
     proc.kill()
-    raise RuntimeError("Server timed out waiting for READY")
+    proc.wait(timeout=3)
+    tail = " | ".join(result["lines"][-5:])
+    raise RuntimeError(f"Server failed to become READY within 15s: {tail}")
 
 
 def stop_server(proc):

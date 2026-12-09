@@ -1,0 +1,17 @@
+id: c-no-overflow-slice-bounds
+language: c
+severity: error
+message: "Avoid `start + len > bv->length` in slice bounds checks; subtract from length to prevent signed integer overflow."
+note: >-
+  PR #20 review (lib/npl/net/native/net.c): checking `start + len > bv->length`
+  can overflow signed 64-bit arithmetic when both `start` and `len` are large
+  positive fixnums, bypassing the bounds check. Validate
+  `start < 0 || len < 0 || start > (int64_t)bv->length || len > (int64_t)bv->length - start`.
+files:
+  - runtime/**/*.c
+  - lib/**/*.c
+ignores:
+  - runtime/*_test.c
+  - runtime/*_stress.c
+rule:
+  pattern: $START + $LEN > $BUF->length

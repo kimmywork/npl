@@ -78,34 +78,46 @@
                (loop (+ i 1))))
            (get-output-string out)))))
 
+    (define (uri-decode-needs-work? str len plus-space?)
+      (let loop ((i 0))
+        (cond
+          ((>= i len) #f)
+          ((char=? (string-ref str i) #\%) #t)
+          ((and plus-space? (char=? (string-ref str i) #\+)) #t)
+          (else (loop (+ i 1))))))
+
     (define uri-decode
       (case-lambda
         ((str) (uri-decode str #f))
         ((str plus-space?)
-         (let* ((len (string-length str))
-                (out (open-output-bytevector)))
-           (let loop ((i 0))
-             (when (< i len)
-               (let ((ch (string-ref str i)))
-                 (cond
-                   ((and plus-space? (char=? ch #\+))
-                    (write-u8 32 out)
-                    (loop (+ i 1)))
-                   ((and (char=? ch #\%) (<= (+ i 3) len))
-                    (let ((h1 (hex-val (string-ref str (+ i 1))))
-                          (h2 (hex-val (string-ref str (+ i 2)))))
-                      (if (and h1 h2)
-                          (begin
-                            (write-u8 (+ (* h1 16) h2) out)
-                            (loop (+ i 3)))
-                          (begin
-                            (write-u8 37 out)
-                            (loop (+ i 1))))))
-                   (else
-                    (let ((bv (string->utf8 (string ch))))
-                      (write-bytevector bv out))
-                    (loop (+ i 1)))))))
-           (utf8->string (get-output-bytevector out))))))
+         (let ((len (string-length str)))
+           (if (not (uri-decode-needs-work? str len plus-space?))
+               str
+               (let ((out (open-output-bytevector)))
+                 (let loop ((i 0))
+                   (when (< i len)
+                     (let ((ch (string-ref str i)))
+                       (cond
+                         ((and plus-space? (char=? ch #\+))
+                          (write-u8 32 out)
+                          (loop (+ i 1)))
+                         ((and (char=? ch #\%) (<= (+ i 3) len))
+                          (let ((h1 (hex-val (string-ref str (+ i 1))))
+                                (h2 (hex-val (string-ref str (+ i 2)))))
+                            (if (and h1 h2)
+                                (begin
+                                  (write-u8 (+ (* h1 16) h2) out)
+                                  (loop (+ i 3)))
+                                (begin
+                                  (write-u8 37 out)
+                                  (loop (+ i 1))))))
+                         (else
+                          (let ((cp (char->integer ch)))
+                            (if (< cp 128)
+                                (write-u8 cp out)
+                                (write-bytevector (string->utf8 (string ch)) out)))
+                          (loop (+ i 1)))))))
+                 (utf8->string (get-output-bytevector out))))))))
 
     ;; ---- RFC 3986 Parsing ----
 
@@ -133,6 +145,21 @@
                ((scheme-char? (string-ref s i)) (loop (+ i 1)))
                (else #f)))))
 
+    (define (parse-port pstr)
+      (if (string=? pstr "")
+          #f
+          (let ((len (string-length pstr)))
+            (let loop ((i 0) (acc 0))
+              (if (= i len)
+                  (if (<= acc 65535)
+                      acc
+                      (error "string->uri: port out of range" pstr))
+                  (let ((ch (string-ref pstr i)))
+                    (unless (and (char>=? ch #\0) (char<=? ch #\9))
+                      (error "string->uri: invalid port" pstr))
+                    (loop (+ i 1)
+                          (+ (* acc 10) (- (char->integer ch) (char->integer #\0))))))))))
+
     (define (parse-authority auth)
       (let* ((len (string-length auth))
              (at (string-index-char auth #\@ 0 len))
@@ -140,31 +167,37 @@
              (hostport (if at (substring auth (+ at 1) len) auth))
              (hlen (string-length hostport)))
         (if (and (> hlen 0) (char=? (string-ref hostport 0) #\[))
-            ;; IPv6 literal [::1]:port
+            ;; IPv6 literal [::1] or [::1]:port
             (let ((rb (string-index-char hostport #\] 1 hlen)))
               (if (not rb)
                   (error "string->uri: unterminated IPv6 literal" auth)
                   (let ((host (substring hostport 1 rb))
                         (rest-start (+ rb 1)))
-                    (if (and (< rest-start hlen)
-                             (char=? (string-ref hostport rest-start) #\:))
-                        (let ((pstr (substring hostport (+ rest-start 1) hlen)))
-                          (values userinfo host
-                                  (if (string=? pstr "") #f (string->number pstr))))
-                        (values userinfo host #f)))))
+                    (cond
+                      ((= rest-start hlen)
+                       (values userinfo host #f))
+                      ((char=? (string-ref hostport rest-start) #\:)
+                       (values userinfo host
+                               (parse-port (substring hostport (+ rest-start 1) hlen))))
+                      (else
+                       (error "string->uri: unexpected characters after IPv6 literal" auth))))))
             (let ((colon (string-index-char hostport #\: 0 hlen)))
               (if colon
-                  (let* ((host (substring hostport 0 colon))
-                         (pstr (substring hostport (+ colon 1) hlen))
-                         (port (if (string=? pstr "") #f (string->number pstr))))
-                    (when (and (not (string=? pstr "")) (not (exact-integer? port)))
-                      (error "string->uri: invalid port" pstr))
-                    (values userinfo host port))
+                  (values userinfo
+                          (substring hostport 0 colon)
+                          (parse-port (substring hostport (+ colon 1) hlen)))
                   (values userinfo hostport #f))))))
 
     (define (string->uri str)
       (unless (string? str)
         (error "string->uri: expected a string" str))
+      (let ((len (string-length str)))
+        (let check-ctrl ((i 0))
+          (when (< i len)
+            (let ((cp (char->integer (string-ref str i))))
+              (when (or (< cp 32) (= cp 127))
+                (error "string->uri: control character not allowed in URI" str)))
+            (check-ctrl (+ i 1)))))
       (let* ((len (string-length str))
              ;; Fragment (#...)
              (hash (string-index-char str #\# 0 len))

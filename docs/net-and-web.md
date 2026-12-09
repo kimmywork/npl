@@ -235,17 +235,18 @@ client harness:
 4. **`http-static`**: HTTP/1.1 static 4 KB payload (300 requests, 8 concurrent workers).
 5. **`http-dynamic`**: HTTP/1.1 dynamic URI query + JSON response (300 requests, 8 workers).
 
-Reference measurements (Windows 11 x86-64, CLANG64 `nplc` / MSYS2 Guile / Racket CS / Node.js v26 / Python 3.12):
+Reference measurements (Windows 11 x86-64, CLANG64 `nplc` / MSYS2 Guile / Racket CS / Node.js v26 / Python 3.12, post-security-hardening):
 
 | Workload | NPL (`nplc`) | Guile 3.x | Racket CS | Node.js (stdlib) | Python 3 (stdlib) |
 |---|---:|---:|---:|---:|---:|
-| `hello` (cold startup) | **11.4 ms** (88.1/s) | 64.7 ms (15.4/s) | 250.2 ms (4.0/s) | 62.0 ms (16.1/s) | 32.1 ms (31.2/s) |
-| `tcp-echo` (2,000 ops) | **110.2 µs/op** (9,078/s) | 104.6 µs/op (9,561/s) | 106.6 µs/op (9,383/s) | **75.8 µs/op** (13,194/s) | 110.7 µs/op (9,035/s) |
-| `tcp-timeserver` (300 conns) | **6.51 ms** (153.7/s) | 8.58 ms (116.6/s) | 8.15 ms (122.6/s) | 7.28 ms (137.4/s) | 6.70 ms (149.2/s) |
-| `http-static` (300 reqs, 8 workers) | **0.83 ms** (1,199/s) | 0.87 ms (1,147/s) | **0.45 ms** (2,206/s) | 0.46 ms (2,173/s) | 1.76 ms (568/s) |
-| `http-dynamic` (300 reqs, 8 workers) | **1.39 ms** (718/s) | 0.93 ms (1,074/s) | **0.43 ms** (2,308/s) | 0.46 ms (2,195/s) | 1.74 ms (573/s) |
+| `hello` (cold startup) | **10.6 ms** (94.1/s) | 58.5 ms (17.1/s) | 206.6 ms (4.8/s) | 56.1 ms (17.8/s) | 31.6 ms (31.6/s) |
+| `tcp-echo` (2,000 ops) | **94.3 µs/op** (10,608/s) | 71.7 µs/op (13,957/s) | 96.3 µs/op (10,386/s) | **69.1 µs/op** (14,465/s) | 102.5 µs/op (9,760/s) |
+| `tcp-timeserver` (300 conns) | **8.45 ms** (118.4/s) | 9.11 ms (109.8/s) | 9.51 ms (105.2/s) | **7.00 ms** (142.8/s) | 8.58 ms (116.5/s) |
+| `http-static` (300 reqs, 8 workers) | **0.77 ms** (1,299/s) | 0.77 ms (1,303/s) | **0.41 ms** (2,442/s) | 0.42 ms (2,386/s) | 1.78 ms (560/s) |
+| `http-dynamic` (300 reqs, 8 workers) | **1.51 ms** (663/s) | 0.94 ms (1,069/s) | **0.40 ms** (2,522/s) | 0.43 ms (2,353/s) | 1.79 ms (559/s) |
 
 Key takeaways:
-- **Cold startup (`hello`)**: NPL's native AOT binary is **2.8× faster than Python**, **5.5× faster than Node.js**, **5.7× faster than Guile**, and **22× faster than Racket**.
-- **TCP (`tcp-timeserver` / `tcp-echo`)**: With `TCP_NODELAY` on the `io-poller` wakeup channel and virtual-thread per-connection handling, NPL is **#1 on `tcp-timeserver`** (153.7 conn/s) and matches Python/Racket/Guile on `tcp-echo`.
-- **HTTP/1.1 (`http-static` / `http-dynamic`)**: With the 8 KB buffered socket reader in `(npl net)` and single-write header+body coalescing in `(npl http)`, pure-NPL HTTP/1.1 reaches **1,199 req/s** on static 4 KB responses (**faster than Guile and 2.1× faster than Python**) and **718 req/s** on dynamic URI+JSON responses (**1.25× faster than Python**).
+- **Cold startup (`hello`)**: NPL's native AOT binary is **3.0× faster than Python**, **5.3× faster than Node.js**, **5.5× faster than Guile**, and **19.4× faster than Racket**.
+- **TCP (`tcp-echo` / `tcp-timeserver`)**: With `TCP_NODELAY` on the `io-poller` wakeup channel, zero-allocation 2-arg `char=?`, and virtual-thread per-connection handling, NPL reaches **10,608 ops/s** on `tcp-echo` (ahead of Racket CS and Python) and **118.4 conn/s** on `tcp-timeserver` (ahead of Python, Guile, and Racket).
+- **HTTP/1.1 (`http-static` / `http-dynamic`)**: With the 8 KB buffered socket reader in `(npl net)`, single-write header+body coalescing in `(npl http)`, and full request-smuggling/header-injection hardening, pure-NPL HTTP/1.1 reaches **1,299 req/s** on static 4 KB responses (matching Guile and **2.3× faster than Python**) and **663 req/s** on dynamic URI+JSON responses (**1.18× faster than Python**).
+- **Known concurrency bottleneck on `http-dynamic`**: Single-threaded `string->uri` + `uri-query->alist` + `json->string` takes only ~56 µs/op, and at `concurrency=1` `http-dynamic` matches `http-static`. Under 8 concurrent workers, `npl_alloc_object` currently acquires a single global `npl_heap_lock()` on every allocation and triggers more frequent STW minor GCs; introducing per-thread TLABs (Thread-Local Allocation Buffers) in `runtime/alloc.c` is the main future lever to close the remaining gap to Racket CS and Node.js.

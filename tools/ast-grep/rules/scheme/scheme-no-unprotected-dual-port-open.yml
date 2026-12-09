@@ -1,0 +1,23 @@
+id: scheme-no-unprotected-dual-port-open
+language: scheme
+severity: error
+message: "Do not open two file ports in the same `let` before `dynamic-wind`; nest a `dynamic-wind` immediately after each open."
+note: >-
+  PR #20 CodeRabbit review (lib/npl/fs.sld `copy-file`): opening both an input
+  and an output file port in the same `let` leaks the first OS FILE* handle if
+  the second open raises an exception, because GC does not close FILE streams.
+  Protect each port with its own nested `dynamic-wind` immediately on acquisition.
+files:
+  - lib/**/*.sld
+  - lib/**/*.scm
+  - src/**/*.scm
+ignores:
+  - src/compiler/tests/**
+  - tests/**
+rule:
+  pattern: (let (($A ($OPEN1 $$$ARGS1)) ($B ($OPEN2 $$$ARGS2))) $$$BODY)
+constraints:
+  OPEN1:
+    regex: ^open-(binary-)?(input|output)-file$
+  OPEN2:
+    regex: ^open-(binary-)?(input|output)-file$

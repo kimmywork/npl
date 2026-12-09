@@ -10,7 +10,7 @@ OUTPUT=${1:-"$ROOT/build/bin/npli"}
 # CMake builds nplc first and sets NPL_SKIP_NPLC_BUILD to avoid recursion.
 if [ -z "${NPL_SKIP_NPLC_BUILD:-}" ]; then
     cmake -S "$ROOT" -B "$ROOT/build" -G Ninja >/dev/null
-    ninja -C "$ROOT/build" nplc >/dev/null
+    ninja -C "$ROOT/build" nplc npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared >/dev/null
 fi
 mkdir -p "$(dirname "$OUTPUT")"
 

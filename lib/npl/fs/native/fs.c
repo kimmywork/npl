@@ -33,7 +33,13 @@
 
 static char *require_path(NplVal v, const char *who)
 {
-    return npl_c_string_internal(npl_require_bytes_internal(v, who));
+    const NplString *str = npl_require_bytes_internal(v, who);
+    uint32_t n = npl_string_char_count_internal(str);
+    for (uint32_t i = 0; i < n; i++) {
+        if (npl_string_char_at_internal(str, i) == 0)
+            npl_primitive_error(who, "embedded NUL byte in path", v);
+    }
+    return npl_c_string_internal(str);
 }
 
 static NplVal make_str(const char *s, size_t len)
@@ -277,10 +283,16 @@ NplVal npl_fs_unlink(NplVal path_val)
 NplVal npl_fs_rename(NplVal old_val, NplVal new_val)
 {
     char *old_p = require_path(old_val, "fs-rename");
+    npl_cleanup_push(free, old_p);
     char *new_p = require_path(new_val, "fs-rename");
+    npl_cleanup_push(free, new_p);
 #ifdef _WIN32
     wchar_t *wold = utf8_to_wide(old_p, "fs-rename");
+    npl_cleanup_push(free, wold);
     wchar_t *wnew = utf8_to_wide(new_p, "fs-rename");
+    npl_cleanup_pop(); /* wold */
+    npl_cleanup_pop(); /* new_p */
+    npl_cleanup_pop(); /* old_p */
     free(old_p);
     free(new_p);
     BOOL ok = MoveFileExW(wold, wnew, MOVEFILE_REPLACE_EXISTING);
@@ -290,6 +302,8 @@ NplVal npl_fs_rename(NplVal old_val, NplVal new_val)
         npl_primitive_error("fs-rename", "MoveFileExW failed", old_val);
 #else
     int rc = rename(old_p, new_p);
+    npl_cleanup_pop(); /* new_p */
+    npl_cleanup_pop(); /* old_p */
     free(old_p);
     free(new_p);
     if (rc != 0)
@@ -301,10 +315,16 @@ NplVal npl_fs_rename(NplVal old_val, NplVal new_val)
 NplVal npl_fs_symlink(NplVal target_val, NplVal link_val)
 {
     char *target = require_path(target_val, "fs-symlink");
+    npl_cleanup_push(free, target);
     char *linkp = require_path(link_val, "fs-symlink");
+    npl_cleanup_push(free, linkp);
 #ifdef _WIN32
     wchar_t *wt = utf8_to_wide(target, "fs-symlink");
+    npl_cleanup_push(free, wt);
     wchar_t *wl = utf8_to_wide(linkp, "fs-symlink");
+    npl_cleanup_pop(); /* wt */
+    npl_cleanup_pop(); /* linkp */
+    npl_cleanup_pop(); /* target */
     free(target);
     free(linkp);
     DWORD attrs = GetFileAttributesW(wt);
@@ -318,6 +338,8 @@ NplVal npl_fs_symlink(NplVal target_val, NplVal link_val)
         npl_primitive_error("fs-symlink", "CreateSymbolicLinkW failed", link_val);
 #else
     int rc = symlink(target, linkp);
+    npl_cleanup_pop(); /* linkp */
+    npl_cleanup_pop(); /* target */
     free(target);
     free(linkp);
     if (rc != 0)

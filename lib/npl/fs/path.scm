@@ -68,9 +68,10 @@
         (else (loop (- i 1)))))))
 
 (define (path-replace-extension path new-ext)
-  (let* ((base (path-basename path))
+  (let* ((trimmed (strip-trailing-seps path))
+         (base (path-basename trimmed))
          (blen (string-length base))
-         (plen (string-length path))
+         (plen (string-length trimmed))
          (prefix-len (- plen blen))
          (dot (let loop ((i (- blen 1)))
                 (cond
@@ -78,8 +79,8 @@
                   ((char=? (string-ref base i) #\.) i)
                   (else (loop (- i 1))))))
          (stem (if dot
-                   (substring path 0 (+ prefix-len dot))
-                   path)))
+                   (substring trimmed 0 (+ prefix-len dot))
+                   trimmed)))
     (cond
       ((or (not new-ext) (string=? new-ext "")) stem)
       ((char=? (string-ref new-ext 0) #\.) (string-append stem new-ext))

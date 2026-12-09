@@ -26,27 +26,26 @@
 ;; 3. Sticky interrupt wakeup on condvar wait (A4 — no manual mutex barrier)
 (let* ((m (make-mutex))
        (cv (make-condition-variable))
-       (waiting (make-atomic-flag))
-       (woke (make-atomic-flag))
+       (waiting (make-atomic-fxbox 0))
+       (woke (make-atomic-fxbox 0))
        (worker
          (make-thread
            (lambda ()
              (thread-specific-set! (current-thread) 'keep-me)
              (mutex-lock! m)
-             (atomic-flag-test-and-set! waiting (memory-order release))
+             (atomic-fxbox-set! waiting 1 (memory-order release))
              (mutex-unlock! m cv)
              (thread-yield!)
              (thread-specific (current-thread))))))
   (thread-start! worker)
   (let spin ()
-    (unless (atomic-flag-test-and-set! waiting (memory-order acquire))
-      (atomic-flag-clear! waiting (memory-order relaxed))
+    (unless (= (atomic-fxbox-ref waiting (memory-order acquire)) 1)
       (thread-yield!)
       (spin)))
   (thread-interrupt! worker
-    (lambda () (atomic-flag-test-and-set! woke (memory-order release))))
+    (lambda () (atomic-fxbox-set! woke 1 (memory-order release))))
   (let ((spec (thread-join! worker))
-        (was-woken (atomic-flag-test-and-set! woke (memory-order acquire))))
+        (was-woken (= (atomic-fxbox-ref woke (memory-order acquire)) 1)))
     (report 'sticky-interrupt-cv (list spec was-woken))))
 
 ;; 4. SRFI 226 conditions

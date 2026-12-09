@@ -442,7 +442,7 @@ NplVal npl_thread_terminate(NplVal value)
         npl_gc_unroot(&terminated_exception);
         exit(0);
     }
-    target->cancel_requested = 1;
+    __atomic_store_n(&target->cancel_requested, 1, __ATOMIC_RELEASE);
     target->wake = 1;
     /* Wake the coordinator's cancellation flag too, but ONLY once the worker
  * has armed its terminate_jump. A request forwarded earlier would make a
@@ -467,7 +467,7 @@ NplVal npl_thread_wake(NplVal value)
     NplThread *target = require_thread(value, "thread-interrupt!");
     npl_sched_lock_enter();
     if (target->state != NPL_THREAD_TERMINATED) {
-        target->interrupt_pending = 1;
+        __atomic_store_n(&target->interrupt_pending, 1, __ATOMIC_RELEASE);
         target->wake = 1;
         npl_sched_wake_all();
     }
@@ -481,7 +481,7 @@ NplVal npl_thread_clear_interrupt(void)
     NplVal self_value = npl_thread_current_object();
     NplThread *self = (NplThread *)npl_header(self_value);
     npl_sched_lock_enter();
-    self->interrupt_pending = 0;
+    __atomic_store_n(&self->interrupt_pending, 0, __ATOMIC_RELEASE);
     npl_sched_lock_leave();
     return npl_unspecified();
 }
