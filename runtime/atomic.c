@@ -231,7 +231,7 @@ static void store_pair(NplAtomicPair *pair, NplVal first, NplVal second)
 NplVal npl_atomic_flag_make(void)
 {
     NplAtomicFlag *flag =
-        (NplAtomicFlag *)npl_alloc_object(sizeof(NplAtomicFlag));
+        (NplAtomicFlag *)npl_alloc_object_uninit(sizeof(NplAtomicFlag));
     flag->header.tag = BOX_ATOMIC_FLAG;
     flag->header.flags = 0;
     flag->value = 0;
@@ -277,7 +277,7 @@ NplVal npl_atomic_flag_clear(NplVal value, NplVal order)
 NplVal npl_atomic_box_make(NplVal value)
 {
     NplAtomicBox *box =
-        (NplAtomicBox *)npl_alloc_object(sizeof(NplAtomicBox));
+        (NplAtomicBox *)npl_alloc_object_uninit(sizeof(NplAtomicBox));
     box->header.tag = BOX_ATOMIC_BOX;
     box->header.flags = 0;
     box->value = value;

@@ -143,9 +143,12 @@
     (func-line (string-append cell-op " =l call $npl_cons(l " value ", l 2)"))
     cell-op))
 
+; Cells are always fresh mutable NplPairs (TAG_PTR = 1, car at byte offset 8,
+; so tagged address + 7 points directly to the car slot).
 (define (read-cell-op cell-op)
-  (let ((value (new-tmp)))
-    (func-line (string-append value " =l call $npl_car(l " cell-op ")"))
+  (let ((address (new-tmp)) (value (new-tmp)))
+    (func-line (string-append address " =l add " cell-op ", 7"))
+    (func-line (string-append value " =l loadl " address))
     value))
 
 (define (write-cell-op cell-op value)

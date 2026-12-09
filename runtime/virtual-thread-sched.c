@@ -60,7 +60,6 @@ typedef struct {
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_join_cond = PTHREAD_COND_INITIALIZER;
-static pthread_cond_t g_timer_cond = PTHREAD_COND_INITIALIZER;
 
 static VThreadQueue *g_queues;
 static int g_queue_count;         /* frozen at the first ensure */
@@ -79,12 +78,22 @@ static int g_parked;
 static int g_wake_cursor;
 
 static int g_shutdown;
-static NplVirtualThread *g_timer_head;
 
-/* Every schedulable virtual thread, as a strong GC root. */
-static NplVal *g_all;
-static int g_all_count;
-static int g_all_capacity;
+/* Every schedulable virtual thread, as a strong GC root (O(1) doubly-linked). */
+static NplVirtualThread *g_all_head;
+
+/* Armed I/O waiters indexed by fd so close-cancel is O(1) instead of O(N). */
+#define NPL_ARMED_IO_BUCKETS 64
+static NplVirtualThread *g_armed_buckets[NPL_ARMED_IO_BUCKETS];
+
+static size_t armed_fd_bucket(intptr_t fd)
+{
+    uint64_t key = (uint64_t)fd;
+    key ^= key >> 33;
+    key *= 0xff51afd7ed558ccdULL;
+    key ^= key >> 33;
+    return (size_t)(key & (NPL_ARMED_IO_BUCKETS - 1));
+}
 
 void npl_vthread_sched_lock(void) { pthread_mutex_lock(&g_lock); }
 void npl_vthread_sched_unlock(void) { pthread_mutex_unlock(&g_lock); }
@@ -179,45 +188,65 @@ int npl_vthread_sched_ensure_locked(void)
     return g_queue_count;
 }
 
-/* ---- strong-root registry ---- */
+/* ---- strong-root registry (O(1) intrusive doubly-linked list) ---- */
 
 void npl_virtual_thread_mark_roots(void)
 {
-    for (int i = 0; i < g_all_count; i++)
-        npl_gc_mark_candidate_internal(g_all[i]);
+    for (NplVirtualThread *vt = g_all_head; vt; vt = vt->all_next)
+        npl_gc_mark_candidate_internal((NplVal)(uintptr_t)vt | TAG_PTR);
 }
 
 void npl_vthread_registry_add_locked(NplVal value)
 {
-    if (g_all_count == g_all_capacity) {
-        int capacity = g_all_capacity ? g_all_capacity * 2 : 16;
-        NplVal *grown = (NplVal *)realloc(
-            g_all, (size_t)capacity * sizeof(NplVal));
-        if (!grown) npl_runtime_oom_internal();
-        g_all = grown;
-        g_all_capacity = capacity;
-    }
-    g_all[g_all_count++] = value;
+    NplVirtualThread *vt = (NplVirtualThread *)npl_header(value);
+    if (vt->in_registry) return;
+    vt->all_prev = NULL;
+    vt->all_next = g_all_head;
+    if (g_all_head) g_all_head->all_prev = vt;
+    g_all_head = vt;
+    vt->in_registry = 1;
 }
 
-/* A terminated virtual thread no longer needs to be a strong root: a live
- * joiner still holds its value, and the running trampoline reaches it
- * through the root closure. */
+/* A terminated virtual thread no longer needs to be a strong root: O(1) unlink. */
 void npl_vthread_registry_remove_locked(NplVirtualThread *vt)
 {
-    NplVal value = (NplVal)(uintptr_t)vt | TAG_PTR;
-    for (int i = 0; i < g_all_count; i++) {
-        if (g_all[i] == value) {
-            g_all[i] = g_all[--g_all_count];
-            return;
-        }
-    }
+    if (!vt->in_registry) return;
+    if (vt->all_prev) vt->all_prev->all_next = vt->all_next;
+    else g_all_head = vt->all_next;
+    if (vt->all_next) vt->all_next->all_prev = vt->all_prev;
+    vt->all_prev = NULL;
+    vt->all_next = NULL;
+    vt->in_registry = 0;
+}
+
+void npl_vthread_registry_arm_io_locked(NplVirtualThread *vt)
+{
+    if (vt->in_armed_table)
+        npl_vthread_registry_unarm_io_locked(vt);
+    size_t b = armed_fd_bucket(vt->io_wait_fd);
+    vt->armed_prev = NULL;
+    vt->armed_next = g_armed_buckets[b];
+    if (g_armed_buckets[b]) g_armed_buckets[b]->armed_prev = vt;
+    g_armed_buckets[b] = vt;
+    vt->in_armed_table = 1;
+}
+
+void npl_vthread_registry_unarm_io_locked(NplVirtualThread *vt)
+{
+    if (!vt->in_armed_table) return;
+    size_t b = armed_fd_bucket(vt->io_wait_fd);
+    if (vt->armed_prev) vt->armed_prev->armed_next = vt->armed_next;
+    else g_armed_buckets[b] = vt->armed_next;
+    if (vt->armed_next) vt->armed_next->armed_prev = vt->armed_prev;
+    vt->armed_prev = NULL;
+    vt->armed_next = NULL;
+    vt->in_armed_table = 0;
 }
 
 void npl_vthread_registry_cancel_armed_io_locked(intptr_t fd)
 {
-    for (int i = 0; i < g_all_count; i++) {
-        NplVirtualThread *vt = (NplVirtualThread *)npl_header(g_all[i]);
+    size_t b = armed_fd_bucket(fd);
+    for (NplVirtualThread *vt = g_armed_buckets[b]; vt; vt = vt->armed_next) {
         if (vt->io_wait_armed && vt->io_wait_fd == fd)
             vt->io_wait_cancelled = 1;
     }
@@ -439,83 +468,6 @@ void npl_vthread_sched_join_broadcast_locked(void)
     pthread_cond_broadcast(&g_join_cond);
 }
 
-/* ---- sleep timers ---- */
-
-static int ts_less(struct timespec a, struct timespec b)
-{
-    return a.tv_sec < b.tv_sec ||
-           (a.tv_sec == b.tv_sec && a.tv_nsec < b.tv_nsec);
-}
-
-/* Keep the list ordered by deadline so the timer thread only ever looks at
- * the head. */
-void npl_vthread_sched_timer_insert_locked(NplVirtualThread *vt)
-{
-    NplVirtualThread **link = &g_timer_head;
-    while (*link && !ts_less(vt->sleep_deadline, (*link)->sleep_deadline))
-        link = &(*link)->wait_next;
-    vt->wait_next = *link;
-    *link = vt;
-    if (g_timer_head == vt)
-        pthread_cond_signal(&g_timer_cond);
-}
-
-/* pthread_cond_timedwait is portable only on CLOCK_REALTIME, so convert the
- * remaining CLOCK_MONOTONIC interval (the deadline is monotonic) into an
- * absolute realtime deadline. */
-static struct timespec realtime_deadline(struct timespec deadline,
-                                         struct timespec mono_now)
-{
-    int64_t rem_sec = (int64_t)deadline.tv_sec - (int64_t)mono_now.tv_sec;
-    int64_t rem_nsec = (int64_t)deadline.tv_nsec - (int64_t)mono_now.tv_nsec;
-    if (rem_nsec < 0) {
-        rem_sec--;
-        rem_nsec += 1000000000L;
-    }
-    struct timespec rt_now;
-    clock_gettime(CLOCK_REALTIME, &rt_now);
-    rt_now.tv_sec += (time_t)rem_sec;
-    rt_now.tv_nsec += (long)rem_nsec;
-    if (rt_now.tv_nsec >= 1000000000L) {
-        rt_now.tv_sec++;
-        rt_now.tv_nsec -= 1000000000L;
-    }
-    return rt_now;
-}
-
-void npl_vthread_sched_timer_wait_next(void)
-{
-    /* The timer thread holds no NplVal and never polls, so exclude it from
-     * STW GC for the whole loop rather than parking it per wait. */
-    npl_gc_exclude();
-    npl_vthread_sched_lock();
-    while (!npl_vthread_sched_shutting_down()) {
-        NplVirtualThread *head = g_timer_head;
-        if (!head) {
-            pthread_cond_wait(&g_timer_cond, &g_lock);
-            continue;
-        }
-        struct timespec mono_now;
-        clock_gettime(CLOCK_MONOTONIC, &mono_now);
-        if (!ts_less(mono_now, head->sleep_deadline)) {
-            int count = npl_vthread_sched_ensure_locked();
-            do {
-                NplVirtualThread *vt = g_timer_head;
-                g_timer_head = vt->wait_next;
-                vt->wait_next = NULL;
-                npl_vthread_sched_submit_locked(vt, vt->carrier_index % count);
-                head = g_timer_head;
-            } while (head && !ts_less(mono_now, head->sleep_deadline));
-            continue;
-        }
-        struct timespec deadline = realtime_deadline(head->sleep_deadline,
-                                                     mono_now);
-        pthread_cond_timedwait(&g_timer_cond, &g_lock, &deadline);
-    }
-    npl_vthread_sched_unlock();
-    npl_gc_include();
-}
-
 /* ---- shutdown ---- */
 
 void npl_vthread_sched_begin_shutdown_locked(void)
@@ -523,7 +475,6 @@ void npl_vthread_sched_begin_shutdown_locked(void)
     __atomic_store_n(&g_shutdown, 1, __ATOMIC_RELEASE);
     npl_vthread_sched_wake_all_locked();
     pthread_cond_broadcast(&g_join_cond);
-    pthread_cond_broadcast(&g_timer_cond);
 }
 
 void npl_vthread_sched_release(void)
@@ -537,13 +488,10 @@ void npl_vthread_sched_release(void)
         g_queues = NULL;
         __atomic_store_n(&g_queue_count, 0, __ATOMIC_RELEASE);
     }
-    free(g_all);
-    g_all = NULL;
-    g_all_count = 0;
-    g_all_capacity = 0;
+    g_all_head = NULL;
+    memset(g_armed_buckets, 0, sizeof(g_armed_buckets));
     g_inject_head = NULL;
     g_inject_tail = NULL;
-    g_timer_head = NULL;
     __atomic_store_n(&g_parked, 0, __ATOMIC_SEQ_CST);
     g_wake_cursor = 0;
 }

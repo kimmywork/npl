@@ -142,16 +142,15 @@ void npl_gc_write_barrier_value(NplVal holder, NplVal value)
     npl_gc_write_barrier(npl_header(holder), value);
 }
 
-/* Caller holds the heap lock. Two mutators can pass an unlocked flag check
- * for the same object; re-check here so it is enqueued at most once.
- *
- * The entry goes into the *storing thread's* array. The heap lock is already
- * held, so this is a push, not a second contention point that every mutator
- * writes to and the collector has to drain in one place. */
-static void remember_locked(NplHeader *object)
+/* Lock-free thread-local remembered-set push. Atomically claims the
+ * NPL_FLAG_REMEMBERED bit on `object`: only the single winning thread pushes
+ * `object` into its own thread-local `context->remembered` array, with zero
+ * contention on g_heap_lock. The collector drains every thread's array during
+ * STW, and detaching threads hand theirs over under g_heap_lock. */
+void npl_gc_remember_internal(NplHeader *object)
 {
-    if (__atomic_load_n(&object->flags, __ATOMIC_RELAXED) &
-        NPL_FLAG_REMEMBERED)
+    if (__atomic_fetch_or(&object->flags, NPL_FLAG_REMEMBERED,
+                          __ATOMIC_RELAXED) & NPL_FLAG_REMEMBERED)
         return;
     NplThreadContext *context = npl_ctx();
     if (context->remembered_count == context->remembered_capacity) {
@@ -164,8 +163,9 @@ static void remember_locked(NplHeader *object)
         context->remembered = grown;
         context->remembered_capacity = capacity;
     }
-    __atomic_fetch_or(&object->flags, NPL_FLAG_REMEMBERED, __ATOMIC_RELAXED);
-    context->remembered[context->remembered_count++] = object;
+    context->remembered[context->remembered_count] = object;
+    __atomic_store_n(&context->remembered_count, context->remembered_count + 1,
+                     __ATOMIC_RELEASE);
 }
 
 /* A detaching thread hands its entries over instead of dropping them: the
@@ -188,19 +188,10 @@ void npl_gc_take_remembered_internal(NplHeader **entries, size_t count)
     g_orphan_count += count;
 }
 
-void npl_gc_remember_internal(NplHeader *object)
-{
-    /* Remembered-set writes are process-wide heap metadata. The lock is
-     * only taken on the slow barrier path, never while a poll parks. */
-    npl_heap_lock();
-    remember_locked(object);
-    npl_heap_unlock();
-}
-
 static void sum_remembered_context(NplThreadContext *context, void *data)
 {
     size_t *total = (size_t *)data;
-    *total += context->remembered_count;
+    *total += __atomic_load_n(&context->remembered_count, __ATOMIC_ACQUIRE);
 }
 
 size_t npl_gc_remembered_count(void)
@@ -213,21 +204,17 @@ size_t npl_gc_remembered_count(void)
     return total;
 }
 
-/* Multi-writer atomic stores cannot copy the inline barrier's unlocked
- * header-flag precheck: heap generation flags and the remembered set are
- * heap metadata. Take the heap lock and decide under it. The atomic-domain
- * lock (atomic.c) is always held before this one; no path takes them in the
- * other order or polls while either is held. */
+/* Multi-writer atomic write barrier: lock-free using atomic flag loads and
+ * atomic NPL_FLAG_REMEMBERED claim into the storing thread's local buffer. */
 void npl_gc_write_barrier_atomic(void *object, NplVal value)
 {
     if (!npl_is_ptr(value)) return;
     NplHeader *holder = (NplHeader *)object;
-    npl_heap_lock();
-    if ((npl_header_flags_load(holder) & NPL_FLAG_OLD) &&
+    uint32_t hflags = npl_header_flags_load(holder);
+    if ((hflags & (NPL_FLAG_OLD | NPL_FLAG_REMEMBERED)) == NPL_FLAG_OLD &&
         !(npl_header_flags_load(npl_header(value)) &
           (NPL_FLAG_OLD | NPL_FLAG_LITERAL)))
-        remember_locked(holder);
-    npl_heap_unlock();
+        npl_gc_remember_internal(holder);
 }
 
 static NplHeader *g_verify_holder = NULL;

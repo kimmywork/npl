@@ -124,6 +124,12 @@ typedef struct NplVirtualThread {
     int carrier_index;         /* run queue that last mounted this vt */
     void *carrier_context;     /* NplThreadContext * that owns the bindings */
     struct NplVirtualThread *queue_next;
+    struct NplVirtualThread *all_prev;         /* intrusive strong-root registry */
+    struct NplVirtualThread *all_next;
+    int in_registry;
+    struct NplVirtualThread *armed_prev;       /* intrusive armed-IO fd bucket */
+    struct NplVirtualThread *armed_next;
+    int in_armed_table;
     struct NplVirtualThread *join_waiters;     /* vthreads parked joining this vt */
     struct NplVirtualThread *wait_join_target; /* armed join target for next park */
     struct NplVirtualThread *wait_next;        /* intrusive join/timer waiter link */

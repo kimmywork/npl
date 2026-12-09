@@ -184,7 +184,7 @@ NplVal npl_make_vector(int64_t argc, NplVal *argv)
         fprintf(stderr, "vector: unsupported length\n");
         exit(1);
     }
-    NplVector *vector = (NplVector *)npl_alloc_object(
+    NplVector *vector = (NplVector *)npl_alloc_object_uninit(
         sizeof(NplVector) + (size_t)argc * sizeof(NplVal));
     vector->header.tag = BOX_VECTOR;
     vector->header.flags = 0;
@@ -410,7 +410,7 @@ NplVal npl_rest_arguments(int64_t argc, NplVal *argv, int64_t fixed,
 NplVal npl_make_closure(NplGenericFunction function, NplVal environment,
                         int64_t arity)
 {
-    NplClosure *closure = (NplClosure *)npl_alloc_object(
+    NplClosure *closure = (NplClosure *)npl_alloc_object_uninit(
         sizeof(NplClosure) + sizeof(NplVal));
     closure->header.tag = BOX_CLOSURE;
     closure->header.flags = 0;
@@ -436,7 +436,7 @@ NplVal npl_make_flat_closure(NplGenericFunction function, int64_t arity,
                 (long long)count);
         exit(1);
     }
-    NplClosure *closure = (NplClosure *)npl_alloc_object(
+    NplClosure *closure = (NplClosure *)npl_alloc_object_uninit(
         sizeof(NplClosure) + (size_t)(count + 1) * sizeof(NplVal));
     closure->header.tag = BOX_CLOSURE;
     closure->header.flags = 0;

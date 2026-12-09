@@ -232,7 +232,8 @@ static int sync_fd_interest_locked(NplIoPoller *p, npl_io_fd_t fd)
 
 static void attach_waiter_locked(NplIoPoller *p, NplIoWaiter *w)
 {
-    npl_io_fd_entry_attach(npl_io_fd_table_get(&p->fds, w->fd), w);
+    if (w->events != 0)
+        npl_io_fd_entry_attach(npl_io_fd_table_get(&p->fds, w->fd), w);
     if (w->has_deadline) {
         npl_io_deadline_heap_push(&p->deadlines, w);
     } else {
@@ -247,11 +248,13 @@ static void attach_waiter_locked(NplIoPoller *p, NplIoWaiter *w)
  * last waiter, so the backend registration is dropped at the same time. */
 static void detach_waiter_locked(NplIoPoller *p, NplIoWaiter *w)
 {
-    NplIoFdEntry *entry = npl_io_fd_table_find(&p->fds, w->fd);
-    if (entry) {
-        npl_io_fd_entry_detach(entry, w);
-        (void)sync_fd_interest_locked(p, w->fd);
-        if (!entry->head) npl_io_fd_table_remove(&p->fds, entry);
+    if (w->events != 0) {
+        NplIoFdEntry *entry = npl_io_fd_table_find(&p->fds, w->fd);
+        if (entry) {
+            npl_io_fd_entry_detach(entry, w);
+            (void)sync_fd_interest_locked(p, w->fd);
+            if (!entry->head) npl_io_fd_table_remove(&p->fds, entry);
+        }
     }
     npl_io_deadline_heap_remove(&p->deadlines, w);
     __atomic_fetch_sub(&p->waiters, 1, __ATOMIC_RELAXED);
@@ -303,6 +306,12 @@ static void complete_all_locked(NplIoPoller *p, int result,
             complete_entry_locked(p, entry, result, resumes);
             entry = next_entry;
         }
+    }
+    /* Also drain timer-only sleep waiters (events == 0) from the deadline heap. */
+    while (p->deadlines.count > 0) {
+        NplIoWaiter *top = npl_io_deadline_heap_peek(&p->deadlines);
+        if (!top) break;
+        complete_waiter_locked(p, top, result, resumes);
     }
 }
 
@@ -812,6 +821,36 @@ void npl_io_poller_register_vthread(npl_io_fd_t fd, int events, int timeout_ms,
     poller_wakeup(p);
 }
 
+void npl_io_poller_register_vthread_sleep(int64_t deadline_ms,
+                                          struct NplVirtualThread *vt)
+{
+    NplIoPoller *p = &g_poller;
+    npl_io_poller_init();
+    if (!__atomic_load_n(&p->ready, __ATOMIC_ACQUIRE)) {
+        npl_vthread_io_resume(vt, NPL_IO_RES_TIMEOUT);
+        return;
+    }
+    NplIoWaiter *w = &vt->io_waiter;
+    memset(w, 0, sizeof(*w));
+    w->fd = (npl_io_fd_t)-1;
+    w->events = 0;
+    w->has_deadline = 1;
+    w->deadline_ms = deadline_ms;
+    w->vt = vt;
+    w->heap_index = -1;
+
+    pthread_mutex_lock(&p->lock);
+    if (p->shutdown) {
+        pthread_mutex_unlock(&p->lock);
+        npl_vthread_io_resume(vt, NPL_IO_RES_CLOSED);
+        return;
+    }
+    attach_waiter_locked(p, w);
+    vt->io_wait_registered = 1;
+    pthread_mutex_unlock(&p->lock);
+    poller_wakeup(p);
+}
+
 void npl_io_poller_cancel_fd(npl_io_fd_t fd)
 {
     NplIoPoller *p = &g_poller;
@@ -903,6 +942,7 @@ NplVal npl_io_arm_wait(NplVal fd_val, NplVal events_val, NplVal timeout_ms_val)
     vt->io_wait_timeout_ms = timeout_ms;
     vt->io_wait_armed = 1;
     vt->io_wait_cancelled = 0;
+    npl_vthread_registry_arm_io_locked(vt);
     npl_vthread_sched_unlock();
     return npl_unspecified();
 }

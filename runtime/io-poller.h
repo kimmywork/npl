@@ -32,6 +32,10 @@ int npl_io_poller_wait_native(npl_io_fd_t fd, int events, int timeout_ms);
 void npl_io_poller_register_vthread(npl_io_fd_t fd, int events, int timeout_ms,
                                     struct NplVirtualThread *vt);
 
+/* Register a timer-only sleep waiter on the poller's O(log N) deadline heap. */
+void npl_io_poller_register_vthread_sleep(int64_t deadline_ms,
+                                          struct NplVirtualThread *vt);
+
 /* Cancel all pending waiters on fd (called when a socket handle is closed). */
 void npl_io_poller_cancel_fd(npl_io_fd_t fd);
 

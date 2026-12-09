@@ -324,6 +324,8 @@ static NplVal raw_continuation(NplVal continuation)
 static void park_blocked(NplVirtualThread *vt)
 {
     int register_io = 0;
+    int register_sleep = 0;
+    int64_t sleep_deadline_ms = 0;
     int abandoned = 0;
     intptr_t io_fd = 0;
     int io_events = 0;
@@ -344,12 +346,16 @@ static void park_blocked(NplVirtualThread *vt)
         }
     } else if (vt->sleep_armed) {
         vt->sleep_armed = 0;
-        npl_vthread_sched_timer_insert_locked(vt);
+        sleep_deadline_ms =
+            (int64_t)vt->sleep_deadline.tv_sec * 1000 +
+            (int64_t)((vt->sleep_deadline.tv_nsec + 999999L) / 1000000L);
+        register_sleep = 1;
     } else if (vt->io_wait_armed && vt->io_wait_cancelled) {
         /* The descriptor was closed after this thread armed but before it
          * parked. Registering now would wait on a descriptor the OS may
          * already have handed to an unrelated socket, so resume as closed
          * instead. */
+        npl_vthread_registry_unarm_io_locked(vt);
         vt->io_wait_armed = 0;
         vt->io_wait_cancelled = 0;
         npl_vthread_set_field(vt, &vt->resume_value,
@@ -361,6 +367,7 @@ static void park_blocked(NplVirtualThread *vt)
         io_fd = vt->io_wait_fd;
         io_events = vt->io_wait_events;
         io_timeout = vt->io_wait_timeout_ms;
+        npl_vthread_registry_unarm_io_locked(vt);
         vt->io_wait_armed = 0;
         register_io = 1;
     }
@@ -369,6 +376,8 @@ static void park_blocked(NplVirtualThread *vt)
     /* The wait never reaches the poller, so nothing else will release the
      * armer's resource. */
     if (abandoned) release_io_lease(vt);
+    if (register_sleep)
+        npl_io_poller_register_vthread_sleep(sleep_deadline_ms, vt);
     if (register_io)
         npl_io_poller_register_vthread(io_fd, io_events, io_timeout, vt);
 }
