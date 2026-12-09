@@ -110,8 +110,35 @@
     (func-line done)
     result))
 
-; The store needs the vector to be mutable (NPL_FLAG_LITERAL, bit 0 of the
-; flags word at 4) and is followed by the runtime write barrier.
+; Inline write barrier fast-path filter matching runtime/npl.h:
+;   1. value must be a heap pointer (value & 3 == 1)
+;   2. holder must be old and not yet remembered (hflags & 24 == 8)
+;   3. value must be neither old nor static (vflags & 136 == 0)
+; Only the cold path calls $npl_gc_write_barrier_value.
+(define (emit-inline-write-barrier holder value done)
+  (let ((vtag (new-tmp)) (is-ptr (new-tmp)) (check-holder (new-label))
+        (hflags (new-tmp)) (hmasked (new-tmp)) (is-old (new-tmp))
+        (check-val (new-label)) (vflags (new-tmp)) (vskip (new-tmp))
+        (slow (new-label)))
+    (func-line (string-append vtag " =l and " value ", 3"))
+    (func-line (string-append is-ptr " =w ceql " vtag ", 1"))
+    (func-line (string-append "jnz " is-ptr ", " check-holder ", " done))
+    (func-line check-holder)
+    (func-line (string-append hflags " =w loaduw " (field-address holder 4)))
+    (func-line (string-append hmasked " =w and " hflags ", 24"))
+    (func-line (string-append is-old " =w ceqw " hmasked ", 8"))
+    (func-line (string-append "jnz " is-old ", " check-val ", " done))
+    (func-line check-val)
+    (func-line (string-append vflags " =w loaduw " (field-address value 4)))
+    (func-line (string-append vskip " =w and " vflags ", 136"))
+    (func-line (string-append "jnz " vskip ", " done ", " slow))
+    (func-line slow)
+    (func-line (string-append "call $npl_gc_write_barrier_value(l "
+                              holder ", l " value ")"))
+    (func-line (string-append "jmp " done))))
+
+; The store needs the vector to be mutable (NPL_FLAG_LITERAL = 1 in the flags
+; word at offset 4) and is followed by the inline write barrier.
 (define (inline-vector-set args env)
   (check-arity args 3 3)
   (let ((ops (eval-args-fixed args env 3 ())))
@@ -131,9 +158,7 @@
       (func-line ok)
       (func-line (string-append "storel " element ", "
                                 (element-address vector index)))
-      (func-line (string-append "call $npl_gc_write_barrier_value(l "
-                                vector ", l " element ")"))
-      (func-line (string-append "jmp " done))
+      (emit-inline-write-barrier vector element done)
       (func-line fail)
       (func-line (string-append "call $npl_vector_set(" (args-join ops) ")"))
       (func-line (string-append "jmp " done))
@@ -204,9 +229,7 @@
       (func-line positive)
       (func-line (string-append "storel " field ", "
                                 (element-address record index)))
-      (func-line (string-append "call $npl_gc_write_barrier_value(l "
-                                record ", l " field ")"))
-      (func-line (string-append "jmp " done))
+      (emit-inline-write-barrier record field done)
       (func-line fail)
       (func-line (string-append "call $npl_record_set(" (args-join ops) ")"))
       (func-line (string-append "jmp " done))

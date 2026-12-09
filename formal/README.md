@@ -34,6 +34,6 @@ a wrong model hides a disagreement.
   Ellipsis is rejected. Transcription marks and the definition-site
   alias layer follow `clone-template` and `alias-value-environment`.
 * `Kernel` — npli's printed values, unspecified results, and three exact
-  error texts, checked against the model. `(begin (values 1 2) 0)` is
-  recorded as a disagreement: npli returns 0, the model rejects it.
+  error texts, checked against the model. `(begin (values 1 2) 0)` agrees
+  with `npli` (both return `0` per R7RS §4.2.3).
   Ellipsis and QBE instruction text are outside this witness.

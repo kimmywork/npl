@@ -18,6 +18,7 @@
 
 typedef struct NplIoFdEntry {
     npl_io_fd_t fd;
+    uint64_t gen;
     NplIoWaiter *head;
     NplIoWaiter *tail;
     int read_waiters;
@@ -31,6 +32,7 @@ typedef struct {
     NplIoFdEntry **buckets;
     size_t bucket_count;    /* power of two, 0 until the first insert */
     size_t entry_count;
+    uint64_t next_gen;
 } NplIoFdTable;
 
 typedef struct {

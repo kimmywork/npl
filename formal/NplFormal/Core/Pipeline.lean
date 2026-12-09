@@ -14,9 +14,10 @@ Rules taken from `evaluator-compile.scm` and `forms.scm`:
   One binding agrees, including when the initializer reads its own cell
 * `define` in expression position is an error. A leading run of
   definitions is `elabBody` / `core-body-expression` (`letrec*`)
-* primitive arguments, `if` tests, and non-final `begin` expressions
-  are single-value contexts. `with-continuation-mark` passes the body's
-  values through (`call-with-values` around tag 225)
+* primitive arguments and `if` tests are single-value contexts; non-final
+  `begin` expressions accept and discard any number of values (R7RS §4.2.3).
+  `with-continuation-mark` passes the body's values through (`call-with-values`
+  around tag 225)
 * tag 225 pushes a fresh mark frame; tag 227 adds to the current frame
 * a top-level `define` extends one global environment. A closure keeps
   its lexical bindings and resolves other names in that environment
@@ -34,6 +35,8 @@ inductive V where
 abbrev Marks := List (List (V × V))
 
 def V.eq : V → V → Bool
+  | .base (.int a), .datum (.int b) => a == b
+  | .datum (.int a), .base (.int b) => a == b
   | .base a, .base b => a == b
   | .datum a, .datum b => Datum.eq a b
   | .prim a, .prim b => a == b
@@ -90,6 +93,11 @@ def bindV : List Name → List V → List V → Except Error (List V × Env)
     | .ok (σ', rest) => .ok (σ', (p, σ.length) :: rest)
   | ps, vs, _ => .error (.arity ps.length vs.length)
 
+def asDatum : V → Option Datum
+  | .datum d => some d
+  | .base (.int n) => some (.int n)
+  | _ => none
+
 def applyPrim : Prim → List V → Except Error V
   | .add, [a, b] =>
     match asInt a, asInt b with
@@ -107,8 +115,10 @@ def applyPrim : Prim → List V → Except Error V
   | .cdr, [.datum (.cons _ d)] => .ok (.datum d)
   | .cdr, [_] => .error .type
   | .cdr, vs => .error (.arity 1 vs.length)
-  | .cons, [.datum a, .datum b] => .ok (.datum (.cons a b))
-  | .cons, [_, _] => .error .type
+  | .cons, [a, b] =>
+    match asDatum a, asDatum b with
+    | some da, some db => .ok (.datum (.cons da db))
+    | _, _ => .error .type
   | .cons, vs => .error (.arity 2 vs.length)
   | .null, [.datum .nil] => .ok (.base (.bool true))
   | .null, [.datum _] => .ok (.base (.bool false))
@@ -373,10 +383,7 @@ def evalFormSeq : Nat → List V → Env → Env → Marks → List Form →
     | .error err => .error err
     | .ok (vs, σ1, _) =>
       if es.isEmpty then .ok (vs, σ1, μ)
-      else
-        match one vs with
-        | .error err => .error err
-        | .ok _ => evalFormSeq fuel σ1 ρ γ μ es
+      else evalFormSeq fuel σ1 ρ γ μ es
 termination_by n _ _ _ _ _ => n
 
 def evalOnes : Nat → List V → Env → Env → Marks → List Form →
@@ -619,12 +626,12 @@ theorem values_need_a_single_value_context :
           (.core (.lit (.int 0))) (.core (.lit (.int 0))))) = some "values:2" := by
   native_decide
 
-theorem begin_discards_only_one_value :
-    errKind (evalF pipeFuel [] [] [] []
+theorem begin_discards_extra_values :
+    headInt (evalF pipeFuel [] [] [] []
         (.begin
           [.values [.core (.lit (.int 1)), .core (.lit (.int 2))],
-            .core (.lit (.int 0))])) = some "values:2" := by
-  native_decide
+            .core (.lit (.int 0))])) = some 0 := by
+  simp [pipeFuel, evalF, evalFormSeq, evalOnes, evalCore, one, headInt, Val.ofLit]
 
 theorem call_with_values_adds :
     headInt (evalF pipeFuel [.prim .add] [("+", 0)] [] []

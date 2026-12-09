@@ -57,9 +57,11 @@ void npl_vthread_sched_set_carriers_locked(int count);
 int npl_vthread_sched_force_migrate(void);
 void npl_vthread_sched_force_migrate_set(int enabled);
 
-/* ---- strong-root registry ---- */
+/* ---- strong-root registry (O(1) intrusive list + armed-IO hash table) ---- */
 void npl_vthread_registry_add_locked(NplVal value);
 void npl_vthread_registry_remove_locked(NplVirtualThread *vt);
+void npl_vthread_registry_arm_io_locked(NplVirtualThread *vt);
+void npl_vthread_registry_unarm_io_locked(NplVirtualThread *vt);
 /* Flag every registered virtual thread whose armed I/O wait names fd. */
 void npl_vthread_registry_cancel_armed_io_locked(intptr_t fd);
 
@@ -100,13 +102,6 @@ void npl_vthread_sched_join_blocking(NplVirtualThread *vt, NplVal *result,
                                      NplVal *exception);
 /* Wake every thread blocked in join_blocking. Requires the scheduler lock. */
 void npl_vthread_sched_join_broadcast_locked(void);
-
-/* ---- sleep timers ---- */
-void npl_vthread_sched_timer_insert_locked(NplVirtualThread *vt);
-/* The timer thread's whole loop: expire every due timer (submitting each
- * virtual thread back to the scheduler), then wait for the next one. Returns
- * once shutdown has been requested. */
-void npl_vthread_sched_timer_wait_next(void);
 
 /* ---- shutdown ---- */
 int npl_vthread_sched_shutting_down(void);

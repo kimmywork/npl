@@ -1,6 +1,14 @@
 name = "npl-formal"
 version = "0.1.0"
-defaultTargets = ["NplFormal"]
+defaultTargets = ["NplFormal", "npl-oracle", "npl-trace-check"]
 
 [[lean_lib]]
 name = "NplFormal"
+
+[[lean_exe]]
+name = "npl-oracle"
+root = "NplOracle"
+
+[[lean_exe]]
+name = "npl-trace-check"
+root = "NplTraceCheck"

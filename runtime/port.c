@@ -707,7 +707,7 @@ NplVal npl_read_bytevector_into(int64_t argc, NplVal *argv)
     }
     NPL_PORT_GUARD(argv[1]);  /* validate and use port->stream under one lock */
     NplBytevector *bytes = require_bytevector(argv[0], "read-bytevector!");
-    if ((bytes->header.flags & NPL_FLAG_LITERAL) != 0)
+    if (npl_header_is_immutable(&bytes->header))
         npl_primitive_error("read-bytevector!", "cannot mutate a literal",
                             argv[0]);
     NplPort *port = require_port_mode(argv[1], NPL_PORT_INPUT,

@@ -5,10 +5,16 @@ on:
     branches: [master]
     paths:
       - "formal/**"
+      - "src/compiler/**"
+      - "lib/scheme/internal/**"
+      - "tools/diff_formal.py"
       - ".github/workflows/lean.yml"
   pull_request:
     paths:
       - "formal/**"
+      - "src/compiler/**"
+      - "lib/scheme/internal/**"
+      - "tools/diff_formal.py"
       - ".github/workflows/lean.yml"
   workflow_dispatch:
 
@@ -20,16 +26,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: lake build
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  verify-formal:
+    name: Formal model, witness drift & 3-way differential oracle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CC: clang
+      NPL_TEST_LC_ALL: C.UTF-8
     steps:
       - name: Check out
         uses: actions/checkout@v4
-      - name: Build the formal package
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build clang python3
+
+      - name: Build nplc and npli
+        run: |
+          cmake -S . -B build -G Ninja
+          ninja -C build nplc npli
+
+      - name: Refresh formal witness and check for drift
+        run: |
+          python3 formal/kernel/refresh.py
+          git diff --exit-code formal/NplFormal/Kernel/Observed.lean
+
+      - name: Build the formal package and npl-oracle
         uses: leanprover/lean-action@v1
         with:
           lake-package-directory: formal
           build: "true"
           test: "false"
+
+      - name: Run 3-way differential test (npl-oracle vs npli vs nplc)
+        run: |
+          python3 tools/diff_formal.py --count 500 \
+            --oracle formal/.lake/build/bin/npl-oracle \
+            --npli build/bin/npli \
+            --nplc build/bin/nplc

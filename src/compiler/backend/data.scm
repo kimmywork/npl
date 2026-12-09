@@ -65,7 +65,7 @@
           (let ((lab (string-append "$sym_" (number->string (cell-get DATAN)))))
             (npl_hash_table_set (cell-get SYMS-TABLE) nm lab)
             (cell-set! SYMS (cons (cons nm lab) (cell-get SYMS)))
-            (data-line (static-text-data lab 3 0 nm))
+            (data-line (static-text-data lab 3 129 nm))
             lab)))))
 
 (define (intern-keyword nm)
@@ -77,14 +77,14 @@
           (let ((lab (string-append "$kw_" (number->string (cell-get DATAN)))))
             (npl_hash_table_set (cell-get KEYWORDS-TABLE) nm lab)
             (cell-set! KEYWORDS (cons (cons nm lab) (cell-get KEYWORDS)))
-            (data-line (static-text-data lab 34 0 nm))
+            (data-line (static-text-data lab 34 129 nm))
             lab)))))
 
 (define (fresh-string-label text)
   (cell-set! DATAN (+ 1 (cell-get DATAN)))
   (let ((lab (string-append "$s_" (number->string (cell-get DATAN)))))
-    ; flags 1 = NPL_FLAG_LITERAL: literal strings are immutable (R7RS 3.4)
-    (data-line (static-text-data lab 1 1 text))
+    ; flags 129 = NPL_FLAG_LITERAL | NPL_FLAG_STATIC
+    (data-line (static-text-data lab 1 129 text))
     lab))
 
 (define (fresh-string-op text)

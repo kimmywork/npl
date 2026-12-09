@@ -93,6 +93,8 @@ static void init_context(NplThreadContext *context, uintptr_t stack_bottom)
     context->current_thread_object = npl_nil();
     context->cleanup = NULL;
     context->cleanup_depth = 0;
+    context->held_locks = context->held_locks_inline;
+    context->held_locks_capacity = 32;
     context->tlab_cursor = NULL;
     context->tlab_limit = NULL;
     context->tlab_chunk = NULL;
@@ -251,6 +253,10 @@ void npl_thread_detach(void)
     context->roots = NULL;
     context->root_count = 0;
     context->root_capacity = 0;
+    if (context->held_locks && context->held_locks != context->held_locks_inline)
+        free(context->held_locks);
+    context->held_locks = NULL;
+    context->held_locks_capacity = 0;
     npl_tls_current_context = NULL;
     free(context);
 }

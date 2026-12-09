@@ -49,6 +49,7 @@
 #include "io-poller.h"
 #include "io-fd-table.h"
 #include "io-waiter.h"
+#include "model-trace.h"
 #include "thread-sched.h"
 #include "virtual-thread-sched.h"
 #include <limits.h>
@@ -97,7 +98,6 @@ static NplIoPoller g_poller = {
     .wake_pipe = {-1, -1},
 #endif
 };
-static pthread_once_t g_poller_once = PTHREAD_ONCE_INIT;
 
 static int64_t monotonic_now_ms(void)
 {
@@ -188,7 +188,8 @@ static int sync_fd_interest_locked(NplIoPoller *p, npl_io_fd_t fd)
     }
     struct epoll_event ev;
     memset(&ev, 0, sizeof(ev));
-    ev.data.fd = (int)fd;
+    ev.data.u64 = ((uint64_t)(uint32_t)(int)fd) |
+                  ((entry->gen & 0xFFFFFFFFULL) << 32);
     if (mask & NPL_IO_READ) ev.events |= EPOLLIN;
     if (mask & NPL_IO_WRITE) ev.events |= EPOLLOUT;
     int op = previous ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
@@ -204,14 +205,16 @@ static int sync_fd_interest_locked(NplIoPoller *p, npl_io_fd_t fd)
     /* An EV_DELETE for a filter that was never added is expected to fail
      * with ENOENT; only a failed EV_ADD is a real error. */
     if (mask & NPL_IO_READ) {
-        EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+        EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0,
+               (void *)(uintptr_t)entry->gen);
         if (kevent(p->kqfd, &ev, 1, NULL, 0, NULL) != 0) return -1;
     } else if (previous & NPL_IO_READ) {
         EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
         (void)kevent(p->kqfd, &ev, 1, NULL, 0, NULL);
     }
     if (mask & NPL_IO_WRITE) {
-        EV_SET(&ev, (uintptr_t)fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, NULL);
+        EV_SET(&ev, (uintptr_t)fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0,
+               (void *)(uintptr_t)entry->gen);
         if (kevent(p->kqfd, &ev, 1, NULL, 0, NULL) != 0) return -1;
     } else if (previous & NPL_IO_WRITE) {
         EV_SET(&ev, (uintptr_t)fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
@@ -229,24 +232,29 @@ static int sync_fd_interest_locked(NplIoPoller *p, npl_io_fd_t fd)
 
 static void attach_waiter_locked(NplIoPoller *p, NplIoWaiter *w)
 {
-    npl_io_fd_entry_attach(npl_io_fd_table_get(&p->fds, w->fd), w);
+    if (w->events != 0)
+        npl_io_fd_entry_attach(npl_io_fd_table_get(&p->fds, w->fd), w);
     if (w->has_deadline) {
         npl_io_deadline_heap_push(&p->deadlines, w);
     } else {
         w->heap_index = -1;
     }
     __atomic_fetch_add(&p->waiters, 1, __ATOMIC_RELAXED);
+    NPL_MODEL_TRACE_EVENT("net_poller", npl_ctx()->id, "waiter_attach",
+                          "armed", "registered");
 }
 
 /* Detach a waiter from both indexes. The descriptor entry goes away with its
  * last waiter, so the backend registration is dropped at the same time. */
 static void detach_waiter_locked(NplIoPoller *p, NplIoWaiter *w)
 {
-    NplIoFdEntry *entry = npl_io_fd_table_find(&p->fds, w->fd);
-    if (entry) {
-        npl_io_fd_entry_detach(entry, w);
-        (void)sync_fd_interest_locked(p, w->fd);
-        if (!entry->head) npl_io_fd_table_remove(&p->fds, entry);
+    if (w->events != 0) {
+        NplIoFdEntry *entry = npl_io_fd_table_find(&p->fds, w->fd);
+        if (entry) {
+            npl_io_fd_entry_detach(entry, w);
+            (void)sync_fd_interest_locked(p, w->fd);
+            if (!entry->head) npl_io_fd_table_remove(&p->fds, entry);
+        }
     }
     npl_io_deadline_heap_remove(&p->deadlines, w);
     __atomic_fetch_sub(&p->waiters, 1, __ATOMIC_RELAXED);
@@ -258,6 +266,10 @@ static void complete_waiter_locked(NplIoPoller *p, NplIoWaiter *w, int result,
     if (!claim_waiter_once(w)) return;
     detach_waiter_locked(p, w);
     w->result = result;
+    NPL_MODEL_TRACE_EVENT("net_poller", npl_ctx()->id,
+                          result == NPL_IO_RES_CLOSED ? "waiter_cancel" : "waiter_complete",
+                          "registered",
+                          result == NPL_IO_RES_CLOSED ? "cancelled" : "completed");
     if (w->vt) {
         /* A virtual thread's waiter is embedded in its record, so it is
          * handed back for resume delivery instead of being freed. */
@@ -295,6 +307,12 @@ static void complete_all_locked(NplIoPoller *p, int result,
             entry = next_entry;
         }
     }
+    /* Also drain timer-only sleep waiters (events == 0) from the deadline heap. */
+    while (p->deadlines.count > 0) {
+        NplIoWaiter *top = npl_io_deadline_heap_peek(&p->deadlines);
+        if (!top) break;
+        complete_waiter_locked(p, top, result, resumes);
+    }
 }
 
 static void flush_vt_resumes(NplIoWaiter *head)
@@ -329,11 +347,15 @@ static void expire_timeouts_locked(NplIoPoller *p, int64_t now_ms,
 }
 
 static void dispatch_fd_ready_locked(NplIoPoller *p, npl_io_fd_t fd,
-                                     int ready_mask, int is_err,
-                                     NplIoWaiter **resumes)
+                                     uint64_t expected_gen, int ready_mask,
+                                     int is_err, NplIoWaiter **resumes)
 {
     NplIoFdEntry *entry = npl_io_fd_table_find(&p->fds, fd);
     if (!entry) return;
+    /* Reject stale kernel events delivered after fd close + OS fd reuse. */
+    if (expected_gen != 0 &&
+        (entry->gen & 0xFFFFFFFFULL) != (expected_gen & 0xFFFFFFFFULL))
+        return;
     NplIoWaiter *w = entry->head;
     while (w) {
         NplIoWaiter *next = w->fd_next;
@@ -421,6 +443,7 @@ static void *poller_main(void *arg)
 
 #if defined(_WIN32)
     WSAPOLLFD *pfds = NULL;
+    uint64_t *pfd_gens = NULL;
     int pfds_cap = 0;
 #elif defined(__linux__)
     struct epoll_event events[64];
@@ -428,6 +451,7 @@ static void *poller_main(void *arg)
     struct kevent events[64];
 #else
     struct pollfd *pfds = NULL;
+    uint64_t *pfd_gens = NULL;
     int pfds_cap = 0;
 #endif
 
@@ -450,10 +474,19 @@ static void *poller_main(void *arg)
         if (needed > pfds_cap) {
             int ncap = needed < 32 ? 32 : needed * 2;
             void *grown = realloc(pfds, (size_t)ncap * sizeof(*pfds));
-            if (grown) { pfds = grown; pfds_cap = ncap; }
+            uint64_t *grown_gens = grown
+                ? (uint64_t *)realloc(pfd_gens, (size_t)ncap * sizeof(*pfd_gens))
+                : NULL;
+            if (grown && grown_gens) {
+                pfds = grown;
+                pfd_gens = grown_gens;
+                pfds_cap = ncap;
+            } else if (grown) {
+                pfds = grown;
+            }
         }
         int nfds = 0;
-        if (pfds && pfds_cap >= 1) {
+        if (pfds && pfd_gens && pfds_cap >= 1) {
 #ifdef _WIN32
             pfds[nfds].fd = p->wake_rd;
             pfds[nfds].events = POLLRDNORM;
@@ -462,6 +495,7 @@ static void *poller_main(void *arg)
             pfds[nfds].events = POLLIN;
 #endif
             pfds[nfds].revents = 0;
+            pfd_gens[nfds] = 0;
             nfds++;
             for (size_t b = 0; b < p->fds.bucket_count; b++) {
                 NplIoFdEntry *entry = p->fds.buckets[b];
@@ -488,6 +522,7 @@ static void *poller_main(void *arg)
 #endif
                     pfds[nfds].events = ev;
                     pfds[nfds].revents = 0;
+                    pfd_gens[nfds] = entry->gen;
                     nfds++;
                     entry = next_entry;
                 }
@@ -511,8 +546,8 @@ static void *poller_main(void *arg)
                 if (rev & (POLLRDNORM | POLLHUP)) rmask |= NPL_IO_READ;
                 if (rev & POLLWRNORM) rmask |= NPL_IO_WRITE;
                 int is_err = (rev & (POLLERR | POLLNVAL | POLLHUP)) != 0;
-                dispatch_fd_ready_locked(p, (npl_io_fd_t)pfds[i].fd, rmask,
-                                         is_err, &resumes);
+                dispatch_fd_ready_locked(p, (npl_io_fd_t)pfds[i].fd,
+                                         pfd_gens[i], rmask, is_err, &resumes);
             }
             pthread_mutex_unlock(&p->lock);
         }
@@ -521,7 +556,7 @@ static void *poller_main(void *arg)
         if (nready > 0) {
             pthread_mutex_lock(&p->lock);
             for (int i = 0; i < nready; i++) {
-                if (events[i].data.fd == p->wake_fd) {
+                if (events[i].data.u64 == 0) {
                     poller_drain_wakeup(p);
                     continue;
                 }
@@ -531,8 +566,11 @@ static void *poller_main(void *arg)
                 if (events[i].events & EPOLLOUT)
                     rmask |= NPL_IO_WRITE;
                 int is_err = (events[i].events & (EPOLLERR | EPOLLHUP)) != 0;
-                dispatch_fd_ready_locked(p, (npl_io_fd_t)events[i].data.fd,
-                                         rmask, is_err, &resumes);
+                npl_io_fd_t ev_fd = (npl_io_fd_t)(int)(uint32_t)(
+                    events[i].data.u64 & 0xFFFFFFFFULL);
+                uint64_t ev_gen = events[i].data.u64 >> 32;
+                dispatch_fd_ready_locked(p, ev_fd, ev_gen, rmask, is_err,
+                                         &resumes);
             }
             pthread_mutex_unlock(&p->lock);
         }
@@ -553,8 +591,9 @@ static void *poller_main(void *arg)
                 if (events[i].filter == EVFILT_READ) rmask |= NPL_IO_READ;
                 if (events[i].filter == EVFILT_WRITE) rmask |= NPL_IO_WRITE;
                 int is_err = (events[i].flags & (EV_EOF | EV_ERROR)) != 0;
+                uint64_t ev_gen = (uint64_t)(uintptr_t)events[i].udata;
                 dispatch_fd_ready_locked(p, (npl_io_fd_t)events[i].ident,
-                                         rmask, is_err, &resumes);
+                                         ev_gen, rmask, is_err, &resumes);
             }
             pthread_mutex_unlock(&p->lock);
         }
@@ -569,8 +608,8 @@ static void *poller_main(void *arg)
                 if (pfds[i].revents & (POLLIN | POLLHUP)) rmask |= NPL_IO_READ;
                 if (pfds[i].revents & POLLOUT) rmask |= NPL_IO_WRITE;
                 int is_err = (pfds[i].revents & (POLLERR | POLLNVAL | POLLHUP)) != 0;
-                dispatch_fd_ready_locked(p, (npl_io_fd_t)pfds[i].fd, rmask,
-                                         is_err, &resumes);
+                dispatch_fd_ready_locked(p, (npl_io_fd_t)pfds[i].fd,
+                                         pfd_gens[i], rmask, is_err, &resumes);
             }
             pthread_mutex_unlock(&p->lock);
         }
@@ -580,18 +619,15 @@ static void *poller_main(void *arg)
 
 #if defined(_WIN32) || (!defined(__linux__) && !defined(__APPLE__))
     free(pfds);
+    free(pfd_gens);
 #endif
     npl_gc_include();
     npl_thread_detach();
     return NULL;
 }
 
-static void poller_start_once(void)
+static void poller_start_locked(NplIoPoller *p)
 {
-    NplIoPoller *p = &g_poller;
-    /* npl_io_poller_shutdown leaves p->shutdown set so the old thread stops;
-     * a restarted poller must not inherit that, or its very first loop
-     * iteration breaks out and every later wait returns immediately. */
     p->shutdown = 0;
     npl_io_fd_table_init(&p->fds);
     npl_io_deadline_heap_init(&p->deadlines);
@@ -604,7 +640,7 @@ static void poller_start_once(void)
     struct epoll_event ev;
     memset(&ev, 0, sizeof(ev));
     ev.events = EPOLLIN;
-    ev.data.fd = p->wake_fd;
+    ev.data.u64 = 0;
     if (epoll_ctl(p->epfd, EPOLL_CTL_ADD, p->wake_fd, &ev) != 0) {
         poller_cleanup_resources(p);
         return;
@@ -626,6 +662,8 @@ static void poller_start_once(void)
     if (pthread_create(&p->thread, NULL, poller_main, p) == 0) {
         p->started = 1;
         __atomic_store_n(&p->ready, 1, __ATOMIC_RELEASE);
+        NPL_MODEL_TRACE_EVENT("net_poller", npl_ctx()->id, "poller_init",
+                              "stopped", "ready");
     } else {
         poller_cleanup_resources(p);
     }
@@ -633,34 +671,42 @@ static void poller_start_once(void)
 
 void npl_io_poller_init(void)
 {
-    pthread_once(&g_poller_once, poller_start_once);
+    NplIoPoller *p = &g_poller;
+    if (__atomic_load_n(&p->ready, __ATOMIC_ACQUIRE)) return;
+    pthread_mutex_lock(&p->lock);
+    if (!p->started && !p->shutdown)
+        poller_start_locked(p);
+    pthread_mutex_unlock(&p->lock);
 }
 
 void npl_io_poller_shutdown(void)
 {
     NplIoPoller *p = &g_poller;
     pthread_mutex_lock(&p->lock);
-    if (!p->started) {
+    if (!p->started || p->shutdown) {
         pthread_mutex_unlock(&p->lock);
         return;
     }
     p->shutdown = 1;
     __atomic_store_n(&p->ready, 0, __ATOMIC_RELEASE);
+    pthread_t th = p->thread;
     NplIoWaiter *resumes = NULL;
     complete_all_locked(p, NPL_IO_RES_CLOSED, &resumes);
     pthread_mutex_unlock(&p->lock);
     poller_wakeup(p);
     npl_gc_exclude();
-    (void)pthread_join(p->thread, NULL);
+    (void)pthread_join(th, NULL);
     npl_gc_include();
-    p->started = 0;
     if (resumes) flush_vt_resumes(resumes);
-    /* Release epfd / wake_fd / kqfd / the Win32 wakeup pair, and let a later
-     * npl_io_poller_init start a fresh poller instead of handing back the
-     * dead one pthread_once already ran. */
+    /* Release backend resources and clear started/shutdown under p->lock so
+     * a subsequent npl_io_poller_init can cleanly start a fresh poller. */
+    pthread_mutex_lock(&p->lock);
     poller_cleanup_resources(p);
+    p->started = 0;
     p->shutdown = 0;
-    g_poller_once = (pthread_once_t)PTHREAD_ONCE_INIT;
+    NPL_MODEL_TRACE_EVENT("net_poller", npl_ctx()->id, "poller_shutdown",
+                          "ready", "stopped");
+    pthread_mutex_unlock(&p->lock);
 }
 
 int npl_io_poller_wait_native(npl_io_fd_t fd, int events, int timeout_ms)
@@ -775,6 +821,52 @@ void npl_io_poller_register_vthread(npl_io_fd_t fd, int events, int timeout_ms,
     poller_wakeup(p);
 }
 
+void npl_io_poller_register_vthread_sleep(int64_t deadline_ms,
+                                          struct NplVirtualThread *vt)
+{
+    NplIoPoller *p = &g_poller;
+    npl_io_poller_init();
+    if (!__atomic_load_n(&p->ready, __ATOMIC_ACQUIRE)) {
+        /* Poller startup failed; preserve the requested sleep duration via a
+         * GC-excluded timed fallback instead of waking early. */
+        npl_gc_exclude();
+        for (;;) {
+            int64_t rem = deadline_ms - monotonic_now_ms();
+            if (rem <= 0) break;
+#ifdef _WIN32
+            Sleep((DWORD)(rem > 0x7fffffff ? 0x7fffffff : rem));
+#else
+            struct timespec ts;
+            ts.tv_sec = (time_t)(rem / 1000);
+            ts.tv_nsec = (long)((rem % 1000) * 1000000L);
+            (void)nanosleep(&ts, NULL);
+#endif
+        }
+        npl_gc_include();
+        npl_vthread_io_resume(vt, NPL_IO_RES_TIMEOUT);
+        return;
+    }
+    NplIoWaiter *w = &vt->io_waiter;
+    memset(w, 0, sizeof(*w));
+    w->fd = (npl_io_fd_t)-1;
+    w->events = 0;
+    w->has_deadline = 1;
+    w->deadline_ms = deadline_ms;
+    w->vt = vt;
+    w->heap_index = -1;
+
+    pthread_mutex_lock(&p->lock);
+    if (p->shutdown) {
+        pthread_mutex_unlock(&p->lock);
+        npl_vthread_io_resume(vt, NPL_IO_RES_CLOSED);
+        return;
+    }
+    attach_waiter_locked(p, w);
+    vt->io_wait_registered = 1;
+    pthread_mutex_unlock(&p->lock);
+    poller_wakeup(p);
+}
+
 void npl_io_poller_cancel_fd(npl_io_fd_t fd)
 {
     NplIoPoller *p = &g_poller;
@@ -866,6 +958,7 @@ NplVal npl_io_arm_wait(NplVal fd_val, NplVal events_val, NplVal timeout_ms_val)
     vt->io_wait_timeout_ms = timeout_ms;
     vt->io_wait_armed = 1;
     vt->io_wait_cancelled = 0;
+    npl_vthread_registry_arm_io_locked(vt);
     npl_vthread_sched_unlock();
     return npl_unspecified();
 }

@@ -31,7 +31,7 @@ uintptr_t npl_gc_stack_bottom_internal(void);
 uintptr_t npl_gc_stack_high_internal(void);
 
 #if defined(__clang__)
-__attribute__((no_sanitize("address")))
+__attribute__((no_sanitize("address", "thread")))
 #endif
 static void mark_words(uintptr_t begin, uintptr_t end)
 {
@@ -196,7 +196,7 @@ void npl_gc_visit_children_internal(NplHeader *header,
             visit(vt->root);
             visit(vt->continuation);
             visit(vt->work);
-            visit(vt->resume_value);
+            visit(__atomic_load_n(&vt->resume_value, __ATOMIC_ACQUIRE));
             visit(vt->wind);
             visit(vt->handler);
             visit(vt->parameters);

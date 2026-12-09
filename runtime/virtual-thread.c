@@ -35,7 +35,6 @@
 #include "virtual-thread-helper.h"
 #include "virtual-thread-internal.h"
 #include "virtual-thread-sched.h"
-#include "virtual-thread-timer.h"
 #include <pthread.h>
 #include <setjmp.h>
 #include <stdint.h>
@@ -324,7 +323,11 @@ static NplVal raw_continuation(NplVal continuation)
 static void park_blocked(NplVirtualThread *vt)
 {
     int register_io = 0;
+    int register_sleep = 0;
+    int64_t sleep_deadline_ms = 0;
     int abandoned = 0;
+    void (*abandoned_lease)(void *) = NULL;
+    void *abandoned_lease_ctx = NULL;
     intptr_t io_fd = 0;
     int io_events = 0;
     int io_timeout = 0;
@@ -344,14 +347,22 @@ static void park_blocked(NplVirtualThread *vt)
         }
     } else if (vt->sleep_armed) {
         vt->sleep_armed = 0;
-        npl_vthread_sched_timer_insert_locked(vt);
+        sleep_deadline_ms =
+            (int64_t)vt->sleep_deadline.tv_sec * 1000 +
+            (int64_t)((vt->sleep_deadline.tv_nsec + 999999L) / 1000000L);
+        register_sleep = 1;
     } else if (vt->io_wait_armed && vt->io_wait_cancelled) {
         /* The descriptor was closed after this thread armed but before it
          * parked. Registering now would wait on a descriptor the OS may
          * already have handed to an unrelated socket, so resume as closed
          * instead. */
+        npl_vthread_registry_unarm_io_locked(vt);
         vt->io_wait_armed = 0;
         vt->io_wait_cancelled = 0;
+        abandoned_lease = vt->io_wait_release;
+        abandoned_lease_ctx = vt->io_wait_release_context;
+        vt->io_wait_release = NULL;
+        vt->io_wait_release_context = NULL;
         npl_vthread_set_field(vt, &vt->resume_value,
                               npl_fixnum(NPL_IO_RES_CLOSED));
         int count = npl_vthread_sched_ensure_locked();
@@ -361,14 +372,18 @@ static void park_blocked(NplVirtualThread *vt)
         io_fd = vt->io_wait_fd;
         io_events = vt->io_wait_events;
         io_timeout = vt->io_wait_timeout_ms;
+        npl_vthread_registry_unarm_io_locked(vt);
         vt->io_wait_armed = 0;
         register_io = 1;
     }
     npl_vthread_sched_unlock();
     CTX->logical_thread = NULL;
     /* The wait never reaches the poller, so nothing else will release the
-     * armer's resource. */
-    if (abandoned) release_io_lease(vt);
+     * armer's resource. Invoke the lease captured before submission so a
+     * resumed carrier cannot have its next wait's lease clobbered. */
+    if (abandoned && abandoned_lease) abandoned_lease(abandoned_lease_ctx);
+    if (register_sleep)
+        npl_io_poller_register_vthread_sleep(sleep_deadline_ms, vt);
     if (register_io)
         npl_io_poller_register_vthread(io_fd, io_events, io_timeout, vt);
 }
@@ -473,7 +488,6 @@ static void start_carriers(void)
     }
     npl_vthread_helper_configure();
     npl_vthread_helper_start();
-    (void)npl_vthread_timer_start();
 }
 
 NplVal npl_vthread_start(NplVal value)
@@ -596,19 +610,25 @@ void npl_vthread_cancel_armed_io(intptr_t fd)
 
 void npl_vthread_io_resume(NplVirtualThread *vt, int result)
 {
+    void (*lease_release)(void *) = NULL;
+    void *lease_ctx = NULL;
     npl_vthread_sched_lock();
+    /* Capture and clear this completed wait's lease before submitting vt so
+     * another carrier resuming vt cannot install a new lease that we then
+     * clobber after unlocking. */
+    lease_release = vt->io_wait_release;
+    lease_ctx = vt->io_wait_release_context;
+    vt->io_wait_release = NULL;
+    vt->io_wait_release_context = NULL;
     if (!npl_vthread_sched_shutting_down() &&
         npl_vthread_state(vt) == NPL_VTHREAD_SUSPENDED) {
-        vt->resume_value = npl_fixnum(result);
+        __atomic_store_n(&vt->resume_value, npl_fixnum(result), __ATOMIC_RELEASE);
         npl_vthread_set_state(vt, NPL_VTHREAD_RUNNABLE);
         int count = npl_vthread_sched_ensure_locked();
         npl_vthread_sched_submit_locked(vt, vt->carrier_index % count);
     }
     npl_vthread_sched_unlock();
-    /* The wait is over, so the descriptor the armer was protecting no longer
-     * needs protecting. This runs on the completion path, on the poller's
-     * thread, and the poller is the last thing that could still touch it. */
-    release_io_lease(vt);
+    if (lease_release) lease_release(lease_ctx);
 }
 
 void npl_virtual_thread_set_carriers(int count)
@@ -628,7 +648,6 @@ void npl_virtual_thread_shutdown(void)
     npl_vthread_sched_lock();
     npl_vthread_sched_begin_shutdown_locked();
     npl_vthread_sched_unlock();
-    npl_vthread_timer_shutdown();
     npl_vthread_helper_shutdown();
     if (g_carrier_handles) {
         /* pthread_join is an unwrapped C wait with no poll site. */
@@ -640,6 +659,10 @@ void npl_virtual_thread_shutdown(void)
         free(g_carrier_handles);
         g_carrier_handles = NULL;
     }
+    /* Drain and stop the poller before dropping the virtual-thread GC root
+     * list so no sleeping or I/O-waiting record remains referenced by the
+     * poller after npl_vthread_sched_release clears g_all_head. */
+    npl_io_poller_shutdown();
     npl_vthread_sched_release();
 }
 

@@ -143,13 +143,22 @@
     (func-line (string-append cell-op " =l call $npl_cons(l " value ", l 2)"))
     cell-op))
 
+; Cells are always fresh mutable NplPairs (TAG_PTR = 1, car at byte offset 8,
+; so tagged address + 7 points directly to the car slot).
 (define (read-cell-op cell-op)
-  (let ((value (new-tmp)))
-    (func-line (string-append value " =l call $npl_car(l " cell-op ")"))
+  (let ((address (new-tmp)) (value (new-tmp)))
+    (func-line (string-append address " =l add " cell-op ", 7"))
+    (func-line (string-append value " =l loadl " address))
     value))
 
+; Inline cell write: store directly into the fresh mutable NplPair's car
+; slot (tagged address + 7) followed by the inline generational write barrier.
 (define (write-cell-op cell-op value)
-  (func-line (string-append "call $npl_set_car(l " cell-op ", l " value ")")))
+  (let ((address (new-tmp)) (done (new-label)))
+    (func-line (string-append address " =l add " cell-op ", 7"))
+    (func-line (string-append "storel " value ", " address))
+    (emit-inline-write-barrier cell-op value done)
+    (func-line done)))
 
 (define (symbol-value nm env)
   (let ((local (env-read env nm)))

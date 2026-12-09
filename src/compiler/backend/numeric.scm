@@ -85,7 +85,7 @@
     (let ((ops (eval-args-fixed args env count ())))
       (cond
         ((string=? name "+") (emit-fixnum-sum ops #t))
-        ((string=? name "*") (emit-integer-fold "npl_number_mul" ops "4"))
+        ((string=? name "*") (emit-fixnum-product ops #t))
         ((null? (cdr ops))
          (emit-fixnum-arith "npl_number_sub" "sub" "0" (car ops) #t))
         (else
@@ -113,6 +113,52 @@
 
 (define (emit-fixnum-guard checked va vb slow)
   (if checked (emit-fixnum-pair-branch va vb slow) #f))
+
+; Inline fixnum multiplication: when both tagged operands fit in signed 32-bit
+; (i.e. unboxed values in [-2^29, 2^29-1]), their product fits in signed 58-bit
+; and the tagged product (va >> 2) * vb fits in signed 60-bit with zero
+; possibility of 62-bit fixnum overflow. All larger fixnums and non-fixnums
+; fall back to npl_number_mul.
+; Uses fixnum-operand masking and copy-to-result (matching emit-fixnum-arith)
+; so QBE never folds a static literal address into a negative Mach-O addend.
+(define (emit-fixnum-mul va vb checked)
+  (let ((result (new-tmp)) (slow (new-label)) (in-range (new-label))
+        (merge (new-label)))
+    (emit-fixnum-guard checked va vb slow)
+    (let ((a (fixnum-operand va)) (b (fixnum-operand vb))
+          (ea (new-tmp)) (eb (new-tmp)) (da (new-tmp)) (db (new-tmp))
+          (ov (new-tmp)) (ovw (new-tmp)))
+      (func-line (string-append ea " =l extsw " a))
+      (func-line (string-append eb " =l extsw " b))
+      (func-line (string-append da " =l xor " ea ", " a))
+      (func-line (string-append db " =l xor " eb ", " b))
+      (func-line (string-append ov " =l or " da ", " db))
+      (func-line (string-append ovw " =w cnel " ov ", 0"))
+      (func-line (string-append "jnz " ovw ", " slow ", " in-range))
+      (func-line in-range)
+      (let ((unboxed (new-tmp)) (prod (new-tmp)))
+        (func-line (string-append unboxed " =l sar " a ", 2"))
+        (func-line (string-append prod " =l mul " unboxed ", " b))
+        (func-line (string-append result " =l copy " prod))))
+    (func-line (string-append "jmp " merge))
+    (func-line slow)
+    (func-line (string-append result " =l call $npl_number_mul(l "
+                              va ", l " vb ")"))
+    (func-line merge)
+    result))
+
+(define (emit-fixnum-mul-fold acc ops checked)
+  (if (null? ops)
+      acc
+      (emit-fixnum-mul-fold (emit-fixnum-mul acc (car ops) checked)
+                            (cdr ops) #t)))
+
+(define (emit-fixnum-product ops checked)
+  (cond
+    ((null? ops) "4")
+    ((null? (cdr ops))
+     (if checked (emit-fixnum-mul "4" (car ops) #t) (car ops)))
+    (else (emit-fixnum-mul-fold (car ops) (cdr ops) checked))))
 
 (define (emit-xor va vb)
   (let ((x (new-tmp)))
@@ -252,12 +298,7 @@
 (define (emit-numeric-alias-inline primitive ops)
   (cond
     ((string=? primitive "+") (emit-fixnum-sum ops #f))
-    ((string=? primitive "*")
-     (if (null? ops)
-         "4"
-         (if (null? (cdr ops))
-             (car ops)
-             (emit-integer-fold "npl_number_mul" (cdr ops) (car ops)))))
+    ((string=? primitive "*") (emit-fixnum-product ops #f))
     ((string=? primitive "-")
      (if (null? (cdr ops))
          (emit-fixnum-arith "npl_number_sub" "sub" "0" (car ops) #f)

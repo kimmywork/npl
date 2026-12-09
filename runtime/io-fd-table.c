@@ -37,6 +37,7 @@ void npl_io_fd_table_init(NplIoFdTable *table)
     table->buckets = NULL;
     table->bucket_count = 0;
     table->entry_count = 0;
+    table->next_gen = 0;
 }
 
 void npl_io_fd_table_release(NplIoFdTable *table)
@@ -94,6 +95,9 @@ NplIoFdEntry *npl_io_fd_table_get(NplIoFdTable *table, npl_io_fd_t fd)
     entry = (NplIoFdEntry *)calloc(1, sizeof(NplIoFdEntry));
     if (!entry) npl_runtime_oom_internal();
     entry->fd = fd;
+    table->next_gen++;
+    if ((table->next_gen & 0xFFFFFFFFULL) == 0) table->next_gen++;
+    entry->gen = table->next_gen;
     size_t slot = hash_fd(fd) & (table->bucket_count - 1);
     entry->bucket_next = table->buckets[slot];
     table->buckets[slot] = entry;

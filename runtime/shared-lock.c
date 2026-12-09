@@ -17,6 +17,8 @@
 #include "thread.h"
 #include <pthread.h>
 #include <sched.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -51,16 +53,55 @@ static void init_shared_lock(void)
     pthread_mutexattr_destroy(&attr);
 }
 
-/* Bounded sleep: a waiter must wake even while another thread holds the
- * lock across a blocking read, so cancellation is observed promptly. */
-static void shared_lock_pause(void)
+/* Exponential backoff bounded at 1 ms: low tail latency under short
+ * contention while still waking promptly so cancellation is observed even
+ * when another thread holds the lock across a blocking read. */
+static void shared_lock_pause(int attempt)
 {
 #ifdef _WIN32
-    Sleep(1);
+    if (attempt < 3) {
+        SwitchToThread();
+    } else {
+        Sleep(1);
+    }
 #else
-    struct timespec pause = { 0, 1000000L }; /* 1 ms */
+    static const long backoff_ns[4] = {
+        10000L,   /* 10 us */
+        50000L,   /* 50 us */
+        200000L,  /* 200 us */
+        1000000L, /* 1 ms */
+    };
+    int idx = attempt < 0 ? 0 : (attempt > 3 ? 3 : attempt);
+    struct timespec pause = { 0, backoff_ns[idx] };
     (void)nanosleep(&pause, NULL);
 #endif
+}
+
+static void record_held_lock(NplThreadContext *context, pthread_mutex_t *mutex)
+{
+    if (!context->held_locks) {
+        context->held_locks = context->held_locks_inline;
+        context->held_locks_capacity = 32;
+    }
+    if (context->shared_depth >= context->held_locks_capacity) {
+        int next_cap = context->held_locks_capacity * 2;
+        if (next_cap <= context->held_locks_capacity)
+            npl_runtime_oom_internal();
+        void **grown;
+        if (context->held_locks == context->held_locks_inline) {
+            grown = (void **)malloc((size_t)next_cap * sizeof(void *));
+            if (!grown) npl_runtime_oom_internal();
+            memcpy(grown, context->held_locks_inline,
+                   (size_t)context->shared_depth * sizeof(void *));
+        } else {
+            grown = (void **)realloc(context->held_locks,
+                                     (size_t)next_cap * sizeof(void *));
+            if (!grown) npl_runtime_oom_internal();
+        }
+        context->held_locks = grown;
+        context->held_locks_capacity = next_cap;
+    }
+    context->held_locks[context->shared_depth++] = (void *)mutex;
 }
 
 static void acquire_mutex(pthread_mutex_t *mutex)
@@ -69,9 +110,7 @@ static void acquire_mutex(pthread_mutex_t *mutex)
     NplThreadContext *context = npl_ctx();
     for (int spins = 0; spins < 16; spins++) {
         if (pthread_mutex_trylock(mutex) == 0) {
-            if (context->shared_depth < 32)
-                context->held_locks[context->shared_depth] = (void *)mutex;
-            context->shared_depth++;
+            record_held_lock(context, mutex);
             return;
         }
         npl_safepoint_poll();
@@ -85,16 +124,16 @@ static void acquire_mutex(pthread_mutex_t *mutex)
  * cooperative-termination landing in thread-entry.c calls
  * npl_gc_block_end() if a poll longjmps out of here. */
     npl_gc_block_begin();
+    int attempt = 0;
     for (;;) {
         __atomic_fetch_add(&g_shared_lock_retries, 1, __ATOMIC_RELAXED);
         if (pthread_mutex_trylock(mutex) == 0) {
-            if (context->shared_depth < 32)
-                context->held_locks[context->shared_depth] = (void *)mutex;
-            context->shared_depth++;
+            record_held_lock(context, mutex);
             break;
         }
         npl_safepoint_poll();
-        shared_lock_pause();
+        shared_lock_pause(attempt);
+        if (attempt < 3) attempt++;
     }
     npl_gc_block_end();
 }
@@ -116,9 +155,8 @@ void npl_shared_unlock(void)
     NplThreadContext *context = npl_ctx();
     if (context->shared_depth > 0) {
         context->shared_depth--;
-        pthread_mutex_t *mutex = context->shared_depth < 32
-            ? (pthread_mutex_t *)context->held_locks[context->shared_depth]
-            : &g_shared_lock;
+        pthread_mutex_t *mutex =
+            (pthread_mutex_t *)context->held_locks[context->shared_depth];
         pthread_mutex_unlock(mutex);
     }
 }

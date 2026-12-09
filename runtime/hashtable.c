@@ -161,7 +161,7 @@ static NplHashTable *require_table(NplVal value, const char *who)
 static NplHashTable *require_mutable(NplVal value, const char *who)
 {
     NplHashTable *table = require_table(value, who);
-    if (table->header.flags & NPL_FLAG_LITERAL)
+    if (npl_header_is_immutable(&table->header))
         npl_primitive_error(who, "cannot mutate an immutable hash table",
                             value);
     return table;
@@ -597,7 +597,7 @@ NplVal npl_hash_table_info(NplVal value, NplVal which)
     case 1: return table->equivalence;
     case 2: return table->hash;
     case 3:
-        return table->header.flags & NPL_FLAG_LITERAL ? npl_false()
+        return npl_header_is_immutable(&table->header) ? npl_false()
                                                        : npl_true();
     default:
         npl_primitive_error("hash-table-info", "unknown field", which);

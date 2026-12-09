@@ -13,11 +13,19 @@
           rational-generator string-generator symbol-generator
           complex-generator)
   (import (scheme base)
+          (scheme process-context)
           (scheme write)
           (npl test)
           (npl data generator))
   (begin
-    (define property-seed (make-parameter 20261123))
+    (define (initial-property-seed)
+      (let* ((env (get-environment-variable "NPL_PBT_SEED"))
+             (parsed (and env (string->number env))))
+        (if (and parsed (exact-integer? parsed))
+            parsed
+            20261123)))
+
+    (define property-seed (make-parameter (initial-property-seed)))
 
     (define (next-random!)
       (let ((value (modulo (+ (* (property-seed) 1103515245) 12345)

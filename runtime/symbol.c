@@ -20,6 +20,8 @@
  */
 
 #include "npl.h"
+#include "heap.h"
+#include "thread.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,10 +73,26 @@ static const NplString *symbol_box(NplVal symbol)
     return (const NplString *)npl_header(symbol);
 }
 
+/* Retired tables are freed during STW, so a GC-excluded thread (which keeps
+ * running across STW without parking) must never probe or grow the lock-free
+ * symbol/keyword tables. */
+static void assert_not_gc_excluded(const char *where)
+{
+    NplThreadContext *ctx = npl_tls_current_context;
+    if (ctx && __atomic_load_n(&ctx->gc_excluded, __ATOMIC_RELAXED)) {
+        fprintf(stderr,
+                "npl fatal: %s called on GC-excluded thread "
+                "(unsafe vs STW retired-table free)\n",
+                where);
+        abort();
+    }
+}
+
 /* Lock-free probe. Returns the interned value, or 0 when absent. The table
  * always keeps at least half its slots empty, so the probe terminates. */
 static NplVal table_lookup(const NplSymbolTable *table, const NplString *key)
 {
+    assert_not_gc_excluded("table_lookup");
     if (!table) return 0;
     size_t mask = table->capacity - 1;
     size_t slot = (size_t)npl_string_hash_internal(key) & mask;
@@ -149,18 +167,19 @@ static NplSymbolTable *table_slot_for_insert(NplSymbolTable **published,
     return table;
 }
 
-/* Intern the characters of key (a string or symbol box): the canonical
- * symbol, created from a copy of key's characters when absent. */
-static NplVal intern_characters(NplVal key)
+/* Intern the characters of key (a string/symbol/keyword box) into `published`
+ * with boxed tag `box_tag`: returns the canonical interned object, creating
+ * one from a copy of key's characters when absent. */
+static NplVal intern_table_characters(NplSymbolTable **published,
+                                      uint32_t box_tag, NplVal key)
 {
-    NplSymbolTable *table = __atomic_load_n(&g_symbol_table,
-                                            __ATOMIC_ACQUIRE);
+    NplSymbolTable *table = __atomic_load_n(published, __ATOMIC_ACQUIRE);
     NplVal found = table_lookup(table, symbol_box(key));
     if (found != 0) return found;
     /* Miss: take the lock and re-check, because another thread may have
      * interned it or published a larger table since the lookup above. */
     npl_symbol_lock();
-    table = __atomic_load_n(&g_symbol_table, __ATOMIC_ACQUIRE);
+    table = __atomic_load_n(published, __ATOMIC_ACQUIRE);
     found = table_lookup(table, symbol_box(key));
     if (found != 0) {
         npl_symbol_unlock();
@@ -173,31 +192,34 @@ static NplVal intern_characters(NplVal key)
     npl_cleanup_push(free, chars);
     for (uint32_t i = 0; i < count; i++)
         chars[i] = npl_string_char_at_internal(symbol_box(key), i);
-    NplVal symbol = npl_string_from_chars_internal(chars, count, BOX_SYMBOL);
+    NplVal interned = npl_string_from_chars_internal(chars, count, box_tag);
     npl_cleanup_pop();
     free(chars);
     npl_gc_unroot(&key);
     /* Allocation may collect; the table is only a root set and its slots are
      * never removed, so re-reading the published pointer is enough. */
     size_t slot = 0;
-    table = table_slot_for_insert(&g_symbol_table, symbol_box(key), &slot);
+    table = table_slot_for_insert(published, symbol_box(key), &slot);
     if (table->slots[slot] != 0) {
         /* Another thread interned the same name while we allocated. */
         npl_symbol_unlock();
         return table->slots[slot];
     }
-    __atomic_store_n(&table->slots[slot], symbol, __ATOMIC_RELEASE);
+    __atomic_store_n(&table->slots[slot], interned, __ATOMIC_RELEASE);
     table->count++;
-    record_young_interned(symbol);
+    record_young_interned(interned);
     npl_symbol_unlock();
-    return symbol;
+    return interned;
 }
 
 /* bytes are UTF-8 (ASCII for runtime-internal names). An ASCII name is
- * looked up through an unmanaged stack key, so finding an existing symbol
+ * looked up through an unmanaged stack key, so finding an existing entry
  * allocates nothing and takes no lock. */
-NplVal npl_symbol(const char *bytes, uint32_t length)
+static NplVal intern_table_bytes(NplSymbolTable **published, uint32_t box_tag,
+                                 const char *where, const char *bytes,
+                                 uint32_t length)
 {
+    assert_not_gc_excluded(where);
     int ascii = 1;
     for (uint32_t i = 0; i < length; i++)
         if ((unsigned char)bytes[i] >= 0x80) { ascii = 0; break; }
@@ -211,42 +233,45 @@ NplVal npl_symbol(const char *bytes, uint32_t length)
         probe->capacity = length;
         memcpy(probe->data, bytes, length);
         NplVal found = table_lookup(
-            __atomic_load_n(&g_symbol_table, __ATOMIC_ACQUIRE), probe);
+            __atomic_load_n(published, __ATOMIC_ACQUIRE), probe);
         if (found != 0) return found;
     }
     NplVal key = npl_string_from_utf8((const uint8_t *)bytes, length,
                                       BOX_STRING);
-    return intern_characters(key);
+    return intern_table_characters(published, box_tag, key);
 }
 
-/* Register a compiler-emitted static symbol. If a symbol with the same name
- * is already interned (another static box), keep the first so identity is
- * stable; the caller's slot is redirected to the canonical symbol. */
-NplVal npl_intern_static_symbol(NplVal symbol)
+/* Register a compiler-emitted static symbol or keyword. Keeps the first
+ * canonical entry on duplicate names and marks non-heap static boxes with
+ * NPL_FLAG_LITERAL so generational write barriers skip them. */
+static NplVal intern_table_static(NplSymbolTable **published, NplVal value)
 {
     npl_symbol_lock();
-    NplSymbolTable *table = __atomic_load_n(&g_symbol_table,
-                                            __ATOMIC_ACQUIRE);
-    NplVal result = table_lookup(table, symbol_box(symbol));
+    NplSymbolTable *table = __atomic_load_n(published, __ATOMIC_ACQUIRE);
+    NplVal result = table_lookup(table, symbol_box(value));
     if (result == 0) {
         size_t slot = 0;
-        table = table_slot_for_insert(&g_symbol_table, symbol_box(symbol),
-                                      &slot);
-        __atomic_store_n(&table->slots[slot], symbol, __ATOMIC_RELEASE);
+        table = table_slot_for_insert(published, symbol_box(value), &slot);
+        __atomic_store_n(&table->slots[slot], value, __ATOMIC_RELEASE);
         table->count++;
-        if (!(npl_header(symbol)->flags & NPL_FLAG_LITERAL))
-            record_young_interned(symbol);
-        result = symbol;
+        if (!npl_heap_find_managed_meta(npl_header(value)))
+            npl_header_set_flag(npl_header(value),
+                                NPL_FLAG_LITERAL | NPL_FLAG_STATIC);
+        if (!(npl_header_flags_load(npl_header(value)) & NPL_FLAG_STATIC))
+            record_young_interned(value);
+        result = value;
     }
     npl_symbol_unlock();
     return result;
 }
 
-NplVal npl_string_to_symbol(NplVal string)
+static void mark_table_roots(NplSymbolTable **published)
 {
-    if (!npl_is_ptr(string) || npl_header(string)->tag != BOX_STRING)
-        npl_primitive_error("string->symbol", "expected a string", string);
-    return intern_characters(string);
+    NplSymbolTable *table = __atomic_load_n(published, __ATOMIC_ACQUIRE);
+    if (!table) return;
+    for (size_t i = 0; i < table->capacity; i++)
+        if (table->slots[i] != 0)
+            npl_gc_mark_candidate_internal(table->slots[i]);
 }
 
 /* Free the tables retired one collection ago. Called from the collector with
@@ -260,6 +285,26 @@ static void free_retired_tables(void)
     g_retired_current = old;
 }
 
+/* ---- public symbol & SRFI 88 keyword entry points ---- */
+
+NplVal npl_symbol(const char *bytes, uint32_t length)
+{
+    return intern_table_bytes(&g_symbol_table, BOX_SYMBOL, "npl_symbol",
+                              bytes, length);
+}
+
+NplVal npl_intern_static_symbol(NplVal symbol)
+{
+    return intern_table_static(&g_symbol_table, symbol);
+}
+
+NplVal npl_string_to_symbol(NplVal string)
+{
+    if (!npl_is_ptr(string) || npl_header(string)->tag != BOX_STRING)
+        npl_primitive_error("string->symbol", "expected a string", string);
+    return intern_table_characters(&g_symbol_table, BOX_SYMBOL, string);
+}
+
 void npl_symbol_mark_minor_roots(void)
 {
     free_retired_tables();
@@ -271,111 +316,29 @@ void npl_symbol_mark_minor_roots(void)
 void npl_symbol_mark_roots(void)
 {
     free_retired_tables();
-    NplSymbolTable *table = __atomic_load_n(&g_symbol_table,
-                                            __ATOMIC_ACQUIRE);
-    if (table) {
-        for (size_t i = 0; i < table->capacity; i++)
-            if (table->slots[i] != 0)
-                npl_gc_mark_candidate_internal(table->slots[i]);
-    }
+    mark_table_roots(&g_symbol_table);
     g_young_interned_count = 0;
-}
-
-/* ---- SRFI 88 keyword objects ---- */
-
-static NplVal intern_keyword_characters(NplVal key)
-{
-    NplSymbolTable *table = __atomic_load_n(&g_keyword_table,
-                                            __ATOMIC_ACQUIRE);
-    NplVal found = table_lookup(table, symbol_box(key));
-    if (found != 0) return found;
-    npl_symbol_lock();
-    table = __atomic_load_n(&g_keyword_table, __ATOMIC_ACQUIRE);
-    found = table_lookup(table, symbol_box(key));
-    if (found != 0) {
-        npl_symbol_unlock();
-        return found;
-    }
-    npl_gc_root(&key);
-    uint32_t count = npl_string_char_count_internal(symbol_box(key));
-    uint32_t *chars = (uint32_t *)malloc(((size_t)count + 1) * sizeof(uint32_t));
-    if (!chars) npl_runtime_oom_internal();
-    npl_cleanup_push(free, chars);
-    for (uint32_t i = 0; i < count; i++)
-        chars[i] = npl_string_char_at_internal(symbol_box(key), i);
-    NplVal keyword = npl_string_from_chars_internal(chars, count, BOX_KEYWORD);
-    npl_cleanup_pop();
-    free(chars);
-    npl_gc_unroot(&key);
-    size_t slot = 0;
-    table = table_slot_for_insert(&g_keyword_table, symbol_box(key), &slot);
-    if (table->slots[slot] != 0) {
-        npl_symbol_unlock();
-        return table->slots[slot];
-    }
-    __atomic_store_n(&table->slots[slot], keyword, __ATOMIC_RELEASE);
-    table->count++;
-    record_young_interned(keyword);
-    npl_symbol_unlock();
-    return keyword;
 }
 
 NplVal npl_keyword(const char *bytes, uint32_t length)
 {
-    int ascii = 1;
-    for (uint32_t i = 0; i < length; i++)
-        if ((unsigned char)bytes[i] >= 0x80) { ascii = 0; break; }
-    if (ascii && length <= 256) {
-        uint64_t storage[(sizeof(NplString) + 257 + 7) / 8];
-        NplString *probe = (NplString *)(void *)storage;
-        probe->header.tag = BOX_STRING;
-        probe->header.flags = 0;
-        probe->length = length;
-        probe->capacity = length;
-        memcpy(probe->data, bytes, length);
-        NplVal found = table_lookup(
-            __atomic_load_n(&g_keyword_table, __ATOMIC_ACQUIRE), probe);
-        if (found != 0) return found;
-    }
-    NplVal key = npl_string_from_utf8((const uint8_t *)bytes, length,
-                                      BOX_STRING);
-    return intern_keyword_characters(key);
+    return intern_table_bytes(&g_keyword_table, BOX_KEYWORD, "npl_keyword",
+                              bytes, length);
 }
 
 NplVal npl_string_to_keyword(NplVal string)
 {
     if (!npl_is_ptr(string) || npl_header(string)->tag != BOX_STRING)
         npl_primitive_error("string->keyword", "expected a string", string);
-    return intern_keyword_characters(string);
+    return intern_table_characters(&g_keyword_table, BOX_KEYWORD, string);
 }
 
 NplVal npl_intern_static_keyword(NplVal keyword)
 {
-    npl_symbol_lock();
-    NplSymbolTable *table = __atomic_load_n(&g_keyword_table,
-                                            __ATOMIC_ACQUIRE);
-    NplVal result = table_lookup(table, symbol_box(keyword));
-    if (result == 0) {
-        size_t slot = 0;
-        table = table_slot_for_insert(&g_keyword_table, symbol_box(keyword),
-                                      &slot);
-        __atomic_store_n(&table->slots[slot], keyword, __ATOMIC_RELEASE);
-        table->count++;
-        if (!(npl_header(keyword)->flags & NPL_FLAG_LITERAL))
-            record_young_interned(keyword);
-        result = keyword;
-    }
-    npl_symbol_unlock();
-    return result;
+    return intern_table_static(&g_keyword_table, keyword);
 }
 
 void npl_keyword_mark_roots(void)
 {
-    NplSymbolTable *table = __atomic_load_n(&g_keyword_table,
-                                            __ATOMIC_ACQUIRE);
-    if (table) {
-        for (size_t i = 0; i < table->capacity; i++)
-            if (table->slots[i] != 0)
-                npl_gc_mark_candidate_internal(table->slots[i]);
-    }
+    mark_table_roots(&g_keyword_table);
 }

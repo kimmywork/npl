@@ -30,4 +30,4 @@
 (library scheme/internal/evaluator make-eval-environment make-eval-environment-from-imports eval-in-environment eval-load-file set-eval-standard-root! eval-environment? eval-condition-text)
 (library scheme/internal/eval-runtime load-file)
 (library scheme/load load)
-(library scheme/process-context exit emergency-exit)
+(library scheme/process-context emergency-exit)
