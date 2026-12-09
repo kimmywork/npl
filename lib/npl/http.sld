@@ -141,9 +141,13 @@
 
     ;; ---- Wire Framing (Headers, Content-Length, Chunked) ----
 
+    (define MAX-HEADERS 128)
+
     (define (read-headers sock)
-      (let loop ((acc '()))
-        (let ((line (socket-read-line sock)))
+      (let loop ((acc '()) (count 0))
+        (when (> count MAX-HEADERS)
+          (error "http: too many headers" count))
+        (let ((line (socket-read-line sock 16384)))
           (cond
             ((eof-object? line) (reverse acc))
             ((string=? line "") (reverse acc))
@@ -152,8 +156,8 @@
                (if colon
                    (let ((k (string-trim (substring line 0 colon)))
                          (v (string-trim (substring line (+ colon 1) (string-length line)))))
-                     (loop (cons (cons k v) acc)))
-                   (loop acc))))))))
+                     (loop (cons (cons k v) acc) (+ count 1)))
+                   (loop acc count))))))))
 
     (define (read-chunked-body sock)
       (let ((out (open-output-bytevector)))
@@ -202,7 +206,17 @@
           (read-to-eof? (read-until-eof sock))
           (else #u8()))))
 
+    (define (assert-no-crlf s who)
+      (let ((len (string-length s)))
+        (let loop ((i 0))
+          (when (< i len)
+            (let ((ch (string-ref s i)))
+              (when (or (char=? ch #\return) (char=? ch #\newline))
+                (error who "CRLF not allowed in HTTP header" s)))
+            (loop (+ i 1))))))
+
     (define (write-headers-and-body sock start-line headers body)
+      (assert-no-crlf start-line "http")
       (let* ((body-bv (ensure-bv body))
              (blen (bytevector-length body-bv))
              (te (http-header-ref headers "transfer-encoding"))
@@ -216,6 +230,8 @@
         (write-string "\r\n" out)
         (for-each
           (lambda (h)
+            (assert-no-crlf (car h) "http")
+            (assert-no-crlf (cdr h) "http")
             (write-string (car h) out)
             (write-string ": " out)
             (write-string (cdr h) out)

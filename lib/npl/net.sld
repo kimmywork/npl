@@ -226,6 +226,8 @@
         total))
 
     (define (socket-read-exact sock count)
+      (when (< count 0)
+        (error "socket-read-exact: negative count" count))
       (let ((bv (make-bytevector count)))
         (let loop ((offset 0))
           (if (= offset count)
@@ -265,6 +267,8 @@
              (if nl
                  (let* ((buf (tcp-socket-rbuf sock))
                         (end (strip-cr buf rpos nl)))
+                   (when (> (- nl rpos) max-len)
+                     (error "socket-read-line: line exceeds max-len" max-len))
                    (tcp-socket-rpos-set! sock (+ nl 1))
                    (utf8->string (bytevector-copy buf rpos end)))
                  ;; Slow path: fill buffer (and stitch chunks only if line wraps)

@@ -89,6 +89,11 @@ void npl_parameter_extents_prune(NplHeader *header)
         if (extent_owner_dead(owner)) *link = node->cdr;
         else link = &node->cdr;
     }
+    if (npl_is_ptr(frames->data[0]) && npl_header(frames->data[0])->tag == BOX_PAIR) {
+        NplPair *head = npl_pair_ptr(frames->data[0]);
+        if (npl_is_nil(head->cdr))
+            frames->data[0] = head->car;
+    }
 }
 
 static NplVal extent_lookup(NplVal key)

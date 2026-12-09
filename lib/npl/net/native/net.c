@@ -394,7 +394,8 @@ NplVal npl_net_recv(NplVal id_val, NplVal bv_val, NplVal start_val, NplVal len_v
     NplBytevector *bv = require_bv(bv_val, "socket-read");
     int64_t start = require_int(start_val, "socket-read");
     int64_t len = require_int(len_val, "socket-read");
-    if (start < 0 || len < 0 || start + len > bv->length)
+    if (start < 0 || len < 0 || start > (int64_t)bv->length ||
+        len > (int64_t)bv->length - start)
         npl_primitive_error("socket-read", "buffer range out of bounds", len_val);
     if (len == 0) return npl_fixnum(0);
 
@@ -424,7 +425,8 @@ NplVal npl_net_send(NplVal id_val, NplVal bv_val, NplVal start_val, NplVal len_v
     NplBytevector *bv = require_bv(bv_val, "socket-write");
     int64_t start = require_int(start_val, "socket-write");
     int64_t len = require_int(len_val, "socket-write");
-    if (start < 0 || len < 0 || start + len > bv->length)
+    if (start < 0 || len < 0 || start > (int64_t)bv->length ||
+        len > (int64_t)bv->length - start)
         npl_primitive_error("socket-write", "buffer range out of bounds", len_val);
     if (len == 0) return npl_fixnum(0);
 
@@ -536,7 +538,8 @@ NplVal npl_net_udp_send_to(NplVal id_val, NplVal bv_val, NplVal start_val,
     int64_t len = require_int(len_val, "udp-send-to");
     char *host = require_cstr(host_val, "udp-send-to");
     int port = require_int(port_val, "udp-send-to");
-    if (start < 0 || len < 0 || start + len > bv->length) {
+    if (start < 0 || len < 0 || start > (int64_t)bv->length ||
+        len > (int64_t)bv->length - start) {
         free(host);
         npl_primitive_error("udp-send-to", "buffer range out of bounds", len_val);
     }
@@ -577,7 +580,8 @@ NplVal npl_net_udp_recv_from(NplVal id_val, NplVal bv_val,
     NplBytevector *bv = require_bv(bv_val, "udp-receive-from");
     int64_t start = require_int(start_val, "udp-receive-from");
     int64_t len = require_int(len_val, "udp-receive-from");
-    if (start < 0 || len < 0 || start + len > bv->length)
+    if (start < 0 || len < 0 || start > (int64_t)bv->length ||
+        len > (int64_t)bv->length - start)
         npl_primitive_error("udp-receive-from", "buffer range out of bounds", len_val);
 
     NplNetSlot *s = slot_acquire(id, "udp-receive-from");
