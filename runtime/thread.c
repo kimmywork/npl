@@ -15,6 +15,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "thread.h"
+#include "heap.h"
 #ifdef _WIN32
 #include "os-win32.h"
 #endif
@@ -35,6 +36,11 @@ NPL_TLS NplThreadContext *npl_tls_current_context = NULL;
 static NplThreadContext *g_registry = NULL;
 static int g_registry_lock = 0;
 static int g_thread_count = 0;
+
+int npl_thread_diag_attached(void)
+{
+    return __sync_fetch_and_add(&g_thread_count, 0);
+}
 static uint64_t g_next_thread_id = 1;
 
 uint64_t npl_allocate_thread_id(void)
@@ -87,6 +93,12 @@ static void init_context(NplThreadContext *context, uintptr_t stack_bottom)
     context->current_thread_object = npl_nil();
     context->cleanup = NULL;
     context->cleanup_depth = 0;
+    context->tlab_cursor = NULL;
+    context->tlab_limit = NULL;
+    context->tlab_chunk = NULL;
+    context->tlab_region = NPL_TLAB_NONE;
+    context->tlab_bytes = 0;
+    context->tlab_objects = 0;
     context->next_segment_id = 1;
     context->next_wind_id = 1;
     context->next_escape_id = 1;
@@ -181,6 +193,25 @@ void npl_thread_detach(void)
     NplThreadContext *context = npl_tls_current_context;
     if (!context) return;
 
+    /* Seal the buffer and hand the remembered set over while this thread is
+     * still in the registry and still counted as a mutator. Doing it after
+     * the registry removal opens a collection window in which the collector
+     * neither scans this context nor sees its entries in the orphan list, so
+     * a minor collection could miss a young object reachable only from one of
+     * them, and a full collection could sweep a dead old object and then
+     * receive its address through the orphan list. */
+    npl_heap_retire_current();
+    if (context->remembered_count > 0) {
+        npl_heap_lock();
+        npl_gc_take_remembered_internal(context->remembered,
+                                        context->remembered_count);
+        npl_heap_unlock();
+    }
+    free(context->remembered);
+    context->remembered = NULL;
+    context->remembered_count = 0;
+    context->remembered_capacity = 0;
+
     lock_registry();
     NplThreadContext **link = &g_registry;
     while (*link && *link != context) link = &(*link)->next;
@@ -240,6 +271,45 @@ void npl_thread_foreach(NplThreadVisitor visit, void *data)
 int npl_thread_count(void)
 {
     return __atomic_load_n(&g_thread_count, __ATOMIC_RELAXED);
+}
+
+/* ---- Conservative scan bound ----
+ * These are context accessors, not allocator state: the collector scans
+ * [saved_stack_pointer, stack_bottom) and a longjmp landing restores the
+ * bound it saved. */
+
+uintptr_t npl_gc_swap_stack_bottom(uintptr_t stack_bottom)
+{
+    NplThreadContext *context = CTX;
+    uintptr_t previous = context->stack_bottom;
+#ifdef _WIN32
+    /* On Windows, stack_high is the authoritative OS stack limit from
+     * GetCurrentThreadStackLimits. On Unix, stack_high is only the init
+     * marker and older host frames (e.g. trampoline re-entry) may lie above. */
+    if (context->stack_high && stack_bottom > context->stack_high)
+        stack_bottom = context->stack_high;
+#endif
+    context->stack_bottom = stack_bottom;
+    return previous;
+}
+
+uintptr_t npl_gc_stack_bottom_internal(void)
+{
+    return CTX->stack_bottom;
+}
+
+/* The top of the calling thread's stack, from the OS stack bounds
+ * (stack.c). A collector scanning its own stack must reach this, not the
+ * attach-time marker: npl_thread_attach and runtime_init_once both take
+ * their marker from a frame BELOW the caller's, so scanning only up to
+ * stack_bottom would miss the caller's locals — including any unrooted
+ * NplVal it holds across the collection. */
+uintptr_t npl_gc_stack_high_internal(void)
+{
+    NplThreadContext *context = CTX;
+    if (context->stack_os_top > context->stack_bottom)
+        return context->stack_os_top;
+    return context->stack_bottom;
 }
 
 /* ---- Per-thread GC root stack ----

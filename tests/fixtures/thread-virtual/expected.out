@@ -1,0 +1,7 @@
+(outside-current #f)
+(is-vthread #t)
+(basic-join (#t 99))
+(nested-join-sleep-block 42)
+(fan-out-sum 1240)
+(uncaught-vthread (#t vt-boom))
+(vt-param-inherit vt-param)

@@ -10,7 +10,7 @@ OUTPUT=${1:-"$ROOT/build/bin/npli"}
 # CMake builds nplc first and sets NPL_SKIP_NPLC_BUILD to avoid recursion.
 if [ -z "${NPL_SKIP_NPLC_BUILD:-}" ]; then
     cmake -S "$ROOT" -B "$ROOT/build" -G Ninja >/dev/null
-    ninja -C "$ROOT/build" nplc >/dev/null
+    ninja -C "$ROOT/build" nplc npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared >/dev/null
 fi
 mkdir -p "$(dirname "$OUTPUT")"
 
@@ -48,13 +48,13 @@ NATIVE="$ROOT/build/lib/npl/native"
 case "$(uname -s)" in
     Darwin)
         extra=()
-        core_libs=(-lnpl_time -lnpl_unix)
+        core_libs=(-lnpl_time -lnpl_unix -lnpl_net -lnpl_fs)
         rpath=(-Wl,-rpath,@loader_path/../lib/npl
                -Wl,-rpath,@loader_path/../lib/npl/native)
         ;;
     *)
         extra=(-ldl -rdynamic)
-        core_libs=(-Wl,--no-as-needed -lnpl_time -lnpl_unix -Wl,--as-needed)
+        core_libs=(-Wl,--no-as-needed -lnpl_time -lnpl_unix -lnpl_net -lnpl_fs -Wl,--as-needed)
         rpath=(-Wl,-rpath,'$ORIGIN/../lib/npl'
                -Wl,-rpath,'$ORIGIN/../lib/npl/native')
         ;;

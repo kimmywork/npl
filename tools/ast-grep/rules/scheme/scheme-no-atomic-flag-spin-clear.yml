@@ -1,0 +1,17 @@
+id: scheme-no-atomic-flag-spin-clear
+language: scheme
+severity: error
+message: "Do not poll an atomic-flag with test-and-set! followed by atomic-flag-clear!; use atomic-fxbox-ref/set! instead."
+note: >-
+  PR #20 CodeRabbit review (tests/fixtures/thread-srfi226/behavior.scm):
+  calling `(atomic-flag-test-and-set! flag ...)` and then clearing `flag` on
+  `#f` creates a lost-publication race if another thread sets `flag` between
+  the test-and-set and the clear. Use an `atomic-fxbox` with release store and
+  acquire load for readiness polling.
+files:
+  - lib/**/*.sld
+  - lib/**/*.scm
+  - src/**/*.scm
+  - tests/**/*.scm
+rule:
+  pattern: (unless (atomic-flag-test-and-set! $FLAG $$$ORD1) (atomic-flag-clear! $FLAG $$$ORD2) $$$REST)

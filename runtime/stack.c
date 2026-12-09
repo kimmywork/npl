@@ -16,7 +16,13 @@
  */
 
 #define _GNU_SOURCE
+#if defined(__APPLE__)
+/* Darwin's pthread_get_stackaddr_np / pthread_get_stacksize_np are
+ * non-POSIX extensions: defining _POSIX_C_SOURCE alone hides them. */
+#define _DARWIN_C_SOURCE
+#else
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "npl.h"
 #include "thread.h"
@@ -104,6 +110,11 @@ void npl_stack_init_internal(uintptr_t base)
             size = (uintptr_t)limit.rlim_cur;
     }
 #endif
+    /* Publish the OS stack top separately from stack_high. A collector scan
+     * may extend to it, but never to stack_high: on a platform with no OS
+     * bound, stack_high is only the attach-time marker and scanning to it
+     * would drop the caller's live frames. */
+    CTX->stack_os_top = (high > low) ? high : 0;
     if (size > NPL_STACK_MAX_BYTES) size = NPL_STACK_MAX_BYTES;
     uintptr_t usable = size - size / 4;
     CTX->window_bytes = usable < NPL_DIRECT_STACK_BYTES ? usable

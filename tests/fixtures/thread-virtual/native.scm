@@ -1,0 +1,5 @@
+(import (scheme base)
+        (scheme write)
+        (only (npl thread) uncaught-exception? uncaught-exception-reason)
+        (npl thread virtual))
+(include "behavior.scm")

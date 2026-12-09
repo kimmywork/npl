@@ -906,6 +906,8 @@ NplVal npl_thread_local_ref(NplVal value);
 NplVal npl_thread_local_set(NplVal value, NplVal object);
 /* runtime prompt frames (prompt.c). */
 NplVal npl_prompt_make(NplVal tag, NplVal handler);
+NplVal npl_prompt_enter(NplVal tag, NplVal handler, NplVal escape, NplVal barrier);
+NplVal npl_prompt_leave(NplVal value);
 NplVal npl_prompt_p(NplVal value);
 NplVal npl_prompt_tag(NplVal value);
 NplVal npl_prompt_handler(NplVal value);
@@ -1116,6 +1118,15 @@ void npl_gc_maybe_collect(void);
  * a safepoint. Generated polls call npl_safepoint_poll(); the collector
  * brackets mark/sweep with npl_gc_stop_world / npl_gc_start_world. */
 void npl_safepoint_poll(void);
+/* Live counts for the diagnostic snapshot. Read without the locks a hung
+ * process may be holding. */
+int npl_thread_diag_attached(void);
+int npl_coordinator_diag_blocked(void);
+int npl_vthread_diag_parked(void);
+size_t npl_io_poller_diag_waiters(void);
+/* Install whatever the NPL_STATS / NPL_PROFILE / NPL_CRASH_BACKTRACE
+ * environment asks for. See runtime/diag.h. */
+void npl_diag_init(void);
 void npl_gc_stop_world(void);
 void npl_gc_start_world(void);
 void npl_gc_mark_parked_stacks(void);
@@ -1182,6 +1193,11 @@ size_t npl_gc_threshold(void);
 size_t npl_gc_live_objects(void);
 size_t npl_gc_collections(void);
 size_t npl_gc_minor_collections(void);
+/* The young-bytes budget the next minor collection aims at. It follows the
+ * survival rate of the previous one (see gc-sweep.c). */
+size_t npl_gc_nursery_bytes(void);
+/* Hand a detaching thread's remembered set to the collector. Heap lock held. */
+void npl_gc_take_remembered_internal(NplHeader **entries, size_t count);
 /* Old objects holding a young pointer outside the remembered set (a missed
  * write barrier); NPL_GC_VERIFY=1 checks this before every collection. */
 size_t npl_gc_verify_barriers(int report);
@@ -1261,6 +1277,13 @@ NplVal npl_command_line(void);                /* R7RS: command name + arguments 
 NplVal npl_set_command_line(NplVal arguments);
 NplVal npl_read_file(NplVal path);            /* whole file as string; aborts on error */
 NplVal npl_process_run(NplVal arguments, NplVal output_path);
+/* Wall-clock deadline for spawned programs: exported to the child as
+ * NPL_TEST_DEADLINE_SECONDS and armed by the child's runtime init. */
+void npl_process_set_child_deadline(int seconds);
+/* Arm the deadline the environment asks for, if any. Called once at runtime
+ * init. See runtime/test-deadline.c. */
+void npl_test_arm_deadline(void);
+NplVal npl_process_set_deadline_prim(NplVal seconds);
 NplVal npl_process_run_full(NplVal arguments, NplVal input_path,
                            NplVal output_path, NplVal error_path);
 NplVal npl_get_environment_variable(NplVal name);
@@ -1293,12 +1316,16 @@ char *npl_fixnum_to_string(int64_t v);
 
 /* Internal module interfaces. */
 void *npl_alloc_object(size_t size);
+/* Same allocation without clearing the payload. Only for a constructor that
+ * writes every field of the object it is building. */
+void *npl_alloc_object_uninit(size_t size);
 void npl_gc_collect_minor_internal(void);
 int npl_gc_minor_due_internal(void);
 void npl_runtime_oom_internal(void);
 void npl_gc_mark_candidate_internal(NplVal value);
 uintptr_t npl_gc_swap_stack_bottom(uintptr_t stack_bottom);
 uintptr_t npl_gc_stack_bottom_internal(void);
+uintptr_t npl_gc_stack_high_internal(void);
 NplVal npl_box_bytes_internal(const char *bytes, uint32_t len,
                               uint32_t box_tag);
 const NplString *npl_require_bytes_internal(NplVal value, const char *who);

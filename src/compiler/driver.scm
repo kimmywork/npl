@@ -611,7 +611,9 @@ Options:
     ((npl_platform_feature "darwin") (cons "-lm" ()))
     ((driver-windows?)
      (cons "-lm" (cons "-Wl,-Bstatic"
-       (cons "-lpthread" (cons "-Wl,-Bdynamic" (cons "-lpsapi" ()))))))
+       (cons "-lpthread"
+             (cons "-Wl,-Bdynamic"
+                   (cons "-lpsapi" (cons "-lws2_32" ())))))))
     ;; Native programs that evaluate libraries with define-c-primitive need
     ;; the runtime symbols in the executable's dynamic symbol table on ELF;
     ;; -rdynamic is harmless for the other Unix linkers NPL supports.

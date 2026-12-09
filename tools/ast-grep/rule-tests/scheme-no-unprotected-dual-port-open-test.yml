@@ -1,0 +1,21 @@
+id: scheme-no-unprotected-dual-port-open
+valid:
+  - |
+    (let ((in (open-binary-input-file src)))
+      (dynamic-wind
+        (lambda () (values))
+        (lambda ()
+          (let ((out (open-binary-output-file dst)))
+            (dynamic-wind
+              (lambda () (values))
+              (lambda () (copy in out))
+              (lambda () (close-port out)))))
+        (lambda () (close-port in))))
+invalid:
+  - |
+    (let ((in (open-binary-input-file src))
+          (out (open-binary-output-file dst)))
+      (dynamic-wind
+        (lambda () (values))
+        (lambda () (copy in out))
+        (lambda () (close-port in) (close-port out))))

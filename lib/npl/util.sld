@@ -3,7 +3,8 @@
 ; only when no existing library already provides the behavior, and give it a
 ; name that no SRFI uses for something else.
 (define-library (npl util)
-  (export path-separator? path-join path-directory path-normalize exact-natural?)
+  (export path-separator? path-join path-directory path-normalize
+          path-absolute? exact-natural?)
   (import (scheme base))
   (begin
     ; Directory separator predicate: "/" everywhere, plus "\" on Windows.
@@ -12,14 +13,20 @@
         (windows (or (char=? ch #\/) (char=? ch #\\)))
         (else (char=? ch #\/))))
 
-    ; LEFT/RIGHT with exactly one separator between them; an empty LEFT or one
-    ; ending in a separator is not doubled.
-    (define (path-join left right)
+    ; Join 2 or more path segments with a single separator between each pair;
+    ; an empty LEFT or one ending in a separator is not doubled.
+    (define (path-join2 left right)
       (if (if (= (string-length left) 0)
               #t
               (path-separator? (string-ref left (- (string-length left) 1))))
           (string-append left right)
           (string-append left "/" right)))
+
+    (define (path-join first . rest)
+      (let loop ((acc first) (xs rest))
+        (if (null? xs)
+            acc
+            (loop (path-join2 acc (car xs)) (cdr xs)))))
 
     ; Everything up to and including the last separator, or "" without one.
     (define (path-directory path)
@@ -96,6 +103,19 @@
                   out
                   (loop (cdr rest)
                         (string-append out "/" (car rest))))))))
+
+    (define (path-absolute? path)
+      (let ((len (string-length path)))
+        (cond
+          ((= len 0) #f)
+          ((path-separator? (string-ref path 0)) #t)
+          (else
+            (cond-expand
+              (windows
+                (and (>= len 3)
+                     (char=? (string-ref path 1) #\:)
+                     (path-separator? (string-ref path 2))))
+              (else #f))))))
 
     (define (exact-natural? value)
       (if (exact-integer? value) (>= value 0) #f))))

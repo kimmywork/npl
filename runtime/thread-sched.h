@@ -10,6 +10,7 @@
 #define NPL_THREAD_SCHED_H
 
 #include "npl.h"
+#include "io-waiter.h"
 #include "thread.h"
 #include <pthread.h>
 #include <setjmp.h>
@@ -67,6 +68,7 @@ typedef struct {
     int state;
     int started;
     int cancel_requested;
+    int interrupt_pending;     /* sticky SRFI 226 interrupt wakeup flag (A4) */
     int wake;                  /* set by signal/terminate, cleared by a wait */
     int wait_kind;
     void *wait_target;
@@ -74,6 +76,10 @@ typedef struct {
     int registered;            /* thread_entry published its context root */
     int armed;                 /* terminate_jump is live (setjmp returned 0) */
     NplThreadContext *context; /* owner context, for cancellation wakeups */
+    /* The poller waiter this thread is blocked in, or NULL. Written and read
+     * under the poller lock, and cleared before the waiter's stack frame
+     * dies. */
+    NplIoWaiter *io_waiter;
 } NplThread;
 
 /* a virtual thread is a one-shot scheduler continuation mounted on a
@@ -123,6 +129,26 @@ typedef struct NplVirtualThread {
     struct NplVirtualThread *wait_next;        /* intrusive join/timer waiter link */
     struct timespec sleep_deadline;            /* armed timer deadline */
     int sleep_armed;                           /* 1 if sleep_deadline is armed */
+    intptr_t io_wait_fd;                       /* armed poller fd/SOCKET */
+    int io_wait_events;                        /* NPL_IO_READ | NPL_IO_WRITE */
+    int io_wait_timeout_ms;                    /* timeout in ms, or < 0 */
+    int io_wait_armed;                         /* 1 if io_wait is armed */
+    int io_wait_cancelled;                     /* armed, then the fd was closed */
+    /* The waiter this thread is registered with in the io-poller, or 0. Set
+     * and cleared under the poller lock, which is what lets
+     * npl_io_poller_wake_vthread find it without a scan. */
+    int io_wait_registered;
+    /* The waiter itself: parking on I/O allocates nothing, and completing
+     * frees nothing. */
+    NplIoWaiter io_waiter;
+    /* A resource the armer of this I/O wait holds until the wait ends -- a
+     * socket slot lease, so a concurrent close cannot close the descriptor
+     * underneath a wait that is armed but not yet registered. Runs exactly
+     * once: on resume, on the cancelled resume, or when the thread finishes
+     * with the wait still armed. Both fields are guarded by the scheduler
+     * lock. */
+    void (*io_wait_release)(void *context);
+    void *io_wait_release_context;
 } NplVirtualThread;
 
 typedef struct {
@@ -216,6 +242,7 @@ NplVal npl_thread_yield(void);
 NplVal npl_thread_sleep(NplVal timeout);
 NplVal npl_thread_terminate(NplVal value);
 NplVal npl_thread_wake(NplVal value);
+NplVal npl_thread_clear_interrupt(void);
 NplVal npl_mutex_make_prim(NplVal name);
 NplVal npl_condvar_make_prim(NplVal name);
 NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
@@ -261,8 +288,22 @@ int npl_vthread_park_count(NplVal value);
 int npl_vthread_resume_count(NplVal value);
 int npl_vthread_migration_count(NplVal value);
 void npl_virtual_thread_set_carriers(int count);
+/* Disable the deterministic round-robin migration mode that
+ * npl_virtual_thread_defer_start turns on, so a harness can exercise the
+ * production scheduler (work stealing and the injection queue). */
+void npl_virtual_thread_set_force_migrate(int enabled);
 void npl_virtual_thread_defer_start(void);
 void npl_virtual_thread_run(void);
 void npl_virtual_thread_shutdown(void);
+void npl_vthread_io_resume(NplVirtualThread *vt, int result);
+/* Hand the current virtual thread a resource to release when its armed I/O
+ * wait ends. Returns 0 when there is no current virtual thread, in which
+ * case the caller still owns the resource. Any hook already attached is run
+ * first, so attaching twice never leaks the first one. */
+int npl_vthread_io_arm_lease(void (*release)(void *context), void *context);
+/* npl_io_fd_t is declared in io-poller.h, which cannot be included here
+ * without a cycle; the poller descriptors are pointer-sized on every
+ * supported platform. */
+void npl_vthread_cancel_armed_io(intptr_t fd);
 
 #endif /* NPL_THREAD_SCHED_H */

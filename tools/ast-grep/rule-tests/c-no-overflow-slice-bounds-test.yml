@@ -1,0 +1,5 @@
+id: c-no-overflow-slice-bounds
+valid:
+  - 'void f(int64_t start, int64_t len, NplBytevector *bv) { if (start < 0 || len < 0 || start > (int64_t)bv->length || len > (int64_t)bv->length - start) return; }'
+invalid:
+  - 'void f(int64_t start, int64_t len, NplBytevector *bv) { if (start < 0 || len < 0 || start + len > bv->length) return; }'

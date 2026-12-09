@@ -1,0 +1,5 @@
+(uri ("https" "example.com" 8443 (("k" . "1") ("m" . "hello world")) "https://example.com:8443/c"))
+(json ((k . "v") (nums . #(1 2 3)) (ok . #t) (nil . null)))
+(sxml (root "7" ("A & B" "C") "<p a=\"1\">hi &lt;3</p>"))
+(fs-paths ("a/b/c.txt" "a/b" "c.txt" "txt" "a/c"))
+(http (200 ((method . "GET") (path . "/hello"))))

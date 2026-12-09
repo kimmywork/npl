@@ -156,6 +156,11 @@ NplVal npl_thread_make(NplVal thunk, NplVal name, NplVal parameters)
     thread->state = NPL_THREAD_NEW;
     thread->started = 0;
     thread->cancel_requested = 0;
+    /* npl_alloc_object does not zero the payload, so every flag a waiter
+     * reads has to be initialized here: an uninitialized interrupt_pending
+     * reads as "already interrupted" and makes the first I/O wait of a fresh
+     * thread return NPL_IO_RES_INTERRUPTED. */
+    thread->interrupt_pending = 0;
     thread->wake = 0;
     thread->wait_kind = NPL_WAIT_NONE;
     thread->wait_target = NULL;
@@ -163,6 +168,7 @@ NplVal npl_thread_make(NplVal thunk, NplVal name, NplVal parameters)
     thread->registered = 0;
     thread->armed = 0;
     thread->context = NULL;
+    thread->io_waiter = NULL;
     return boxed(thread);
 }
 

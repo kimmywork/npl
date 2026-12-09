@@ -86,6 +86,11 @@
 
     (define-c-primitive (%prompt-make (tag any) (handler any)) any
       "npl_prompt_make")
+    (define-c-primitive (%prompt-enter (tag any) (handler any)
+                                       (escape any) (barrier any)) any
+      "npl_prompt_enter")
+    (define-c-primitive (%prompt-leave! (value any)) any
+      "npl_prompt_leave")
     (define-c-primitive (%prompt? (value any)) any "npl_prompt_p")
     (define-c-primitive (%prompt-tag (value any)) any "npl_prompt_tag")
     (define-c-primitive (%prompt-handler (value any)) any
@@ -152,6 +157,8 @@
             (call-with-continuation-prompt thunk tag
                                            (default-handler tag))
             (error "default prompt handler expected a thunk" thunk))))
+
+    (define default-prompt-handler (default-handler default-prompt-tag))
 
     (define (register-continuation! procedure kind origin tag prompts graft)
       (%continuation-make procedure kind origin tag prompts graft))
@@ -240,43 +247,50 @@
 
     (define (call-with-continuation-prompt-internal
               thunk tag handler barrier?)
-      (let ((prompt (%prompt-make tag handler)))
-        (if barrier? (%prompt-set-barrier! prompt #t) #f)
-        (call-with-values
-          (lambda ()
-            (core-call/cc
-              (lambda (escape)
-                (%prompt-set-escape! prompt escape)
-                (%prompt-set-return! prompt escape)
-                (%prompt-push! prompt)
+      (call-with-values
+        (lambda ()
+          (core-call/cc
+            (lambda (escape)
+              (let ((prompt (%prompt-enter tag handler escape barrier?)))
                 (call-with-values
                   (lambda () (thunk))
                   (lambda vals
-                    (%prompt-pop! prompt)
-                    (prompt-finish prompt vals))))))
-          (lambda results
-            (let ((single (if (pair? results) (null? (cdr results)) #f)))
-              (cond
-                ((if single (abort-packet? (car results)) #f)
-                 (apply (%prompt-handler prompt)
-                        (abort-packet-arguments (car results))))
-                ((if single (transfer-packet? (car results)) #f)
-                 (let ((result-thunk
-                        ((transfer-packet-thunk (car results)))))
-                   (result-thunk)))
-                (else (apply values results))))))))
+                    (let ((override (%prompt-leave! prompt)))
+                      (if override
+                          (apply override vals)
+                          (apply values vals)))))))))
+        (lambda results
+          (let ((single (if (pair? results) (null? (cdr results)) #f)))
+            (cond
+              ((if single (abort-packet? (car results)) #f)
+               (apply handler (abort-packet-arguments (car results))))
+              ((if single (transfer-packet? (car results)) #f)
+               (let ((result-thunk
+                      ((transfer-packet-thunk (car results)))))
+                 (result-thunk)))
+              (else (apply values results)))))))
 
     (define call-with-continuation-prompt
       (case-lambda
         ((thunk)
          (call-with-continuation-prompt-internal
-           thunk default-prompt-tag (default-handler default-prompt-tag) #f))
+           thunk default-prompt-tag default-prompt-handler #f))
         ((thunk tag)
          (call-with-continuation-prompt-internal
-           thunk tag (default-handler tag) #f))
+           thunk tag
+           (if (eq? tag default-prompt-tag)
+               default-prompt-handler
+               (default-handler tag))
+           #f))
         ((thunk tag handler)
          (call-with-continuation-prompt-internal
-           thunk tag (if handler handler (default-handler tag)) #f))))
+           thunk tag
+           (if handler
+               handler
+               (if (eq? tag default-prompt-tag)
+                   default-prompt-handler
+                   (default-handler tag)))
+           #f))))
 
     (define (abort-current-continuation tag . objects)
       (let ((prompt (%prompt-find tag)))

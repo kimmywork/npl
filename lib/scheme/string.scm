@@ -4,24 +4,49 @@
 
 ; ---------------- characters ----------------
 
+(define (require-char-code who c)
+  (if (char? c)
+      (char->integer c)
+      (argument-error who "expected a character" c)))
+
 (define (char-codes who characters)
-  (map (lambda (c)
-         (if (char? c) (char->integer c)
-             (argument-error who "expected a character" c)))
-       characters))
+  (map (lambda (c) (require-char-code who c)) characters))
 
 (define (char=? a b . rest)
-  (ordered-chain? raw-equal (char-codes "char=?" (cons a (cons b rest)))))
+  (let ((ca (require-char-code "char=?" a))
+        (cb (require-char-code "char=?" b)))
+    (if (null? rest)
+        (raw-equal ca cb)
+        (ordered-chain? raw-equal
+                        (cons ca (cons cb (char-codes "char=?" rest)))))))
 (define (char<? a b . rest)
-  (ordered-chain? raw-less (char-codes "char<?" (cons a (cons b rest)))))
+  (let ((ca (require-char-code "char<?" a))
+        (cb (require-char-code "char<?" b)))
+    (if (null? rest)
+        (raw-less ca cb)
+        (ordered-chain? raw-less
+                        (cons ca (cons cb (char-codes "char<?" rest)))))))
 (define (char>? a b . rest)
-  (ordered-chain? raw-greater (char-codes "char>?" (cons a (cons b rest)))))
+  (let ((ca (require-char-code "char>?" a))
+        (cb (require-char-code "char>?" b)))
+    (if (null? rest)
+        (raw-greater ca cb)
+        (ordered-chain? raw-greater
+                        (cons ca (cons cb (char-codes "char>?" rest)))))))
 (define (char<=? a b . rest)
-  (ordered-chain? raw-less-equal
-                  (char-codes "char<=?" (cons a (cons b rest)))))
+  (let ((ca (require-char-code "char<=?" a))
+        (cb (require-char-code "char<=?" b)))
+    (if (null? rest)
+        (raw-less-equal ca cb)
+        (ordered-chain? raw-less-equal
+                        (cons ca (cons cb (char-codes "char<=?" rest)))))))
 (define (char>=? a b . rest)
-  (ordered-chain? raw-greater-equal
-                  (char-codes "char>=?" (cons a (cons b rest)))))
+  (let ((ca (require-char-code "char>=?" a))
+        (cb (require-char-code "char>=?" b)))
+    (if (null? rest)
+        (raw-greater-equal ca cb)
+        (ordered-chain? raw-greater-equal
+                        (cons ca (cons cb (char-codes "char>=?" rest)))))))
 
 ; ---------------- construction and conversion ----------------
 

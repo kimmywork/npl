@@ -105,11 +105,26 @@ typedef struct NplThreadContext {
     uintptr_t stack_high;
     uintptr_t stack_floor;
     uintptr_t window_bytes;
+    /* The top of this thread's stack as reported by the OS (Win32
+     * GetCurrentThreadStackLimits, Darwin pthread_get_stackaddr_np, Linux
+     * pthread_attr_getstack), or 0 when the platform provides no such
+     * bound. Distinct from stack_high on purpose: stack_high falls back to
+     * the attach-time marker, which is NOT a scan bound. */
+    uintptr_t stack_os_top;
 
     /* Per-thread GC root stack. */
     NplVal **roots;
     int root_count;
     int root_capacity;
+
+    /* This thread's remembered set: old objects it stored a young pointer
+     * into. A store already holds the heap lock, so the common barrier is a
+     * push into this thread's own array instead of a contention point that
+     * every other mutator also writes. The collector merges them while the
+     * world is stopped. */
+    NplHeader **remembered;
+    size_t remembered_count;
+    size_t remembered_capacity;
 
     /* Dynamic state: one independent chain per thread. */
     NplVal current_wind;
@@ -189,6 +204,19 @@ typedef struct NplThreadContext {
     NplVal current_thread_object;
     /* logical thread currently mounted on this carrier. */
     void *logical_thread;
+
+    /* Thread-local allocation buffer (alloc.c). An ordinary mutator bumps
+     * its own region of a chunk with no lock and no shared counter; the
+     * region is sealed at refill, at every collection, and at detach. A
+     * GC-excluded or blocked thread must not hold one: it keeps running
+     * while the collector sweeps. `tlab_cursor` is NULL without a buffer. */
+    unsigned char *tlab_cursor;
+    unsigned char *tlab_limit;
+    void *tlab_chunk;              /* NplChunk *, opaque here */
+    size_t tlab_region;            /* index into the young-region log */
+    size_t tlab_bytes;             /* bytes handed out, not yet flushed */
+    size_t tlab_objects;           /* blocks handed out, not yet flushed */
+
     /* C-side scratch buffers that must be freed when a cancellation or
  * primitive-error longjmp skips their function. Frames are heap allocated
  * so they survive the unwind; npl_shared_release_all releases them. */
@@ -243,13 +271,30 @@ uint64_t npl_gc_block_parks(void);
 /* Capture registers and stack marker in the caller's live frame so a
  * concurrent GC never scans a popped npl_gc_block_begin() frame. */
 void npl_gc_block_begin_at(uintptr_t marker);
-#define npl_gc_block_begin()                                                  \
-    do {                                                                      \
-        NplThreadContext *npl_gb_ctx_ = npl_ctx();                            \
-        uintptr_t npl_gb_marker_ = (uintptr_t)(void *)&npl_gb_ctx_;           \
-        if (npl_gb_ctx_->blocked_depth == 0)                                  \
-            (void)setjmp(npl_gb_ctx_->registers);                             \
-        npl_gc_block_begin_at(npl_gb_marker_);                                \
-    } while (0)
+/* The blocking-call entry point. It is noinline so its marker comes from a
+ * frame strictly BELOW the caller's: the collector scans
+ * [saved_stack_pointer, stack_end), and a marker taken inside the caller's
+ * own frame — as the previous macro did — skipped the caller's locals that
+ * the compiler placed below it, including any unrooted NplVal the caller
+ * holds across the wait. */
+void npl_gc_block_begin_frame(void);
+#define npl_gc_block_begin() npl_gc_block_begin_frame()
 
+
+/* Safepoint fast path. A world stop and a cancellation request are both rare,
+ * so one relaxed load of each decides the common case; only when one is set
+ * does the out-of-line poll take the coordinator lock. Generated code already
+ * guards its own polls with a load of npl_gc_stop_requested, but the runtime
+ * calls npl_safepoint_poll from every allocation, and that call is not free.
+ * This is compiled into the caller, so the fast path is two loads and a
+ * branch. */
+static inline void npl_safepoint_poll_inline(void)
+{
+    NplThreadContext *context = npl_ctx();
+    if (__builtin_expect(
+            __atomic_load_n(&context->cancellation_requested, __ATOMIC_RELAXED) == 0 &&
+            __atomic_load_n(NPL_GC_STOP_PTR(), __ATOMIC_RELAXED) == 0, 1))
+        return;
+    npl_safepoint_poll();
+}
 #endif /* NPL_THREAD_H */

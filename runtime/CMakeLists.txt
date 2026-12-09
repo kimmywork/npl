@@ -10,13 +10,17 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/control.c
   ${RUNTIME_SRC_DIR}/dynamic-context.c
   ${RUNTIME_SRC_DIR}/coordinator.c
+  ${RUNTIME_SRC_DIR}/diag.c
   ${RUNTIME_SRC_DIR}/error.c
   ${RUNTIME_SRC_DIR}/ffi.c
   ${RUNTIME_SRC_DIR}/ffi-memory.c
   ${RUNTIME_SRC_DIR}/gc.c
+  ${RUNTIME_SRC_DIR}/gc-sweep.c
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
   ${RUNTIME_SRC_DIR}/io.c
+  ${RUNTIME_SRC_DIR}/io-fd-table.c
+  ${RUNTIME_SRC_DIR}/io-poller.c
   ${RUNTIME_SRC_DIR}/keyword.c
   ${RUNTIME_SRC_DIR}/lexer.c
   ${RUNTIME_SRC_DIR}/number_read.c
@@ -36,6 +40,7 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/stack.c
   ${RUNTIME_SRC_DIR}/string.c
   ${RUNTIME_SRC_DIR}/symbol.c
+  ${RUNTIME_SRC_DIR}/test-deadline.c
   ${RUNTIME_SRC_DIR}/thread.c
   ${RUNTIME_SRC_DIR}/thread-sched.c
   ${RUNTIME_SRC_DIR}/thread-entry.c
@@ -45,7 +50,10 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/unicode.c
   ${RUNTIME_SRC_DIR}/value.c
   ${RUNTIME_SRC_DIR}/virtual-thread.c
+  ${RUNTIME_SRC_DIR}/virtual-thread-helper.c
   ${RUNTIME_SRC_DIR}/virtual-thread-root.c
+  ${RUNTIME_SRC_DIR}/virtual-thread-sched.c
+  ${RUNTIME_SRC_DIR}/virtual-thread-timer.c
   ${RUNTIME_SRC_DIR}/write.c
 )
 if(WIN32)
@@ -71,7 +79,7 @@ add_library(npl_runtime STATIC $<TARGET_OBJECTS:npl_runtime_objects>)
 target_include_directories(npl_runtime PUBLIC ${RUNTIME_SRC_DIR})
 # libm (inexact math); a separate library on Linux, part of libSystem on macOS.
 if(WIN32)
-  target_link_libraries(npl_runtime PUBLIC m -Wl,-Bstatic pthread -Wl,-Bdynamic psapi)
+  target_link_libraries(npl_runtime PUBLIC m -Wl,-Bstatic pthread -Wl,-Bdynamic psapi ws2_32)
 else()
   target_link_libraries(npl_runtime PUBLIC m)
 endif()
@@ -90,13 +98,17 @@ add_library(npl_runtime_shared_objects OBJECT
   ${RUNTIME_SRC_DIR}/control.c
   ${RUNTIME_SRC_DIR}/dynamic-context.c
   ${RUNTIME_SRC_DIR}/coordinator.c
+  ${RUNTIME_SRC_DIR}/diag.c
   ${RUNTIME_SRC_DIR}/error.c
   ${RUNTIME_SRC_DIR}/ffi.c
   ${RUNTIME_SRC_DIR}/ffi-memory.c
   ${RUNTIME_SRC_DIR}/gc.c
+  ${RUNTIME_SRC_DIR}/gc-sweep.c
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
   ${RUNTIME_SRC_DIR}/io.c
+  ${RUNTIME_SRC_DIR}/io-fd-table.c
+  ${RUNTIME_SRC_DIR}/io-poller.c
   ${RUNTIME_SRC_DIR}/keyword.c
   ${RUNTIME_SRC_DIR}/lexer.c
   ${RUNTIME_SRC_DIR}/number_read.c
@@ -116,6 +128,7 @@ add_library(npl_runtime_shared_objects OBJECT
   ${RUNTIME_SRC_DIR}/stack.c
   ${RUNTIME_SRC_DIR}/string.c
   ${RUNTIME_SRC_DIR}/symbol.c
+  ${RUNTIME_SRC_DIR}/test-deadline.c
   ${RUNTIME_SRC_DIR}/thread.c
   ${RUNTIME_SRC_DIR}/thread-sched.c
   ${RUNTIME_SRC_DIR}/thread-entry.c
@@ -125,7 +138,10 @@ add_library(npl_runtime_shared_objects OBJECT
   ${RUNTIME_SRC_DIR}/unicode.c
   ${RUNTIME_SRC_DIR}/value.c
   ${RUNTIME_SRC_DIR}/virtual-thread.c
+  ${RUNTIME_SRC_DIR}/virtual-thread-helper.c
   ${RUNTIME_SRC_DIR}/virtual-thread-root.c
+  ${RUNTIME_SRC_DIR}/virtual-thread-sched.c
+  ${RUNTIME_SRC_DIR}/virtual-thread-timer.c
   ${RUNTIME_SRC_DIR}/write.c
 )
 if(WIN32)
@@ -149,8 +165,16 @@ set_target_properties(npl_runtime_shared_objects PROPERTIES POSITION_INDEPENDENT
 
 add_library(npl_runtime_shared SHARED $<TARGET_OBJECTS:npl_runtime_shared_objects>)
 target_include_directories(npl_runtime_shared PUBLIC ${RUNTIME_SRC_DIR})
+# Do not ask the linker to reject undefined symbols here. The shared runtime
+# deliberately leaves npl_stack_limit, npl_gc_stop_requested and
+# npl_opaque_zero undefined: generated programs and the C harnesses define
+# them, and the library resolves them from the executable. --no-undefined
+# breaks the Linux toolchain build, and the Apple equivalent is deprecated
+# and ignored. Keeping the two source lists in step is a review concern; a
+# file in one list only fails at load time in script mode, which the unit
+# suite catches.
 if(WIN32)
-  target_link_libraries(npl_runtime_shared PUBLIC m -Wl,-Bstatic pthread -Wl,-Bdynamic psapi)
+  target_link_libraries(npl_runtime_shared PUBLIC m -Wl,-Bstatic pthread -Wl,-Bdynamic psapi ws2_32)
   target_link_options(npl_runtime_shared PRIVATE -Wl,--export-all-symbols)
   set_target_properties(npl_runtime_shared PROPERTIES
     PREFIX "lib"
@@ -327,6 +351,20 @@ set_target_properties(safepoint_test PROPERTIES
 
 # T2b acceptance: one-shot scheduler continuation, N virtual threads on one
 # carrier, dynamic-state isolation and GC survival of suspended tokens.
+add_executable(diag_test
+  ${RUNTIME_SRC_DIR}/diag_test.c
+  ${RUNTIME_SRC_DIR}/standalone-slots.c
+)
+target_include_directories(diag_test PRIVATE ${RUNTIME_SRC_DIR})
+target_link_libraries(diag_test PRIVATE npl_runtime)
+target_compile_options(diag_test PRIVATE
+  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter
+  -fno-omit-frame-pointer
+)
+set_target_properties(diag_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime
+)
+
 add_executable(virtual_thread_test
   ${RUNTIME_SRC_DIR}/virtual_thread_test.c
   ${RUNTIME_SRC_DIR}/standalone-slots.c
@@ -361,6 +399,17 @@ target_link_libraries(atomic_bench PRIVATE npl_runtime)
 target_compile_options(atomic_bench PRIVATE
   -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2)
 set_target_properties(atomic_bench PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+
+add_executable(io_poller_test
+  ${RUNTIME_SRC_DIR}/io_poller_test.c
+  ${RUNTIME_SRC_DIR}/standalone-slots.c
+)
+target_include_directories(io_poller_test PRIVATE ${RUNTIME_SRC_DIR})
+target_link_libraries(io_poller_test PRIVATE npl_runtime)
+target_compile_options(io_poller_test PRIVATE
+  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
+set_target_properties(io_poller_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
 
 # P0 acceptance: late-loaded native package shares one registry, heap, and TLS

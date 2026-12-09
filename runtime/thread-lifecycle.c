@@ -10,6 +10,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "npl.h"
+#include "io-poller.h"
 #include "thread.h"
 #include "thread-sched.h"
 #include <errno.h>
@@ -391,6 +392,14 @@ static int terminated_ready(NplThread *self, void *data)
 
 NplVal npl_thread_terminate(NplVal value)
 {
+    if (tagged(value, BOX_VIRTUAL_THREAD)) {
+        /* Virtual threads have no forced cancellation of their own; what
+         * must happen is that one blocked on I/O stops blocking. Releasing
+         * its poller waiter resumes it with NPL_IO_RES_INTERRUPTED and drops
+         * the lease it held on the descriptor. */
+        npl_io_poller_wake_vthread((NplVirtualThread *)npl_header(value));
+        return npl_unspecified();
+    }
     NplThread *target = require_thread(value, "thread-terminate!");
     NplVal current = npl_thread_current_object();
     NplThread *self = (NplThread *)npl_header(current);
@@ -441,7 +450,7 @@ NplVal npl_thread_terminate(NplVal value)
         npl_gc_unroot(&terminated_exception);
         exit(0);
     }
-    target->cancel_requested = 1;
+    __atomic_store_n(&target->cancel_requested, 1, __ATOMIC_RELEASE);
     target->wake = 1;
     /* Wake the coordinator's cancellation flag too, but ONLY once the worker
  * has armed its terminate_jump. A request forwarded earlier would make a
@@ -451,6 +460,7 @@ NplVal npl_thread_terminate(NplVal value)
         npl_thread_request_cancel((void *)target->context);
     npl_sched_wake_all();
     npl_sched_lock_leave();
+    npl_io_poller_wake_thread(target);
     npl_gc_unroot(&terminated_exception);
     /* SRFI 18: termination must be acknowledged before returning. */
     self->wait_kind = NPL_WAIT_JOIN;
@@ -462,12 +472,31 @@ NplVal npl_thread_terminate(NplVal value)
 
 NplVal npl_thread_wake(NplVal value)
 {
+    if (tagged(value, BOX_VIRTUAL_THREAD)) {
+        /* A virtual thread parked on network I/O holds no NplThread, but
+         * interrupting it still has to reach the poller: complete its waiter
+         * with NPL_IO_RES_INTERRUPTED (-3) and re-queue it. */
+        npl_io_poller_wake_vthread((NplVirtualThread *)npl_header(value));
+        return npl_unspecified();
+    }
     NplThread *target = require_thread(value, "thread-interrupt!");
     npl_sched_lock_enter();
     if (target->state != NPL_THREAD_TERMINATED) {
+        __atomic_store_n(&target->interrupt_pending, 1, __ATOMIC_RELEASE);
         target->wake = 1;
         npl_sched_wake_all();
     }
+    npl_sched_lock_leave();
+    npl_io_poller_wake_thread(target);
+    return npl_unspecified();
+}
+
+NplVal npl_thread_clear_interrupt(void)
+{
+    NplVal self_value = npl_thread_current_object();
+    NplThread *self = (NplThread *)npl_header(self_value);
+    npl_sched_lock_enter();
+    __atomic_store_n(&self->interrupt_pending, 0, __ATOMIC_RELEASE);
     npl_sched_lock_leave();
     return npl_unspecified();
 }
@@ -617,7 +646,7 @@ NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
 static int cv_ready(NplThread *self, void *data)
 {
     (void)data;
-    return self->wake;
+    return self->wake || self->interrupt_pending;
 }
 
 NplVal npl_mutex_unlock(NplVal value, NplVal condvar_value, NplVal timeout,

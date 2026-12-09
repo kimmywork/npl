@@ -43,6 +43,18 @@ optimizations.
   closing a socket cancels all pending waiters immediately and defers closing
   the underlying OS descriptor until active syscalls finish.
 
+### A4 — Sticky Interrupt Wakeup (Eliminate `thread-interrupt!` Lost Wakeups)
+- Separate a sticky `interrupt_pending` flag on `NplThread` (mirroring
+  `cancel_requested` / JVM `Thread.interrupt()`) from the transient condvar
+  `wake` bit in `runtime/thread-lifecycle.c`:
+  - `thread-interrupt!` sets `interrupt_pending = 1` under the scheduler lock
+    (and cancels any armed poller wait) when enqueueing an interrupt thunk;
+    `deliver-pending-interrupts!` clears it once the interrupt queue drains.
+  - `npl_mutex_unlock` (`mutex-unlock! m cv`) and poller waits check
+    `interrupt_pending` before parking (rather than wiping a transient `wake`
+    bit), so `thread-interrupt!` never loses a wakeup even if it races just
+    before the target enters a condvar or I/O wait.
+
 ---
 
 ## Track N — Core OS Bindings (`(npl net)` and `(npl fs)`)
@@ -114,8 +126,14 @@ optimizations.
   without full `call/cc` capture (target `< 250 ns/op`).
 - **C2 — Fast `parameterize` extents**: lazy extent materialization when no
   continuation is captured inside the extent (target `< 300 ns/op`).
-- **C3 — Optional lock-free atomic pairs**: evaluate 128-bit CAS on supported
-  targets while preserving mixed scalar/pair `seq_cst` ordering and GC barriers.
+- **C3 — Optional lock-free atomic pairs**: evaluated 128-bit CAS
+  (`__int128` / `CMPXCHG16B`): `NplAtomicPair` starts with an 8-byte
+  `NplHeader` on an 8-byte-aligned heap allocator, so `first`/`second` are
+  not 16-byte aligned, and default x86-64 clang targets lower 128-bit atomics
+  to `libatomic` spinlocks without `-mcx16`. Keeping `atomic-pair` on
+  `g_atomic_lock` preserves exact mixed scalar/pair `seq_cst` total ordering
+  and GC write barriers without adding allocator alignment overhead or
+  `libatomic` runtime dependencies.
 
 ---
 

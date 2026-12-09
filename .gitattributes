@@ -1,3 +1,15 @@
+# Normalize every text file to LF in the repository. The working tree follows
+# core.autocrlf / core.eol, so a Windows checkout still gets CRLF while Unix
+# stays LF. Without this the tree carried 37 CRLF blobs among 1456 LF ones, and
+# any tool that rewrote one of those files produced a whole-file diff.
+* text=auto
+
+# text=auto left the SRFI 269 reference page alone -- it was the one file that
+# survived `git add --renormalize` with CRLF still in the index -- so ask for
+# the conversion explicitly.
+docs/reference/*.html text
+
 # The self-hosted compiler seed is QBE IL: QBE rejects a carriage return
-# after `}`, so the committed blob must always use LF line endings.
+# after `}`, so the committed blob must always use LF line endings, and so
+# must the working-tree copy.
 bootstrap/current.ssa text eol=lf
