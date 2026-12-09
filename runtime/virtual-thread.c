@@ -35,7 +35,6 @@
 #include "virtual-thread-helper.h"
 #include "virtual-thread-internal.h"
 #include "virtual-thread-sched.h"
-#include "virtual-thread-timer.h"
 #include <pthread.h>
 #include <setjmp.h>
 #include <stdint.h>
@@ -482,7 +481,6 @@ static void start_carriers(void)
     }
     npl_vthread_helper_configure();
     npl_vthread_helper_start();
-    (void)npl_vthread_timer_start();
 }
 
 NplVal npl_vthread_start(NplVal value)
@@ -637,7 +635,6 @@ void npl_virtual_thread_shutdown(void)
     npl_vthread_sched_lock();
     npl_vthread_sched_begin_shutdown_locked();
     npl_vthread_sched_unlock();
-    npl_vthread_timer_shutdown();
     npl_vthread_helper_shutdown();
     if (g_carrier_handles) {
         /* pthread_join is an unwrapped C wait with no poll site. */

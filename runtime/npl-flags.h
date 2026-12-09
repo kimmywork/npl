@@ -3,7 +3,7 @@
 #ifndef NPL_FLAGS_H
 #define NPL_FLAGS_H
 
-/* Static (data-segment) literal: immortal, never swept by GC, immutable. */
+/* Immutable literal (static or heap-frozen); checked via bit 0 by bootstrap and compiled code. */
 #define NPL_FLAG_LITERAL 1
 /* String stores 32-bit code points. */
 #define NPL_FLAG_WIDE 2
@@ -17,7 +17,7 @@
 #define NPL_FLAG_INITIAL_HANDLER 32
 /* Opaque parameterize key: prune dead owner entries during marking. */
 #define NPL_FLAG_PARAMETER_EXTENT 64
-/* Heap-allocated immutable object (GC-managed, may be young). */
-#define NPL_FLAG_IMMUTABLE 128
+/* Static (data-segment) immortal object: never on managed heap, skipped by write barriers. */
+#define NPL_FLAG_STATIC 128
 
 #endif /* NPL_FLAGS_H */

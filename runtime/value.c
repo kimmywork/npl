@@ -561,11 +561,11 @@ NplVal npl_freeze_literal(NplVal value)
         NplHeader *header = npl_header(item);
         if (npl_header_is_immutable(header)) break;
         if (header->tag == BOX_STRING || header->tag == BOX_BYTEVECTOR) {
-            npl_header_set_flag(header, NPL_FLAG_IMMUTABLE);
+            npl_header_set_flag(header, NPL_FLAG_LITERAL);
             break;
         }
         if (header->tag == BOX_VECTOR) {
-            npl_header_set_flag(header, NPL_FLAG_IMMUTABLE);
+            npl_header_set_flag(header, NPL_FLAG_LITERAL);
             NplVector *vector = (NplVector *)header;
             for (uint32_t i = 0; i < vector->length; i++)
                 npl_freeze_literal(vector->data[i]);
@@ -574,7 +574,7 @@ NplVal npl_freeze_literal(NplVal value)
         if (header->tag != BOX_PAIR) break;
         /* A list's spine is followed in this loop, its elements by
          * recursion. */
-        npl_header_set_flag(header, NPL_FLAG_IMMUTABLE);
+        npl_header_set_flag(header, NPL_FLAG_LITERAL);
         npl_freeze_literal(npl_pair_ptr(item)->car);
         item = npl_pair_ptr(item)->cdr;
     }

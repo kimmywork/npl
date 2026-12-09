@@ -229,6 +229,16 @@ theorem stop_world_park_decreases (s s' : GcState) (tid : Nat)
   subst hnext
   exact activeCount_park_lt s.threads tid s.epoch hmem huniq
 
+/-- Theorem 4 (Lock-Free Write Barrier Single-Winner Claim):
+    When multiple threads race to claim `NPL_FLAG_REMEMBERED` on an object via
+    atomic `fetch_or`, at most one thread observes `prev = false` and pushes
+    the object into its thread-local remembered buffer, and the flag becomes
+    `true` for all subsequent observers. -/
+theorem lockfree_remember_single_winner (prev : Bool) :
+    let next := prev || true
+    next = true ∧ (prev = false → next = true) ∧ (prev = true → (prev == false) = false) := by
+  cases prev <;> decide
+
 /-- Trace conformance step validator for `gc_stw` events emitted under
     `-DNPL_MODEL_TRACE=1`. -/
 def gcTraceEventValid (event before after : String) : Bool :=

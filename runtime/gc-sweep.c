@@ -213,7 +213,7 @@ void npl_gc_write_barrier_atomic(void *object, NplVal value)
     uint32_t hflags = npl_header_flags_load(holder);
     if ((hflags & (NPL_FLAG_OLD | NPL_FLAG_REMEMBERED)) == NPL_FLAG_OLD &&
         !(npl_header_flags_load(npl_header(value)) &
-          (NPL_FLAG_OLD | NPL_FLAG_LITERAL)))
+          (NPL_FLAG_OLD | NPL_FLAG_STATIC)))
         npl_gc_remember_internal(holder);
 }
 
@@ -226,7 +226,7 @@ static void verify_child(NplVal value)
     if (!npl_is_ptr(value)) return;
     NplHeader *child = npl_header(value);
     if (!npl_heap_find_managed_meta(child) ||
-        (npl_header_flags_load(child) & (NPL_FLAG_OLD | NPL_FLAG_LITERAL)))
+        (npl_header_flags_load(child) & (NPL_FLAG_OLD | NPL_FLAG_STATIC)))
         return;
     if (g_verify_report && g_verify_missed < 8)
         fprintf(stderr, "npl gc verify: old tag %u holds young tag %u "

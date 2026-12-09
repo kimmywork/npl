@@ -255,8 +255,9 @@ static NplVal intern_table_static(NplSymbolTable **published, NplVal value)
         __atomic_store_n(&table->slots[slot], value, __ATOMIC_RELEASE);
         table->count++;
         if (!npl_heap_find_managed_meta(npl_header(value)))
-            npl_header_set_flag(npl_header(value), NPL_FLAG_LITERAL);
-        if (!(npl_header_flags_load(npl_header(value)) & NPL_FLAG_LITERAL))
+            npl_header_set_flag(npl_header(value),
+                                NPL_FLAG_LITERAL | NPL_FLAG_STATIC);
+        if (!(npl_header_flags_load(npl_header(value)) & NPL_FLAG_STATIC))
             record_young_interned(value);
         result = value;
     }

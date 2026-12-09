@@ -562,7 +562,7 @@ NplVal npl_hash_table_copy(NplVal value, NplVal mutable_p)
     memcpy(((NplVector *)npl_header(entries))->data, slots(source),
            (size_t)source->capacity * 3 * sizeof(NplVal));
     *table = *source;
-    table->header.flags = npl_is_false(mutable_p) ? NPL_FLAG_IMMUTABLE : 0;
+    table->header.flags = npl_is_false(mutable_p) ? NPL_FLAG_LITERAL : 0;
     table->entries = entries;
     return (NplVal)(uintptr_t)table | TAG_PTR;
 }

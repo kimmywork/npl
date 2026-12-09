@@ -113,7 +113,7 @@
 ; Inline write barrier fast-path filter matching runtime/npl.h:
 ;   1. value must be a heap pointer (value & 3 == 1)
 ;   2. holder must be old and not yet remembered (hflags & 24 == 8)
-;   3. value must be neither old nor static literal (vflags & 9 == 0)
+;   3. value must be neither old nor static (vflags & 136 == 0)
 ; Only the cold path calls $npl_gc_write_barrier_value.
 (define (emit-inline-write-barrier holder value done)
   (let ((vtag (new-tmp)) (is-ptr (new-tmp)) (check-holder (new-label))
@@ -130,16 +130,15 @@
     (func-line (string-append "jnz " is-old ", " check-val ", " done))
     (func-line check-val)
     (func-line (string-append vflags " =w loaduw " (field-address value 4)))
-    (func-line (string-append vskip " =w and " vflags ", 9"))
+    (func-line (string-append vskip " =w and " vflags ", 136"))
     (func-line (string-append "jnz " vskip ", " done ", " slow))
     (func-line slow)
     (func-line (string-append "call $npl_gc_write_barrier_value(l "
                               holder ", l " value ")"))
     (func-line (string-append "jmp " done))))
 
-; The store needs the vector to be mutable (NPL_FLAG_LITERAL = 1 or
-; NPL_FLAG_IMMUTABLE = 128 in the flags word at offset 4) and is followed by
-; the inline write barrier.
+; The store needs the vector to be mutable (NPL_FLAG_LITERAL = 1 in the flags
+; word at offset 4) and is followed by the inline write barrier.
 (define (inline-vector-set args env)
   (check-arity args 3 3)
   (let ((ops (eval-args-fixed args env 3 ())))
@@ -152,7 +151,7 @@
       (let ((flags (new-tmp)) (literal (new-tmp)))
         (func-line (string-append flags " =w loaduw "
                                   (field-address vector 4)))
-        (func-line (string-append literal " =w and " flags ", 129"))
+        (func-line (string-append literal " =w and " flags ", 1"))
         (func-line (string-append "jnz " literal ", " fail ", " mutable)))
       (func-line mutable)
       (emit-index-test vector index ok fail)

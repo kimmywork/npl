@@ -54,7 +54,6 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/virtual-thread-helper.c
   ${RUNTIME_SRC_DIR}/virtual-thread-root.c
   ${RUNTIME_SRC_DIR}/virtual-thread-sched.c
-  ${RUNTIME_SRC_DIR}/virtual-thread-timer.c
   ${RUNTIME_SRC_DIR}/write.c
 )
 

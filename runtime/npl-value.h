@@ -677,8 +677,7 @@ static inline uint32_t npl_header_clear_flag(NplHeader *header, uint32_t bit) {
 }
 
 static inline int npl_header_is_immutable(const NplHeader *header) {
-    return (npl_header_flags_load(header) &
-            (NPL_FLAG_LITERAL | NPL_FLAG_IMMUTABLE)) != 0;
+    return (npl_header_flags_load(header) & NPL_FLAG_LITERAL) != 0;
 }
 
 void npl_gc_remember_internal(NplHeader *object);
@@ -695,16 +694,17 @@ void npl_gc_visit_children_internal(NplHeader *header, NplChildVisitor visit);
 
 /* Write barrier: call after storing value into a field of an existing heap
  * object. Stores into an object the same function just allocated, before
- * any further allocation, need none. Static (data-segment) literals carry
- * NPL_FLAG_LITERAL and are never young, so they skip the slow path just
- * like old objects. */
+ * any further allocation, need none. Static (data-segment) objects carry
+ * NPL_FLAG_STATIC and are never young, so they skip the slow path just like
+ * old objects (while young heap-frozen NPL_FLAG_LITERAL objects still trigger
+ * the barrier). */
 static inline void npl_gc_write_barrier(void *object, NplVal value) {
     NplHeader *holder = (NplHeader *)object;
     uint32_t hflags = __atomic_load_n(&holder->flags, __ATOMIC_RELAXED);
     if ((hflags & (NPL_FLAG_OLD | NPL_FLAG_REMEMBERED)) == NPL_FLAG_OLD &&
         npl_is_ptr(value) &&
         !(__atomic_load_n(&npl_header(value)->flags, __ATOMIC_RELAXED) &
-          (NPL_FLAG_OLD | NPL_FLAG_LITERAL)))
+          (NPL_FLAG_OLD | NPL_FLAG_STATIC)))
         npl_gc_remember_internal(holder);
 }
 

@@ -89,10 +89,10 @@ static StaticStringBox g_static_kw = {
     { BOX_KEYWORD, 0 }, 9, 10, "static_kw"
 };
 static StaticStringBox g_static_str = {
-    { BOX_STRING, NPL_FLAG_LITERAL }, 10, 11, "static_str"
+    { BOX_STRING, NPL_FLAG_LITERAL | NPL_FLAG_STATIC }, 10, 11, "static_str"
 };
 static NplPair g_static_pair = {
-    { BOX_PAIR, NPL_FLAG_LITERAL }, 0, 0
+    { BOX_PAIR, NPL_FLAG_LITERAL | NPL_FLAG_STATIC }, 0, 0
 };
 
 static void test_static_literal_write_barrier(void)

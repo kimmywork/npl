@@ -1,13 +1,13 @@
 {
   "header_flags": [
-    { "name": "NPL_FLAG_LITERAL", "value": 1, "doc": "Static (data-segment) literal: immortal, never swept by GC, immutable." },
+    { "name": "NPL_FLAG_LITERAL", "value": 1, "doc": "Immutable literal (static or heap-frozen); checked via bit 0 by bootstrap and compiled code." },
     { "name": "NPL_FLAG_WIDE", "value": 2, "doc": "String stores 32-bit code points." },
     { "name": "NPL_FLAG_OUT_OF_LINE", "value": 4, "doc": "String characters live in an out-of-line wide buffer." },
     { "name": "NPL_FLAG_OLD", "value": 8, "doc": "Object survived a collection and belongs to the old generation." },
     { "name": "NPL_FLAG_REMEMBERED", "value": 16, "doc": "Old object recorded in a thread-local remembered set." },
     { "name": "NPL_FLAG_INITIAL_HANDLER", "value": 32, "doc": "Thread's bottom uncaught-exception handler frame (SRFI 18)." },
     { "name": "NPL_FLAG_PARAMETER_EXTENT", "value": 64, "doc": "Opaque parameterize key: prune dead owner entries during marking." },
-    { "name": "NPL_FLAG_IMMUTABLE", "value": 128, "doc": "Heap-allocated immutable object (GC-managed, may be young)." }
+    { "name": "NPL_FLAG_STATIC", "value": 128, "doc": "Static (data-segment) immortal object: never on managed heap, skipped by write barriers." }
   ],
   "ast_tags": [
     { "lean": "symbol",               "scheme": "AST-TAG-SYMBOL",                 "value": 100 },
