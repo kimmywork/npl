@@ -237,25 +237,33 @@ static void profile_handler(int signal_number)
         g_profile_frames[slot][depth++] = NULL;
 }
 
-/* A name table for self-time. Fixed size so the exit path cannot fail. */
+/* A name table for self-time. Fixed size and fixed storage so the exit path
+ * cannot fail. The text is copied: backtrace_symbols() returns strings that
+ * the caller frees, and keeping those pointers past the free is a
+ * use-after-free that ASan reports the first time the profiler is used. */
 #define NPL_PROFILE_NAMES 512
-static const char *g_profile_names[NPL_PROFILE_NAMES];
+#define NPL_PROFILE_NAME_BYTES 128
+static char g_profile_names[NPL_PROFILE_NAMES][NPL_PROFILE_NAME_BYTES];
 static uint64_t g_profile_self[NPL_PROFILE_NAMES];
 static unsigned g_profile_name_count = 0;
 
 static unsigned profile_name_slot(const char *name)
 {
-    /* backtrace_symbols allocates a fresh string per call, so the samples
-     * only group by comparing the text. */
     for (unsigned i = 0; i < g_profile_name_count; i++)
         if (strcmp(g_profile_names[i], name) == 0) return i;
     if (g_profile_name_count == NPL_PROFILE_NAMES) return NPL_PROFILE_NAMES - 1;
-    g_profile_names[g_profile_name_count] = name;
+    snprintf(g_profile_names[g_profile_name_count],
+             NPL_PROFILE_NAME_BYTES, "%s", name);
     return g_profile_name_count++;
 }
 
 static void profile_report(void)
 {
+    /* Samples arriving while the report runs would race the slot counter and
+     * the name table. Stop the timer first. */
+    struct itimerval stopped;
+    memset(&stopped, 0, sizeof(stopped));
+    (void)setitimer(ITIMER_PROF, &stopped, NULL);
     unsigned samples = g_profile_written;
     if (samples > NPL_PROFILE_SLOTS) samples = NPL_PROFILE_SLOTS;
     if (samples == 0) return;
@@ -270,11 +278,12 @@ static void profile_report(void)
         if (count == 0) continue;
         char **symbols = backtrace_symbols(frames, count);
         if (!symbols) continue;
-        /* Folded stack: innermost frame last, as FlameGraph expects. */
+        /* Folded stack: outermost frame first and the sample count last.
+         * backtrace() gives frames[0] as the innermost, so walk backwards. */
         if (folded) {
-            for (int f = 0; f < count; f++) {
+            for (int f = count - 1; f >= 0; f--) {
                 fputs(symbols[f], folded);
-                fputc(f == count - 1 ? ' ' : ';', folded);
+                fputc(f == 0 ? ' ' : ';', folded);
             }
             fputs("1\n", folded);
         }
@@ -337,12 +346,14 @@ void npl_diag_init(void)
 #else
     if (npl_diag_stats && pipe(g_dump_pipe) == 0) {
         fcntl(g_dump_pipe[1], F_SETFL, O_NONBLOCK);
-        (void)pthread_create(&g_dump_thread, NULL, dump_thread_main, NULL);
+        if (pthread_create(&g_dump_thread, NULL, dump_thread_main, NULL) == 0)
+            (void)pthread_detach(g_dump_thread);
     }
     if (npl_diag_stats) {
         struct sigaction action;
         memset(&action, 0, sizeof(action));
         action.sa_handler = dump_handler;
+    action.sa_flags = SA_RESTART;
         sigemptyset(&action.sa_mask);
         sigaction(SIGUSR1, &action, NULL);
 #ifdef SIGINFO
@@ -353,6 +364,7 @@ void npl_diag_init(void)
         struct sigaction crash;
         memset(&crash, 0, sizeof(crash));
         crash.sa_handler = crash_handler;
+        crash.sa_flags = SA_RESTART;
         sigemptyset(&crash.sa_mask);
         sigaction(SIGSEGV, &crash, NULL);
         sigaction(SIGABRT, &crash, NULL);
@@ -372,12 +384,15 @@ void npl_diag_init(void)
             struct sigaction sample;
             memset(&sample, 0, sizeof(sample));
             sample.sa_handler = profile_handler;
+            sample.sa_flags = SA_RESTART;
             sigemptyset(&sample.sa_mask);
             sigaction(SIGPROF, &sample, NULL);
             struct itimerval timer;
             memset(&timer, 0, sizeof(timer));
-            timer.it_interval.tv_sec = 0;
-            timer.it_interval.tv_usec = period * 1000;
+            /* tv_usec must stay below one second, so a 1000 ms period is
+             * one second and zero microseconds, not 1000000. */
+            timer.it_interval.tv_sec = (time_t)(period / 1000);
+            timer.it_interval.tv_usec = (suseconds_t)((period % 1000) * 1000);
             timer.it_value = timer.it_interval;
             setitimer(ITIMER_PROF, &timer, NULL);
         }
