@@ -368,7 +368,7 @@ NplVal npl_default_prompt_tag(void)
         NplPromptTag *tag =
             (NplPromptTag *)npl_alloc_object(sizeof(NplPromptTag));
         tag->header.tag = BOX_PROMPT_TAG;
-        tag->header.flags = NPL_FLAG_LITERAL;
+        tag->header.flags = NPL_FLAG_IMMUTABLE;
         g_default_prompt_tag = (NplVal)(uintptr_t)tag | TAG_PTR;
     }
     return g_default_prompt_tag;

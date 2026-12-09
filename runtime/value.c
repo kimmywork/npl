@@ -214,7 +214,7 @@ NplVal npl_vector_ref(NplVal value, NplVal index)
 NplVal npl_vector_set(NplVal value, NplVal index, NplVal element)
 {
     NplVector *vector = require_vector(value, "vector-set!");
-    if (vector->header.flags & NPL_FLAG_LITERAL)
+    if (npl_header_is_immutable(&vector->header))
         npl_primitive_error("vector-set!", "cannot mutate a literal", value);
     if (!npl_is_fixnum(index))
         npl_primitive_error("vector-set!", "expected an exact integer index",
@@ -312,7 +312,7 @@ NplVal npl_bytevector_ref(NplVal value, NplVal index)
 NplVal npl_bytevector_set(NplVal value, NplVal index, NplVal element)
 {
     NplBytevector *vector = require_bytevector(value, "bytevector-u8-set!");
-    if (vector->header.flags & NPL_FLAG_LITERAL)
+    if (npl_header_is_immutable(&vector->header))
         npl_primitive_error("bytevector-u8-set!", "cannot mutate a literal",
                             value);
     if (!npl_is_fixnum(index))
@@ -459,7 +459,7 @@ NplVal npl_closure_set_name(NplVal value, NplVal name)
     if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE)
         return value;
     NplClosure *closure = (NplClosure *)npl_header(value);
-    if (closure->header.flags & NPL_FLAG_LITERAL)
+    if (npl_header_is_immutable(&closure->header))
         return value;
     closure->captures[closure->capture_count] = name;
     npl_gc_write_barrier(closure, name);
@@ -548,22 +548,24 @@ NplVal npl_cdr(NplVal v) {
 }
 
 /* (npl_freeze_literal value): mark a constant the evaluator built from a
- * quoted datum or literal as immutable, as compiled code's static data is
- * (NPL_FLAG_LITERAL): its pairs, strings, vectors, and bytevectors,
- * recursively. Symbols and numbers are left alone. Returns value. Cycles
- * (datum labels) stop at an already-marked object. */
+ * quoted datum or literal as immutable (NPL_FLAG_IMMUTABLE): its pairs,
+ * strings, vectors, and bytevectors, recursively. Unlike NPL_FLAG_LITERAL
+ * (reserved for static data-segment objects), NPL_FLAG_IMMUTABLE preserves
+ * generational write-barrier tracking for young heap-allocated literals.
+ * Symbols and numbers are left alone. Returns value. Cycles (datum labels)
+ * stop at an already-marked object. */
 NplVal npl_freeze_literal(NplVal value)
 {
     NplVal item = value;
     while (npl_is_ptr(item)) {
         NplHeader *header = npl_header(item);
-        if (header->flags & NPL_FLAG_LITERAL) break;
+        if (npl_header_is_immutable(header)) break;
         if (header->tag == BOX_STRING || header->tag == BOX_BYTEVECTOR) {
-            header->flags |= NPL_FLAG_LITERAL;
+            npl_header_set_flag(header, NPL_FLAG_IMMUTABLE);
             break;
         }
         if (header->tag == BOX_VECTOR) {
-            header->flags |= NPL_FLAG_LITERAL;
+            npl_header_set_flag(header, NPL_FLAG_IMMUTABLE);
             NplVector *vector = (NplVector *)header;
             for (uint32_t i = 0; i < vector->length; i++)
                 npl_freeze_literal(vector->data[i]);
@@ -572,7 +574,7 @@ NplVal npl_freeze_literal(NplVal value)
         if (header->tag != BOX_PAIR) break;
         /* A list's spine is followed in this loop, its elements by
          * recursion. */
-        header->flags |= NPL_FLAG_LITERAL;
+        npl_header_set_flag(header, NPL_FLAG_IMMUTABLE);
         npl_freeze_literal(npl_pair_ptr(item)->car);
         item = npl_pair_ptr(item)->cdr;
     }
@@ -583,7 +585,7 @@ void npl_set_car(NplVal pair, NplVal val) {
     if (!npl_is_ptr(pair) || npl_pair_ptr(pair)->header.tag != BOX_PAIR)
         npl_primitive_error("set-car!", "expected a pair", pair);
     NplPair *p = npl_pair_ptr(pair);
-    if (p->header.flags & NPL_FLAG_LITERAL)
+    if (npl_header_is_immutable(&p->header))
         npl_primitive_error("set-car!", "cannot mutate a literal", pair);
     p->car = val;
     npl_gc_write_barrier(p, val);
@@ -593,7 +595,7 @@ void npl_set_cdr(NplVal pair, NplVal val) {
     if (!npl_is_ptr(pair) || npl_pair_ptr(pair)->header.tag != BOX_PAIR)
         npl_primitive_error("set-cdr!", "expected a pair", pair);
     NplPair *p = npl_pair_ptr(pair);
-    if (p->header.flags & NPL_FLAG_LITERAL)
+    if (npl_header_is_immutable(&p->header))
         npl_primitive_error("set-cdr!", "cannot mutate a literal", pair);
     p->cdr = val;
     npl_gc_write_barrier(p, val);
@@ -668,7 +670,7 @@ static NplString *mutable_string(NplVal value, const char *who)
     if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_STRING)
         npl_primitive_error(who, "expected a string", value);
     NplString *string = (NplString *)npl_header(value);
-    if (string->header.flags & NPL_FLAG_LITERAL)
+    if (npl_header_is_immutable(&string->header))
         npl_primitive_error(who, "cannot mutate a literal", value);
     return string;
 }

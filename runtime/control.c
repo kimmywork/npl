@@ -314,7 +314,7 @@ NplVal npl_handler_push(NplVal procedure)
 NplVal npl_handler_push_initial(NplVal procedure)
 {
     NplVal frame = npl_handler_push(procedure);
-    npl_header(frame)->flags |= NPL_FLAG_INITIAL_HANDLER;
+    npl_header_set_flag(npl_header(frame), NPL_FLAG_INITIAL_HANDLER);
     return frame;
 }
 

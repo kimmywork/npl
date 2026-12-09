@@ -2,7 +2,7 @@
 
 set(RUNTIME_SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 
-add_library(npl_runtime_objects OBJECT
+set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/alloc.c
   ${RUNTIME_SRC_DIR}/atomic.c
   ${RUNTIME_SRC_DIR}/clock.c
@@ -56,6 +56,8 @@ add_library(npl_runtime_objects OBJECT
   ${RUNTIME_SRC_DIR}/virtual-thread-timer.c
   ${RUNTIME_SRC_DIR}/write.c
 )
+
+add_library(npl_runtime_objects OBJECT ${NPL_RUNTIME_SOURCES})
 if(WIN32)
   target_sources(npl_runtime_objects PRIVATE ${RUNTIME_SRC_DIR}/os-win32.c)
   # QBE amd64_win frames do not emit PE .pdata/.xdata unwind tables, so
@@ -90,60 +92,7 @@ set_target_properties(npl_runtime PROPERTIES
 # Dynamic runtime for npli and nplc --native=shared.  It is one shared
 # runtime instance: native package shared objects depend on it instead of
 # each carrying a copy of the runtime.
-add_library(npl_runtime_shared_objects OBJECT
-  ${RUNTIME_SRC_DIR}/alloc.c
-  ${RUNTIME_SRC_DIR}/atomic.c
-  ${RUNTIME_SRC_DIR}/clock.c
-  ${RUNTIME_SRC_DIR}/complex.c
-  ${RUNTIME_SRC_DIR}/control.c
-  ${RUNTIME_SRC_DIR}/dynamic-context.c
-  ${RUNTIME_SRC_DIR}/coordinator.c
-  ${RUNTIME_SRC_DIR}/diag.c
-  ${RUNTIME_SRC_DIR}/error.c
-  ${RUNTIME_SRC_DIR}/ffi.c
-  ${RUNTIME_SRC_DIR}/ffi-memory.c
-  ${RUNTIME_SRC_DIR}/gc.c
-  ${RUNTIME_SRC_DIR}/gc-sweep.c
-  ${RUNTIME_SRC_DIR}/hashtable.c
-  ${RUNTIME_SRC_DIR}/inexact.c
-  ${RUNTIME_SRC_DIR}/io.c
-  ${RUNTIME_SRC_DIR}/io-fd-table.c
-  ${RUNTIME_SRC_DIR}/io-poller.c
-  ${RUNTIME_SRC_DIR}/keyword.c
-  ${RUNTIME_SRC_DIR}/lexer.c
-  ${RUNTIME_SRC_DIR}/number_read.c
-  ${RUNTIME_SRC_DIR}/numeric.c
-  ${RUNTIME_SRC_DIR}/parameter.c
-  ${RUNTIME_SRC_DIR}/parameter-localize.c
-  ${RUNTIME_SRC_DIR}/platform.c
-  ${RUNTIME_SRC_DIR}/port.c
-  ${RUNTIME_SRC_DIR}/port-ready.c
-  ${RUNTIME_SRC_DIR}/prompt.c
-  ${RUNTIME_SRC_DIR}/read.c
-  ${RUNTIME_SRC_DIR}/read-buffer.c
-  ${RUNTIME_SRC_DIR}/read-directive.c
-  ${RUNTIME_SRC_DIR}/read-neoteric.c
-  ${RUNTIME_SRC_DIR}/segment.c
-  ${RUNTIME_SRC_DIR}/shared-lock.c
-  ${RUNTIME_SRC_DIR}/stack.c
-  ${RUNTIME_SRC_DIR}/string.c
-  ${RUNTIME_SRC_DIR}/symbol.c
-  ${RUNTIME_SRC_DIR}/test-deadline.c
-  ${RUNTIME_SRC_DIR}/thread.c
-  ${RUNTIME_SRC_DIR}/thread-sched.c
-  ${RUNTIME_SRC_DIR}/thread-entry.c
-  ${RUNTIME_SRC_DIR}/thread-lifecycle.c
-  ${RUNTIME_SRC_DIR}/thread-start-root.c
-  ${RUNTIME_SRC_DIR}/trampoline.c
-  ${RUNTIME_SRC_DIR}/unicode.c
-  ${RUNTIME_SRC_DIR}/value.c
-  ${RUNTIME_SRC_DIR}/virtual-thread.c
-  ${RUNTIME_SRC_DIR}/virtual-thread-helper.c
-  ${RUNTIME_SRC_DIR}/virtual-thread-root.c
-  ${RUNTIME_SRC_DIR}/virtual-thread-sched.c
-  ${RUNTIME_SRC_DIR}/virtual-thread-timer.c
-  ${RUNTIME_SRC_DIR}/write.c
-)
+add_library(npl_runtime_shared_objects OBJECT ${NPL_RUNTIME_SOURCES})
 if(WIN32)
   target_sources(npl_runtime_shared_objects PRIVATE ${RUNTIME_SRC_DIR}/os-win32.c)
   target_compile_definitions(npl_runtime_shared_objects PRIVATE
@@ -410,6 +359,17 @@ target_link_libraries(io_poller_test PRIVATE npl_runtime)
 target_compile_options(io_poller_test PRIVATE
   -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
 set_target_properties(io_poller_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+
+add_executable(hardening_test
+  ${RUNTIME_SRC_DIR}/hardening_test.c
+  ${RUNTIME_SRC_DIR}/standalone-slots.c
+)
+target_include_directories(hardening_test PRIVATE ${RUNTIME_SRC_DIR})
+target_link_libraries(hardening_test PRIVATE npl_runtime)
+target_compile_options(hardening_test PRIVATE
+  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
+set_target_properties(hardening_test PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
 
 # P0 acceptance: late-loaded native package shares one registry, heap, and TLS

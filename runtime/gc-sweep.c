@@ -197,6 +197,22 @@ void npl_gc_remember_internal(NplHeader *object)
     npl_heap_unlock();
 }
 
+static void sum_remembered_context(NplThreadContext *context, void *data)
+{
+    size_t *total = (size_t *)data;
+    *total += context->remembered_count;
+}
+
+size_t npl_gc_remembered_count(void)
+{
+    size_t total = 0;
+    npl_heap_lock();
+    npl_thread_foreach(sum_remembered_context, &total);
+    total += g_orphan_count;
+    npl_heap_unlock();
+    return total;
+}
+
 /* Multi-writer atomic stores cannot copy the inline barrier's unlocked
  * header-flag precheck: heap generation flags and the remembered set are
  * heap metadata. Take the heap lock and decide under it. The atomic-domain
@@ -207,8 +223,9 @@ void npl_gc_write_barrier_atomic(void *object, NplVal value)
     if (!npl_is_ptr(value)) return;
     NplHeader *holder = (NplHeader *)object;
     npl_heap_lock();
-    if ((holder->flags & NPL_FLAG_OLD) &&
-        !(npl_header(value)->flags & NPL_FLAG_OLD))
+    if ((npl_header_flags_load(holder) & NPL_FLAG_OLD) &&
+        !(npl_header_flags_load(npl_header(value)) &
+          (NPL_FLAG_OLD | NPL_FLAG_LITERAL)))
         remember_locked(holder);
     npl_heap_unlock();
 }
@@ -221,7 +238,8 @@ static void verify_child(NplVal value)
 {
     if (!npl_is_ptr(value)) return;
     NplHeader *child = npl_header(value);
-    if (!npl_heap_find_managed_meta(child) || (child->flags & NPL_FLAG_OLD))
+    if (!npl_heap_find_managed_meta(child) ||
+        (npl_header_flags_load(child) & (NPL_FLAG_OLD | NPL_FLAG_LITERAL)))
         return;
     if (g_verify_report && g_verify_missed < 8)
         fprintf(stderr, "npl gc verify: old tag %u holds young tag %u "
@@ -268,8 +286,8 @@ static void sweep_chunk(NplChunk *chunk)
         if (meta->magic == NPL_META_MAGIC_LIVE) {
             if (meta->marked) {
                 NplHeader *header = (NplHeader *)npl_meta_object(meta);
-                header->flags = (header->flags | NPL_FLAG_OLD) &
-                                ~(uint32_t)NPL_FLAG_REMEMBERED;
+                npl_header_set_flag(header, NPL_FLAG_OLD);
+                npl_header_clear_flag(header, NPL_FLAG_REMEMBERED);
                 meta->marked = 0;
                 meta->link.mark_next = NULL;
                 if (run) {
@@ -305,7 +323,7 @@ static void clear_remembered_context(NplThreadContext *context, void *data)
 {
     (void)data;
     for (size_t i = 0; i < context->remembered_count; i++)
-        context->remembered[i]->flags &= ~(uint32_t)NPL_FLAG_REMEMBERED;
+        npl_header_clear_flag(context->remembered[i], NPL_FLAG_REMEMBERED);
     context->remembered_count = 0;
 }
 
@@ -327,7 +345,7 @@ static void end_young_generation(int clear_flags)
     if (clear_flags) {
         npl_thread_foreach(clear_remembered_context, NULL);
         for (size_t i = 0; i < g_orphan_count; i++)
-            g_orphans[i]->flags &= ~(uint32_t)NPL_FLAG_REMEMBERED;
+            npl_header_clear_flag(g_orphans[i], NPL_FLAG_REMEMBERED);
     } else {
         npl_thread_foreach(forget_remembered_context, NULL);
     }
@@ -386,7 +404,7 @@ void npl_gc_sweep_minor_internal(void)
             cursor += NPL_META_SIZE + meta->capacity;
             NplHeader *header = (NplHeader *)npl_meta_object(meta);
             if (meta->marked) {
-                header->flags |= NPL_FLAG_OLD;
+                npl_header_set_flag(header, NPL_FLAG_OLD);
                 meta->marked = 0;
                 meta->link.mark_next = NULL;
                 survivors += NPL_META_SIZE + meta->capacity;

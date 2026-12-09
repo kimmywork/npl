@@ -77,12 +77,47 @@ static void check_minor_gc_interned_survival(void)
     npl_gc_collect();
 }
 
+static void check_deep_nested_locks(void)
+{
+    /* Nest > 32 locks across distinct mutexes (shared, symbol, ffi, port) so
+     * held_locks must grow dynamically and unwind every exact mutex without
+     * falling back to g_shared_lock. */
+    const int depth = 64;
+    for (int i = 0; i < depth; i++) {
+        switch (i & 3) {
+        case 0: npl_shared_lock(); break;
+        case 1: npl_symbol_lock(); break;
+        case 2: npl_ffi_lock(); break;
+        default: npl_port_lock(npl_fixnum(i)); break;
+        }
+    }
+    if (npl_shared_depth() != depth)
+        __sync_fetch_and_add(&failures, 1);
+    for (int i = depth - 1; i >= 0; i--) {
+        switch (i & 3) {
+        case 0: npl_shared_unlock(); break;
+        case 1: npl_symbol_unlock(); break;
+        case 2: npl_ffi_unlock(); break;
+        default: npl_port_unlock(npl_fixnum(i)); break;
+        }
+    }
+    if (npl_shared_depth() != 0)
+        __sync_fetch_and_add(&failures, 1);
+
+    /* Also verify npl_shared_release_all releases > 32 nested locks cleanly. */
+    for (int i = 0; i < 48; i++) npl_symbol_lock();
+    npl_shared_release_all();
+    if (npl_shared_depth() != 0)
+        __sync_fetch_and_add(&failures, 1);
+}
+
 int main(void)
 {
 #ifndef _WIN32
     alarm(90);
 #endif
     npl_runtime_init();
+    check_deep_nested_locks();
     pthread_t threads[WORKERS];
     for (int i = 0; i < WORKERS; i++)
         if (pthread_create(&threads[i], NULL, worker,

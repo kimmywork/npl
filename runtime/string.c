@@ -285,7 +285,7 @@ static void promote(NplString *string)
         buffer->data[i] = (unsigned char)string->data[i];
     buffer->data[count] = 0;
     memcpy(string->data, &buffer, sizeof(buffer));
-    string->header.flags |= NPL_FLAG_WIDE | NPL_FLAG_OUT_OF_LINE;
+    npl_header_set_flag(&string->header, NPL_FLAG_WIDE | NPL_FLAG_OUT_OF_LINE);
     npl_gc_write_barrier(string, (NplVal)(uintptr_t)buffer | TAG_PTR);
 }
 

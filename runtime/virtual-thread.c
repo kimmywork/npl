@@ -599,7 +599,7 @@ void npl_vthread_io_resume(NplVirtualThread *vt, int result)
     npl_vthread_sched_lock();
     if (!npl_vthread_sched_shutting_down() &&
         npl_vthread_state(vt) == NPL_VTHREAD_SUSPENDED) {
-        vt->resume_value = npl_fixnum(result);
+        __atomic_store_n(&vt->resume_value, npl_fixnum(result), __ATOMIC_RELEASE);
         npl_vthread_set_state(vt, NPL_VTHREAD_RUNNABLE);
         int count = npl_vthread_sched_ensure_locked();
         npl_vthread_sched_submit_locked(vt, vt->carrier_index % count);

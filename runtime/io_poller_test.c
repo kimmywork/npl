@@ -228,22 +228,22 @@ int main(void)
     CLOSESOCK(g_pair[1]);
     npl_io_poller_shutdown();
 
-    /* 6. A restarted poller has to work. shutdown resets the once-guard so a
-     * later init starts a fresh thread, and that thread must not inherit the
-     * shutdown flag the old one stopped on -- otherwise it exits on its first
-     * loop and every wait afterwards returns immediately. */
-    npl_io_poller_init();
-    make_tcp_pair(pair);
-    DelayedAction act6 = { pair[0], 25, 0 };
-    pthread_t t6;
-    CHECK(pthread_create(&t6, NULL, delayed_worker, &act6) == 0,
-          "pthread_create 6");
-    int r6 = npl_io_poller_wait_native((npl_io_fd_t)pair[1], NPL_IO_READ, 2000);
-    CHECK(r6 == NPL_IO_RES_READY, "restarted poller returned READY");
-    pthread_join(t6, NULL);
-    CLOSESOCK(pair[0]);
-    CLOSESOCK(pair[1]);
-    npl_io_poller_shutdown();
+    /* 6. Repeated shutdown -> re-init -> wait cycles must work cleanly without
+     * pthread_once_t reset UB or leaked shutdown state. */
+    for (int round = 0; round < 6; round++) {
+        npl_io_poller_init();
+        make_tcp_pair(pair);
+        DelayedAction act6 = { pair[0], 15, 0 };
+        pthread_t t6;
+        CHECK(pthread_create(&t6, NULL, delayed_worker, &act6) == 0,
+              "pthread_create restart round");
+        int r6 = npl_io_poller_wait_native((npl_io_fd_t)pair[1], NPL_IO_READ, 2000);
+        CHECK(r6 == NPL_IO_RES_READY, "restarted poller returned READY");
+        pthread_join(t6, NULL);
+        CLOSESOCK(pair[0]);
+        CLOSESOCK(pair[1]);
+        npl_io_poller_shutdown();
+    }
     printf("io_poller_test: PASS\n");
     return 0;
 }

@@ -125,6 +125,7 @@ typedef NplVal (*NplGenericFunction)(NplVal, int64_t, NplVal *);
 #define NPL_PROMPT_ROOT_NATIVE 2
 #define NPL_PROMPT_ROOT_VIRTUAL 3
 
+/* Static (data-segment) literal: immortal, never swept by GC, immutable. */
 #define NPL_FLAG_LITERAL 1
 /* Strings (string.c): 32-bit characters; characters in an out-of-line wide
  * buffer whose pointer is the first data word. */
@@ -132,7 +133,8 @@ typedef NplVal (*NplGenericFunction)(NplVal, int64_t, NplVal *);
 #define NPL_FLAG_OUT_OF_LINE 4
 /* Generations (alloc.c): an object that survived a collection is old; an
  * old object in the remembered set may point to young objects. Static
- * (data-segment) objects never carry these bits. */
+ * (data-segment) objects carry NPL_FLAG_LITERAL instead of NPL_FLAG_OLD and
+ * are skipped by the write barrier alongside old objects. */
 #define NPL_FLAG_OLD 8
 #define NPL_FLAG_REMEMBERED 16
 /* Handler frames (control.c): the thread's initial uncaught handler. A
@@ -141,6 +143,10 @@ typedef NplVal (*NplGenericFunction)(NplVal, int64_t, NplVal *);
 #define NPL_FLAG_INITIAL_HANDLER 32
 /* Opaque parameterize key: discard dead owner entries during marking. */
 #define NPL_FLAG_PARAMETER_EXTENT 64
+/* Heap-allocated immutable object (npl_freeze_literal, immutable hash-table,
+ * default prompt tag). Unlike NPL_FLAG_LITERAL, it lives on the managed heap
+ * and may be young, so write barriers must still remember stores of it. */
+#define NPL_FLAG_IMMUTABLE 128
 #define IMM_CHAR_TAG 14
 
 /* ---- Immediate values ---- */
@@ -683,7 +689,28 @@ static inline NplHeader *npl_header(NplVal v) {
     return (NplHeader *)(v & ~(NplVal)3);
 }
 
+/* Atomic header flag helpers: header->flags can be updated concurrently by
+ * mutators (string promotion, literal freezing, write barriers) and must
+ * never use plain non-atomic RMW outside fresh object initialization. */
+static inline uint32_t npl_header_flags_load(const NplHeader *header) {
+    return __atomic_load_n(&header->flags, __ATOMIC_RELAXED);
+}
+
+static inline uint32_t npl_header_set_flag(NplHeader *header, uint32_t bit) {
+    return __atomic_fetch_or(&header->flags, bit, __ATOMIC_RELEASE);
+}
+
+static inline uint32_t npl_header_clear_flag(NplHeader *header, uint32_t bit) {
+    return __atomic_fetch_and(&header->flags, ~bit, __ATOMIC_RELAXED);
+}
+
+static inline int npl_header_is_immutable(const NplHeader *header) {
+    return (npl_header_flags_load(header) &
+            (NPL_FLAG_LITERAL | NPL_FLAG_IMMUTABLE)) != 0;
+}
+
 void npl_gc_remember_internal(NplHeader *object);
+size_t npl_gc_remembered_count(void);
 void npl_gc_write_barrier_value(NplVal holder, NplVal value);
 /* Pointer store from a multi-writer atomic critical section. The flag
  * checks and remembered-set insertion happen under the heap mutex, unlike the
@@ -696,14 +723,16 @@ void npl_gc_visit_children_internal(NplHeader *header, NplChildVisitor visit);
 
 /* Write barrier: call after storing value into a field of an existing heap
  * object. Stores into an object the same function just allocated, before
- * any further allocation, need none. */
+ * any further allocation, need none. Static (data-segment) literals carry
+ * NPL_FLAG_LITERAL and are never young, so they skip the slow path just
+ * like old objects. */
 static inline void npl_gc_write_barrier(void *object, NplVal value) {
     NplHeader *holder = (NplHeader *)object;
     uint32_t hflags = __atomic_load_n(&holder->flags, __ATOMIC_RELAXED);
     if ((hflags & (NPL_FLAG_OLD | NPL_FLAG_REMEMBERED)) == NPL_FLAG_OLD &&
         npl_is_ptr(value) &&
         !(__atomic_load_n(&npl_header(value)->flags, __ATOMIC_RELAXED) &
-          NPL_FLAG_OLD))
+          (NPL_FLAG_OLD | NPL_FLAG_LITERAL)))
         npl_gc_remember_internal(holder);
 }
 

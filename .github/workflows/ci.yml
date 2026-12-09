@@ -49,7 +49,8 @@ jobs:
           cmake -S . -B build -G Ninja
           ninja -C build nplc npli gc_stress numeric_stress \
             thread_test safepoint_test thread_object_test thread_lifecycle_test \
-            shared_lock_test blocking_io_test virtual_thread_test parameter_test parameter_integrity_test
+            shared_lock_test blocking_io_test virtual_thread_test parameter_test \
+            parameter_integrity_test atomic_test io_poller_test diag_test hardening_test
 
       - name: Classify changed files with npli
         id: classify
@@ -350,12 +351,64 @@ jobs:
       - name: Run ast-grep rule tests and repository scan
         run: ./tools/ast-grep/lint.sh --format github
 
+  sanitizers:
+    name: Runtime sanitizers (ASan & TSan)
+    needs: [build-toolchain]
+    if: needs.build-toolchain.outputs.runtime == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: clang
+      NPL_TEST_LC_ALL: C.UTF-8
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build clang
+
+      - name: Build and run ASan/UBSan runtime suite
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:detect_stack_use_after_return=0"
+          NPL_GC_VERIFY: "100"
+        run: |
+          cmake -S . -B build-asan -G Ninja -DNPL_ENABLE_ASAN=ON
+          ninja -C build-asan atomic_test safepoint_test io_poller_test \
+            virtual_thread_test diag_test shared_lock_test hardening_test gc_stress
+          ./build-asan/runtime/atomic_test
+          ./build-asan/runtime/safepoint_test
+          ./build-asan/runtime/io_poller_test
+          ./build-asan/runtime/virtual_thread_test
+          ./build-asan/runtime/diag_test
+          ./build-asan/runtime/shared_lock_test
+          ./build-asan/runtime/hardening_test
+          ./build-asan/runtime/gc_stress
+
+      - name: Build and run TSan runtime suite
+        run: |
+          cmake -S . -B build-tsan -G Ninja -DNPL_ENABLE_TSAN=ON
+          ninja -C build-tsan atomic_test safepoint_test io_poller_test \
+            virtual_thread_test diag_test shared_lock_test hardening_test gc_stress
+          ./build-tsan/runtime/atomic_test
+          ./build-tsan/runtime/safepoint_test
+          ./build-tsan/runtime/io_poller_test
+          ./build-tsan/runtime/virtual_thread_test
+          ./build-tsan/runtime/diag_test
+          ./build-tsan/runtime/shared_lock_test
+          ./build-tsan/runtime/hardening_test
+          ./build-tsan/runtime/gc_stress
+
   linux-gate:
     name: Linux gate
     needs:
       - build-toolchain
       - libraries
       - runtime
+      - sanitizers
       - toolchain
       - fixed-point
       - repl
@@ -373,6 +426,7 @@ jobs:
           RES_BUILD: ${{ needs.build-toolchain.result }}
           RES_LIBRARIES: ${{ needs.libraries.result }}
           RES_RUNTIME: ${{ needs.runtime.result }}
+          RES_SANITIZERS: ${{ needs.sanitizers.result }}
           RES_TOOLCHAIN: ${{ needs.toolchain.result }}
           RES_FIXED_POINT: ${{ needs.fixed-point.result }}
           RES_REPL: ${{ needs.repl.result }}
@@ -386,6 +440,7 @@ jobs:
             "build-toolchain:$RES_BUILD" \
             "libraries:$RES_LIBRARIES" \
             "runtime:$RES_RUNTIME" \
+            "sanitizers:$RES_SANITIZERS" \
             "toolchain:$RES_TOOLCHAIN" \
             "fixed-point:$RES_FIXED_POINT" \
             "repl:$RES_REPL" \

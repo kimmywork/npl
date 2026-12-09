@@ -20,6 +20,8 @@
  */
 
 #include "npl.h"
+#include "heap.h"
+#include "thread.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,10 +73,26 @@ static const NplString *symbol_box(NplVal symbol)
     return (const NplString *)npl_header(symbol);
 }
 
+/* Retired tables are freed during STW, so a GC-excluded thread (which keeps
+ * running across STW without parking) must never probe or grow the lock-free
+ * symbol/keyword tables. */
+static void assert_not_gc_excluded(const char *where)
+{
+    NplThreadContext *ctx = npl_tls_current_context;
+    if (ctx && __atomic_load_n(&ctx->gc_excluded, __ATOMIC_RELAXED)) {
+        fprintf(stderr,
+                "npl fatal: %s called on GC-excluded thread "
+                "(unsafe vs STW retired-table free)\n",
+                where);
+        abort();
+    }
+}
+
 /* Lock-free probe. Returns the interned value, or 0 when absent. The table
  * always keeps at least half its slots empty, so the probe terminates. */
 static NplVal table_lookup(const NplSymbolTable *table, const NplString *key)
 {
+    assert_not_gc_excluded("table_lookup");
     if (!table) return 0;
     size_t mask = table->capacity - 1;
     size_t slot = (size_t)npl_string_hash_internal(key) & mask;
@@ -198,6 +216,7 @@ static NplVal intern_characters(NplVal key)
  * allocates nothing and takes no lock. */
 NplVal npl_symbol(const char *bytes, uint32_t length)
 {
+    assert_not_gc_excluded("npl_symbol");
     int ascii = 1;
     for (uint32_t i = 0; i < length; i++)
         if ((unsigned char)bytes[i] >= 0x80) { ascii = 0; break; }
@@ -234,7 +253,9 @@ NplVal npl_intern_static_symbol(NplVal symbol)
                                       &slot);
         __atomic_store_n(&table->slots[slot], symbol, __ATOMIC_RELEASE);
         table->count++;
-        if (!(npl_header(symbol)->flags & NPL_FLAG_LITERAL))
+        if (!npl_heap_find_managed_meta(npl_header(symbol)))
+            npl_header_set_flag(npl_header(symbol), NPL_FLAG_LITERAL);
+        if (!(npl_header_flags_load(npl_header(symbol)) & NPL_FLAG_LITERAL))
             record_young_interned(symbol);
         result = symbol;
     }
@@ -322,6 +343,7 @@ static NplVal intern_keyword_characters(NplVal key)
 
 NplVal npl_keyword(const char *bytes, uint32_t length)
 {
+    assert_not_gc_excluded("npl_keyword");
     int ascii = 1;
     for (uint32_t i = 0; i < length; i++)
         if ((unsigned char)bytes[i] >= 0x80) { ascii = 0; break; }
@@ -361,7 +383,9 @@ NplVal npl_intern_static_keyword(NplVal keyword)
                                       &slot);
         __atomic_store_n(&table->slots[slot], keyword, __ATOMIC_RELEASE);
         table->count++;
-        if (!(npl_header(keyword)->flags & NPL_FLAG_LITERAL))
+        if (!npl_heap_find_managed_meta(npl_header(keyword)))
+            npl_header_set_flag(npl_header(keyword), NPL_FLAG_LITERAL);
+        if (!(npl_header_flags_load(npl_header(keyword)) & NPL_FLAG_LITERAL))
             record_young_interned(keyword);
         result = keyword;
     }

@@ -110,8 +110,9 @@
     (func-line done)
     result))
 
-; The store needs the vector to be mutable (NPL_FLAG_LITERAL, bit 0 of the
-; flags word at 4) and is followed by the runtime write barrier.
+; The store needs the vector to be mutable (NPL_FLAG_LITERAL = 1 or
+; NPL_FLAG_IMMUTABLE = 128 in the flags word at offset 4) and is followed by
+; the runtime write barrier.
 (define (inline-vector-set args env)
   (check-arity args 3 3)
   (let ((ops (eval-args-fixed args env 3 ())))
@@ -124,7 +125,7 @@
       (let ((flags (new-tmp)) (literal (new-tmp)))
         (func-line (string-append flags " =w loaduw "
                                   (field-address vector 4)))
-        (func-line (string-append literal " =w and " flags ", 1"))
+        (func-line (string-append literal " =w and " flags ", 129"))
         (func-line (string-append "jnz " literal ", " fail ", " mutable)))
       (func-line mutable)
       (emit-index-test vector index ok fail)

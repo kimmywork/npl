@@ -65,7 +65,7 @@
           (let ((lab (string-append "$sym_" (number->string (cell-get DATAN)))))
             (npl_hash_table_set (cell-get SYMS-TABLE) nm lab)
             (cell-set! SYMS (cons (cons nm lab) (cell-get SYMS)))
-            (data-line (static-text-data lab 3 0 nm))
+            (data-line (static-text-data lab 3 1 nm))
             lab)))))
 
 (define (intern-keyword nm)
@@ -77,7 +77,7 @@
           (let ((lab (string-append "$kw_" (number->string (cell-get DATAN)))))
             (npl_hash_table_set (cell-get KEYWORDS-TABLE) nm lab)
             (cell-set! KEYWORDS (cons (cons nm lab) (cell-get KEYWORDS)))
-            (data-line (static-text-data lab 34 0 nm))
+            (data-line (static-text-data lab 34 1 nm))
             lab)))))
 
 (define (fresh-string-label text)
