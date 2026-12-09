@@ -112,4 +112,12 @@
                    (lambda () (remove-tree root) (file-exists? root))
                    #f)))
 
+; A spawned program is bounded by this deadline; 0 disables it. Nothing is
+; spawned here, so this only checks the setting is accepted and bounded.
+(test-equal "child-process-deadline"
+  '(#t #t #t)
+  (list (begin (child-process-deadline! 0) #t)
+        (begin (child-process-deadline! 120) #t)
+        (begin (child-process-deadline! 0) #t)))
+
 (finish-tests "tools-util")

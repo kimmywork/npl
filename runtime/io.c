@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <limits.h>
 #include <sys/stat.h>
 #ifdef _WIN32
@@ -174,6 +175,9 @@ static void child_deadline_export(void)
     (void)SetEnvironmentVariableA("NPL_TEST_DEADLINE_SECONDS", text);
 #else
     (void)setenv("NPL_TEST_DEADLINE_SECONDS", text, 1);
+    /* setenv may have changed TZ if a caller reused this path; libc caches
+     * the zone, so re-read it. Cheap, and only on a spawn. */
+    tzset();
 #endif
 }
 
@@ -184,6 +188,7 @@ static void child_deadline_clear(void)
     (void)SetEnvironmentVariableA("NPL_TEST_DEADLINE_SECONDS", NULL);
 #else
     (void)unsetenv("NPL_TEST_DEADLINE_SECONDS");
+    tzset();
 #endif
 }
 
