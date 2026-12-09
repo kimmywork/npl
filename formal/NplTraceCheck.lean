@@ -1,3 +1,4 @@
+import Lean.Data.Json
 import NplFormal.Runtime.GcStw
 import NplFormal.Runtime.NetPoller
 import NplFormal.Runtime.SchedWakeup
@@ -8,45 +9,136 @@ import NplFormal.Runtime.SchedWakeup
 Consumes JSONL trace files produced by C runtime stress tests compiled with
 `-DNPL_MODEL_TRACE=1` (format:
 `{"model":"...","tid":N,"event":"...","before":"...","after":"..."}`)
-and validates every transition against the Lean 4 runtime state machine models
-(`GcStw`, `NetPoller`, `SchedWakeup`).
+and replays every transition against retained abstract state for the Lean 4
+runtime state machine models (`GcStw`, `NetPoller`, `SchedWakeup`).
 -/
 
+open Lean
 open NplFormal.Runtime.GcStw
 open NplFormal.Runtime.NetPoller
 open NplFormal.Runtime.SchedWakeup
 
 namespace NplTraceCheck
 
-/-- Extract a JSON string field value `"key":"value"` from a flat JSONL line. -/
-def extractJsonStr (line key : String) : Option String :=
-  let needle := "\"" ++ key ++ "\":\""
-  match line.splitOn needle with
-  | _ :: rest :: _ =>
-    match rest.splitOn "\"" with
-    | val :: _ => some val
-    | [] => none
-  | _ => none
+structure TraceRecord where
+  model : String
+  tid : Nat
+  event : String
+  before : String
+  after : String
 
-def optOrErr {α : Type} (o : Option α) (msg : String) : Except String α :=
-  match o with
-  | some v => .ok v
-  | none => .error msg
+def getStrField (j : Json) (k : String) : Except String String :=
+  match j.getObjVal? k with
+  | .ok (.str s) => .ok s
+  | .ok _ => .error s!"field '{k}' must be a JSON string"
+  | .error e => .error s!"missing field '{k}': {e}"
 
-def validateLine (line : String) : Except String String := do
-  let model ← optOrErr (extractJsonStr line "model") "missing model field"
-  let event ← optOrErr (extractJsonStr line "event") "missing event field"
-  let before ← optOrErr (extractJsonStr line "before") "missing before field"
-  let after ← optOrErr (extractJsonStr line "after") "missing after field"
-  let ok := match model with
-    | "gc_stw" => gcTraceEventValid event before after
-    | "net_poller" => netTraceEventValid event before after
-    | "sched_wakeup" => schedTraceEventValid event before after
-    | _ => false
-  if ok then
-    .ok model
-  else
-    .error s!"invalid transition for model={model}: event={event} {before} -> {after}"
+def getNatField (j : Json) (k : String) : Except String Nat :=
+  match j.getObjVal? k with
+  | .ok (.num n) =>
+    if n.exponent == 0 && n.mantissa >= 0 then
+      .ok n.mantissa.toNat
+    else
+      .error s!"field '{k}' must be a non-negative integer"
+  | .ok _ => .error s!"field '{k}' must be a JSON number"
+  | .error e => .error s!"missing field '{k}': {e}"
+
+def parseLine (line : String) : Except String TraceRecord := do
+  let j ← Json.parse line
+  let model ← getStrField j "model"
+  let tid ← getNatField j "tid"
+  let event ← getStrField j "event"
+  let before ← getStrField j "before"
+  let after ← getStrField j "after"
+  .ok { model, tid, event, before, after }
+
+structure ReplayState where
+  gcWorld : String := "running"
+  pollerReady : Bool := false
+  schedQueueLen : Nat := 0
+  schedCarriers : List (Nat × String) := []
+
+def carrierGet (cs : List (Nat × String)) (tid : Nat) : String :=
+  match cs.find? (fun p => p.1 == tid) with
+  | some (_, st) => st
+  | none => "running"
+
+def carrierSet (cs : List (Nat × String)) (tid : Nat) (st : String) : List (Nat × String) :=
+  (tid, st) :: cs.filter (fun p => p.1 != tid)
+
+def stepGc (st : ReplayState) (r : TraceRecord) : Except String ReplayState := do
+  if !gcTraceEventValid r.event r.before r.after then
+    throw s!"invalid gc_stw transition: event={r.event} {r.before} -> {r.after}"
+  match r.event with
+  | "request_stop" =>
+    if st.gcWorld != "running" then
+      throw s!"gc_stw request_stop invalid in world phase '{st.gcWorld}'"
+    .ok { st with gcWorld := "stopping" }
+  | "stw_achieved" =>
+    if st.gcWorld != "stopping" then
+      throw s!"gc_stw stw_achieved invalid in world phase '{st.gcWorld}'"
+    .ok { st with gcWorld := "stw" }
+  | "resume_world" =>
+    if st.gcWorld != "stw" then
+      throw s!"gc_stw resume_world invalid in world phase '{st.gcWorld}'"
+    .ok { st with gcWorld := "running" }
+  | _ => .ok st
+
+def stepNet (st : ReplayState) (r : TraceRecord) : Except String ReplayState := do
+  if !netTraceEventValid r.event r.before r.after then
+    throw s!"invalid net_poller transition: event={r.event} {r.before} -> {r.after}"
+  match r.event with
+  | "poller_init" => .ok { st with pollerReady := true }
+  | "poller_shutdown" => .ok { st with pollerReady := false }
+  | _ => .ok st
+
+def stepSched (st : ReplayState) (r : TraceRecord) : Except String ReplayState := do
+  let cur := carrierGet st.schedCarriers r.tid
+  match r.event with
+  | "push_local" =>
+    if !schedTraceEventValid r.event r.before r.after then
+      throw s!"invalid sched_wakeup push_local: {r.before} -> {r.after}"
+    .ok { st with schedQueueLen := st.schedQueueLen + 1 }
+  | "pop_local" =>
+    if st.schedQueueLen == 0 then
+      throw s!"sched_wakeup pop_local underflow (queueLen=0)"
+    .ok { st with schedQueueLen := st.schedQueueLen - 1 }
+  | "announce_park" =>
+    if !schedTraceEventValid r.event r.before r.after then
+      throw s!"invalid sched_wakeup announce_park: {r.before} -> {r.after}"
+    if cur != "running" then
+      throw s!"sched_wakeup announce_park for carrier {r.tid} in state '{cur}'"
+    .ok { st with schedCarriers := carrierSet st.schedCarriers r.tid "announced_park" }
+  | "commit_park" =>
+    if !schedTraceEventValid r.event r.before r.after then
+      throw s!"invalid sched_wakeup commit_park: {r.before} -> {r.after}"
+    if cur != "announced_park" then
+      throw s!"sched_wakeup commit_park for carrier {r.tid} in state '{cur}'"
+    if st.schedQueueLen != 0 then
+      throw s!"sched_wakeup commit_park violated SchedStep.commitPark guard (queueLen={st.schedQueueLen} != 0)"
+    .ok { st with schedCarriers := carrierSet st.schedCarriers r.tid "parked" }
+  | "recheck_abort" =>
+    if !schedTraceEventValid r.event r.before r.after then
+      throw s!"invalid sched_wakeup recheck_abort: {r.before} -> {r.after}"
+    if cur != "announced_park" then
+      throw s!"sched_wakeup recheck_abort for carrier {r.tid} in state '{cur}'"
+    .ok { st with schedCarriers := carrierSet st.schedCarriers r.tid "running" }
+  | "wake_carrier" =>
+    if !schedTraceEventValid r.event r.before r.after then
+      throw s!"invalid sched_wakeup wake_carrier: {r.before} -> {r.after}"
+    if cur != "parked" then
+      throw s!"sched_wakeup wake_carrier for carrier {r.tid} in state '{cur}'"
+    .ok { st with schedCarriers := carrierSet st.schedCarriers r.tid "running" }
+  | _ =>
+    throw s!"invalid sched_wakeup event '{r.event}'"
+
+def replayLine (st : ReplayState) (line : String) : Except String (String × ReplayState) := do
+  let r ← parseLine line
+  match r.model with
+  | "gc_stw" => return ("gc_stw", ← stepGc st r)
+  | "net_poller" => return ("net_poller", ← stepNet st r)
+  | "sched_wakeup" => return ("sched_wakeup", ← stepSched st r)
+  | m => throw s!"unknown model '{m}'"
 
 def trimLine (s : String) : String :=
   let cs := s.toList.dropWhile (fun c => c == ' ' || c == '\t' || c == '\r' || c == '\n')
@@ -63,6 +155,7 @@ def main (args : List String) : IO UInt32 := do
   let mut failures : Nat := 0
 
   let processText (src : String) (text : String) : IO (Nat × Nat × Nat × Nat × Nat) := do
+    let mut st : NplTraceCheck.ReplayState := {}
     let mut t := 0
     let mut g := 0
     let mut n := 0
@@ -74,11 +167,11 @@ def main (args : List String) : IO UInt32 := do
       let line := NplTraceCheck.trimLine raw
       if line.isEmpty then continue
       t := t + 1
-      match NplTraceCheck.validateLine line with
-      | .ok "gc_stw" => g := g + 1
-      | .ok "net_poller" => n := n + 1
-      | .ok "sched_wakeup" => sc := sc + 1
-      | .ok _ => pure ()
+      match NplTraceCheck.replayLine st line with
+      | .ok ("gc_stw", st') => st := st'; g := g + 1
+      | .ok ("net_poller", st') => st := st'; n := n + 1
+      | .ok ("sched_wakeup", st') => st := st'; sc := sc + 1
+      | .ok (_, st') => st := st'
       | .error err =>
         if f < 10 then
           IO.eprintln s!"TRACE FAIL {src}:{lineNo}: {err}"

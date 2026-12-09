@@ -262,11 +262,19 @@ def main() -> int:
         driver_file.write_text(build_scheme_driver(programs), encoding="utf-8")
 
         if args.wsl_distro:
+            def to_wsl(p_str: str) -> str:
+                p = Path(p_str)
+                if p.is_absolute() and p.drive:
+                    return "/mnt/" + p.drive[0].lower() + p.as_posix()[2:]
+                if p_str.startswith("/"):
+                    return p_str
+                return f"{wsl_root}/{p.as_posix()}"
+
             rel_driver = driver_file.relative_to(REPO_ROOT).as_posix()
             rel_bin = bin_file.relative_to(REPO_ROOT).as_posix()
             wsl_root = "/mnt/" + REPO_ROOT.drive[0].lower() + REPO_ROOT.as_posix()[2:]
-            npli_cmd = ["wsl", "-d", args.wsl_distro, "--", f"{wsl_root}/{args.npli}"]
-            nplc_cmd = ["wsl", "-d", args.wsl_distro, "--", f"{wsl_root}/{args.nplc}"]
+            npli_cmd = ["wsl", "-d", args.wsl_distro, "--", to_wsl(args.npli)]
+            nplc_cmd = ["wsl", "-d", args.wsl_distro, "--", to_wsl(args.nplc)]
             runner_prefix = ["wsl", "-d", args.wsl_distro, "--"]
             npli_out = run_npli(npli_cmd, f"{wsl_root}/{rel_driver}")
             nplc_out = run_nplc(nplc_cmd, f"{wsl_root}/{rel_driver}", f"{wsl_root}/{rel_bin}", runner_prefix)

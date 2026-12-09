@@ -1,6 +1,7 @@
 /* Runtime value representation and collection operations. */
 
 #include "npl.h"
+#include "thread.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -587,6 +588,9 @@ void npl_set_car(NplVal pair, NplVal val) {
     NplPair *p = npl_pair_ptr(pair);
     if (npl_header_is_immutable(&p->header))
         npl_primitive_error("set-car!", "cannot mutate a literal", pair);
+    /* Attach a foreign caller before the store so STW cannot run between the
+     * store and the write barrier's thread-local remembered-set push. */
+    (void)npl_ctx();
     p->car = val;
     npl_gc_write_barrier(p, val);
 }
@@ -597,6 +601,9 @@ void npl_set_cdr(NplVal pair, NplVal val) {
     NplPair *p = npl_pair_ptr(pair);
     if (npl_header_is_immutable(&p->header))
         npl_primitive_error("set-cdr!", "cannot mutate a literal", pair);
+    /* Attach a foreign caller before the store so STW cannot run between the
+     * store and the write barrier's thread-local remembered-set push. */
+    (void)npl_ctx();
     p->cdr = val;
     npl_gc_write_barrier(p, val);
 }

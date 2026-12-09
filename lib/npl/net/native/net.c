@@ -631,6 +631,7 @@ NplVal npl_net_io_arm_wait(NplVal id_val, NplVal events_val,
         NplVirtualThread *vt = (NplVirtualThread *)npl_ctx()->logical_thread;
         if (vt) {
             npl_vthread_sched_lock();
+            npl_vthread_registry_unarm_io_locked(vt);
             vt->io_wait_armed = 0;
             vt->io_wait_cancelled = 0;
             npl_vthread_sched_unlock();

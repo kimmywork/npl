@@ -193,11 +193,11 @@ static void *socket_fuzz_worker(void *arg)
                                                 NPL_IO_READ, 500);
             CHECK(res == NPL_IO_RES_READY, "socket fuzz write->wait returned READY");
         } else if (action == 1) {
-            /* Short timeout wait with no writer -> TIMEOUT. */
+            /* Short timeout wait with no writer -> must return TIMEOUT. */
             int res = npl_io_poller_wait_native((npl_io_fd_t)sv[1],
                                                 NPL_IO_READ, timeout_ms);
-            CHECK(res == NPL_IO_RES_TIMEOUT || res == NPL_IO_RES_READY,
-                  "socket fuzz timeout wait returned valid code");
+            CHECK(res == NPL_IO_RES_TIMEOUT,
+                  "socket fuzz timeout wait returned TIMEOUT");
         } else if (action == 2) {
             /* Immediate cancel_fd before close -> zero hang. */
             npl_io_poller_cancel_fd((npl_io_fd_t)sv[1]);

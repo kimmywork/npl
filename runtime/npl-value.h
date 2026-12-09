@@ -683,10 +683,11 @@ static inline int npl_header_is_immutable(const NplHeader *header) {
 void npl_gc_remember_internal(NplHeader *object);
 size_t npl_gc_remembered_count(void);
 void npl_gc_write_barrier_value(NplVal holder, NplVal value);
-/* Pointer store from a multi-writer atomic critical section. The flag
- * checks and remembered-set insertion happen under the heap mutex, unlike the
- * inline fast-path barrier's unlocked precheck. Lock order is always
- * atomic-domain lock -> heap lock; no poll may run while either is held. */
+/* Pointer store from a multi-writer atomic critical section. Performs the
+ * flag checks and lock-free append to the calling thread's remembered set
+ * (merged at STW). No poll may run while the caller holds an atomic-domain
+ * lock; the store and remembered-set append are separate operations ordered
+ * by STW safepoints. */
 void npl_gc_write_barrier_atomic(void *object, NplVal value);
 /* Every NplVal field of a heap object, for marking and verification. */
 typedef void (*NplChildVisitor)(NplVal value);
@@ -694,10 +695,10 @@ void npl_gc_visit_children_internal(NplHeader *header, NplChildVisitor visit);
 
 /* Write barrier: call after storing value into a field of an existing heap
  * object. Stores into an object the same function just allocated, before
- * any further allocation, need none. Static (data-segment) objects carry
- * NPL_FLAG_STATIC and are never young, so they skip the slow path just like
- * old objects (while young heap-frozen NPL_FLAG_LITERAL objects still trigger
- * the barrier). */
+ * any further allocation, need none. Only objects explicitly marked with
+ * NPL_FLAG_STATIC skip the slow path alongside old objects; young
+ * heap-frozen NPL_FLAG_LITERAL objects (and any data-segment literal without
+ * NPL_FLAG_STATIC) still trigger the barrier. */
 static inline void npl_gc_write_barrier(void *object, NplVal value) {
     NplHeader *holder = (NplHeader *)object;
     uint32_t hflags = __atomic_load_n(&holder->flags, __ATOMIC_RELAXED);
@@ -710,9 +711,9 @@ static inline void npl_gc_write_barrier(void *object, NplVal value) {
 
 /* parameter cells and legacy bindings can be read by another thread's
  * continuation transfer while their owner mutates them. A pointer-sized
- * acquire/release load/store is the compatible synchronization boundary; the
- * slow write barrier takes the heap lock (atomic-domain lock first when a
- * caller already holds it). */
+ * acquire/release load/store is the compatible synchronization boundary,
+ * followed by npl_gc_write_barrier_atomic (which appends to the calling
+ * thread's remembered set without taking the heap lock; merged at STW). */
 static inline NplVal npl_parameter_value_load(NplVal *slot)
 {
     return (NplVal)__atomic_load_n(slot, __ATOMIC_ACQUIRE);

@@ -8,7 +8,7 @@
         (npl test property)
         (npl control)
         (npl control marks)
-        (srfi 18))
+        (npl thread virtual))
 
 (test-begin "pbt-delimited-cont")
 
@@ -63,26 +63,28 @@
 ;; 3. Continuation marks & parameterize remain isolated across virtual thread yields
 (test-property
   (lambda (a b)
-    (let* ((t1 (thread-start!
-                 (make-thread
+    (let* ((t1 (virtual-thread-start!
+                 (make-virtual-thread
                    (lambda ()
-                     (parameterize ((p1 a))
-                       (with-continuation-mark 'vt a
-                         (begin
-                           (thread-yield!)
-                           (call-with-immediate-continuation-mark
-                             'vt (lambda (v) (list (p1) v)) #f))))))))
-           (t2 (thread-start!
-                 (make-thread
+                     (let ((me (current-virtual-thread)))
+                       (parameterize ((p1 a))
+                         (with-continuation-mark 'vt a
+                           (begin
+                             (virtual-thread-yield!)
+                             (call-with-immediate-continuation-mark
+                               'vt (lambda (v) (list (eq? me (current-virtual-thread)) (p1) v)) #f)))))))))
+           (t2 (virtual-thread-start!
+                 (make-virtual-thread
                    (lambda ()
-                     (parameterize ((p1 b))
-                       (with-continuation-mark 'vt b
-                         (begin
-                           (thread-yield!)
-                           (call-with-immediate-continuation-mark
-                             'vt (lambda (v) (list (p1) v)) #f)))))))))
-      (and (equal? (thread-join! t1) (list a a))
-           (equal? (thread-join! t2) (list b b)))))
+                     (let ((me (current-virtual-thread)))
+                       (parameterize ((p1 b))
+                         (with-continuation-mark 'vt b
+                           (begin
+                             (virtual-thread-yield!)
+                             (call-with-immediate-continuation-mark
+                               'vt (lambda (v) (list (eq? me (current-virtual-thread)) (p1) v)) #f))))))))))
+      (and (equal? (virtual-thread-join! t1) (list #t a a))
+           (equal? (virtual-thread-join! t2) (list #t b b)))))
   (list (exact-integer-generator) (exact-integer-generator))
   40)
 

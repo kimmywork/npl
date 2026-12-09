@@ -12,9 +12,14 @@
 ;; 1. 62-bit fixnum boundary arithmetic & exact bignum overflow transitions
 (define fixnum-boundaries
   (list -2305843009213693952 -2305843009213693951
-        -1073741824 -536870913 -536870912 -1 0 1
-        536870911 536870912 1073741824
+        -4294967296 -1073741824 -536870913 -536870912 -1 0 1
+        536870911 536870912 1073741824 4294967296
         2305843009213693950 2305843009213693951))
+
+;; Regression: 64-bit range check in inline * must compare full 64-bit ov != 0
+(let ((a 1073741824)
+      (b 4294967296))
+  (test-equal 4611686018427387904 (* a b)))
 
 (for-each
   (lambda (a)

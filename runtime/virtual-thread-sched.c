@@ -323,9 +323,9 @@ void npl_vthread_sched_push_locked(int index, NplVirtualThread *vt)
     pthread_mutex_lock(&queue->lock);
     link_tail(queue, vt);
     vt->carrier_index = index;
-    pthread_mutex_unlock(&queue->lock);
     NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)index, "push_local",
                           "running", "running");
+    pthread_mutex_unlock(&queue->lock);
 }
 
 void npl_vthread_sched_push_local(int index, NplVirtualThread *vt)
@@ -334,9 +334,9 @@ void npl_vthread_sched_push_local(int index, NplVirtualThread *vt)
     pthread_mutex_lock(&queue->lock);
     link_tail(queue, vt);
     vt->carrier_index = index;
-    pthread_mutex_unlock(&queue->lock);
     NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)index, "push_local",
                           "running", "running");
+    pthread_mutex_unlock(&queue->lock);
     /* Only a parked carrier can miss this work, and it finds it by
      * stealing (or, in force-migrate mode, because it owns this queue).
      * The fence pairs with the parker's seq_cst increment: either the
@@ -356,6 +356,9 @@ NplVirtualThread *npl_vthread_sched_pop_local(int index)
     VThreadQueue *queue = &g_queues[index];
     pthread_mutex_lock(&queue->lock);
     NplVirtualThread *vt = unlink_head(queue);
+    if (vt)
+        NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)index, "pop_local",
+                              "running", "running");
     pthread_mutex_unlock(&queue->lock);
     return vt;
 }
@@ -369,6 +372,9 @@ static NplVirtualThread *steal_locked(int self_index)
         VThreadQueue *queue = &g_queues[victim];
         pthread_mutex_lock(&queue->lock);
         NplVirtualThread *vt = unlink_head(queue);
+        if (vt)
+            NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)self_index,
+                                  "pop_local", "running", "running");
         pthread_mutex_unlock(&queue->lock);
         if (vt) {
             vt->carrier_index = self_index;
@@ -394,6 +400,9 @@ NplVirtualThread *npl_vthread_sched_claim_locked(int index)
     VThreadQueue *queue = &g_queues[index];
     pthread_mutex_lock(&queue->lock);
     vt = unlink_head(queue);
+    if (vt)
+        NPL_MODEL_TRACE_EVENT("sched_wakeup", (uint64_t)index, "pop_local",
+                              "running", "running");
     pthread_mutex_unlock(&queue->lock);
     if (vt) return vt;
     if (npl_vthread_sched_force_migrate()) return NULL;

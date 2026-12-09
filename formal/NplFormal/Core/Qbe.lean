@@ -120,17 +120,27 @@ program for 2 block steps produces the exact same integer value as evaluating
 results.
 -/
 
-def evalFirstOrderVal : Tm → Except String Int
-  | .lit i => .ok i
-  | .bool b => .ok (if b then 1 else 0)
+inductive FOVal where
+  | int (i : Int)
+  | bool (b : Bool)
+  deriving DecidableEq, Repr
+
+def FOVal.toQbe : FOVal → Int
+  | .int i => i
+  | .bool b => if b then 1 else 0
+
+def evalFirstOrderVal : Tm → Except String FOVal
+  | .lit i => .ok (.int i)
+  | .bool b => .ok (.bool b)
   | .add a b =>
     match evalFirstOrderVal a, evalFirstOrderVal b with
-    | .ok x, .ok y => .ok (x + y)
+    | .ok (.int x), .ok (.int y) => .ok (.int (x + y))
+    | .ok _, .ok _ => .error "type"
     | .error e, _ => .error e
     | _, .error e => .error e
   | _ => .error "not a first-order term"
 
-def evalFirstOrderCps : Tm → Except String Int
+def evalFirstOrderCps : Tm → Except String FOVal
   | .ret .halt v => evalFirstOrderVal v
   | .ife (.bool b) th el =>
     if b then evalFirstOrderCps th else evalFirstOrderCps el
@@ -217,14 +227,14 @@ private theorem tmp_injective {i j : Nat} (h : tmp i = tmp j) : i = j := by
 
 private theorem lv_spec (t : Tm) :
     ∀ (n n' : Nat) (insts : List Inst) (r : String)
-      (regs : List (String × Int)) (v : Int),
+      (regs : List (String × Int)) (v : FOVal),
       lv n t = .ok (n', insts, r) →
       evalFirstOrderVal t = .ok v →
       n < n' ∧
       (∃ k, n ≤ k ∧ k < n' ∧ r = tmp k) ∧
       ∃ regs',
         exec insts regs = .ok regs' ∧
-        regGet regs' r = .ok v ∧
+        regGet regs' r = .ok v.toQbe ∧
         (∀ m, m < n → regGet regs' (tmp m) = regGet regs (tmp m)) := by
   induction t with
   | lit i =>
@@ -269,36 +279,42 @@ private theorem lv_spec (t : Tm) :
           cases heb : evalFirstOrderVal b with
           | error e => simp [heb] at hev
           | ok vb =>
-            simp only [heb, Except.ok.injEq] at hev
-            subst hev
-            rcases iha n n1 ia ra regs va hla hea with
-              ⟨hn1, ⟨ka, hka_ge, hka_lt, rfl⟩, regs1, hex1, hgeta, hpres1⟩
-            rcases ihb n1 n2 ib rb regs1 vb hlb heb with
-              ⟨hn2, ⟨kb, hkb_ge, hkb_lt, rfl⟩, regs2, hex2, hgetb, hpres2⟩
-            have hgeta2 : regGet regs2 (tmp ka) = .ok va := by
-              rw [hpres2 ka hka_lt, hgeta]
-            have hlt_n : n < n2 + 1 := Nat.lt_trans hn1 (Nat.lt_trans hn2 (Nat.lt_succ_self n2))
-            refine ⟨hlt_n, ⟨n2, Nat.le_of_lt (Nat.lt_trans hn1 hn2), Nat.lt_succ_self n2, rfl⟩,
-              (tmp n2, va + vb) :: regs2, ?_, regGet_cons_eq _ _ _, ?_⟩
-            · rw [exec_append, exec_append, hex1]
-              simp only [hex2]
-              simp [exec, hgeta2, hgetb]
-            · intro m hm
-              have hm_lt_n2 : m < n2 := Nat.lt_trans hm (Nat.lt_trans hn1 hn2)
-              have hne : tmp n2 ≠ tmp m := fun heq =>
-                Nat.ne_of_gt hm_lt_n2 (tmp_injective heq)
-              rw [regGet_cons_ne hne, hpres2 m (Nat.lt_trans hm hn1), hpres1 m hm]
+            cases va with
+            | bool _ => simp [heb] at hev
+            | int xa =>
+              cases vb with
+              | bool _ => simp [heb] at hev
+              | int xb =>
+                simp only [heb, Except.ok.injEq] at hev
+                subst hev
+                rcases iha n n1 ia ra regs (.int xa) hla hea with
+                  ⟨hn1, ⟨ka, hka_ge, hka_lt, rfl⟩, regs1, hex1, hgeta, hpres1⟩
+                rcases ihb n1 n2 ib rb regs1 (.int xb) hlb heb with
+                  ⟨hn2, ⟨kb, hkb_ge, hkb_lt, rfl⟩, regs2, hex2, hgetb, hpres2⟩
+                have hgeta2 : regGet regs2 (tmp ka) = .ok xa := by
+                  rw [hpres2 ka hka_lt, hgeta]; rfl
+                have hlt_n : n < n2 + 1 := Nat.lt_trans hn1 (Nat.lt_trans hn2 (Nat.lt_succ_self n2))
+                refine ⟨hlt_n, ⟨n2, Nat.le_of_lt (Nat.lt_trans hn1 hn2), Nat.lt_succ_self n2, rfl⟩,
+                  (tmp n2, xa + xb) :: regs2, ?_, regGet_cons_eq _ _ _, ?_⟩
+                · rw [exec_append, exec_append, hex1]
+                  simp only [hex2]
+                  simp [exec, hgeta2, hgetb, FOVal.toQbe]
+                · intro m hm
+                  have hm_lt_n2 : m < n2 := Nat.lt_trans hm (Nat.lt_trans hn1 hn2)
+                  have hne : tmp n2 ≠ tmp m := fun heq =>
+                    Nat.ne_of_gt hm_lt_n2 (tmp_injective heq)
+                  rw [regGet_cons_ne hne, hpres2 m (Nat.lt_trans hm hn1), hpres1 m hm]
   | var _ | ife _ _ _ | lam _ _ _ | call _ _ _ | ret _ _ | halt =>
     intro _ _ _ _ _ _ hlv
     simp [lv] at hlv
 
-private theorem branch_correct (name : String) (t : Tm) (blk : Block) (v : Int)
+private theorem branch_correct (name : String) (t : Tm) (blk : Block) (v : FOVal)
     (hb : branch name t = .ok blk)
     (hev : evalFirstOrderCps t = .ok v) :
     blk.name = name ∧
     ∃ regs, exec blk.body [] = .ok regs ∧
       match blk.term with
-      | .ret r => regGet regs r = .ok v
+      | .ret r => regGet regs r = .ok v.toQbe
       | .jnz _ _ _ => False := by
   cases t with
   | ret k val =>
@@ -318,10 +334,10 @@ private theorem branch_correct (name : String) (t : Tm) (blk : Block) (v : Int)
   | _ => simp [branch] at hb
 
 /-- Universal QBE lowering correctness for the first-order CPS fragment. -/
-theorem lower_correct (t : Tm) (p : Prog) (v : Int)
+theorem lower_correct (t : Tm) (p : Prog) (v : FOVal)
     (hlow : lower t = .ok p)
     (hev : evalFirstOrderCps t = .ok v) :
-    run p 2 = .ok v := by
+    run p 2 = .ok v.toQbe := by
   cases t with
   | ret k val =>
     cases k with

@@ -302,7 +302,7 @@ theorem firstOrderRel_false {sv : SV} {cv : CV} (h : FirstOrderRel sv cv) :
   | int _ => rfl
   | bool b => cases b <;> rfl
 
-/-- Every `FirstOrderAtom` succeeds under `atom` and preserves evaluation universally. -/
+/-- When a `FirstOrderAtom` translates under `atom e = .ok t`, evaluation is preserved universally. -/
 theorem atom_preserves_first_order {e : Src} (hfo : FirstOrderAtom e) :
     ∀ (t : Tm) (fuel : Nat) (ρs : List (Name × SV)) (ρc : List (Name × CV)) (sv : SV),
       EnvRel ρs ρc →

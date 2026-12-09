@@ -351,6 +351,9 @@ jobs:
       - name: Run ast-grep rule tests and repository scan
         run: ./tools/ast-grep/lint.sh --format github
 
+      - name: Verify generated tag/flag headers are in sync
+        run: python3 tools/gen_tags.py --check
+
   sanitizers:
     name: Runtime sanitizers (ASan & TSan)
     needs: [build-toolchain]
@@ -374,6 +377,7 @@ jobs:
       - name: Build and run ASan/UBSan runtime suite
         env:
           ASAN_OPTIONS: "detect_leaks=0:detect_stack_use_after_return=0"
+          UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
           NPL_GC_VERIFY: "100"
         run: |
           cmake -S . -B build-asan -G Ninja -DNPL_ENABLE_ASAN=ON

@@ -13,9 +13,9 @@ printed (`formal/kernel/refresh.py`). The functions below are the model,
 written independently of that file. `lake build` checks the two sides
 against each other. It does not run `npli` again.
 
-`beginValues` is not an equality. `eval-run-sequence` discards a non-final
-result without counting values, so npli returns 0. The model treats that
-continuation as single-valued and rejects the `values` call.
+`beginValues` agrees with `npli`: per R7RS §4.2.3, non-final `begin`
+expressions discard arbitrary multiple values, so both `npli` and the
+model return `0`.
 -/
 
 def modelClass : Except Error (List V × List V × Marks) → String

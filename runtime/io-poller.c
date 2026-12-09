@@ -827,6 +827,22 @@ void npl_io_poller_register_vthread_sleep(int64_t deadline_ms,
     NplIoPoller *p = &g_poller;
     npl_io_poller_init();
     if (!__atomic_load_n(&p->ready, __ATOMIC_ACQUIRE)) {
+        /* Poller startup failed; preserve the requested sleep duration via a
+         * GC-excluded timed fallback instead of waking early. */
+        npl_gc_exclude();
+        for (;;) {
+            int64_t rem = deadline_ms - monotonic_now_ms();
+            if (rem <= 0) break;
+#ifdef _WIN32
+            Sleep((DWORD)(rem > 0x7fffffff ? 0x7fffffff : rem));
+#else
+            struct timespec ts;
+            ts.tv_sec = (time_t)(rem / 1000);
+            ts.tv_nsec = (long)((rem % 1000) * 1000000L);
+            (void)nanosleep(&ts, NULL);
+#endif
+        }
+        npl_gc_include();
         npl_vthread_io_resume(vt, NPL_IO_RES_TIMEOUT);
         return;
     }

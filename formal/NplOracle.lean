@@ -156,41 +156,56 @@ partial def sexpToExpr : SExp → Except String Expr
     .ok (.app (← sexpToExpr fn) (← args.mapM sexpToExpr))
   | .list [] => .error "empty-application"
 
-partial def sexpToForm (tail : Bool) : SExp → Except String Form
+partial def lowerAppForm (bound : List Name) (fn : SExp) (args : List SExp) : Except String Form := do
+  let fnForm ← sexpToForm false bound fn
+  let argForms ← args.mapM (sexpToForm false bound)
+  let fnName := "__app_fn"
+  let argBinds := argForms.zipIdx.map fun (f, i) => ("__app_arg_" ++ toString i, f)
+  let argVars := argBinds.map fun (n, _) => Expr.var n
+  .ok (.letb ((fnName, fnForm) :: argBinds) [.core (.app (.var fnName) argVars)])
+
+partial def sexpToForm (tail : Bool) (bound : List Name) : SExp → Except String Form
   | .int n => .ok (.core (.lit (.int n)))
   | .bool b => .ok (.core (.lit (.bool b)))
   | .sym s => .ok (.core (.var s))
   | .list [.sym "quote", d] => do .ok (.quote (← sexpToDatum d))
   | .list [.sym "if", t, c, a] => do
-    .ok (.ite (← sexpToForm false t) (← sexpToForm tail c) (← sexpToForm tail a))
+    .ok (.ite (← sexpToForm false bound t) (← sexpToForm tail bound c) (← sexpToForm tail bound a))
   | .list (.sym "begin" :: es) => do
-    .ok (.begin (← formsSeq tail es))
+    .ok (.begin (← formsSeq tail bound es))
   | .list [.sym "set!", .sym x, e] => do
     .ok (.core (.set x (← sexpToExpr e)))
   | .list (.sym "values" :: args) => do
-    .ok (.values (← args.mapM (sexpToForm false)))
+    .ok (.values (← args.mapM (sexpToForm false bound)))
   | .list [.sym "call-with-values", prod, cons] => do
     let prodForm ← match prod with
-      | .list [.sym "lambda", .list [], body] => sexpToForm false body
-      | _ => sexpToForm false prod
-    .ok (.callWithValues prodForm (← sexpToForm false cons))
+      | .list [.sym "lambda", .list [], body] => sexpToForm false bound body
+      | _ => lowerAppForm bound prod []
+    .ok (.callWithValues prodForm (← sexpToForm false bound cons))
   | .list [.sym "with-continuation-mark", k, v, b] => do
-    .ok (.wcm (← sexpToForm false k) (← sexpToForm false v) (← sexpToForm tail b) tail)
+    .ok (.wcm (← sexpToForm false bound k) (← sexpToForm false bound v) (← sexpToForm tail bound b) tail)
   | .list [.sym "call-with-immediate-continuation-mark", k, proc, defVal] => do
-    .ok (.cwim (← sexpToForm false k) (← sexpToForm false defVal) (← sexpToForm false proc))
+    .ok (.cwim (← sexpToForm false bound k) (← sexpToForm false bound defVal) (← sexpToForm false bound proc))
   | .list [.sym "current-mark-depth"] => .ok .markFrames
   | .list (.sym "let" :: .list bs :: body) => do
-    let binds ← bs.mapM parseFormBind
-    .ok (.letb binds (← formsSeq tail body))
+    let binds ← bs.mapM (parseFormBind bound)
+    let bound' := binds.map Prod.fst ++ bound
+    .ok (.letb binds (← formsSeq tail bound' body))
   | .list (.sym "let*" :: .list bs :: body) => do
-    let binds ← bs.mapM parseFormBind
-    .ok (expandLetStar binds (← formsSeq tail body))
+    let (binds, bound') ← bs.foldlM (fun (acc, env) b => do
+      let (x, f) ← parseFormBind env b
+      .ok (acc ++ [(x, f)], x :: env)) ([], bound)
+    .ok (expandLetStar binds (← formsSeq tail bound' body))
   | .list (.sym "letrec" :: .list bs :: body) => do
-    let binds ← bs.mapM parseFormBind
-    .ok (.letrec binds (← formsSeq tail body))
+    let names ← bs.mapM fun | .list [.sym x, _] => .ok x | _ => .error "bad-binding"
+    let bound' := names ++ bound
+    let binds ← bs.mapM (parseFormBind bound')
+    .ok (.letrec binds (← formsSeq tail bound' body))
   | .list (.sym "letrec*" :: .list bs :: body) => do
-    let binds ← bs.mapM parseFormBind
-    .ok (.letrecStar binds (← formsSeq tail body))
+    let names ← bs.mapM fun | .list [.sym x, _] => .ok x | _ => .error "bad-binding"
+    let bound' := names ++ bound
+    let binds ← bs.mapM (parseFormBind bound')
+    .ok (.letrecStar binds (← formsSeq tail bound' body))
   | .list (.sym "let-syntax" :: .list mbs :: body) => do
     let macs ← mbs.foldlM (fun acc mb =>
       match mb with
@@ -210,23 +225,26 @@ partial def sexpToForm (tail : Bool) : SExp → Except String Form
     let b := match bExprs with | [e] => e | es => .begin es
     .ok (.core (.lam params b))
   | .list (.sym fn :: args) => do
-    match primOfName fn with
-    | some op => .ok (.prim op (← args.mapM (sexpToForm false)))
-    | none => .ok (.core (.app (.var fn) (← args.mapM sexpToExpr)))
-  | .list (fn :: args) => do
-    .ok (.core (.app (← sexpToExpr fn) (← args.mapM sexpToExpr)))
+    if !bound.contains fn then
+      match primOfName fn with
+      | some op => .ok (.prim op (← args.mapM (sexpToForm false bound)))
+      | none => lowerAppForm bound (.sym fn) args
+    else
+      lowerAppForm bound (.sym fn) args
+  | .list (fn :: args) =>
+    lowerAppForm bound fn args
   | .list [] => .error "empty-form"
 
-partial def parseFormBind : SExp → Except String (Name × Form)
-  | .list [.sym x, e] => do .ok (x, ← sexpToForm false e)
+partial def parseFormBind (bound : List Name) : SExp → Except String (Name × Form)
+  | .list [.sym x, e] => do .ok (x, ← sexpToForm false bound e)
   | _ => .error "bad-binding"
 
-partial def formsSeq (tail : Bool) : List SExp → Except String (List Form)
+partial def formsSeq (tail : Bool) (bound : List Name) : List SExp → Except String (List Form)
   | [] => .ok []
-  | [e] => do .ok [← sexpToForm tail e]
+  | [e] => do .ok [← sexpToForm tail bound e]
   | e :: es => do
-    let f ← sexpToForm false e
-    let fs ← formsSeq tail es
+    let f ← sexpToForm false bound e
+    let fs ← formsSeq tail bound es
     .ok (f :: fs)
 end
 
@@ -266,7 +284,7 @@ def evalLine (line : String) : String :=
   match parseSExp line with
   | .error e => "err:parse:" ++ e
   | .ok sexp =>
-    match sexpToForm true sexp with
+    match sexpToForm true [] sexp with
     | .error e => "err:lower:" ++ e
     | .ok form =>
       match evalF 256 initStore initEnv [] [] form with

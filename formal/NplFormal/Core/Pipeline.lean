@@ -35,6 +35,8 @@ inductive V where
 abbrev Marks := List (List (V × V))
 
 def V.eq : V → V → Bool
+  | .base (.int a), .datum (.int b) => a == b
+  | .datum (.int a), .base (.int b) => a == b
   | .base a, .base b => a == b
   | .datum a, .datum b => Datum.eq a b
   | .prim a, .prim b => a == b
