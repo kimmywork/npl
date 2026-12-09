@@ -47,7 +47,7 @@
     (test-assert (raises-or-returns (lambda () (uri-decode bad))))
     (test-assert (raises-or-returns (lambda () (string->uri bad))))
     (test-assert (raises-or-returns (lambda () (xml->sxml bad))))
-    (test-assert (raises-or-returns (lambda () (http-parse-request bad)))))
+    (test-assert (raises-or-returns (lambda () (http-header-ref (list (cons bad bad)) bad)))))
   malformed-inputs)
 
 ;; 3. Random malformed byte-stream fuzzing on json/uri/sxml/http
@@ -56,7 +56,7 @@
     (and (raises-or-returns (lambda () (string->json s)))
          (raises-or-returns (lambda () (uri-decode s)))
          (raises-or-returns (lambda () (xml->sxml s)))
-         (raises-or-returns (lambda () (http-parse-request s)))))
+         (raises-or-returns (lambda () (make-http-request "GET" s (list (cons s s)) s)))))
   (list (string-generator))
   120)
 

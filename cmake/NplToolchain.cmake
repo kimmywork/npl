@@ -55,6 +55,9 @@ if(WIN32)
     ${NPL_RUNTIME_SLOTS}
     ${CMAKE_BINARY_DIR}/bin/libnpl_runtime.dll
     ${CMAKE_BINARY_DIR}/include/npl/npl.h
+    ${CMAKE_BINARY_DIR}/include/npl/npl-flags.h
+    ${CMAKE_BINARY_DIR}/include/npl/npl-value.h
+    ${CMAKE_BINARY_DIR}/include/npl/npl-gc.h
     ${CMAKE_BINARY_DIR}/share/npl/lib/scheme/base.sld)
   add_custom_command(
     OUTPUT ${NPL_TREE_LINKS}
@@ -82,6 +85,12 @@ if(WIN32)
             ${CMAKE_BINARY_DIR}/bin/libnpl_runtime.dll
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/runtime/npl.h
             ${CMAKE_BINARY_DIR}/include/npl/npl.h
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/runtime/npl-flags.h
+            ${CMAKE_BINARY_DIR}/include/npl/npl-flags.h
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/runtime/npl-value.h
+            ${CMAKE_BINARY_DIR}/include/npl/npl-value.h
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/runtime/npl-gc.h
+            ${CMAKE_BINARY_DIR}/include/npl/npl-gc.h
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/lib
             ${CMAKE_BINARY_DIR}/share/npl/lib
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/src
@@ -175,7 +184,12 @@ if(WIN32)
   install(PROGRAMS ${QBE_BIN} DESTINATION libexec/npl)
   install(FILES ${NPL_RUNTIME_ARCHIVE} DESTINATION lib/npl)
   install(FILES ${NPL_STRUCT_CACHE} DESTINATION lib/npl/native)
-  install(FILES ${CMAKE_SOURCE_DIR}/runtime/npl.h DESTINATION include/npl)
+  install(FILES
+    ${CMAKE_SOURCE_DIR}/runtime/npl.h
+    ${CMAKE_SOURCE_DIR}/runtime/npl-flags.h
+    ${CMAKE_SOURCE_DIR}/runtime/npl-value.h
+    ${CMAKE_SOURCE_DIR}/runtime/npl-gc.h
+    DESTINATION include/npl)
   install(DIRECTORY ${CMAKE_SOURCE_DIR}/lib/ DESTINATION share/npl/lib)
   install(DIRECTORY ${CMAKE_SOURCE_DIR}/src/compiler/ DESTINATION share/npl/src/compiler
           PATTERN tests EXCLUDE)
@@ -206,7 +220,10 @@ set(NPL_TREE_LINKS
   ${NPL_RUNTIME_SHARED}
   ${CMAKE_BINARY_DIR}/share/npl/lib
   ${CMAKE_BINARY_DIR}/share/npl/src
-  ${CMAKE_BINARY_DIR}/include/npl/npl.h)
+  ${CMAKE_BINARY_DIR}/include/npl/npl.h
+  ${CMAKE_BINARY_DIR}/include/npl/npl-flags.h
+  ${CMAKE_BINARY_DIR}/include/npl/npl-value.h
+  ${CMAKE_BINARY_DIR}/include/npl/npl-gc.h)
 add_custom_command(
   OUTPUT ${NPL_TREE_LINKS}
   DEPENDS qbe_build npl_runtime npl_runtime_shared
@@ -226,6 +243,12 @@ add_custom_command(
           ${CMAKE_BINARY_DIR}/share/npl/src
   COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/runtime/npl.h
           ${CMAKE_BINARY_DIR}/include/npl/npl.h
+  COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/runtime/npl-flags.h
+          ${CMAKE_BINARY_DIR}/include/npl/npl-flags.h
+  COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/runtime/npl-value.h
+          ${CMAKE_BINARY_DIR}/include/npl/npl-value.h
+  COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/runtime/npl-gc.h
+          ${CMAKE_BINARY_DIR}/include/npl/npl-gc.h
   COMMENT "build tree: install-layout links"
   VERBATIM)
 add_custom_target(npl_tree_layout ALL DEPENDS ${NPL_TREE_LINKS})
@@ -261,7 +284,12 @@ install(PROGRAMS ${QBE_BIN} DESTINATION libexec/npl)
 install(FILES ${NPL_RUNTIME_ARCHIVE} DESTINATION lib/npl)
 install(FILES ${NPL_STRUCT_CACHE} DESTINATION lib/npl/native)
 # The runtime ABI for C functions called from NPL (docs/ffi.md).
-install(FILES ${CMAKE_SOURCE_DIR}/runtime/npl.h DESTINATION include/npl)
+install(FILES
+  ${CMAKE_SOURCE_DIR}/runtime/npl.h
+  ${CMAKE_SOURCE_DIR}/runtime/npl-flags.h
+  ${CMAKE_SOURCE_DIR}/runtime/npl-value.h
+  ${CMAKE_SOURCE_DIR}/runtime/npl-gc.h
+  DESTINATION include/npl)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/lib/ DESTINATION share/npl/lib)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/src/compiler/ DESTINATION share/npl/src/compiler
         PATTERN tests EXCLUDE)
