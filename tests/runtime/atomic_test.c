@@ -293,7 +293,7 @@ static void force_minor_collection(void)
 
 static int payload_is(NplVal value, int64_t first, int64_t second)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_PAIR &&
+    return npl_is_pair(value) &&
            npl_car(value) == npl_fixnum(first) &&
            npl_cdr(value) == npl_fixnum(second);
 }
@@ -507,7 +507,7 @@ static void *publish_reader(void *argument)
     for (int i = 0; i < worker->iterations; i++) {
         NplVal payload = npl_atomic_box_ref(g_publish_box, ORDER_ACQUIRE);
         if (payload != npl_false() &&
-            (!npl_is_ptr(payload) || npl_header(payload)->tag != BOX_PAIR ||
+            (!npl_is_pair(payload) ||
              npl_car(payload) != npl_cdr(payload)))
             worker->ok = 0;
         NplVal snapshot = npl_atomic_pair_ref(g_publish_pair, ORDER_ACQUIRE);
@@ -591,7 +591,7 @@ static void *swap_worker(void *argument)
     for (int i = 0; i < worker->iterations; i++) {
         NplVal fresh = npl_cons(npl_fixnum(i), npl_fixnum(i + 1));
         NplVal previous = npl_atomic_box_swap(g_swap_box, fresh, ORDER_SEQ);
-        if (npl_is_ptr(previous) && npl_header(previous)->tag == BOX_PAIR) {
+        if (npl_is_pair(previous)) {
             if (npl_fixnum_value(npl_car(previous)) + 1 !=
                 npl_fixnum_value(npl_cdr(previous)))
                 worker->ok = 0;
@@ -647,7 +647,7 @@ static void check_concurrent_collector(void)
           "pointer swaps stayed well formed under concurrent GC");
     npl_gc_collect();
     NplVal value = npl_atomic_box_ref(g_swap_box, ORDER_SEQ);
-    CHECK(npl_is_ptr(value) && npl_header(value)->tag == BOX_PAIR &&
+    CHECK(npl_is_pair(value) &&
           npl_fixnum_value(npl_car(value)) + 1 ==
               npl_fixnum_value(npl_cdr(value)),
           "a swapped result survives a later collection");

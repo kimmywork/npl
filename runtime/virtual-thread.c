@@ -46,12 +46,12 @@
 
 static NplVal boxed(void *header)
 {
-    return (NplVal)(uintptr_t)header | TAG_PTR;
+    return (NplVal)(uintptr_t)header | TAG_BOXED;
 }
 
 static int tagged(NplVal value, uint32_t tag)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == tag;
+    return npl_is_boxed(value) && npl_header(value)->tag == tag;
 }
 
 static NplVirtualThread *require_vthread(NplVal value, const char *who)
@@ -309,7 +309,7 @@ int npl_vthread_migration_count(NplVal value)
  * returning here ends the current trampoline. */
 static NplVal raw_continuation(NplVal continuation)
 {
-    while (npl_is_ptr(continuation) &&
+    while (npl_is_boxed(continuation) &&
            npl_header(continuation)->tag == BOX_CONTINUATION_SEGMENT)
         continuation = ((NplContinuationSegment *)
                             npl_header(continuation))->closure;

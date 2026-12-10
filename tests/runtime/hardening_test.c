@@ -92,19 +92,19 @@ static StaticStringBox g_static_str = {
     { BOX_STRING, NPL_FLAG_LITERAL | NPL_FLAG_STATIC }, 10, 11, "static_str"
 };
 static NplPair g_static_pair = {
-    { BOX_PAIR, NPL_FLAG_LITERAL | NPL_FLAG_STATIC }, 0, 0
+    0, 0
 };
 
 static void test_static_literal_write_barrier(void)
 {
     NplVal static_sym = npl_intern_static_symbol(
-        (NplVal)(uintptr_t)&g_static_sym | TAG_PTR);
+        (NplVal)(uintptr_t)&g_static_sym | TAG_BOXED);
     NplVal static_kw = npl_intern_static_keyword(
-        (NplVal)(uintptr_t)&g_static_kw | TAG_PTR);
-    NplVal static_str = (NplVal)(uintptr_t)&g_static_str | TAG_PTR;
+        (NplVal)(uintptr_t)&g_static_kw | TAG_BOXED);
+    NplVal static_str = (NplVal)(uintptr_t)&g_static_str | TAG_BOXED;
     g_static_pair.car = npl_fixnum(1);
     g_static_pair.cdr = npl_nil();
-    NplVal static_lit = (NplVal)(uintptr_t)&g_static_pair | TAG_PTR;
+    NplVal static_lit = (NplVal)(uintptr_t)&g_static_pair | TAG_PAIR;
 
     CHECK((npl_header_flags_load(npl_header(static_sym)) & NPL_FLAG_LITERAL) != 0,
           "static symbol carries NPL_FLAG_LITERAL");

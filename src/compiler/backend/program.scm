@@ -78,10 +78,10 @@
             (data-line (string-append dpfx slot " = { l 2 }"))
             (if (str-atom? init)
                 (begin
-                  (declare-string-box init 1)
+                  (declare-string-box init 129)
                   (data-line (string-append dpfx slot " = { l $s_"
                                             (number->string (cell-get DATAN))
-                                            "+1 }")))
+                                            "+5 }")))
                 (if (sym-atom? init)
                     (data-line (string-append dpfx slot " = { l "
                                               (intern-sym (cdr init))
@@ -107,7 +107,7 @@
   (let ((txt (cdr init)))
     (cell-set! DATAN (+ 1 (cell-get DATAN)))
     (let ((lab (string-append "$s_" (number->string (cell-get DATAN)))))
-      (data-line (static-text-box lab 1 1 txt)))))
+      (data-line (static-text-box lab 1 129 txt)))))
 
 
 
@@ -449,7 +449,7 @@
         ; QBE call operands cannot carry an offset; tag the address first.
         (display "%static_symbol =l add ")
         (display (cdr (car entries)))
-        (display ", 1")
+        (display ", 5")
         (newline)
         (display "call $npl_intern_static_symbol(l %static_symbol)")
         (newline)
@@ -461,7 +461,7 @@
       (begin
         (display "%static_keyword =l add ")
         (display (cdr (car entries)))
-        (display ", 1")
+        (display ", 5")
         (newline)
         (display "call $npl_intern_static_keyword(l %static_keyword)")
         (newline)

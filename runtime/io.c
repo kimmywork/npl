@@ -130,7 +130,7 @@ NplVal npl_read_file(NplVal path) {
 
 static const NplString *process_string(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_STRING)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING)
         npl_primitive_error(who, "expected a string", value);
     return (const NplString *)npl_header(value);
 }
@@ -139,7 +139,7 @@ static size_t process_argument_count(NplVal arguments)
 {
     size_t count = 0;
     while (!npl_is_nil(arguments)) {
-        if (!npl_is_ptr(arguments) || npl_header(arguments)->tag != BOX_PAIR)
+        if (!npl_is_pair(arguments))
             npl_primitive_error("run-process", "expected a proper list",
                                 arguments);
         (void)process_string(npl_car(arguments), "run-process");

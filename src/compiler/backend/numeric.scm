@@ -30,7 +30,7 @@
           (cell-set! DATAN (+ 1 (cell-get DATAN)))
           (let ((label (string-append "$integer_" (number->string (cell-get DATAN)))))
             (data-line
-              (string-append label " = { w 19, w 1, w "
+              (string-append label " = align 8 { w 19, w 129, w "
                 (if negative "-1" "1") ", w " count ", w " count
                 (integer-limb-data limbs) " }"))
             label))))))
@@ -40,7 +40,7 @@
   (let ((label (string-append "$float_" (number->string (cell-get DATAN)))))
     ; NplFloat is a two-word header followed by the IEEE binary64 payload.
     ; QBE data has no floating scalar kind, so preserve the payload as a l word.
-    (data-line (string-append label " = { w 5, w 1, l "
+    (data-line (string-append label " = align 8 { w 5, w 129, l "
                              (number->string bits) " }"))
     label))
 
@@ -49,7 +49,7 @@
         (imag (integer-literal-op (npl_complex_imag value) #t)))
     (cell-set! DATAN (+ 1 (cell-get DATAN)))
     (let ((label (string-append "$complex_" (number->string (cell-get DATAN)))))
-      (data-line (string-append label " = { w 21, w 1, l " real
+      (data-line (string-append label " = align 8 { w 21, w 129, l " real
                                ", l " imag " }"))
       label)))
 
@@ -69,7 +69,7 @@
                 (denominator (integer-literal-op (npl_rational_denominator value) #t)))
             (cell-set! DATAN (+ 1 (cell-get DATAN)))
             (let ((label (string-append "$rational_" (number->string (cell-get DATAN)))))
-              (data-line (string-append label " = { w 20, w 1, l " numerator
+              (data-line (string-append label " = align 8 { w 20, w 129, l " numerator
                                        ", l " denominator " }"))
               (if static (label-constant label) (label-ref-op label))))))))
 

@@ -272,9 +272,9 @@
 ; capture i is the word at byte 48 + 8i of NplClosure, and %npl_env carries
 ; pointer tag 1. Only this lambda's creation site builds closures for its
 ; function, so the layout needs no check.
-(define (capture-offset index) (number->string (+ 47 (* index 8))))
+(define (capture-offset index) (number->string (+ 43 (* index 8))))
 ; NplClosure.direct, as an offset from the tagged closure pointer.
-(define CLOSURE-DIRECT-OFFSET "39")
+(define CLOSURE-DIRECT-OFFSET "35")
 
 (define (bind-captures captures index env)
   (if (null? captures)

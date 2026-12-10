@@ -21,7 +21,7 @@
 
 static int segment_tagged(NplVal value)
 {
-    return npl_is_ptr(value) &&
+    return npl_is_boxed(value) &&
            npl_header(value)->tag == BOX_CONTINUATION_SEGMENT;
 }
 
@@ -39,12 +39,12 @@ static NplVal make_segment(NplVal closure, NplVal parent, NplVal prompt,
     segment->id = CTX->next_segment_id++;
     segment->depth = segment_tagged(parent)
         ? ((NplContinuationSegment *)npl_header(parent))->depth + 1 : 1;
-    return (NplVal)(uintptr_t)segment | TAG_PTR;
+    return (NplVal)(uintptr_t)segment | TAG_BOXED;
 }
 
 NplVal npl_segment_make(NplVal closure)
 {
-    if (!npl_is_ptr(closure) || npl_header(closure)->tag != BOX_CLOSURE)
+    if (!npl_is_boxed(closure) || npl_header(closure)->tag != BOX_CLOSURE)
         return closure;
     if (npl_is_nil(CTX->current_prompts))
         return closure;
@@ -58,7 +58,7 @@ NplVal npl_segment_make(NplVal closure)
  * same semantic boundary the compiler would have emitted. */
 NplVal npl_segment_ensure(NplVal closure)
 {
-    if (!npl_is_ptr(closure) || npl_header(closure)->tag != BOX_CLOSURE)
+    if (!npl_is_boxed(closure) || npl_header(closure)->tag != BOX_CLOSURE)
         return closure;
     return make_segment(closure, CTX->current_segment,
                         CTX->current_prompts, npl_nil());
@@ -110,7 +110,7 @@ static int mark_key_equal(NplVal left, NplVal right)
 
 static int marks_contain(NplVal marks, NplVal key)
 {
-    while (npl_is_ptr(marks) && npl_header(marks)->tag == BOX_PAIR) {
+    while (npl_is_pair(marks)) {
         NplVal entry = npl_car(marks);
         if (mark_key_equal(npl_car(entry), key)) return 1;
         marks = npl_cdr(marks);
@@ -312,7 +312,7 @@ static NplVal eval_callback(NplVal procedure, int64_t argc, NplVal *argv)
 {
     NplVal k = argv[argc - 1];
     NplVal closure = segment_tagged(k) ? npl_segment_closure(k) : k;
-    if (!(npl_is_ptr(closure) && npl_header(closure)->tag == BOX_CLOSURE &&
+    if (!(npl_is_boxed(closure) && npl_header(closure)->tag == BOX_CLOSURE &&
           ((NplClosure *)npl_header(closure))->function == eval_callback_return)) {
         NplVal state = npl_cons(npl_mark_scope_save(), k);
         NplVal cleanup = npl_make_closure(eval_callback_return, state, -1);
@@ -336,7 +336,7 @@ NplVal npl_eval_callback(NplVal procedure)
 
 NplVal npl_mark_scope_procedure(NplVal procedure)
 {
-    if (npl_is_ptr(procedure) && npl_header(procedure)->tag == BOX_CLOSURE &&
+    if (npl_is_boxed(procedure) && npl_header(procedure)->tag == BOX_CLOSURE &&
         ((NplClosure *)npl_header(procedure))->function == eval_callback)
         procedure = ((NplClosure *)npl_header(procedure))->environment;
     return npl_make_closure(mark_scope_call, procedure, -1);
@@ -344,7 +344,7 @@ NplVal npl_mark_scope_procedure(NplVal procedure)
 
 NplVal npl_mark_scope_end(NplVal saved)
 {
-    if (npl_is_ptr(saved) && npl_header(saved)->tag == BOX_PAIR) {
+    if (npl_is_pair(saved)) {
         CTX->current_segment = npl_car(saved);
         CTX->marks = npl_cdr(saved);
     } else {
@@ -366,12 +366,12 @@ NplVal npl_graft_make(NplVal procedure, NplVal arguments,
     graft->prompt = prompt;
     graft->target = target;
     graft->splice = splice;
-    return (NplVal)(uintptr_t)graft | TAG_PTR;
+    return (NplVal)(uintptr_t)graft | TAG_BOXED;
 }
 
 NplVal npl_graft_p(NplVal value)
 {
-    if (!npl_is_ptr(value)) return npl_false();
+    if (!npl_is_boxed(value)) return npl_false();
     return npl_header(value)->tag == BOX_CONTINUATION_GRAFT
                ? npl_true()
                : npl_false();
@@ -379,7 +379,7 @@ NplVal npl_graft_p(NplVal value)
 
 static NplContinuationGraft *require_graft(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) ||
+    if (!npl_is_boxed(value) ||
         npl_header(value)->tag != BOX_CONTINUATION_GRAFT)
         npl_primitive_error(who, "not a continuation graft", value);
     return (NplContinuationGraft *)npl_header(value);
@@ -428,19 +428,19 @@ NplVal npl_continuation_make(NplVal procedure, NplVal kind, NplVal origin,
     continuation->segment = npl_mark_scope_current();
     continuation->prompt_splices = splices;
     npl_gc_unroot(&splices);
-    return (NplVal)(uintptr_t)continuation | TAG_PTR;
+    return (NplVal)(uintptr_t)continuation | TAG_BOXED;
 }
 
 static NplContinuation *require_continuation(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CONTINUATION)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CONTINUATION)
         npl_primitive_error(who, "not a continuation", value);
     return (NplContinuation *)npl_header(value);
 }
 
 NplVal npl_continuation_p(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_CONTINUATION
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_CONTINUATION
                ? npl_true()
                : npl_false();
 }

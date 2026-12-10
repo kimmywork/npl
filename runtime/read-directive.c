@@ -3,7 +3,7 @@
 
 static int directive_pair_p(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_PAIR;
+    return npl_is_pair(value);
 }
 
 /* Number of elements in a proper list, or -1 if it is improper, cyclic, or
@@ -28,7 +28,7 @@ static int directive_count(NplVal list)
 
 static int directive_symbol_name(NplVal value, char *buffer, size_t size)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_SYMBOL) return 0;
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_SYMBOL) return 0;
     const NplString *symbol = (const NplString *)npl_header(value);
     uint32_t count = npl_string_char_count_internal(symbol);
     if ((size_t)count + 1 >= size) return 0;

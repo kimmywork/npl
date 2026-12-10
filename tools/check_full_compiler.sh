@@ -518,8 +518,8 @@ if grep -qE 'npl_make_environment|npl_environment_ref' \
     echo "closure environment built outside the flat closure" >&2
     exit 1
 fi
-# Inline primitives (backend/inline.scm): car and cdr load at +7 and +15
-# after a pair-tag test, vector-ref loads from vector+15 after a bounds test,
+# Inline primitives (backend/inline.scm): car and cdr load at -1 and +7
+# after a 3-bit pair-tag test, vector-ref loads from vector+11 after a bounds test,
 # vector-set! and record modifiers store and call the write barrier; the C
 # functions remain only as the failing branch.
 INLINE="$TESTS/inline-primitives"
@@ -529,10 +529,10 @@ inline_function() {
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
         "$WORK/inline.ssa"
 }
+inline_function _npl_dfn_sum_2dlist | grep -qE '=l add %t[0-9]+, -1$'
 inline_function _npl_dfn_sum_2dlist | grep -qE '=l add %t[0-9]+, 7$'
-inline_function _npl_dfn_sum_2dlist | grep -qE '=l add %t[0-9]+, 15$'
 inline_function _npl_dfn_sum_2dlist | grep -qF 'call $npl_car(l '
-inline_function _npl_dfn_sum_2dvec | grep -qE '=l add %t[0-9]+, 15$'
+inline_function _npl_dfn_sum_2dvec | grep -qE '=l add %t[0-9]+, 11$'
 inline_function _npl_dfn_sum_2dvec | grep -qF 'cultl'
 inline_function _npl_dfn_fill_21 | grep -qF 'call $npl_gc_write_barrier_value(l '
 # A record accessor tests the box tag (22) and the type in slot 0 inline.

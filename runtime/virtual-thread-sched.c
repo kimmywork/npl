@@ -193,7 +193,7 @@ int npl_vthread_sched_ensure_locked(void)
 void npl_virtual_thread_mark_roots(void)
 {
     for (NplVirtualThread *vt = g_all_head; vt; vt = vt->all_next)
-        npl_gc_mark_candidate_internal((NplVal)(uintptr_t)vt | TAG_PTR);
+        npl_gc_mark_candidate_internal((NplVal)(uintptr_t)vt | TAG_BOXED);
 }
 
 void npl_vthread_registry_add_locked(NplVal value)

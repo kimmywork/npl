@@ -56,297 +56,290 @@ void npl_gc_mark_words_internal(uintptr_t begin, uintptr_t end)
     mark_words(begin, end);
 }
 
-/* Every NplVal field of an object, for marking and barrier verification. */
-void npl_gc_visit_children_internal(NplHeader *header,
-                                    NplChildVisitor visit)
+typedef void (*NplSlotVisitor)(NplVal *slot);
+
+/* Every mutable NplVal slot of a boxed object, for forwarding and marking. */
+void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot)
 {
         switch (header->tag) {
-        case BOX_PAIR: {
-            NplPair *pair = (NplPair *)header;
-            visit(pair->car);
-            visit(pair->cdr);
-            break;
-        }
         case BOX_BIGNUM:
-            break;
         case BOX_STRING:
         case BOX_SYMBOL:
         case BOX_KEYWORD:
-            visit(npl_string_owned_buffer_internal((const NplString *)header));
             break;
         case BOX_RATIONAL: {
             NplRational *rational = (NplRational *)header;
-            visit(rational->numerator);
-            visit(rational->denominator);
+            visit_slot(&(rational->numerator));
+            visit_slot(&(rational->denominator));
             break;
         }
         case BOX_COMPLEX: {
             NplComplex *complex = (NplComplex *)header;
-            visit(complex->real);
-            visit(complex->imag);
+            visit_slot(&(complex->real));
+            visit_slot(&(complex->imag));
             break;
         }
         case BOX_RECORD:
         case BOX_VECTOR: {
             NplVector *vector = (NplVector *)header;
             for (uint32_t i = 0; i < vector->length; i++)
-                visit(vector->data[i]);
+                visit_slot(&(vector->data[i]));
             break;
         }
         case BOX_CLOSURE: {
             NplClosure *closure = (NplClosure *)header;
-            visit(closure->environment);
+            visit_slot(&(closure->environment));
             for (int64_t i = 0; i < closure->capture_count; i++)
-                visit(closure->captures[i]);
+                visit_slot(&(closure->captures[i]));
             /* Trailing display-name slot (npl_closure_set_name). */
-            visit(closure->captures[closure->capture_count]);
+            visit_slot(&(closure->captures[closure->capture_count]));
             break;
         }
         case BOX_VALUES: {
             NplValues *values = (NplValues *)header;
             for (uint32_t i = 0; i < values->count; i++)
-                visit(values->data[i]);
+                visit_slot(&(values->data[i]));
             break;
         }
         case BOX_WIND_FRAME: {
             NplWindFrame *frame = (NplWindFrame *)header;
-            visit(frame->parent);
-            visit(frame->before);
-            visit(frame->after);
-            visit(frame->handler);
-            visit(frame->parameters);
-            visit(frame->prompts);
-            visit(frame->prompt_splices);
-            visit(frame->parameterization);
-            visit(frame->segment);
-            visit(frame->marks);
-            visit(frame->extent_key);
+            visit_slot(&(frame->parent));
+            visit_slot(&(frame->before));
+            visit_slot(&(frame->after));
+            visit_slot(&(frame->handler));
+            visit_slot(&(frame->parameters));
+            visit_slot(&(frame->prompts));
+            visit_slot(&(frame->prompt_splices));
+            visit_slot(&(frame->parameterization));
+            visit_slot(&(frame->segment));
+            visit_slot(&(frame->marks));
+            visit_slot(&(frame->extent_key));
             break;
         }
         case BOX_DYNAMIC_CONTEXT: {
             NplDynamicContext *context = (NplDynamicContext *)header;
-            visit(context->wind);
-            visit(context->handler);
-            visit(context->parameters);
-            visit(context->parameter_cells);
-            visit(context->prompts);
-            visit(context->prompt_overrides);
-            visit(context->prompt_splices);
-            visit(context->parameterization);
-            visit(context->segment);
-            visit(context->marks);
-            visit(context->source_initial_handler);
+            visit_slot(&(context->wind));
+            visit_slot(&(context->handler));
+            visit_slot(&(context->parameters));
+            visit_slot(&(context->parameter_cells));
+            visit_slot(&(context->prompts));
+            visit_slot(&(context->prompt_overrides));
+            visit_slot(&(context->prompt_splices));
+            visit_slot(&(context->parameterization));
+            visit_slot(&(context->segment));
+            visit_slot(&(context->marks));
+            visit_slot(&(context->source_initial_handler));
             break;
         }
         case BOX_PROMPT_FRAME: {
             NplPromptFrame *frame = (NplPromptFrame *)header;
-            visit(frame->tag);
-            visit(frame->handler);
-            visit(frame->escape);
-            visit(frame->return_);
-            visit(frame->parent);
-            visit(frame->origin);
-            visit(frame->root_context);
-            visit(frame->root_target);
+            visit_slot(&(frame->tag));
+            visit_slot(&(frame->handler));
+            visit_slot(&(frame->escape));
+            visit_slot(&(frame->return_));
+            visit_slot(&(frame->parent));
+            visit_slot(&(frame->origin));
+            visit_slot(&(frame->root_context));
+            visit_slot(&(frame->root_target));
             break;
         }
         case BOX_CONTINUATION_SEGMENT: {
             NplContinuationSegment *segment =
                 (NplContinuationSegment *)header;
-            visit(segment->closure);
-            visit(segment->parent);
-            visit(segment->origin_prompt);
-            visit(segment->marks);
+            visit_slot(&(segment->closure));
+            visit_slot(&(segment->parent));
+            visit_slot(&(segment->origin_prompt));
+            visit_slot(&(segment->marks));
             break;
         }
         case BOX_CONTINUATION_GRAFT: {
             NplContinuationGraft *graft = (NplContinuationGraft *)header;
-            visit(graft->procedure);
-            visit(graft->arguments);
-            visit(graft->prompt);
-            visit(graft->target);
-            visit(graft->splice);
+            visit_slot(&(graft->procedure));
+            visit_slot(&(graft->arguments));
+            visit_slot(&(graft->prompt));
+            visit_slot(&(graft->target));
+            visit_slot(&(graft->splice));
             break;
         }
         case BOX_ROOT_ABORT: {
             NplRootAbort *abort = (NplRootAbort *)header;
-            visit(abort->prompt);
-            visit(abort->handler);
-            visit(abort->arguments);
+            visit_slot(&(abort->prompt));
+            visit_slot(&(abort->handler));
+            visit_slot(&(abort->arguments));
             break;
         }
         case BOX_CONTINUATION: {
             NplContinuation *continuation = (NplContinuation *)header;
-            visit(continuation->procedure);
-            visit(continuation->kind);
-            visit(continuation->origin);
-            visit(continuation->tag);
-            visit(continuation->prompts);
-            visit(continuation->graft);
-            visit(continuation->segment);
-            visit(continuation->prompt_splices);
+            visit_slot(&(continuation->procedure));
+            visit_slot(&(continuation->kind));
+            visit_slot(&(continuation->origin));
+            visit_slot(&(continuation->tag));
+            visit_slot(&(continuation->prompts));
+            visit_slot(&(continuation->graft));
+            visit_slot(&(continuation->segment));
+            visit_slot(&(continuation->prompt_splices));
             break;
         }
         case BOX_VIRTUAL_THREAD: {
             NplVirtualThread *vt = (NplVirtualThread *)header;
-            visit(vt->name);
-            visit(vt->end_result);
-            visit(vt->end_exception);
-            visit(vt->thunk);
-            visit(vt->root);
-            visit(vt->continuation);
-            visit(vt->work);
-            visit(__atomic_load_n(&vt->resume_value, __ATOMIC_ACQUIRE));
-            visit(vt->wind);
-            visit(vt->handler);
-            visit(vt->parameters);
-            visit(vt->pending_extent_key);
-            visit(vt->initial_handler);
-            visit(vt->prompts);
-            visit(vt->prompt_overrides);
-            visit(vt->prompt_splices);
-            visit(vt->parameterization);
-            visit(vt->parameter_cells);
-            visit(vt->thread_cells);
-            visit(vt->default_prompt);
-            visit(vt->segment);
-            visit(vt->marks);
+            visit_slot(&(vt->name));
+            visit_slot(&(vt->end_result));
+            visit_slot(&(vt->end_exception));
+            visit_slot(&(vt->thunk));
+            visit_slot(&(vt->root));
+            visit_slot(&(vt->continuation));
+            visit_slot(&(vt->work));
+            visit_slot(&vt->resume_value);
+            visit_slot(&(vt->wind));
+            visit_slot(&(vt->handler));
+            visit_slot(&(vt->parameters));
+            visit_slot(&(vt->pending_extent_key));
+            visit_slot(&(vt->initial_handler));
+            visit_slot(&(vt->prompts));
+            visit_slot(&(vt->prompt_overrides));
+            visit_slot(&(vt->prompt_splices));
+            visit_slot(&(vt->parameterization));
+            visit_slot(&(vt->parameter_cells));
+            visit_slot(&(vt->thread_cells));
+            visit_slot(&(vt->default_prompt));
+            visit_slot(&(vt->segment));
+            visit_slot(&(vt->marks));
             break;
         }
         case BOX_WIND_TRANSITION: {
             NplWindTransition *transition = (NplWindTransition *)header;
-            visit(transition->target);
-            visit(transition->target_handler);
-            visit(transition->continuation);
-            visit(transition->value);
-            visit(transition->entering);
-            visit(transition->context);
-            visit(transition->target_parameters);
-            visit(transition->target_prompts);
-            visit(transition->target_prompt_overrides);
-            visit(transition->target_prompt_splices);
-            visit(transition->target_parameterization);
-            visit(transition->target_segment);
-            visit(transition->target_marks);
-            visit(transition->cache);
+            visit_slot(&(transition->target));
+            visit_slot(&(transition->target_handler));
+            visit_slot(&(transition->continuation));
+            visit_slot(&(transition->value));
+            visit_slot(&(transition->entering));
+            visit_slot(&(transition->context));
+            visit_slot(&(transition->target_parameters));
+            visit_slot(&(transition->target_prompts));
+            visit_slot(&(transition->target_prompt_overrides));
+            visit_slot(&(transition->target_prompt_splices));
+            visit_slot(&(transition->target_parameterization));
+            visit_slot(&(transition->target_segment));
+            visit_slot(&(transition->target_marks));
+            visit_slot(&(transition->cache));
             uint32_t count = transition->exit_count + transition->entry_count;
             for (uint32_t i = 0; i < count; i++)
-                visit(transition->frames[i]);
+                visit_slot(&(transition->frames[i]));
             break;
         }
         case BOX_HANDLER_FRAME: {
             NplHandlerFrame *frame = (NplHandlerFrame *)header;
-            visit(frame->parent);
-            visit(frame->procedure);
+            visit_slot(&(frame->parent));
+            visit_slot(&(frame->procedure));
             break;
         }
         case BOX_RAISE_CONTEXT: {
             NplRaiseContext *context = (NplRaiseContext *)header;
-            visit(context->frame);
-            visit(context->continuation);
-            visit(context->value);
+            visit_slot(&(context->frame));
+            visit_slot(&(context->continuation));
+            visit_slot(&(context->value));
             break;
         }
         case BOX_PARAMETER: {
             NplParameter *parameter = (NplParameter *)header;
-            visit(parameter->converter);
-            visit(parameter->value);
+            visit_slot(&(parameter->converter));
+            visit_slot(&(parameter->value));
             break;
         }
         case BOX_PARAMETER_CELL: {
             NplParameterCell *cell = (NplParameterCell *)header;
-            visit(cell->value);
+            visit_slot(&(cell->value));
             break;
         }
         case BOX_THREAD_LOCAL: {
             NplThreadLocal *local = (NplThreadLocal *)header;
-            visit(local->value);
+            visit_slot(&(local->value));
             break;
         }
         case BOX_PARAMETER_BINDING: {
             NplParameterBinding *binding = (NplParameterBinding *)header;
-            visit(binding->parent);
-            visit(binding->parameter);
-            visit(binding->cell);
+            visit_slot(&(binding->parent));
+            visit_slot(&(binding->parameter));
+            visit_slot(&(binding->cell));
             break;
         }
         case BOX_PARAMETER_CONTEXT: {
             NplParameterContext *context = (NplParameterContext *)header;
-            visit(context->parameter);
-            visit(context->continuation);
+            visit_slot(&(context->parameter));
+            visit_slot(&(context->continuation));
             break;
         }
         case BOX_PARAMETERIZATION: {
             NplParameterization *parameterization =
                 (NplParameterization *)header;
-            visit(parameterization->bindings);
-            visit(parameterization->cells);
-            visit(parameterization->mapping);
-            visit(parameterization->thread_parameters);
-            visit(parameterization->thread_cells);
-            visit(parameterization->previous);
+            visit_slot(&(parameterization->bindings));
+            visit_slot(&(parameterization->cells));
+            visit_slot(&(parameterization->mapping));
+            visit_slot(&(parameterization->thread_parameters));
+            visit_slot(&(parameterization->thread_cells));
+            visit_slot(&(parameterization->previous));
             break;
         }
         case BOX_PROMISE: {
             NplPromise *promise = (NplPromise *)header;
-            visit(promise->value);
+            visit_slot(&(promise->value));
             break;
         }
         case BOX_PROMISE_CONTEXT: {
             NplPromiseContext *context = (NplPromiseContext *)header;
-            visit(context->root);
-            visit(context->current);
-            visit(context->continuation);
+            visit_slot(&(context->root));
+            visit_slot(&(context->current));
+            visit_slot(&(context->continuation));
             break;
         }
         case BOX_HASHTABLE: {
             NplHashTable *table = (NplHashTable *)header;
-            visit(table->entries);
-            visit(table->equivalence);
-            visit(table->hash);
+            visit_slot(&(table->entries));
+            visit_slot(&(table->equivalence));
+            visit_slot(&(table->hash));
             break;
         }
         case BOX_POINTER: {
             NplPointer *pointer = (NplPointer *)header;
-            visit(pointer->block);
+            visit_slot(&(pointer->block));
             break;
         }
         case BOX_PORT: {
             NplPort *port = (NplPort *)header;
-            visit(port->buffer);
+            visit_slot(&(port->buffer));
             break;
         }
         case BOX_THREAD: {
             NplThread *thread = (NplThread *)header;
-            visit(thread->name);
-            visit(thread->specific);
-            visit(thread->end_result);
-            visit(thread->end_exception);
-            visit(thread->owned_mutexes);
-            visit(thread->thunk);
-            visit(thread->parameters);
-            visit(thread->parameterization);
-            visit(thread->thread_cells);
+            visit_slot(&(thread->name));
+            visit_slot(&(thread->specific));
+            visit_slot(&(thread->end_result));
+            visit_slot(&(thread->end_exception));
+            visit_slot(&(thread->owned_mutexes));
+            visit_slot(&(thread->thunk));
+            visit_slot(&(thread->parameters));
+            visit_slot(&(thread->parameterization));
+            visit_slot(&(thread->thread_cells));
             break;
         }
         case BOX_MUTEX: {
             NplMutex *mutex = (NplMutex *)header;
-            visit(mutex->name);
-            visit(mutex->specific);
-            visit(mutex->owner);
-            visit(mutex->waiters);
+            visit_slot(&(mutex->name));
+            visit_slot(&(mutex->specific));
+            visit_slot(&(mutex->owner));
+            visit_slot(&(mutex->waiters));
             break;
         }
         case BOX_CONDVAR: {
             NplCondvar *cv = (NplCondvar *)header;
-            visit(cv->name);
-            visit(cv->specific);
-            visit(cv->waiters);
+            visit_slot(&(cv->name));
+            visit_slot(&(cv->specific));
+            visit_slot(&(cv->waiters));
             break;
         }
         case BOX_THREAD_EXCEPTION: {
             NplThreadException *exc = (NplThreadException *)header;
-            visit(exc->reason);
+            visit_slot(&(exc->reason));
             break;
         }
         case BOX_TIME:
@@ -356,18 +349,35 @@ void npl_gc_visit_children_internal(NplHeader *header,
             break;
         case BOX_ATOMIC_BOX: {
             NplAtomicBox *box = (NplAtomicBox *)header;
-            visit(box->value);
+            visit_slot(&(box->value));
             break;
         }
         case BOX_ATOMIC_PAIR: {
             NplAtomicPair *pair = (NplAtomicPair *)header;
-            visit(pair->first);
-            visit(pair->second);
+            visit_slot(&(pair->first));
+            visit_slot(&(pair->second));
             break;
         }
         default:
             break;
         }
+}
+
+
+static NplChildVisitor g_child_visitor = NULL;
+static void slot_to_child_adapter(NplVal *slot) { g_child_visitor(*slot); }
+
+void npl_gc_visit_children_internal(NplHeader *header, NplChildVisitor visit)
+{
+    if (header->tag == BOX_STRING || header->tag == BOX_SYMBOL ||
+        header->tag == BOX_KEYWORD) {
+        visit(npl_string_owned_buffer_internal((const NplString *)header));
+        return;
+    }
+    NplChildVisitor prev = g_child_visitor;
+    g_child_visitor = visit;
+    npl_gc_visit_slots_internal(header, slot_to_child_adapter);
+    g_child_visitor = prev;
 }
 
 /* NPL_GC_VERIFY=N (N >= 1): at every Nth collection, check before it that

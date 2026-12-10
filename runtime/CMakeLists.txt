@@ -17,6 +17,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/ffi-memory.c
   ${RUNTIME_SRC_DIR}/gc.c
   ${RUNTIME_SRC_DIR}/gc-sweep.c
+  ${RUNTIME_SRC_DIR}/bibop.c
   ${RUNTIME_SRC_DIR}/gc-handles.c
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c

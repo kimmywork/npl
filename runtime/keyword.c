@@ -19,7 +19,7 @@
 
 static int keyword_value_p(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_KEYWORD;
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_KEYWORD;
 }
 
 static NplVal missing_pair(void)
@@ -31,7 +31,7 @@ static int64_t spec_count(NplVal spec, const char *who)
 {
     int64_t count = 0;
     while (!npl_is_nil(spec)) {
-        if (!npl_is_ptr(spec) || npl_header(spec)->tag != BOX_PAIR)
+        if (!npl_is_pair(spec))
             npl_primitive_error(who, "malformed parameter specification", spec);
         count++;
         spec = npl_cdr(spec);
@@ -41,7 +41,7 @@ static int64_t spec_count(NplVal spec, const char *who)
 
 static int keyword_name_equal(NplVal left, NplVal right)
 {
-    if (!npl_is_ptr(left) || !npl_is_ptr(right)) return 0;
+    if (!npl_is_boxed(left) || !npl_is_boxed(right)) return 0;
     uint32_t left_tag = npl_header(left)->tag;
     uint32_t right_tag = npl_header(right)->tag;
     if ((left_tag != BOX_KEYWORD && left_tag != BOX_SYMBOL) ||
@@ -70,9 +70,9 @@ static int64_t named_slot(NplVal spec, NplVal keyword)
 /* A leading (5 . #f) entry tells the parser to skip unknown keywords. */
 static int spec_allows_other_keys(NplVal spec)
 {
-    if (!npl_is_ptr(spec) || npl_header(spec)->tag != BOX_PAIR) return 0;
+    if (!npl_is_pair(spec)) return 0;
     NplVal entry = npl_car(spec);
-    if (!npl_is_ptr(entry) || npl_header(entry)->tag != BOX_PAIR) return 0;
+    if (!npl_is_pair(entry)) return 0;
     return npl_fixnum_value(npl_car(entry)) == 5;
 }
 

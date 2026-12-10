@@ -43,10 +43,10 @@ static int nursery_grows_with_survivors(void)
     npl_gc_root(&hold);
     /* Roughly 600 KiB of live pairs, allocated young, so the next minor
      * collection sees them as survivors. */
-    for (int i = 0; i < 20000; i++)
+    for (int i = 0; i < 45000; i++)
         hold = npl_cons(npl_fixnum(i), hold);
     /* Unrooted garbage that drives young bytes past the nursery trigger. */
-    for (int i = 0; i < 40000; i++)
+    for (int i = 0; i < 80000; i++)
         (void)npl_cons(npl_fixnum(i), npl_nil());
     size_t after = npl_gc_nursery_bytes();
     npl_gc_unroot(&hold);

@@ -9,7 +9,7 @@
 
 int npl_is_inexact(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_FLOAT;
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_FLOAT;
 }
 
 NplVal npl_inexact_p(NplVal value)

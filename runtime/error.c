@@ -55,13 +55,13 @@ void npl_report_error_object(NplVal object)
 {
     /* Mirrors the uncaught report of other raised values: message, then
      * each irritant in write form, on stderr. */
-    if (npl_is_ptr(object) && npl_header(object)->tag == BOX_RECORD) {
+    if (npl_is_boxed(object) && npl_header(object)->tag == BOX_RECORD) {
         NplVector *record = (NplVector *)npl_header(object);
         if (record->length == 4) {
             NplVal error_port = npl_current_error_port();
             npl_display_port(record->data[2], error_port);
             for (NplVal rest = record->data[3];
-                 npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
+                 npl_is_pair(rest);
                  rest = npl_pair_ptr(rest)->cdr) {
                 npl_display_port(npl_string(": ", 2), error_port);
                 npl_write_port(npl_pair_ptr(rest)->car, error_port);

@@ -36,7 +36,7 @@ static NplVal make_port(FILE *stream, uint32_t mode)
     port->read_fold_case = 0;
     port->read_keyword_colon = 0;
     port->read_neoteric = 0;
-    return (NplVal)(uintptr_t)port | TAG_PTR;
+    return (NplVal)(uintptr_t)port | TAG_BOXED;
 }
 
 static NplVal make_memory_port(NplVal buffer, uint32_t mode,
@@ -57,12 +57,12 @@ static NplVal make_byte_buffer(uint32_t capacity)
     buffer->header.flags = 0;
     buffer->length = capacity;
     buffer->capacity = capacity;
-    return (NplVal)(uintptr_t)buffer | TAG_PTR;
+    return (NplVal)(uintptr_t)buffer | TAG_BOXED;
 }
 
 static NplBytevector *require_bytevector(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_BYTEVECTOR)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_BYTEVECTOR)
         npl_primitive_error(who, "expected a bytevector", value);
     return (NplBytevector *)npl_header(value);
 }
@@ -77,7 +77,7 @@ static NplVal copy_bytevector_range(const uint8_t *bytes, uint32_t length)
 
 static NplString *require_string(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_STRING)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING)
         npl_primitive_error(who, "expected a string", value);
     return (NplString *)npl_header(value);
 }
@@ -121,7 +121,7 @@ static NplVal make_eof_object(void)
 {
     NplEof *eof = (NplEof *)npl_alloc_object(sizeof(NplEof));
     eof->header.tag = BOX_EOF;
-    return (NplVal)(uintptr_t)eof | TAG_PTR;
+    return (NplVal)(uintptr_t)eof | TAG_BOXED;
 }
 
 void npl_port_init_internal(void)
@@ -145,7 +145,7 @@ void npl_port_init_internal(void)
 
 static NplPort *port_value(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_PORT)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PORT)
         npl_primitive_error(who, "expected a port", value);
     return (NplPort *)npl_header(value);
 }
@@ -220,7 +220,7 @@ NplVal npl_port_fileno(NplVal value)
 {
     NPL_PORT_GUARD(value);  /* validate and use port->stream under one lock */
     NplPort *port;
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_PORT)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PORT)
         return npl_false();
     port = (NplPort *)npl_header(value);
     if (!port->stream) return npl_false();
@@ -501,7 +501,7 @@ static void port_write_bytes(NplPort *port, const uint8_t *bytes, size_t count,
         }
         if (written != count)
             npl_primitive_file_error(who, "write failed",
-                                     (NplVal)(uintptr_t)port | TAG_PTR);
+                                     (NplVal)(uintptr_t)port | TAG_BOXED);
         return;
     }
     if (count > UINT32_MAX - port->position) npl_runtime_oom_internal();
@@ -747,44 +747,44 @@ NplVal npl_eof_object_p(NplVal value)
 }
 NplVal npl_port_p(NplVal value)
 {
-    return (npl_is_ptr(value) && npl_header(value)->tag == BOX_PORT)
+    return (npl_is_boxed(value) && npl_header(value)->tag == BOX_PORT)
         ? npl_true() : npl_false();
 }
 NplVal npl_input_port_p(NplVal value)
 {
-    return (npl_is_ptr(value) && npl_header(value)->tag == BOX_PORT &&
+    return (npl_is_boxed(value) && npl_header(value)->tag == BOX_PORT &&
             (((NplPort *)npl_header(value))->mode & NPL_PORT_INPUT) != 0)
         ? npl_true() : npl_false();
 }
 NplVal npl_output_port_p(NplVal value)
 {
-    return (npl_is_ptr(value) && npl_header(value)->tag == BOX_PORT &&
+    return (npl_is_boxed(value) && npl_header(value)->tag == BOX_PORT &&
             (((NplPort *)npl_header(value))->mode & NPL_PORT_OUTPUT) != 0)
         ? npl_true() : npl_false();
 }
 NplVal npl_input_port_open_p(NplVal value)
 {
-    return (npl_is_ptr(value) && npl_header(value)->tag == BOX_PORT &&
+    return (npl_is_boxed(value) && npl_header(value)->tag == BOX_PORT &&
             (((NplPort *)npl_header(value))->mode &
              (NPL_PORT_INPUT | NPL_PORT_CLOSED)) == NPL_PORT_INPUT)
         ? npl_true() : npl_false();
 }
 NplVal npl_output_port_open_p(NplVal value)
 {
-    return (npl_is_ptr(value) && npl_header(value)->tag == BOX_PORT &&
+    return (npl_is_boxed(value) && npl_header(value)->tag == BOX_PORT &&
             (((NplPort *)npl_header(value))->mode &
              (NPL_PORT_OUTPUT | NPL_PORT_CLOSED)) == NPL_PORT_OUTPUT)
         ? npl_true() : npl_false();
 }
 NplVal npl_textual_port_p(NplVal value)
 {
-    return (npl_is_ptr(value) && npl_header(value)->tag == BOX_PORT &&
+    return (npl_is_boxed(value) && npl_header(value)->tag == BOX_PORT &&
             (((NplPort *)npl_header(value))->mode & NPL_PORT_TEXTUAL) != 0)
         ? npl_true() : npl_false();
 }
 NplVal npl_binary_port_p(NplVal value)
 {
-    return (npl_is_ptr(value) && npl_header(value)->tag == BOX_PORT &&
+    return (npl_is_boxed(value) && npl_header(value)->tag == BOX_PORT &&
             (((NplPort *)npl_header(value))->mode & NPL_PORT_BINARY) != 0)
         ? npl_true() : npl_false();
 }

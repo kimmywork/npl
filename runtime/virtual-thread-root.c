@@ -135,7 +135,7 @@ void npl_vthread_mount_new(NplVirtualThread *vt)
 
 void npl_vthread_finish_root(NplVal value, NplVal result)
 {
-    if (!npl_is_ptr(value) ||
+    if (!npl_is_boxed(value) ||
         npl_header(value)->tag != BOX_VIRTUAL_THREAD) {
         fprintf(stderr, "virtual thread: invalid root target\n");
         exit(1);

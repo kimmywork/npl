@@ -1,5 +1,6 @@
 /* Runtime value representation and collection operations. */
 
+#include "bibop.h"
 #include "npl.h"
 #include "thread.h"
 #include <limits.h>
@@ -19,17 +20,15 @@ NplVal npl_little_endian_p(void)
 /* A pair's four words are all written below, so the payload need not be
  * cleared first -- and cons is the hottest allocation in the runtime. */
 NplVal npl_cons(NplVal car, NplVal cdr) {
-    NplPair *p = (NplPair *)npl_alloc_object_uninit(sizeof(NplPair));
-    p->header.tag = BOX_PAIR;
-    p->header.flags = 0;
+    NplPair *p = npl_bibop_alloc_pair();
     p->car = car;
     p->cdr = cdr;
-    return (NplVal)(uintptr_t)p | TAG_PTR;
+    return npl_make_pair_val(p);
 }
 
 NplVal npl_string_p(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_STRING
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_STRING
         ? npl_true() : npl_false();
 }
 
@@ -39,12 +38,12 @@ NplVal npl_float(double v) {
     f->header.tag = BOX_FLOAT;
     f->header.flags = 0;
     f->value = v;
-    return (NplVal)(uintptr_t)f | TAG_PTR;
+    return (NplVal)(uintptr_t)f | TAG_BOXED;
 }
 
 static NplVector *require_vector(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_VECTOR)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_VECTOR)
         npl_primitive_error(who, "expected a vector", value);
     return (NplVector *)npl_header(value);
 }
@@ -63,7 +62,7 @@ NplVal npl_make_record(int64_t argc, NplVal *argv)
 
 static NplVector *require_record(NplVal value, NplVal type, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_RECORD ||
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_RECORD ||
         ((NplVector *)npl_header(value))->data[0] != type) {
         npl_primitive_error(who, "wrong record type", value);
     }
@@ -72,7 +71,7 @@ static NplVector *require_record(NplVal value, NplVal type, const char *who)
 
 NplVal npl_record_p(NplVal value, NplVal type)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_RECORD &&
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_RECORD &&
            ((NplVector *)npl_header(value))->data[0] == type
         ? npl_true() : npl_false();
 }
@@ -122,7 +121,7 @@ NplVal npl_record_type(NplVal name, NplVal fields)
 
 int npl_record_type_p_internal(NplVal value)
 {
-    return g_record_type_tag && npl_is_ptr(value) &&
+    return g_record_type_tag && npl_is_boxed(value) &&
            npl_header(value)->tag == BOX_RECORD &&
            ((NplVector *)npl_header(value))->length == 3 &&
            ((NplVector *)npl_header(value))->data[0] == g_record_type_tag;
@@ -132,7 +131,7 @@ int npl_record_type_p_internal(NplVal value)
  * other value (including error objects and record types themselves). */
 NplVal npl_record_instance_type(NplVal value)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_RECORD)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_RECORD)
         return npl_false();
     NplVal type = ((NplVector *)npl_header(value))->data[0];
     return npl_record_type_p_internal(type) ? type : npl_false();
@@ -141,7 +140,7 @@ NplVal npl_record_instance_type(NplVal value)
 /* Slots including the type in slot 0. */
 NplVal npl_record_length(NplVal value)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_RECORD)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_RECORD)
         npl_primitive_error("record-length", "expected a record", value);
     return npl_fixnum(((NplVector *)npl_header(value))->length);
 }
@@ -161,16 +160,16 @@ NplVal npl_record_update(int64_t argc, NplVal *argv)
     NplVector *target = (NplVector *)npl_header(copy);
     NplVal names = argv[2];
     for (int64_t i = 3; i < argc; i++, names = npl_pair_ptr(names)->cdr) {
-        if (!npl_is_ptr(names) || npl_header(names)->tag != BOX_PAIR)
+        if (!npl_is_pair(names))
             npl_primitive_error("record-update", "expected a field list",
                                 names);
         NplVal name = npl_pair_ptr(names)->car;
         uint32_t slot = 1;
         NplVal fields = ((NplVector *)npl_header(type))->data[2];
-        for (; npl_is_ptr(fields) && npl_header(fields)->tag == BOX_PAIR;
+        for (; npl_is_pair(fields);
              slot++, fields = npl_pair_ptr(fields)->cdr)
             if (npl_pair_ptr(fields)->car == name) break;
-        if (!npl_is_ptr(fields) || npl_header(fields)->tag != BOX_PAIR ||
+        if (!npl_is_pair(fields) ||
             slot >= target->length)
             npl_primitive_error("record-update", "unknown field", name);
         target->data[slot] = argv[i];
@@ -192,7 +191,7 @@ NplVal npl_make_vector(int64_t argc, NplVal *argv)
     vector->length = (uint32_t)argc;
     vector->capacity = (uint32_t)argc;
     for (int64_t i = 0; i < argc; i++) vector->data[i] = argv[i];
-    return (NplVal)(uintptr_t)vector | TAG_PTR;
+    return (NplVal)(uintptr_t)vector | TAG_BOXED;
 }
 
 NplVal npl_vector_length(NplVal value)
@@ -230,7 +229,7 @@ NplVal npl_vector_set(NplVal value, NplVal index, NplVal element)
 
 NplVal npl_vector_p(NplVal value)
 {
-    return (npl_is_ptr(value) && npl_header(value)->tag == BOX_VECTOR)
+    return (npl_is_boxed(value) && npl_header(value)->tag == BOX_VECTOR)
         ? npl_true() : npl_false();
 }
 
@@ -238,7 +237,7 @@ NplVal npl_list_to_vector(NplVal list)
 {
     int64_t length = 0;
     for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest)) {
-        if (!npl_is_ptr(rest) || npl_header(rest)->tag != BOX_PAIR)
+        if (!npl_is_pair(rest))
             npl_primitive_error("list->vector", "expected a proper list",
                                 list);
         if ((uint64_t)length == UINT32_MAX) {
@@ -261,12 +260,12 @@ NplVal npl_list_to_vector(NplVal list)
         rest = npl_cdr(rest);
     }
     npl_gc_unroot(&list);
-    return (NplVal)(uintptr_t)vector | TAG_PTR;
+    return (NplVal)(uintptr_t)vector | TAG_BOXED;
 }
 
 static NplBytevector *require_bytevector(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_BYTEVECTOR)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_BYTEVECTOR)
         npl_primitive_error(who, "expected a bytevector", value);
     return (NplBytevector *)npl_header(value);
 }
@@ -290,7 +289,7 @@ NplVal npl_make_bytevector(int64_t argc, NplVal *argv)
             npl_primitive_error("bytevector", "expected a byte", argv[i]);
         vector->data[i] = (uint8_t)byte;
     }
-    return (NplVal)(uintptr_t)vector | TAG_PTR;
+    return (NplVal)(uintptr_t)vector | TAG_BOXED;
 }
 
 NplVal npl_bytevector_length(NplVal value)
@@ -331,7 +330,7 @@ NplVal npl_bytevector_set(NplVal value, NplVal index, NplVal element)
 
 NplVal npl_bytevector_p(NplVal value)
 {
-    return (npl_is_ptr(value) && npl_header(value)->tag == BOX_BYTEVECTOR)
+    return (npl_is_boxed(value) && npl_header(value)->tag == BOX_BYTEVECTOR)
         ? npl_true() : npl_false();
 }
 
@@ -363,7 +362,7 @@ NplVal npl_integer_to_char(NplVal value)
 NplVal npl_append(NplVal left, NplVal right)
 {
     if (npl_is_nil(left)) return right;
-    if (!npl_is_ptr(left) || npl_header(left)->tag != BOX_PAIR)
+    if (!npl_is_pair(left))
         npl_primitive_error("append", "expected a list", left);
 
     NplVal head = npl_nil();
@@ -374,19 +373,19 @@ NplVal npl_append(NplVal left, NplVal right)
     npl_gc_root(&rest);
     npl_gc_root(&right);
     while (!npl_is_nil(rest)) {
-        if (!npl_is_ptr(rest) || npl_header(rest)->tag != BOX_PAIR)
+        if (!npl_is_pair(rest))
             npl_primitive_error("append", "expected a proper list", left);
         NplVal item = npl_cons(npl_car(rest), npl_nil());
         if (npl_is_nil(head)) head = item;
         else {
             npl_pair_ptr(tail)->cdr = item;
-            npl_gc_write_barrier(npl_pair_ptr(tail), item);
+            npl_gc_pair_write_barrier(npl_pair_ptr(tail), item);
         }
         tail = item;
         rest = npl_cdr(rest);
     }
     npl_pair_ptr(tail)->cdr = right;
-    npl_gc_write_barrier(npl_pair_ptr(tail), right);
+    npl_gc_pair_write_barrier(npl_pair_ptr(tail), right);
     npl_gc_unroot(&right);
     npl_gc_unroot(&rest);
     npl_gc_unroot(&tail);
@@ -423,7 +422,7 @@ NplVal npl_make_closure(NplGenericFunction function, NplVal environment,
     /* One trailing slot holds an optional display name; see
      * npl_closure_set_name. */
     closure->captures[0] = npl_false();
-    return (NplVal)(uintptr_t)closure | TAG_PTR;
+    return (NplVal)(uintptr_t)closure | TAG_BOXED;
 }
 
 /* One object for a compiled lambda and the values it captures. The
@@ -449,7 +448,7 @@ NplVal npl_make_flat_closure(NplGenericFunction function, int64_t arity,
     /* The trailing slot is an optional display name; captures still begin
      * at byte 48, so previously compiled code keeps its capture offsets. */
     closure->captures[count] = npl_false();
-    NplVal value = (NplVal)(uintptr_t)closure | TAG_PTR;
+    NplVal value = (NplVal)(uintptr_t)closure | TAG_BOXED;
     closure->environment = value;
     return value;
 }
@@ -457,7 +456,7 @@ NplVal npl_make_flat_closure(NplGenericFunction function, int64_t arity,
 NplVal npl_closure_set_name(NplVal value, NplVal name)
 {
     /* Parameters and other callable non-closures have no name slot. */
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE)
         return value;
     NplClosure *closure = (NplClosure *)npl_header(value);
     if (npl_header_is_immutable(&closure->header))
@@ -474,7 +473,7 @@ NplVal npl_closure_set_name(NplVal value, NplVal name)
  * takes the CPS call, which reports the error. */
 NplVal npl_closure_direct(NplVal value, int64_t argc)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE) return 0;
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE) return 0;
     NplClosure *closure = (NplClosure *)npl_header(value);
     if (!closure->direct || closure->arity != argc) return 0;
     return (NplVal)(uintptr_t)closure->direct;
@@ -504,7 +503,7 @@ int32_t npl_guard_bool(NplVal value)
 
 double npl_guard_float(NplVal value)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_FLOAT) {
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_FLOAT) {
         fprintf(stderr, "type guard: expected Float\n");
         exit(1);
     }
@@ -513,7 +512,7 @@ double npl_guard_float(NplVal value)
 
 NplVal npl_guard_pair(NplVal value)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_PAIR) {
+    if (!npl_is_pair(value)) {
         fprintf(stderr, "type guard: expected Pair\n");
         exit(1);
     }
@@ -522,7 +521,7 @@ NplVal npl_guard_pair(NplVal value)
 
 NplVal npl_guard_closure(NplVal value)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE) {
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE) {
         fprintf(stderr, "type guard: expected function\n");
         exit(1);
     }
@@ -537,13 +536,13 @@ NplVal npl_box_identity(NplVal value) { return value; }
 /* ---- Value accessors ---- */
 
 NplVal npl_car(NplVal v) {
-    if (!npl_is_ptr(v) || npl_pair_ptr(v)->header.tag != BOX_PAIR)
+    if (!npl_is_pair(v))
         npl_primitive_error("car", "expected a pair", v);
     return npl_pair_ptr(v)->car;
 }
 
 NplVal npl_cdr(NplVal v) {
-    if (!npl_is_ptr(v) || npl_pair_ptr(v)->header.tag != BOX_PAIR)
+    if (!npl_is_pair(v))
         npl_primitive_error("cdr", "expected a pair", v);
     return npl_pair_ptr(v)->cdr;
 }
@@ -559,6 +558,14 @@ NplVal npl_freeze_literal(NplVal value)
 {
     NplVal item = value;
     while (npl_is_ptr(item)) {
+        if (npl_is_pair(item)) {
+            NplPair *p = npl_pair_ptr(item);
+            if (npl_bibop_pair_is_literal(p)) break;
+            npl_bibop_pair_set_literal(p);
+            npl_freeze_literal(p->car);
+            item = p->cdr;
+            continue;
+        }
         NplHeader *header = npl_header(item);
         if (npl_header_is_immutable(header)) break;
         if (header->tag == BOX_STRING || header->tag == BOX_BYTEVECTOR) {
@@ -572,40 +579,31 @@ NplVal npl_freeze_literal(NplVal value)
                 npl_freeze_literal(vector->data[i]);
             break;
         }
-        if (header->tag != BOX_PAIR) break;
-        /* A list's spine is followed in this loop, its elements by
-         * recursion. */
-        npl_header_set_flag(header, NPL_FLAG_LITERAL);
-        npl_freeze_literal(npl_pair_ptr(item)->car);
-        item = npl_pair_ptr(item)->cdr;
+        break;
     }
     return value;
 }
 
 void npl_set_car(NplVal pair, NplVal val) {
-    if (!npl_is_ptr(pair) || npl_pair_ptr(pair)->header.tag != BOX_PAIR)
+    if (!npl_is_pair(pair))
         npl_primitive_error("set-car!", "expected a pair", pair);
     NplPair *p = npl_pair_ptr(pair);
-    if (npl_header_is_immutable(&p->header))
+    if (npl_bibop_pair_is_literal(p))
         npl_primitive_error("set-car!", "cannot mutate a literal", pair);
-    /* Attach a foreign caller before the store so STW cannot run between the
-     * store and the write barrier's thread-local remembered-set push. */
     (void)npl_ctx();
     p->car = val;
-    npl_gc_write_barrier(p, val);
+    npl_gc_pair_write_barrier(p, val);
 }
 
 void npl_set_cdr(NplVal pair, NplVal val) {
-    if (!npl_is_ptr(pair) || npl_pair_ptr(pair)->header.tag != BOX_PAIR)
+    if (!npl_is_pair(pair))
         npl_primitive_error("set-cdr!", "expected a pair", pair);
     NplPair *p = npl_pair_ptr(pair);
-    if (npl_header_is_immutable(&p->header))
+    if (npl_bibop_pair_is_literal(p))
         npl_primitive_error("set-cdr!", "cannot mutate a literal", pair);
-    /* Attach a foreign caller before the store so STW cannot run between the
-     * store and the write barrier's thread-local remembered-set push. */
     (void)npl_ctx();
     p->cdr = val;
-    npl_gc_write_barrier(p, val);
+    npl_gc_pair_write_barrier(p, val);
 }
 
 /* ---- String & symbol builtins (increment-2) ---- */
@@ -674,7 +672,7 @@ NplVal npl_string_ref(NplVal s, NplVal i)
 
 static NplString *mutable_string(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_STRING)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING)
         npl_primitive_error(who, "expected a string", value);
     NplString *string = (NplString *)npl_header(value);
     if (npl_header_is_immutable(&string->header))
@@ -779,7 +777,7 @@ NplVal npl_symbol_to_string(NplVal s) {
  * promises are callable internally by force but are not procedures. */
 NplVal npl_procedure_p(NplVal value)
 {
-    if (!npl_is_ptr(value)) return npl_false();
+    if (!npl_is_boxed(value)) return npl_false();
     uint32_t tag = npl_header(value)->tag;
     return tag == BOX_CLOSURE || tag == BOX_PARAMETER ||
                    tag == BOX_CONTINUATION
@@ -788,19 +786,19 @@ NplVal npl_procedure_p(NplVal value)
 
 NplVal npl_symbol_predicate(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_SYMBOL
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_SYMBOL
         ? npl_true() : npl_false();
 }
 
 NplVal npl_keyword_predicate(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_KEYWORD
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_KEYWORD
         ? npl_true() : npl_false();
 }
 
 NplVal npl_keyword_to_string(NplVal keyword)
 {
-    if (!npl_is_ptr(keyword) || npl_header(keyword)->tag != BOX_KEYWORD)
+    if (!npl_is_boxed(keyword) || npl_header(keyword)->tag != BOX_KEYWORD)
         npl_primitive_error("keyword->string", "expected a keyword", keyword);
     return retag_box(keyword, BOX_STRING);
 }

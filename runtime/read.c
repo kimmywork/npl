@@ -78,7 +78,7 @@ static void skip_block_comment(NplDatumReader *reader)
 
 int npl_symbol_named(NplVal value, const char *name)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_SYMBOL) return 0;
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_SYMBOL) return 0;
     const NplString *symbol = (const NplString *)npl_header(value);
     size_t length = strlen(name);
     if (npl_string_char_count_internal(symbol) != length) return 0;
@@ -532,8 +532,7 @@ static NplVal patch_placeholder(NplVal original, NplVal placeholder,
     if (original == placeholder) return replacement;
     NplVal value = original;
     while (npl_is_ptr(value) && seen_add(seen, value)) {
-        uint32_t tag = npl_header(value)->tag;
-        if (tag == BOX_VECTOR) {
+        if (npl_is_boxed(value) && npl_header(value)->tag == BOX_VECTOR) {
             NplVector *vector = (NplVector *)npl_header(value);
             for (uint32_t i = 0; i < vector->length; i++) {
                 vector->data[i] = patch_placeholder(vector->data[i], placeholder,
@@ -542,13 +541,13 @@ static NplVal patch_placeholder(NplVal original, NplVal placeholder,
             }
             break;
         }
-        if (tag != BOX_PAIR) break;
+        if (!npl_is_pair(value)) break;
         NplPair *pair = npl_pair_ptr(value);
         pair->car = patch_placeholder(pair->car, placeholder, replacement, seen);
-        npl_gc_write_barrier(pair, pair->car);
+        npl_gc_pair_write_barrier(pair, pair->car);
         if (pair->cdr == placeholder) {
             pair->cdr = replacement;
-            npl_gc_write_barrier(pair, replacement);
+            npl_gc_pair_write_barrier(pair, replacement);
             break;
         }
         value = pair->cdr;
@@ -558,7 +557,7 @@ static NplVal patch_placeholder(NplVal original, NplVal placeholder,
 
 static int array_pair_p(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_PAIR;
+    return npl_is_pair(value);
 }
 
 static int array_proper_list_p(NplVal list)
@@ -671,7 +670,7 @@ static NplVal read_label_after_digits(NplDatumReader *reader, int64_t label,
     datum = patch_placeholder(datum, placeholder, datum, &seen);
     free(seen.slots);
     npl_pair_ptr(npl_pair_ptr(entry)->cdr)->cdr = datum;
-    npl_gc_write_barrier(npl_pair_ptr(npl_pair_ptr(entry)->cdr), datum);
+    npl_gc_pair_write_barrier(npl_pair_ptr(npl_pair_ptr(entry)->cdr), datum);
     return datum;
 }
 
@@ -699,7 +698,7 @@ static NplVal read_hash_keyword_datum(NplDatumReader *reader)
 static NplVal require_proper_list_datum(NplVal list, const char *what)
 {
     for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest))
-        if (!npl_is_ptr(rest) || npl_header(rest)->tag != BOX_PAIR)
+        if (!npl_is_pair(rest))
             npl_read_error(what);
     return list;
 }

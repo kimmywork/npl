@@ -26,12 +26,12 @@
 
 static NplVal boxed(void *header)
 {
-    return (NplVal)(uintptr_t)header | TAG_PTR;
+    return (NplVal)(uintptr_t)header | TAG_BOXED;
 }
 
 static NplVector *require_parameter_vector(NplVal value)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_VECTOR) {
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_VECTOR) {
         fprintf(stderr, "parameterize: invalid binding vectors\n");
         exit(1);
     }
@@ -52,18 +52,18 @@ static NplVal extent_owner(void)
 {
     if (CTX->logical_thread) return boxed(CTX->logical_thread);
     NplVal thread = CTX->current_thread_object;
-    if (npl_is_ptr(thread) && npl_header(thread)->tag == BOX_THREAD)
+    if (npl_is_boxed(thread) && npl_header(thread)->tag == BOX_THREAD)
         return thread;
     return npl_fixnum((int64_t)npl_binding_owner());
 }
 
 static int extent_owner_dead(NplVal owner)
 {
-    if (npl_is_ptr(owner) && npl_header(owner)->tag == BOX_THREAD) {
+    if (npl_is_boxed(owner) && npl_header(owner)->tag == BOX_THREAD) {
         return __atomic_load_n(&((NplThread *)npl_header(owner))->state,
                                __ATOMIC_ACQUIRE) == NPL_THREAD_TERMINATED;
     }
-    if (npl_is_ptr(owner) && npl_header(owner)->tag == BOX_VIRTUAL_THREAD) {
+    if (npl_is_boxed(owner) && npl_header(owner)->tag == BOX_VIRTUAL_THREAD) {
         return ((NplVirtualThread *)npl_header(owner))->state == NPL_VTHREAD_TERMINATED;
     }
     return 0;
@@ -77,19 +77,19 @@ void npl_parameter_extents_prune(NplHeader *header)
         !(header->flags & NPL_FLAG_PARAMETER_EXTENT)) return;
     NplVector *frames = (NplVector *)header;
     NplVal first = frames->data[0];
-    if (npl_is_ptr(first) && npl_header(first)->tag == BOX_VECTOR) {
+    if (npl_is_boxed(first) && npl_header(first)->tag == BOX_VECTOR) {
         if (extent_owner_dead(((NplVector *)npl_header(first))->data[6]))
             frames->data[0] = npl_false();
         return;
     }
     NplVal *link = &frames->data[0];
-    while (npl_is_ptr(*link) && npl_header(*link)->tag == BOX_PAIR) {
+    while (npl_is_pair(*link)) {
         NplPair *node = npl_pair_ptr(*link);
         NplVal owner = ((NplVector *)npl_header(node->car))->data[6];
         if (extent_owner_dead(owner)) *link = node->cdr;
         else link = &node->cdr;
     }
-    if (npl_is_ptr(frames->data[0]) && npl_header(frames->data[0])->tag == BOX_PAIR) {
+    if (npl_is_pair(frames->data[0])) {
         NplPair *head = npl_pair_ptr(frames->data[0]);
         if (npl_is_nil(head->cdr))
             frames->data[0] = head->car;
@@ -102,12 +102,12 @@ static NplVal extent_lookup(NplVal key)
     if (!frames->length) return npl_nil();
     NplVal owner = npl_fixnum((int64_t)npl_binding_owner());
     NplVal rest = (NplVal)__atomic_load_n(&frames->data[0], __ATOMIC_ACQUIRE);
-    if (npl_is_ptr(rest) && npl_header(rest)->tag == BOX_VECTOR) {
+    if (npl_is_boxed(rest) && npl_header(rest)->tag == BOX_VECTOR) {
         return ((NplVector *)npl_header(rest))->data[0] == owner
                    ? rest
                    : npl_nil();
     }
-    for (; npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
+    for (; npl_is_pair(rest);
          rest = npl_cdr(rest)) {
         NplVal entry = npl_car(rest);
         if (((NplVector *)npl_header(entry))->data[0] == owner) return entry;
@@ -167,7 +167,7 @@ static void extent_register(NplVal key, NplVal local, NplVal baseline,
     }
     for (;;) {
         NplVal tail = npl_is_false(expected) ? npl_nil()
-                      : (npl_is_ptr(expected) && npl_header(expected)->tag == BOX_VECTOR)
+                      : (npl_is_boxed(expected) && npl_header(expected)->tag == BOX_VECTOR)
                             ? npl_cons(expected, npl_nil())
                             : expected;
         npl_gc_root(&tail);
@@ -227,9 +227,9 @@ static void seed_extent_cache(NplVal target, NplVal *cache)
                 uint32_t count = ((NplParameterization *)
                     npl_header(frame->parameterization))->legacy_count;
                 for (uint32_t i = 0; i < count &&
-                     npl_is_ptr(source) &&
+                     npl_is_boxed(source) &&
                      npl_header(source)->tag == BOX_PARAMETER_BINDING &&
-                     npl_is_ptr(local) &&
+                     npl_is_boxed(local) &&
                      npl_header(local)->tag == BOX_PARAMETER_BINDING; i++) {
                     if (npl_is_nil(npl_parameter_cache_find(*cache, source)))
                         npl_parameter_cache_put(cache, NULL, source, local);
@@ -256,7 +256,7 @@ static NplVal localize_handler(NplVal source)
 static NplVal find_initial_handler(NplVal chain)
 {
     for (NplVal rest = chain;
-         npl_is_ptr(rest) &&
+         npl_is_boxed(rest) &&
          npl_header(rest)->tag == BOX_HANDLER_FRAME;
          rest = ((NplHandlerFrame *)npl_header(rest))->parent) {
         if (npl_header(rest)->flags & NPL_FLAG_INITIAL_HANDLER)
@@ -470,7 +470,7 @@ static void install_frame_environment(NplWindTransition *transition,
     /* Same-owner call-with-parameterization re-entry: reinstall the
  * snapshot's thread-parameter cells even without an extent key. */
     if (npl_is_nil(key) &&
-        npl_is_ptr(frame->parameterization) &&
+        npl_is_boxed(frame->parameterization) &&
         npl_header(frame->parameterization)->tag == BOX_PARAMETERIZATION) {
         NplParameterization *parameterization =
             (NplParameterization *)npl_header(frame->parameterization);
@@ -504,7 +504,7 @@ static void install_frame_environment(NplWindTransition *transition,
     NplVal outer = CTX->current_parameterization;
     NplVal thread_changes = npl_nil();
     npl_gc_root(&thread_changes);
-    if (npl_is_ptr(parameterization) &&
+    if (npl_is_boxed(parameterization) &&
         npl_header(parameterization)->tag == BOX_PARAMETERIZATION) {
         NplParameterization *record =
             (NplParameterization *)npl_header(parameterization);
@@ -583,7 +583,7 @@ static void schedule_wind_transition(NplVal transition_value)
                 transition->target_parameterization;
             NplVal cells =
                 npl_parameterization_cells(transition->target_parameterization);
-            if (npl_is_nil(cells) && npl_is_ptr(transition->context) &&
+            if (npl_is_nil(cells) && npl_is_boxed(transition->context) &&
                 npl_header(transition->context)->tag == BOX_DYNAMIC_CONTEXT)
                 cells = ((NplDynamicContext *)
                              npl_header(transition->context))->parameter_cells;
@@ -604,7 +604,7 @@ static NplVal wind_transition_resume(NplVal environment, int64_t argc,
                                      NplVal *argv)
 {
     (void)argv;
-    if (argc != 1 || !npl_is_ptr(environment) ||
+    if (argc != 1 || !npl_is_boxed(environment) ||
         npl_header(environment)->tag != BOX_WIND_TRANSITION) {
         fprintf(stderr, "dynamic-wind: invalid transition callback\n");
         exit(1);
@@ -673,7 +673,7 @@ static void transfer_legacy(NplVal target, NplVal target_handler,
     if (!npl_is_nil(target))
         (void)require_wind_frame(target, "continuation");
     if (!npl_is_nil(target_handler) &&
-        (!npl_is_ptr(target_handler) ||
+        (!npl_is_boxed(target_handler) ||
          npl_header(target_handler)->tag != BOX_HANDLER_FRAME)) {
         fprintf(stderr, "continuation: invalid handler state\n");
         exit(1);
@@ -692,7 +692,7 @@ static void transfer_legacy(NplVal target, NplVal target_handler,
 static void transfer_with_context(NplVal context_value,
                                   NplVal continuation, NplVal value)
 {
-    if (!npl_is_ptr(context_value) ||
+    if (!npl_is_boxed(context_value) ||
         npl_header(context_value)->tag != BOX_DYNAMIC_CONTEXT) {
         fprintf(stderr, "continuation: invalid dynamic context\n");
         exit(1);
@@ -751,7 +751,7 @@ static void transfer_with_context(NplVal context_value,
 void npl_wind_transfer(NplVal first, NplVal second,
                        NplVal continuation, NplVal value)
 {
-    if (npl_is_ptr(first) &&
+    if (npl_is_boxed(first) &&
         npl_header(first)->tag == BOX_DYNAMIC_CONTEXT) {
         transfer_with_context(first, continuation, value);
         return;

@@ -223,6 +223,7 @@ typedef struct NplThreadContext {
     size_t tlab_region;            /* index into the young-region log */
     size_t tlab_bytes;             /* bytes handed out, not yet flushed */
     size_t tlab_objects;           /* blocks handed out, not yet flushed */
+    void *bibop_page;              /* current young NplBibopPage * */
 
     /* C-side scratch buffers that must be freed when a cancellation or
  * primitive-error longjmp skips their function. Frames are heap allocated

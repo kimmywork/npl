@@ -150,7 +150,7 @@ NplVal npl_direct_fallback(NplGenericFunction function, NplVal environment,
 
 static int is_pair(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_PAIR;
+    return npl_is_pair(value);
 }
 
 NplVal npl_direct_fallback_rest(NplGenericFunction function,

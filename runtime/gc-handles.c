@@ -1,3 +1,4 @@
+#include "bibop.h"
 /*
  * gc-handles.c — scoped handle arenas (NplHandleScope) and object pinning
  * (P2.4 Runtime/GC).
@@ -13,6 +14,7 @@
  */
 
 #include "npl.h"
+void npl_gc_mark_child_internal(NplVal value);
 #include "thread.h"
 #include <pthread.h>
 #include <stdlib.h>
@@ -252,7 +254,7 @@ static void mark_context_handles(NplThreadContext *ctx, void *data)
                     ? remaining
                     : NPL_HANDLE_BLOCK_SLOTS;
         for (int i = 0; i < n; i++) {
-            npl_gc_mark_candidate_internal(b->slots[i]);
+            npl_gc_mark_child_internal(b->slots[i]);
         }
         remaining -= n;
         b = b->next;
@@ -267,4 +269,27 @@ void npl_gc_mark_handles_and_pins_internal(void)
             npl_gc_mark_candidate_internal(g_pin_slots[i].value);
         }
     }
+}
+
+static void forward_context_handles(NplThreadContext *ctx, void *data)
+{
+    (void)data;
+    if (!ctx->attached || ctx->handle_count <= 0) return;
+    int remaining = ctx->handle_count;
+    NplHandleBlock *b = (NplHandleBlock *)ctx->handle_blocks;
+    while (b && remaining > 0) {
+        int n = remaining < NPL_HANDLE_BLOCK_SLOTS
+                    ? remaining
+                    : NPL_HANDLE_BLOCK_SLOTS;
+        for (int i = 0; i < n; i++) {
+            npl_bibop_forward_slot(&b->slots[i]);
+        }
+        remaining -= n;
+        b = b->next;
+    }
+}
+
+void npl_gc_forward_handles_internal(void)
+{
+    npl_thread_foreach(forward_context_handles, NULL);
 }

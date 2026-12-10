@@ -105,7 +105,7 @@ void npl_apply_tail(int64_t argc, NplVal *argv)
     int64_t fixed = argc - 3;
     int64_t spread = 0;
     for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest)) {
-        if (!npl_is_ptr(rest) || npl_header(rest)->tag != BOX_PAIR)
+        if (!npl_is_pair(rest))
             npl_primitive_error("apply", "expected a proper list", list);
         if ((spread & 1023) == 1023) npl_safepoint_poll();
         if (spread >= (int64_t)UINT32_MAX - fixed - 1)
@@ -152,7 +152,7 @@ static void report_closure_arity(const char *who, const NplClosure *closure,
 
 static int segment_frame_same(NplVal left, NplVal right)
 {
-    if (!npl_is_ptr(left) || !npl_is_ptr(right)) return 0;
+    if (!npl_is_boxed(left) || !npl_is_boxed(right)) return 0;
     if (npl_header(left)->tag != BOX_CONTINUATION_SEGMENT ||
         npl_header(right)->tag != BOX_CONTINUATION_SEGMENT)
         return 0;
@@ -180,7 +180,7 @@ static NplVal adopt_current_frame(NplVal incoming)
  * created before the current mark scope (it is an ancestor of the
  * current frame). Entering the callee inside the same dynamic extent
  * must not discard the marked copy of the nearer frame. */
-    if (npl_is_ptr(incoming) && npl_is_ptr(CTX->current_segment) &&
+    if (npl_is_boxed(incoming) && npl_is_boxed(CTX->current_segment) &&
         npl_header(incoming)->tag == BOX_CONTINUATION_SEGMENT &&
         npl_header(CTX->current_segment)->tag == BOX_CONTINUATION_SEGMENT) {
         /* Only a shallower segment can be a strict ancestor. In particular,
@@ -197,23 +197,23 @@ static NplVal adopt_current_frame(NplVal incoming)
 
 void npl_tail_request_closure(NplVal value, int64_t argc, NplVal *argv)
 {
-    while (npl_is_ptr(value) &&
+    while (npl_is_boxed(value) &&
            npl_header(value)->tag == BOX_CONTINUATION)
         value = ((NplContinuation *)npl_header(value))->procedure;
-    if (npl_is_ptr(value) &&
+    if (npl_is_boxed(value) &&
         npl_header(value)->tag == BOX_CONTINUATION_SEGMENT) {
         NplContinuationSegment *segment =
             (NplContinuationSegment *)npl_header(value);
         CTX->current_segment = segment->parent;
         value = segment->closure;
-    } else if (argc > 0 && npl_is_ptr(argv[argc - 1]) &&
+    } else if (argc > 0 && npl_is_boxed(argv[argc - 1]) &&
                npl_header(argv[argc - 1])->tag ==
                    BOX_CONTINUATION_SEGMENT) {
         /* A procedure call's trailing continuation establishes the frame
  * that a capture inside the callee belongs to. */
         CTX->current_segment = adopt_current_frame(argv[argc - 1]);
     }
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_PROMISE) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_PROMISE) {
         if (argc != 1) {
             fprintf(stderr, "force: expected zero arguments\n");
             exit(1);
@@ -221,11 +221,11 @@ void npl_tail_request_closure(NplVal value, int64_t argc, NplVal *argv)
         npl_force(value, argv[0]);
         return;
     }
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_PARAMETER) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_PARAMETER) {
         npl_parameter_dispatch(value, argc, argv);
         return;
     }
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE)
         npl_primitive_error("application", "not a procedure", value);
     NplClosure *closure = (NplClosure *)npl_header(value);
     if (!closure_accepts_arity(closure, argc))
@@ -343,25 +343,25 @@ void npl_trampoline_release_abandoned(void)
 
 NplVal npl_apply(NplVal value, int64_t argc, NplVal *argv)
 {
-    while (npl_is_ptr(value) &&
+    while (npl_is_boxed(value) &&
            npl_header(value)->tag == BOX_CONTINUATION)
         value = ((NplContinuation *)npl_header(value))->procedure;
-    if (npl_is_ptr(value) &&
+    if (npl_is_boxed(value) &&
         npl_header(value)->tag == BOX_CONTINUATION_SEGMENT) {
         NplContinuationSegment *segment =
             (NplContinuationSegment *)npl_header(value);
         CTX->current_segment = segment->parent;
         value = segment->closure;
-    } else if (argc > 0 && npl_is_ptr(argv[argc - 1]) &&
+    } else if (argc > 0 && npl_is_boxed(argv[argc - 1]) &&
                npl_header(argv[argc - 1])->tag ==
                    BOX_CONTINUATION_SEGMENT) {
         CTX->current_segment = adopt_current_frame(argv[argc - 1]);
     }
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_PARAMETER) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_PARAMETER) {
         npl_parameter_dispatch(value, argc, argv);
         return npl_nil();
     }
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE)
         npl_primitive_error("application", "not a procedure", value);
     NplClosure *closure = (NplClosure *)npl_header(value);
     if (!closure_accepts_arity(closure, argc))
@@ -382,7 +382,7 @@ static NplVal sync_apply_entry(NplVal procedure, int64_t argc, NplVal *argv)
  * equality and hash procedures (hashtable.c). */
 NplVal npl_apply_sync(NplVal value, int64_t argc, NplVal *argv)
 {
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_CLOSURE) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_CLOSURE) {
         NplClosure *closure = (NplClosure *)npl_header(value);
         if (!closure_accepts_arity(closure, argc + 1))
             report_closure_arity("npl_apply_sync", closure, argc + 1);
@@ -390,7 +390,7 @@ NplVal npl_apply_sync(NplVal value, int64_t argc, NplVal *argv)
                              argc, argv);
     }
     if (npl_is_false(npl_procedure_p(value)) &&
-        (!npl_is_ptr(value) ||
+        (!npl_is_boxed(value) ||
          npl_header(value)->tag != BOX_CONTINUATION_SEGMENT))
         npl_primitive_error("application", "not a procedure", value);
     return npl_call_sync(sync_apply_entry, value, argc, argv);

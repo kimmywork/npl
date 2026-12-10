@@ -21,7 +21,7 @@
 
 static NplPromptFrame *require_prompt(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_PROMPT_FRAME)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PROMPT_FRAME)
         npl_primitive_error(who, "not a prompt frame", value);
     return (NplPromptFrame *)npl_header(value);
 }
@@ -43,12 +43,12 @@ NplVal npl_prompt_make(NplVal tag, NplVal handler)
     frame->barrier = 0;
     frame->root = 0;
     frame->root_kind = NPL_PROMPT_ROOT_NONE;
-    return (NplVal)(uintptr_t)frame | TAG_PTR;
+    return (NplVal)(uintptr_t)frame | TAG_BOXED;
 }
 
 NplVal npl_prompt_p(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_PROMPT_FRAME
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_PROMPT_FRAME
                ? npl_true()
                : npl_false();
 }
@@ -125,7 +125,7 @@ NplVal npl_prompt_enter(NplVal tag, NplVal handler, NplVal escape, NplVal barrie
     frame->barrier = npl_is_false(barrier) ? 0 : 1;
     frame->root = 0;
     frame->root_kind = NPL_PROMPT_ROOT_NONE;
-    NplVal value = (NplVal)(uintptr_t)frame | TAG_PTR;
+    NplVal value = (NplVal)(uintptr_t)frame | TAG_BOXED;
     CTX->current_prompts = value;
     return value;
 }
@@ -146,10 +146,10 @@ NplVal npl_prompt_leave(NplVal value)
 NplVal npl_prompt_splice_next(NplVal frame)
 {
     for (NplVal rest = CTX->prompt_splices;
-         npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
+         npl_is_pair(rest);
          rest = npl_pair_ptr(rest)->cdr) {
         NplVal entry = npl_pair_ptr(rest)->car;
-        if (npl_is_ptr(entry) && npl_header(entry)->tag == BOX_PAIR &&
+        if (npl_is_pair(entry) &&
             npl_pair_ptr(entry)->car == frame)
             return npl_pair_ptr(entry)->cdr;
     }
@@ -184,10 +184,10 @@ NplVal npl_prompt_remove_splice(NplVal origin)
 {
     NplVal previous = npl_false();
     NplVal rest = CTX->prompt_splices;
-    while (npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR) {
+    while (npl_is_pair(rest)) {
         NplVal entry = npl_pair_ptr(rest)->car;
         NplVal next = npl_pair_ptr(rest)->cdr;
-        if (npl_is_ptr(entry) && npl_header(entry)->tag == BOX_PAIR &&
+        if (npl_is_pair(entry) &&
             npl_pair_ptr(entry)->car == origin) {
             if (npl_is_false(previous))
                 CTX->prompt_splices = next;
@@ -219,7 +219,7 @@ NplVal npl_prompt_swap_chain(NplVal chain)
 NplVal npl_prompt_find(NplVal tag)
 {
     NplVal rest = CTX->current_prompts;
-    while (npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PROMPT_FRAME) {
+    while (npl_is_boxed(rest) && npl_header(rest)->tag == BOX_PROMPT_FRAME) {
         if (((NplPromptFrame *)npl_header(rest))->tag == tag)
             return rest;
         rest = prompt_next(rest);
@@ -234,7 +234,7 @@ NplVal npl_prompt_current(void)
 
 static NplVal prompt_list(NplVal frame, NplVal origin)
 {
-    if (!npl_is_ptr(frame) || npl_header(frame)->tag != BOX_PROMPT_FRAME)
+    if (!npl_is_boxed(frame) || npl_header(frame)->tag != BOX_PROMPT_FRAME)
         return npl_nil();
     if (frame == origin)
         return npl_cons(frame, npl_nil());
@@ -248,7 +248,7 @@ NplVal npl_prompt_list_current(void)
 
 NplVal npl_prompt_list_from(NplVal origin)
 {
-    if (!npl_is_ptr(origin) ||
+    if (!npl_is_boxed(origin) ||
         npl_header(origin)->tag != BOX_PROMPT_FRAME)
         return npl_nil();
     return prompt_list(CTX->current_prompts, origin);
@@ -270,14 +270,14 @@ NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment, NplVal splices)
 {
     NplPromptFrame *frame = require_prompt(prompt, "prompt-inside?");
     if (frame->root) return npl_true();
-    if (!npl_is_ptr(segment) ||
+    if (!npl_is_boxed(segment) ||
         npl_header(segment)->tag != BOX_CONTINUATION_SEGMENT)
         return npl_false();
     NplVal origin =
         ((NplContinuationSegment *)npl_header(segment))->origin_prompt;
     /* Use the capture-time splice relation, including origins that are no
  * longer on the querying thread's active prompt chain. */
-    while (npl_is_ptr(origin) && npl_header(origin)->tag == BOX_PROMPT_FRAME) {
+    while (npl_is_boxed(origin) && npl_header(origin)->tag == BOX_PROMPT_FRAME) {
         if (origin == prompt) return npl_true();
         NplVal next = ((NplPromptFrame *)npl_header(origin))->parent;
         for (NplVal rest = splices; !npl_is_nil(rest); rest = npl_cdr(rest)) {
@@ -314,7 +314,7 @@ NplVal npl_prompt_override_total(void)
 {
     int64_t count = 0;
     for (NplVal rest = CTX->prompt_overrides;
-         npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
+         npl_is_pair(rest);
          rest = npl_cdr(rest))
         count++;
     return npl_fixnum(count);
@@ -333,10 +333,10 @@ NplVal npl_prompt_take_return(NplVal prompt)
     (void)require_prompt(prompt, "prompt-take-return!");
     NplVal previous = npl_false();
     NplVal rest = CTX->prompt_overrides;
-    while (npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR) {
+    while (npl_is_pair(rest)) {
         NplVal entry = npl_car(rest);
         NplVal next = npl_cdr(rest);
-        if (npl_is_ptr(entry) && npl_header(entry)->tag == BOX_PAIR &&
+        if (npl_is_pair(entry) &&
             npl_car(entry) == prompt) {
             if (npl_is_false(previous))
                 CTX->prompt_overrides = next;
@@ -369,7 +369,7 @@ NplVal npl_default_prompt_tag(void)
             (NplPromptTag *)npl_alloc_object(sizeof(NplPromptTag));
         tag->header.tag = BOX_PROMPT_TAG;
         tag->header.flags = NPL_FLAG_LITERAL;
-        g_default_prompt_tag = (NplVal)(uintptr_t)tag | TAG_PTR;
+        g_default_prompt_tag = (NplVal)(uintptr_t)tag | TAG_BOXED;
     }
     return g_default_prompt_tag;
 }
@@ -377,7 +377,7 @@ NplVal npl_default_prompt_tag(void)
 static NplVal default_root_return(NplVal environment, int64_t argc,
                                   NplVal *argv)
 {
-    if (argc != 1 || !npl_is_ptr(environment) ||
+    if (argc != 1 || !npl_is_boxed(environment) ||
         npl_header(environment)->tag != BOX_PROMPT_FRAME) {
         fprintf(stderr, "default prompt: invalid root return\n");
         exit(1);
@@ -496,7 +496,7 @@ NplVal npl_default_prompt_finish(NplVal value)
 static NplVal root_handler_done(NplVal environment, int64_t argc,
                                 NplVal *argv)
 {
-    if (argc != 1 || !npl_is_ptr(environment) ||
+    if (argc != 1 || !npl_is_boxed(environment) ||
         npl_header(environment)->tag != BOX_ROOT_ABORT) {
         fprintf(stderr, "default prompt: invalid handler completion\n");
         exit(1);
@@ -511,7 +511,7 @@ static NplVal root_abort_entry(NplVal environment, int64_t argc,
 {
     (void)argc;
     (void)argv;
-    if (!npl_is_ptr(environment) ||
+    if (!npl_is_boxed(environment) ||
         npl_header(environment)->tag != BOX_ROOT_ABORT) {
         fprintf(stderr, "default prompt: invalid root abort\n");
         exit(1);
@@ -530,7 +530,7 @@ static NplVal root_abort_entry(NplVal environment, int64_t argc,
     uint32_t count = 0;
     for (NplVal rest = abort->arguments; !npl_is_nil(rest);
          rest = npl_cdr(rest)) {
-        if (!npl_is_ptr(rest) || npl_header(rest)->tag != BOX_PAIR) {
+        if (!npl_is_pair(rest)) {
             fprintf(stderr, "default prompt: arguments are not a list\n");
             exit(1);
         }
@@ -557,7 +557,7 @@ static NplVal root_abort_entry(NplVal environment, int64_t argc,
  * by the caller's normal return continuation. */
 static NplVal root_abort_start(NplVal environment, int64_t argc, NplVal *argv)
 {
-    if (!npl_is_ptr(environment) ||
+    if (!npl_is_boxed(environment) ||
         npl_header(environment)->tag != BOX_ROOT_ABORT || argc < 1) {
         fprintf(stderr, "default prompt: invalid root abort start\n");
         exit(1);
@@ -586,7 +586,7 @@ NplVal npl_prompt_root_abort(NplVal prompt, NplVal handler)
     abort->prompt = prompt;
     abort->handler = handler;
     abort->arguments = npl_nil();
-    NplVal abort_value = (NplVal)(uintptr_t)abort | TAG_PTR;
+    NplVal abort_value = (NplVal)(uintptr_t)abort | TAG_BOXED;
     npl_gc_root(&abort_value);
     NplVal closure = npl_make_closure(root_abort_start, abort_value, 2);
     npl_gc_unroot(&abort_value);

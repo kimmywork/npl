@@ -32,6 +32,7 @@
  */
 
 #include "diag.h"
+#include "bibop.h"
 #include "heap.h"
 #include "thread.h"
 #include <pthread.h>
@@ -449,6 +450,7 @@ static NplAllocMeta *tlab_take(NplThreadContext *context, size_t size,
  * tail to the free bins, so every later chunk walk sees whole blocks. */
 void npl_heap_retire_locked(NplThreadContext *context)
 {
+    npl_bibop_retire_thread_page(context);
     if (context->tlab_cursor) {
         unsigned char *cursor = context->tlab_cursor;
         size_t unused = (size_t)(context->tlab_limit - cursor);
@@ -523,6 +525,11 @@ static void maybe_collect(const NplThreadContext *context, size_t size)
         npl_gc_collect();
     else if (nursery != 0 && young + size >= nursery)
         npl_gc_collect_minor_internal();
+}
+
+void npl_gc_maybe_collect_bytes_internal(size_t size)
+{
+    maybe_collect(CTX, size);
 }
 
 /* Carve a region under the heap lock and take one block from it. `keep`

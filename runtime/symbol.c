@@ -300,7 +300,7 @@ NplVal npl_intern_static_symbol(NplVal symbol)
 
 NplVal npl_string_to_symbol(NplVal string)
 {
-    if (!npl_is_ptr(string) || npl_header(string)->tag != BOX_STRING)
+    if (!npl_is_boxed(string) || npl_header(string)->tag != BOX_STRING)
         npl_primitive_error("string->symbol", "expected a string", string);
     return intern_table_characters(&g_symbol_table, BOX_SYMBOL, string);
 }
@@ -328,7 +328,7 @@ NplVal npl_keyword(const char *bytes, uint32_t length)
 
 NplVal npl_string_to_keyword(NplVal string)
 {
-    if (!npl_is_ptr(string) || npl_header(string)->tag != BOX_STRING)
+    if (!npl_is_boxed(string) || npl_header(string)->tag != BOX_STRING)
         npl_primitive_error("string->keyword", "expected a string", string);
     return intern_table_characters(&g_keyword_table, BOX_KEYWORD, string);
 }

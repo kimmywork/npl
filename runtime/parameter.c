@@ -25,7 +25,7 @@
 
 static NplVal boxed(void *header)
 {
-    return (NplVal)(uintptr_t)header | TAG_PTR;
+    return (NplVal)(uintptr_t)header | TAG_BOXED;
 }
 
 NplVal npl_parameter_cell_new(NplVal value)
@@ -40,14 +40,14 @@ NplVal npl_parameter_cell_new(NplVal value)
 
 NplVal npl_parameter_cell_value(NplVal cell)
 {
-    if (!npl_is_ptr(cell) || npl_header(cell)->tag != BOX_PARAMETER_CELL)
+    if (!npl_is_boxed(cell) || npl_header(cell)->tag != BOX_PARAMETER_CELL)
         npl_primitive_error("parameter", "invalid parameter cell", cell);
     return npl_parameter_value_load(&((NplParameterCell *)npl_header(cell))->value);
 }
 
 void npl_parameter_cell_set(NplVal cell, NplVal value)
 {
-    if (!npl_is_ptr(cell) || npl_header(cell)->tag != BOX_PARAMETER_CELL)
+    if (!npl_is_boxed(cell) || npl_header(cell)->tag != BOX_PARAMETER_CELL)
         npl_primitive_error("parameter", "invalid parameter cell", cell);
     NplParameterCell *record = (NplParameterCell *)npl_header(cell);
     npl_parameter_value_store(record, &record->value, value);
@@ -64,7 +64,7 @@ static NplVal parameter_cell_find(NplVal cells, NplVal parameter)
 {
     for (NplVal rest = cells; !npl_is_nil(rest); rest = npl_cdr(rest)) {
         NplVal entry = npl_car(rest);
-        if (npl_is_ptr(entry) && npl_header(entry)->tag == BOX_PAIR &&
+        if (npl_is_pair(entry) &&
             npl_car(entry) == parameter)
             return npl_cdr(entry);
     }
@@ -106,7 +106,7 @@ static NplVal parameter_mapping(NplVal value)
 
 NplVal npl_parameterization_cells(NplVal parameterization)
 {
-    if (!npl_is_ptr(parameterization) ||
+    if (!npl_is_boxed(parameterization) ||
         npl_header(parameterization)->tag != BOX_PARAMETERIZATION)
         return npl_nil();
     return (NplVal)__atomic_load_n(
@@ -118,7 +118,7 @@ NplVal npl_parameterization_cells(NplVal parameterization)
 NplVal npl_parameterization_current(void)
 {
     NplVal current = CTX->current_parameterization;
-    if (npl_is_ptr(current) &&
+    if (npl_is_boxed(current) &&
         npl_header(current)->tag == BOX_PARAMETERIZATION) {
         CTX->parameter_cells = npl_parameterization_cells(current);
         return current;
@@ -141,7 +141,7 @@ NplVal npl_parameterization_inherit(void)
 static NplParameterization *require_parameterization(NplVal value,
                                                      const char *who)
 {
-    if (!npl_is_ptr(value) ||
+    if (!npl_is_boxed(value) ||
         npl_header(value)->tag != BOX_PARAMETERIZATION)
         npl_primitive_error(who, "not a parameterization", value);
     return (NplParameterization *)npl_header(value);
@@ -149,7 +149,7 @@ static NplParameterization *require_parameterization(NplVal value,
 
 NplVal npl_parameterization_p(NplVal value)
 {
-    return npl_is_ptr(value) &&
+    return npl_is_boxed(value) &&
                    npl_header(value)->tag == BOX_PARAMETERIZATION
                ? npl_true()
                : npl_false();
@@ -230,7 +230,7 @@ NplVal npl_parameterization_leave(NplVal value)
 
 NplParameter *require_parameter(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_PARAMETER)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PARAMETER)
         npl_primitive_error(who, "not a parameter", value);
     return (NplParameter *)npl_header(value);
 }
@@ -318,7 +318,7 @@ static NplVal thread_cell_find(NplVal key)
     for (NplVal rest = CTX->thread_local_cells; !npl_is_nil(rest);
          rest = npl_cdr(rest)) {
         NplVal entry = npl_car(rest);
-        if (npl_is_ptr(entry) && npl_header(entry)->tag == BOX_PAIR &&
+        if (npl_is_pair(entry) &&
             npl_car(entry) == key)
             return npl_car(npl_cdr(entry));
     }
@@ -356,7 +356,7 @@ NplVal npl_thread_cell_install(NplVal key, NplVal cell)
     for (NplVal rest = CTX->thread_local_cells; !npl_is_nil(rest);
          rest = npl_cdr(rest)) {
         NplVal entry = npl_car(rest);
-        if (npl_is_ptr(entry) && npl_header(entry)->tag == BOX_PAIR &&
+        if (npl_is_pair(entry) &&
             npl_car(entry) == key) {
             npl_set_car(npl_cdr(entry), cell);
             return cell;
@@ -381,10 +381,10 @@ static NplVal parameter_thread_cell_entries(NplVal cells)
     npl_gc_root(&result);
     for (NplVal rest = cells; !npl_is_nil(rest); rest = npl_cdr(rest)) {
         NplVal entry = npl_car(rest);
-        if (!npl_is_ptr(entry) || npl_header(entry)->tag != BOX_PAIR)
+        if (!npl_is_pair(entry))
             continue;
         NplVal key = npl_car(entry);
-        if (npl_is_ptr(key) && npl_header(key)->tag == BOX_PARAMETER &&
+        if (npl_is_boxed(key) && npl_header(key)->tag == BOX_PARAMETER &&
             ((NplParameter *)npl_header(key))->kind == NPL_PARAMETER_THREAD) {
             result = npl_parameter_cells_push(result, key, npl_car(npl_cdr(entry)));
         }
@@ -417,7 +417,7 @@ NplVal npl_parameterization_restore_thread_cells(NplParameterization *snapshot,
 
 static int thread_key_inheritable(NplVal key)
 {
-    if (!npl_is_ptr(key)) return 0;
+    if (!npl_is_boxed(key)) return 0;
     if (npl_header(key)->tag == BOX_PARAMETER) {
         NplParameter *parameter = (NplParameter *)npl_header(key);
         return parameter->kind == NPL_PARAMETER_THREAD;
@@ -436,7 +436,7 @@ NplVal npl_thread_cells_snapshot(NplVal cells)
     npl_gc_root(&result);
     for (NplVal rest = cells; !npl_is_nil(rest); rest = npl_cdr(rest)) {
         NplVal entry = npl_car(rest);
-        if (!npl_is_ptr(entry) || npl_header(entry)->tag != BOX_PAIR) continue;
+        if (!npl_is_pair(entry)) continue;
         NplVal key = npl_car(entry);
         if (!thread_key_inheritable(key)) continue;
         NplVal old_cell = npl_car(npl_cdr(entry));
@@ -469,7 +469,7 @@ NplVal npl_parameter_ref(NplVal parameter_value)
     }
     for (NplVal binding_value = CTX->current_parameters;
          !npl_is_nil(binding_value);) {
-        if (!npl_is_ptr(binding_value) ||
+        if (!npl_is_boxed(binding_value) ||
             npl_header(binding_value)->tag != BOX_PARAMETER_BINDING) {
             fprintf(stderr, "parameter: invalid binding chain\n");
             exit(1);
@@ -509,7 +509,7 @@ static NplVal new_parameter_binding(NplVal parameter, NplVal value)
  * a CAS so two continuations installing the same snapshot cannot publish
  * inconsistent heads. */
     NplVal snapshot = CTX->current_parameterization;
-    if (npl_is_ptr(snapshot) &&
+    if (npl_is_boxed(snapshot) &&
         npl_header(snapshot)->tag == BOX_PARAMETERIZATION) {
         NplParameterization *parameterization =
             (NplParameterization *)npl_header(snapshot);
@@ -546,7 +546,7 @@ NplVal npl_parameter_set(NplVal parameter_value, NplVal value)
     }
     for (NplVal binding_value = CTX->current_parameters;
          !npl_is_nil(binding_value);) {
-        if (!npl_is_ptr(binding_value) ||
+        if (!npl_is_boxed(binding_value) ||
             npl_header(binding_value)->tag != BOX_PARAMETER_BINDING)
             npl_primitive_error("parameter", "invalid binding chain",
                                 binding_value);
@@ -577,7 +577,7 @@ NplVal npl_parameter_converter(NplVal parameter_value)
 
 NplVal npl_parameter_p(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_PARAMETER
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_PARAMETER
                ? npl_true()
                : npl_false();
 }
@@ -598,14 +598,14 @@ NplVal npl_make_thread_local(NplVal value, NplVal inheritable)
 
 NplVal npl_thread_local_p(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_THREAD_LOCAL
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_THREAD_LOCAL
                ? npl_true()
                : npl_false();
 }
 
 NplVal npl_thread_local_ref(NplVal value)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_THREAD_LOCAL)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_THREAD_LOCAL)
         npl_primitive_error("tlref", "not a thread local", value);
     NplThreadLocal *local = (NplThreadLocal *)npl_header(value);
     NplVal cell = npl_thread_cell_ref(value, local->value);
@@ -614,7 +614,7 @@ NplVal npl_thread_local_ref(NplVal value)
 
 NplVal npl_thread_local_set(NplVal value, NplVal object)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_THREAD_LOCAL)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_THREAD_LOCAL)
         npl_primitive_error("tlset!", "not a thread local", value);
     NplThreadLocal *local = (NplThreadLocal *)npl_header(value);
     NplVal cell = npl_thread_cell_ref(value, local->value);
@@ -627,7 +627,7 @@ NplVal npl_thread_local_set(NplVal value, NplVal object)
 static NplVal parameter_converted(NplVal environment, int64_t argc,
                                   NplVal *argv)
 {
-    if (argc != 1 || !npl_is_ptr(environment) ||
+    if (argc != 1 || !npl_is_boxed(environment) ||
         npl_header(environment)->tag != BOX_PARAMETER_CONTEXT) {
         fprintf(stderr, "parameter: invalid converter callback\n");
         exit(1);

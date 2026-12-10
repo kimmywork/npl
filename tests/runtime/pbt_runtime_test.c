@@ -92,7 +92,7 @@ static int64_t stack_scan_recurse(int depth, uint64_t *rng)
     /* Verify unrooted stack locals survived completely intact. */
     NplVal got_pair = npl_vector_ref(vec, npl_fixnum(0));
     NplVal got_xor = npl_vector_ref(vec, npl_fixnum(1));
-    CHECK(npl_is_ptr(got_pair) && npl_header(got_pair)->tag == BOX_PAIR,
+    CHECK(npl_is_pair(got_pair),
           "stack-scanned vector[0] is still a valid pair");
     CHECK(npl_fixnum_value(npl_car(got_pair)) == tag_val,
           "stack-scanned pair car intact");
@@ -140,7 +140,7 @@ static void test_class2_heap_fragmentation(uint64_t seed)
             bv_obj->header.flags = 0;
             bv_obj->length = (uint32_t)len;
             bv_obj->capacity = (uint32_t)len;
-            NplVal bv = (NplVal)(uintptr_t)bv_obj | TAG_PTR;
+            NplVal bv = (NplVal)(uintptr_t)bv_obj | TAG_BOXED;
             if ((rng_next(&rng) % 100) < keep_pct)
                 keep[i] = bv;
             else

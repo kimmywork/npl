@@ -47,7 +47,7 @@ static size_t ffi_type_width(int code)
 
 static NplFfiBlock *ffi_block(NplPointer *pointer)
 {
-    if (npl_is_ptr(pointer->block) &&
+    if (npl_is_boxed(pointer->block) &&
         npl_header(pointer->block)->tag == BOX_FFI_BLOCK)
         return (NplFfiBlock *)npl_header(pointer->block);
     return NULL;
@@ -124,7 +124,7 @@ static NplVal ffi_alloc_block(size_t size, size_t alignment)
         pointer->offset = 0;
         pointer->sized = 1;
         pointer->owned = 1;
-        pointer->block = (NplVal)(uintptr_t)block | TAG_PTR;
+        pointer->block = (NplVal)(uintptr_t)block | TAG_BOXED;
         /* ffi_new_block allocated after the pointer box, so a minor
          * collection may have promoted the box.  Record the old-to-young
          * edge before the box can outlive the block. */

@@ -69,7 +69,7 @@ static NplString *allocate(uint32_t length, int wide, uint32_t tag)
 
 static NplVal boxed(NplString *string)
 {
-    return (NplVal)(uintptr_t)string | TAG_PTR;
+    return (NplVal)(uintptr_t)string | TAG_BOXED;
 }
 
 /* ---- construction ---- */
@@ -193,7 +193,7 @@ NplVal npl_string_from_utf8(const uint8_t *bytes, size_t length, uint32_t tag)
 
 const NplString *npl_require_bytes_internal(NplVal v, const char *who)
 {
-    if (!npl_is_ptr(v) || (npl_header(v)->tag != BOX_STRING &&
+    if (!npl_is_boxed(v) || (npl_header(v)->tag != BOX_STRING &&
                            npl_header(v)->tag != BOX_SYMBOL))
         npl_primitive_error(who, "expected a string", v);
     return (const NplString *)npl_header(v);
@@ -286,7 +286,7 @@ static void promote(NplString *string)
     buffer->data[count] = 0;
     memcpy(string->data, &buffer, sizeof(buffer));
     npl_header_set_flag(&string->header, NPL_FLAG_WIDE | NPL_FLAG_OUT_OF_LINE);
-    npl_gc_write_barrier(string, (NplVal)(uintptr_t)buffer | TAG_PTR);
+    npl_gc_write_barrier(string, (NplVal)(uintptr_t)buffer | TAG_BOXED);
 }
 
 /* May allocate (promotion): the caller keeps the string's value reachable
@@ -308,7 +308,7 @@ void npl_string_store_internal(NplString *string, uint32_t index,
 NplVal npl_string_owned_buffer_internal(const NplString *string)
 {
     if (string->header.flags & NPL_FLAG_OUT_OF_LINE)
-        return (NplVal)(uintptr_t)out_of_line(string) | TAG_PTR;
+        return (NplVal)(uintptr_t)out_of_line(string) | TAG_BOXED;
     return npl_nil();
 }
 
@@ -350,7 +350,7 @@ NplVal npl_string_to_utf8(NplVal value, NplVal start, NplVal end)
     for (uint32_t i = from; i < to; i++)
         used += npl_utf8_encode_internal(npl_string_char_at_internal(string, i),
                                          bytes->data + used);
-    return (NplVal)(uintptr_t)bytes | TAG_PTR;
+    return (NplVal)(uintptr_t)bytes | TAG_BOXED;
 }
 
 /* A cancellation can longjmp out of the decode loop. */
@@ -359,7 +359,7 @@ static void free_utf8_chars(void *argument) { free(argument); }
 /* utf8->string over bytes [start, end); invalid UTF-8 raises (as Guile). */
 NplVal npl_utf8_to_string(NplVal value, NplVal start, NplVal end)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_BYTEVECTOR)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_BYTEVECTOR)
         npl_primitive_error("utf8->string", "expected a bytevector", value);
     const NplBytevector *bytes = (const NplBytevector *)npl_header(value);
     if (!npl_is_fixnum(start) || !npl_is_fixnum(end) ||

@@ -12,12 +12,12 @@
 ; jnz to ok when op is a heap object whose box tag is tag; fail otherwise.
 (define (emit-box-test op tag ok fail)
   (let ((low (new-tmp)) (is-pointer (new-tmp)) (on-pointer (new-label)))
-    (func-line (string-append low " =l and " op ", 3"))
-    (func-line (string-append is-pointer " =w ceql " low ", 1"))
+    (func-line (string-append low " =l and " op ", 7"))
+    (func-line (string-append is-pointer " =w ceql " low ", 5"))
     (func-line (string-append "jnz " is-pointer ", " on-pointer ", " fail))
     (func-line on-pointer)
     (let ((address (new-tmp)) (header (new-tmp)) (match (new-tmp)))
-      (func-line (string-append address " =l sub " op ", 1"))
+      (func-line (string-append address " =l sub " op ", 5"))
       (func-line (string-append header " =w loadw " address))
       (func-line (string-append match " =w ceqw " header ", " tag))
       (func-line (string-append "jnz " match ", " ok ", " fail)))))
@@ -25,7 +25,7 @@
 (define (field-address op offset)
   (let ((address (new-tmp)))
     (func-line (string-append address " =l add " op ", "
-                              (number->string (- offset 1))))
+                              (number->string (- offset 5))))
     address))
 
 ; The failing branch calls fn, which raises; its result is never used, but
@@ -38,18 +38,24 @@
 (define (inline-pair-field fn offset args env)
   (check-arity args 1 1)
   (let ((op (emit-expr (car args) env)) (result (new-tmp))
+        (low (new-tmp)) (is-pair (new-tmp))
         (ok (new-label)) (fail (new-label)) (done (new-label)))
-    (emit-box-test op "0" ok fail)
+    (func-line (string-append low " =l and " op ", 7"))
+    (func-line (string-append is-pair " =w ceql " low ", 1"))
+    (func-line (string-append "jnz " is-pair ", " ok ", " fail))
     (func-line ok)
-    (func-line (string-append result " =l loadl " (field-address op offset)))
+    (let ((addr (new-tmp)))
+      (func-line (string-append addr " =l add " op ", "
+                                (number->string (- offset 1))))
+      (func-line (string-append result " =l loadl " addr)))
     (func-line (string-append "jmp " done))
     (func-line fail)
     (emit-failing-call result fn (cons op ()) done)
     (func-line done)
     result))
 
-(define (inline-car args env) (inline-pair-field "npl_car" 8 args env))
-(define (inline-cdr args env) (inline-pair-field "npl_cdr" 16 args env))
+(define (inline-car args env) (inline-pair-field "npl_car" 0 args env))
+(define (inline-cdr args env) (inline-pair-field "npl_cdr" 8 args env))
 
 ; jnz to ok when index (a tagged value) is a fixnum below the vector's
 ; length. One unsigned compare covers both bounds: a negative fixnum is a
@@ -72,7 +78,7 @@
 (define (element-address vector index)
   (let ((scaled (new-tmp)) (base (new-tmp)) (address (new-tmp)))
     (func-line (string-append scaled " =l shl " index ", 1"))
-    (func-line (string-append base " =l add " vector ", 15"))
+    (func-line (string-append base " =l add " vector ", 11"))
     (func-line (string-append address " =l add " base ", " scaled))
     address))
 
@@ -118,7 +124,6 @@
 (define (emit-inline-write-barrier holder value done)
   (let ((vtag (new-tmp)) (is-ptr (new-tmp)) (check-holder (new-label))
         (hflags (new-tmp)) (hmasked (new-tmp)) (is-old (new-tmp))
-        (check-val (new-label)) (vflags (new-tmp)) (vskip (new-tmp))
         (slow (new-label)))
     (func-line (string-append vtag " =l and " value ", 3"))
     (func-line (string-append is-ptr " =w ceql " vtag ", 1"))
@@ -127,11 +132,7 @@
     (func-line (string-append hflags " =w loaduw " (field-address holder 4)))
     (func-line (string-append hmasked " =w and " hflags ", 24"))
     (func-line (string-append is-old " =w ceqw " hmasked ", 8"))
-    (func-line (string-append "jnz " is-old ", " check-val ", " done))
-    (func-line check-val)
-    (func-line (string-append vflags " =w loaduw " (field-address value 4)))
-    (func-line (string-append vskip " =w and " vflags ", 136"))
-    (func-line (string-append "jnz " vskip ", " done ", " slow))
+    (func-line (string-append "jnz " is-old ", " slow ", " done))
     (func-line slow)
     (func-line (string-append "call $npl_gc_write_barrier_value(l "
                               holder ", l " value ")"))

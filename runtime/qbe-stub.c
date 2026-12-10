@@ -20,8 +20,8 @@ int npl_qbe_compile_ssa_file(const char *ssa_path, const char *asm_path)
 
 NplVal npl_qbe_compile_ssa(NplVal ssa_val, NplVal asm_val)
 {
-    if (!npl_is_ptr(ssa_val) || npl_header(ssa_val)->tag != BOX_STRING ||
-        !npl_is_ptr(asm_val) || npl_header(asm_val)->tag != BOX_STRING) {
+    if (!npl_is_boxed(ssa_val) || npl_header(ssa_val)->tag != BOX_STRING ||
+        !npl_is_boxed(asm_val) || npl_header(asm_val)->tag != BOX_STRING) {
         return npl_fixnum(1);
     }
     size_t ssa_len = 0, out_len = 0;

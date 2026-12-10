@@ -19,7 +19,7 @@
 
 static NplVal boxed(void *header)
 {
-    return (NplVal)(uintptr_t)header | TAG_PTR;
+    return (NplVal)(uintptr_t)header | TAG_BOXED;
 }
 
 /* A virtual thread keeps the SAME owner identity across carrier migration,
@@ -37,7 +37,7 @@ static NplVal clone_parameter_bindings(NplVal source)
 {
     uint32_t length = 0;
     for (NplVal rest = source;
-         npl_is_ptr(rest) &&
+         npl_is_boxed(rest) &&
          npl_header(rest)->tag == BOX_PARAMETER_BINDING;
          rest = ((NplParameterBinding *)npl_header(rest))->parent)
         length++;
@@ -49,7 +49,7 @@ static NplVal clone_parameter_bindings(NplVal source)
     npl_cleanup_push(free, nodes);
     uint32_t index = 0;
     for (NplVal rest = source;
-         npl_is_ptr(rest) &&
+         npl_is_boxed(rest) &&
          npl_header(rest)->tag == BOX_PARAMETER_BINDING;
          rest = ((NplParameterBinding *)npl_header(rest))->parent)
         nodes[index++] = rest;
@@ -88,7 +88,7 @@ static uint32_t binding_chain_length(NplVal source)
 {
     uint32_t length = 0;
     for (NplVal rest = source;
-         npl_is_ptr(rest) &&
+         npl_is_boxed(rest) &&
          npl_header(rest)->tag == BOX_PARAMETER_BINDING;
          rest = ((NplParameterBinding *)npl_header(rest))->parent)
         length++;
@@ -99,7 +99,7 @@ int npl_parameter_chain_owned(NplVal source)
 {
     uintptr_t owner = npl_binding_owner();
     for (NplVal rest = source;
-         npl_is_ptr(rest) &&
+         npl_is_boxed(rest) &&
          npl_header(rest)->tag == BOX_PARAMETER_BINDING;
          rest = ((NplParameterBinding *)npl_header(rest))->parent) {
         if (((NplParameterBinding *)npl_header(rest))->owner != owner)
@@ -120,7 +120,7 @@ void npl_parameter_cache_put(NplVal *cache, void *owner, NplVal src,
 NplVal npl_parameter_cache_find(NplVal cache, NplVal src)
 {
     for (NplVal rest = cache;
-         npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
+         npl_is_pair(rest);
          rest = npl_pair_ptr(rest)->cdr) {
         NplVal entry = npl_pair_ptr(rest)->car;
         if (npl_pair_ptr(entry)->car == src)
@@ -159,7 +159,7 @@ NplVal npl_parameter_localize_chain(NplVal source, NplVal *cache,
     npl_cleanup_push(free, nodes);
     uint32_t index = 0;
     for (NplVal rest = source;
-         npl_is_ptr(rest) &&
+         npl_is_boxed(rest) &&
          npl_header(rest)->tag == BOX_PARAMETER_BINDING;
          rest = ((NplParameterBinding *)npl_header(rest))->parent)
         nodes[index++] = rest;
@@ -187,7 +187,7 @@ NplVal npl_parameter_localize_chain(NplVal source, NplVal *cache,
 
     NplVal baseline = head_copy;
     for (uint32_t i = 0; i < binding_count &&
-         npl_is_ptr(baseline) &&
+         npl_is_boxed(baseline) &&
          npl_header(baseline)->tag == BOX_PARAMETER_BINDING; i++)
         baseline = ((NplParameterBinding *)npl_header(baseline))->parent;
     *baseline_out = baseline;

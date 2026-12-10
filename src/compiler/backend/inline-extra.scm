@@ -49,7 +49,7 @@
 (define (byte-element-address bv index)
   (let ((unboxed (new-tmp)) (base (new-tmp)) (address (new-tmp)))
     (func-line (string-append unboxed " =l sar " index ", 2"))
-    (func-line (string-append base " =l add " bv ", 15"))
+    (func-line (string-append base " =l add " bv ", 11"))
     (func-line (string-append address " =l add " base ", " unboxed))
     address))
 
