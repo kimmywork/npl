@@ -6,7 +6,7 @@
   (export make-draw-list draw-list? draw-list-reset!
           draw-list-bytes draw-list-length draw-list-replace!
           draw-clear! draw-quad! draw-glyph! draw-text! draw-text-line!
-          draw-icon! draw-path!
+          draw-icon! draw-path! draw-glass!
           draw-push-clip! draw-pop-clip!)
   (import (scheme base)
           (npl ui native))
@@ -16,8 +16,8 @@
     (define CMD-GLYPH 3)
     (define CMD-PUSH-CLIP 4)
     (define CMD-POP-CLIP 5)
-    (define CMD-ICON 7)
     (define CMD-PATH 8)
+    (define CMD-GLASS 9)
 
     (define-record-type <draw-list>
       (%make-draw-list buf len glyph-scratch path-scratch)
@@ -81,6 +81,68 @@
         (bv-set-u32-le! bv off CMD-POP-CLIP)
         (dl-len-set! dl (+ off 4))))
 
+    ;; Append n tessellated NplUiPathVertex records as one CMD_PATH.
+    (define (dl-append-path! dl scratch n)
+      (let* ((bytes (* n 16))
+             (off (dl-len dl)))
+        (dl-ensure! dl (+ 8 bytes))
+        (let ((bv (dl-buf dl)))
+          (bv-set-u32-le! bv off CMD-PATH)
+          (bv-set-u32-le! bv (+ off 4) n)
+          (bytevector-copy! bv (+ off 8) scratch 0 bytes)
+          (dl-len-set! dl (+ off 8 bytes)))))
+
+    (define (draw-path! dl cmds color-rgba stroke-width fill?)
+      (let loop ((scratch (dl-path-scratch dl)))
+        (let ((n (ui-path-tessellate cmds color-rgba stroke-width fill?
+                                     scratch)))
+          (if (< n 0)
+              (if (< (bytevector-length scratch) 4194304)
+                  (let ((bigger (make-bytevector (* 2 (bytevector-length scratch))
+                                                 0)))
+                    (dl-path-scratch-set! dl bigger)
+                    (loop bigger))
+                  (error "draw-path!: invalid command stream or path too large"))
+              (dl-append-path! dl scratch n)))))
+
+    ;; Vector icon from the embedded Lucide 24x24 set, stroked with round
+    ;; caps/joins through the path pipeline.  `stroke` is in icon units
+    ;; (2.0 = Lucide default).
+    (define (draw-icon! dl x y w h color-rgba icon-id stroke)
+      (let loop ((scratch (dl-path-scratch dl)))
+        (let ((n (ui-icon-emit icon-id x y w h color-rgba stroke scratch)))
+          (if (< n 0)
+              (if (< (bytevector-length scratch) 4194304)
+                  (let ((bigger (make-bytevector (* 2 (bytevector-length scratch))
+                                                 0)))
+                    (dl-path-scratch-set! dl bigger)
+                    (loop bigger))
+                  (error "draw-icon!: unknown icon id or icon too large"))
+              (dl-append-path! dl scratch n)))))
+
+    ;; 60-byte CMD_GLASS (4-byte op + 56-byte NplUiGlassWire).
+    (define (draw-glass! dl x y w h radius tint-rgba rim-rgba
+                         edge-width strength dispersion)
+      (dl-ensure! dl 60)
+      (let ((bv (dl-buf dl))
+            (off (dl-len dl)))
+        (bv-set-u32-le! bv off CMD-GLASS)
+        (bv-set-f32-le! bv (+ off 4) x)
+        (bv-set-f32-le! bv (+ off 8) y)
+        (bv-set-f32-le! bv (+ off 12) w)
+        (bv-set-f32-le! bv (+ off 16) h)
+        (bv-set-f32-le! bv (+ off 20) radius)
+        (bv-set-f32-le! bv (+ off 24) radius)
+        (bv-set-f32-le! bv (+ off 28) radius)
+        (bv-set-f32-le! bv (+ off 32) radius)
+        (bv-set-u32-le! bv (+ off 36) tint-rgba)
+        (bv-set-u32-le! bv (+ off 40) rim-rgba)
+        (bv-set-f32-le! bv (+ off 44) edge-width)
+        (bv-set-f32-le! bv (+ off 48) strength)
+        (bv-set-f32-le! bv (+ off 52) dispersion)
+        (bv-set-f32-le! bv (+ off 56) 0.0)
+        (dl-len-set! dl (+ off 60))))
+
     ;; Encode 68-byte CMD_QUAD (4-byte op + 64-byte NplUiQuadWire).
     (define (draw-quad! dl x y w h fill-rgba
                         . opt)
@@ -126,48 +188,6 @@
           (bv-set-f32-le! bv (+ off 60) shadow-ox)
           (bv-set-f32-le! bv (+ off 64) shadow-oy)
           (dl-len-set! dl (+ off 68)))))
-
-    ;; 52-byte CMD_ICON (4-byte op + 48-byte NplUiIconWire).
-    (define (draw-icon! dl x y w h color-rgba icon-id stroke)
-      (dl-ensure! dl 52)
-      (let ((bv (dl-buf dl))
-            (off (dl-len dl)))
-        (bv-set-u32-le! bv off CMD-ICON)
-        (bv-set-f32-le! bv (+ off 4) x)
-        (bv-set-f32-le! bv (+ off 8) y)
-        (bv-set-f32-le! bv (+ off 12) w)
-        (bv-set-f32-le! bv (+ off 16) h)
-        (bv-set-u32-le! bv (+ off 20) color-rgba)
-        (bv-set-i32-le! bv (+ off 24) icon-id)
-        (bv-set-f32-le! bv (+ off 28) stroke)
-        (bv-set-f32-le! bv (+ off 32) 0.0)
-        (bv-set-f32-le! bv (+ off 36) 0.0)
-        (bv-set-f32-le! bv (+ off 40) 0.0)
-        (bv-set-f32-le! bv (+ off 44) 0.0)
-        (bv-set-f32-le! bv (+ off 48) 0.0)
-        (dl-len-set! dl (+ off 52))))
-
-    ;; Tessellate path commands and encode CMD_PATH (op + count + vertices).
-    ;; Vertices are 16-byte NplUiPathVertex records produced by C.
-    (define (draw-path! dl cmds color-rgba stroke-width fill?)
-      (let loop ((scratch (dl-path-scratch dl)))
-        (let ((n (ui-path-tessellate cmds color-rgba stroke-width fill?
-                                     scratch)))
-          (if (< n 0)
-              (if (< (bytevector-length scratch) 4194304)
-                  (let ((bigger (make-bytevector (* 2 (bytevector-length scratch))
-                                                 0)))
-                    (dl-path-scratch-set! dl bigger)
-                    (loop bigger))
-                  (error "draw-path!: invalid command stream or path too large"))
-              (let* ((bytes (* n 16))
-                     (off (dl-len dl)))
-                (dl-ensure! dl (+ 8 bytes))
-                (let ((bv (dl-buf dl)))
-                  (bv-set-u32-le! bv off CMD-PATH)
-                  (bv-set-u32-le! bv (+ off 4) n)
-                  (bytevector-copy! bv (+ off 8) scratch 0 bytes)
-                  (dl-len-set! dl (+ off 8 bytes))))))))
 
     ;; Encode 52-byte CMD_GLYPH (4-byte op + 48-byte NplUiGlyphWire).
     (define (draw-glyph! dl x y w h u0 v0 u1 v1 color-rgba is-color)

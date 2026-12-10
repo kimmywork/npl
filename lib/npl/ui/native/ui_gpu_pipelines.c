@@ -215,55 +215,6 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx)
     wgpuPipelineLayoutRelease(pl);
     if (!ctx->glyph_pipeline) return -1;
 
-    /* Icon SDF pipeline */
-    {
-        WGPUBindGroupLayoutEntry icon_entries[2];
-        WGPUShaderModule icon_mod;
-        memset(icon_entries, 0, sizeof(icon_entries));
-        icon_entries[0].binding = 0;
-        icon_entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-        icon_entries[0].buffer.type = WGPUBufferBindingType_Uniform;
-        icon_entries[1].binding = 1;
-        icon_entries[1].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-        icon_entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
-        memset(&bgl_desc, 0, sizeof(bgl_desc));
-        bgl_desc.entryCount = 2;
-        bgl_desc.entries = icon_entries;
-        ctx->icon_bgl = wgpuDeviceCreateBindGroupLayout(ctx->device, &bgl_desc);
-        if (!ctx->icon_bgl) return -1;
-        memset(&pl_desc, 0, sizeof(pl_desc));
-        pl_desc.bindGroupLayoutCount = 1;
-        pl_desc.bindGroupLayouts = &ctx->icon_bgl;
-        pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
-        {
-            char *src = load_shader_override("icon_sdf.wgsl");
-            icon_mod = create_wgsl_module(ctx->device,
-                                          src ? src : NPL_UI_ICON_SDF_WGSL,
-                                          "npl_ui_icon_wgsl");
-            free(src);
-        }
-        memset(&frag, 0, sizeof(frag));
-        frag.module = icon_mod;
-        frag.entryPoint = wgpu_str("fs_main");
-        frag.targetCount = 1;
-        frag.targets = &color_target;
-        memset(&rp_desc, 0, sizeof(rp_desc));
-        rp_desc.label = wgpu_str("npl_ui_icon_pipeline");
-        rp_desc.layout = pl;
-        rp_desc.vertex.module = icon_mod;
-        rp_desc.vertex.entryPoint = wgpu_str("vs_main");
-        rp_desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-        rp_desc.primitive.frontFace = WGPUFrontFace_CCW;
-        rp_desc.primitive.cullMode = WGPUCullMode_None;
-        rp_desc.multisample.count = 1;
-        rp_desc.multisample.mask = ~0u;
-        rp_desc.fragment = &frag;
-        ctx->icon_pipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &rp_desc);
-        wgpuShaderModuleRelease(icon_mod);
-        wgpuPipelineLayoutRelease(pl);
-        if (!ctx->icon_pipeline) return -1;
-    }
-
     /* Path mesh pipeline (CPU-tessellated triangles with coverage ramp) */
     {
         WGPUBindGroupLayoutEntry path_entries[1];
@@ -330,6 +281,118 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx)
         wgpuShaderModuleRelease(path_mod);
         wgpuPipelineLayoutRelease(pl);
         if (!ctx->path_pipeline) return -1;
+    }
+
+    /* Generic texture + sampler bind group layout (blit / kawase). */
+    {
+        WGPUBindGroupLayoutEntry tex_entries[3];
+        WGPUBindGroupLayout tex_bgl;
+        WGPUShaderModule mod;
+        memset(tex_entries, 0, sizeof(tex_entries));
+        tex_entries[0].binding = 0;
+        tex_entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+        tex_entries[0].buffer.type = WGPUBufferBindingType_Uniform;
+        tex_entries[1].binding = 1;
+        tex_entries[1].visibility = WGPUShaderStage_Fragment;
+        tex_entries[1].texture.sampleType = WGPUTextureSampleType_Float;
+        tex_entries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
+        tex_entries[2].binding = 2;
+        tex_entries[2].visibility = WGPUShaderStage_Fragment;
+        tex_entries[2].sampler.type = WGPUSamplerBindingType_Filtering;
+        memset(&bgl_desc, 0, sizeof(bgl_desc));
+        bgl_desc.entryCount = 3;
+        bgl_desc.entries = tex_entries;
+        tex_bgl = wgpuDeviceCreateBindGroupLayout(ctx->device, &bgl_desc);
+        memset(&pl_desc, 0, sizeof(pl_desc));
+        pl_desc.bindGroupLayoutCount = 1;
+        pl_desc.bindGroupLayouts = &tex_bgl;
+        pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
+        memset(&frag, 0, sizeof(frag));
+        frag.entryPoint = wgpu_str("fs_main");
+        frag.targetCount = 1;
+        frag.targets = &color_target;
+        memset(&rp_desc, 0, sizeof(rp_desc));
+        rp_desc.layout = pl;
+        rp_desc.vertex.entryPoint = wgpu_str("vs_main");
+        rp_desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        rp_desc.primitive.cullMode = WGPUCullMode_None;
+        rp_desc.multisample.count = 1;
+        rp_desc.multisample.mask = ~0u;
+        rp_desc.fragment = &frag;
+        ctx->blit_bgl = tex_bgl;
+        ctx->kawase_bgl = wgpuDeviceCreateBindGroupLayout(ctx->device, &bgl_desc);
+        if (!ctx->kawase_bgl) { wgpuPipelineLayoutRelease(pl); return -1; }
+
+        {
+            char *src = load_shader_override("blit.wgsl");
+            mod = create_wgsl_module(ctx->device, src ? src : NPL_UI_BLIT_WGSL,
+                                     "npl_ui_blit_wgsl");
+            free(src);
+        }
+        frag.module = mod;
+        rp_desc.label = wgpu_str("npl_ui_blit_pipeline");
+        rp_desc.vertex.module = mod;
+        ctx->blit_pipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &rp_desc);
+        wgpuShaderModuleRelease(mod);
+        if (!ctx->blit_pipeline) { wgpuPipelineLayoutRelease(pl); return -1; }
+
+        wgpuPipelineLayoutRelease(pl);
+        pl_desc.bindGroupLayouts = &ctx->kawase_bgl;
+        pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
+        {
+            char *src = load_shader_override("kawase.wgsl");
+            mod = create_wgsl_module(ctx->device, src ? src : NPL_UI_KAWASE_WGSL,
+                                     "npl_ui_kawase_wgsl");
+            free(src);
+        }
+        frag.module = mod;
+        rp_desc.layout = pl;
+        rp_desc.label = wgpu_str("npl_ui_kawase_pipeline");
+        rp_desc.vertex.module = mod;
+        ctx->kawase_pipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &rp_desc);
+        wgpuShaderModuleRelease(mod);
+        wgpuPipelineLayoutRelease(pl);
+        if (!ctx->kawase_pipeline) return -1;
+
+        {
+            WGPUBindGroupLayoutEntry glass_entries[4];
+            WGPUShaderModule gmod;
+            char *src = load_shader_override("glass.wgsl");
+            gmod = create_wgsl_module(ctx->device, src ? src : NPL_UI_GLASS_WGSL,
+                                      "npl_ui_glass_wgsl");
+            free(src);
+            memset(glass_entries, 0, sizeof(glass_entries));
+            glass_entries[0].binding = 0;
+            glass_entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+            glass_entries[0].buffer.type = WGPUBufferBindingType_Uniform;
+            glass_entries[1].binding = 1;
+            glass_entries[1].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+            glass_entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+            glass_entries[2].binding = 2;
+            glass_entries[2].visibility = WGPUShaderStage_Fragment;
+            glass_entries[2].texture.sampleType = WGPUTextureSampleType_Float;
+            glass_entries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+            glass_entries[3].binding = 3;
+            glass_entries[3].visibility = WGPUShaderStage_Fragment;
+            glass_entries[3].sampler.type = WGPUSamplerBindingType_Filtering;
+            memset(&bgl_desc, 0, sizeof(bgl_desc));
+            bgl_desc.entryCount = 4;
+            bgl_desc.entries = glass_entries;
+            ctx->glass_bgl = wgpuDeviceCreateBindGroupLayout(ctx->device, &bgl_desc);
+            if (!ctx->glass_bgl) { wgpuShaderModuleRelease(gmod); return -1; }
+            memset(&pl_desc, 0, sizeof(pl_desc));
+            pl_desc.bindGroupLayoutCount = 1;
+            pl_desc.bindGroupLayouts = &ctx->glass_bgl;
+            pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
+            frag.module = gmod;
+            rp_desc.layout = pl;
+            rp_desc.label = wgpu_str("npl_ui_glass_pipeline");
+            rp_desc.vertex.module = gmod;
+            ctx->glass_pipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &rp_desc);
+            wgpuShaderModuleRelease(gmod);
+            wgpuPipelineLayoutRelease(pl);
+            if (!ctx->glass_pipeline) return -1;
+        }
     }
 
     memset(&samp_desc, 0, sizeof(samp_desc));

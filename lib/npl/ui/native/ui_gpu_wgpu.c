@@ -147,13 +147,21 @@ static void wgpu_destroy_ctx(NplUiGpuContext *ctx)
     free(ctx->quads);
     free(ctx->glyphs);
     free(ctx->batches);
-    free(ctx->icons);
     free(ctx->paths);
+    free(ctx->glasses);
     if (ctx->quad_buf) wgpuBufferRelease(ctx->quad_buf);
     if (ctx->glyph_buf) wgpuBufferRelease(ctx->glyph_buf);
-    if (ctx->icon_buf) wgpuBufferRelease(ctx->icon_buf);
     if (ctx->path_buf) wgpuBufferRelease(ctx->path_buf);
+    if (ctx->glass_buf) wgpuBufferRelease(ctx->glass_buf);
+    if (ctx->blur_param_buf) wgpuBufferRelease(ctx->blur_param_buf);
     if (ctx->uniform_buf) wgpuBufferRelease(ctx->uniform_buf);
+    if (ctx->blur_sampler) wgpuSamplerRelease(ctx->blur_sampler);
+    if (ctx->scene_view) wgpuTextureViewRelease(ctx->scene_view);
+    if (ctx->scene_tex) wgpuTextureRelease(ctx->scene_tex);
+    for (int bi = 0; bi < 3; bi++) {
+        if (ctx->blur_view[bi]) wgpuTextureViewRelease(ctx->blur_view[bi]);
+        if (ctx->blur_tex[bi]) wgpuTextureRelease(ctx->blur_tex[bi]);
+    }
     if (ctx->atlas_sampler) wgpuSamplerRelease(ctx->atlas_sampler);
     if (ctx->atlas_view) wgpuTextureViewRelease(ctx->atlas_view);
     if (ctx->atlas_tex) wgpuTextureRelease(ctx->atlas_tex);
@@ -161,12 +169,16 @@ static void wgpu_destroy_ctx(NplUiGpuContext *ctx)
     if (ctx->offscreen_tex) wgpuTextureRelease(ctx->offscreen_tex);
     if (ctx->quad_pipeline) wgpuRenderPipelineRelease(ctx->quad_pipeline);
     if (ctx->glyph_pipeline) wgpuRenderPipelineRelease(ctx->glyph_pipeline);
-    if (ctx->icon_pipeline) wgpuRenderPipelineRelease(ctx->icon_pipeline);
     if (ctx->path_pipeline) wgpuRenderPipelineRelease(ctx->path_pipeline);
+    if (ctx->blit_pipeline) wgpuRenderPipelineRelease(ctx->blit_pipeline);
+    if (ctx->kawase_pipeline) wgpuRenderPipelineRelease(ctx->kawase_pipeline);
+    if (ctx->glass_pipeline) wgpuRenderPipelineRelease(ctx->glass_pipeline);
     if (ctx->quad_bgl) wgpuBindGroupLayoutRelease(ctx->quad_bgl);
     if (ctx->glyph_bgl) wgpuBindGroupLayoutRelease(ctx->glyph_bgl);
-    if (ctx->icon_bgl) wgpuBindGroupLayoutRelease(ctx->icon_bgl);
     if (ctx->path_bgl) wgpuBindGroupLayoutRelease(ctx->path_bgl);
+    if (ctx->blit_bgl) wgpuBindGroupLayoutRelease(ctx->blit_bgl);
+    if (ctx->kawase_bgl) wgpuBindGroupLayoutRelease(ctx->kawase_bgl);
+    if (ctx->glass_bgl) wgpuBindGroupLayoutRelease(ctx->glass_bgl);
     if (ctx->queue) wgpuQueueRelease(ctx->queue);
     if (ctx->device) wgpuDeviceRelease(ctx->device);
     if (ctx->adapter) wgpuAdapterRelease(ctx->adapter);
@@ -356,9 +368,10 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
     WGPURenderPassEncoder pass;
     WGPUBindGroup quad_bg = NULL;
     WGPUBindGroup glyph_bg = NULL;
-    WGPUBindGroup icon_bg = NULL;
     WGPUBindGroup path_bg = NULL;
     WGPUCommandBuffer cmd_buf;
+    WGPUTextureView scene_view = NULL;
+    int use_glass;
     size_t i;
 
     if (!ctx) return -1;
@@ -423,32 +436,6 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
         glyph_bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
     }
 
-    if (ctx->icons_len > 0) {
-        size_t bytes = ctx->icons_len * sizeof(WgpuIconInstance);
-        WGPUBindGroupEntry entries[2];
-        WGPUBindGroupDescriptor bgd;
-        if (npl_ui_gpu_ensure_buffer(ctx->device, &ctx->icon_buf, &ctx->icon_buf_cap,
-                              bytes, WGPUBufferUsage_Storage,
-                              "npl_ui_icons") != 0) {
-            if (quad_bg) wgpuBindGroupRelease(quad_bg);
-            if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
-            return -1;
-        }
-        wgpuQueueWriteBuffer(ctx->queue, ctx->icon_buf, 0, ctx->icons, bytes);
-        memset(entries, 0, sizeof(entries));
-        entries[0].binding = 0;
-        entries[0].buffer = ctx->uniform_buf;
-        entries[0].size = sizeof(WgpuUniforms);
-        entries[1].binding = 1;
-        entries[1].buffer = ctx->icon_buf;
-        entries[1].size = bytes;
-        memset(&bgd, 0, sizeof(bgd));
-        bgd.layout = ctx->icon_bgl;
-        bgd.entryCount = 2;
-        bgd.entries = entries;
-        icon_bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
-    }
-
     if (ctx->paths_len > 0) {
         size_t bytes = ctx->paths_len * sizeof(WgpuPathVertex);
         WGPUBindGroupEntry entries[1];
@@ -458,7 +445,6 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
                               "npl_ui_paths") != 0) {
             if (quad_bg) wgpuBindGroupRelease(quad_bg);
             if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
-            if (icon_bg) wgpuBindGroupRelease(icon_bg);
             return -1;
         }
         wgpuQueueWriteBuffer(ctx->queue, ctx->path_buf, 0, ctx->paths, bytes);
@@ -482,7 +468,6 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
             configure_surface(ctx, ctx->width, ctx->height);
             if (quad_bg) wgpuBindGroupRelease(quad_bg);
             if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
-            if (icon_bg) wgpuBindGroupRelease(icon_bg);
             if (path_bg) wgpuBindGroupRelease(path_bg);
             return 0;
         }
@@ -491,9 +476,24 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
         target_view = ctx->offscreen_view;
     }
 
+    use_glass = ctx->glasses_len > 0;
+    if (use_glass) {
+        if (npl_ui_gpu_glass_ensure(ctx, ctx->width, ctx->height) != 0) {
+            if (ctx->surface) {
+                wgpuTextureViewRelease(target_view);
+                wgpuTextureRelease(surf_tex.texture);
+            }
+            if (quad_bg) wgpuBindGroupRelease(quad_bg);
+            if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
+            if (path_bg) wgpuBindGroupRelease(path_bg);
+            return -1;
+        }
+        scene_view = ctx->scene_view;
+    }
+
     enc = wgpuDeviceCreateCommandEncoder(ctx->device, NULL);
     memset(&color_att, 0, sizeof(color_att));
-    color_att.view = target_view;
+    color_att.view = use_glass ? scene_view : target_view;
     color_att.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
     color_att.loadOp = WGPULoadOp_Clear;
     color_att.storeOp = WGPUStoreOp_Store;
@@ -517,11 +517,7 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
             wgpuRenderPassEncoderSetPipeline(pass, ctx->glyph_pipeline);
             wgpuRenderPassEncoderSetBindGroup(pass, 0, glyph_bg, 0, NULL);
             wgpuRenderPassEncoderDraw(pass, 6, b.count, 0, b.first);
-        } else if (b.kind == 2 && icon_bg) {
-            wgpuRenderPassEncoderSetPipeline(pass, ctx->icon_pipeline);
-            wgpuRenderPassEncoderSetBindGroup(pass, 0, icon_bg, 0, NULL);
-            wgpuRenderPassEncoderDraw(pass, 6, b.count, 0, b.first);
-        } else if (b.kind == 3 && path_bg) {
+        } else if (b.kind == 2 && path_bg) {
             wgpuRenderPassEncoderSetPipeline(pass, ctx->path_pipeline);
             wgpuRenderPassEncoderSetBindGroup(pass, 0, path_bg, 0, NULL);
             wgpuRenderPassEncoderSetVertexBuffer(pass, 0, ctx->path_buf, 0,
@@ -531,6 +527,20 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
     }
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
+
+    if (use_glass) {
+        if (npl_ui_gpu_glass_composite(ctx, enc, target_view, clear_rgba) != 0) {
+            wgpuCommandEncoderRelease(enc);
+            if (ctx->surface) {
+                wgpuTextureViewRelease(target_view);
+                wgpuTextureRelease(surf_tex.texture);
+            }
+            if (quad_bg) wgpuBindGroupRelease(quad_bg);
+            if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
+            if (path_bg) wgpuBindGroupRelease(path_bg);
+            return -1;
+        }
+    }
 
     cmd_buf = wgpuCommandEncoderFinish(enc, NULL);
     wgpuCommandEncoderRelease(enc);
@@ -547,7 +557,6 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
 
     if (quad_bg) wgpuBindGroupRelease(quad_bg);
     if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
-    if (icon_bg) wgpuBindGroupRelease(icon_bg);
     if (path_bg) wgpuBindGroupRelease(path_bg);
     return 0;
 }

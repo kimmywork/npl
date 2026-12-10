@@ -89,7 +89,6 @@ typedef struct {
  *   CMD_PUSH_CLIP (4): [x, y, w, h] (4 x f32 = 16 bytes)
  *   CMD_POP_CLIP  (5): (0 bytes)
  *   CMD_IMAGE     (6): NplUiImageCmd (48 bytes)
- *   CMD_ICON      (7): NplUiIconWire (48 bytes)
  *   CMD_PATH      (8): [vertex_count: u32] + vertex_count * NplUiPathVertex
  */
 typedef enum {
@@ -99,8 +98,8 @@ typedef enum {
     NPL_UI_CMD_PUSH_CLIP = 4,
     NPL_UI_CMD_POP_CLIP = 5,
     NPL_UI_CMD_IMAGE = 6,
-    NPL_UI_CMD_ICON = 7,
-    NPL_UI_CMD_PATH = 8
+    NPL_UI_CMD_PATH = 8,
+    NPL_UI_CMD_GLASS = 9
 } NplUiDrawCmdOp;
 
 /* CPU-tessellated path vertex (16 bytes).  `coverage` is the antialiasing
@@ -124,6 +123,12 @@ enum {
 int npl_ui_path_build(const uint8_t *cmds, size_t len,
                       uint32_t color, float stroke_width, int fill,
                       uint8_t *out, size_t out_cap, uint32_t *out_count);
+
+/* Tessellate a Lucide icon into path vertices scaled to the given box.
+ * `stroke` is in the icon's 24-unit space (2.0 is the Lucide default). */
+int npl_ui_icon_build(int32_t icon_id, float x, float y, float w, float h,
+                      uint32_t color, float stroke, uint8_t *out,
+                      size_t out_cap, uint32_t *out_count);
 
 /* 80-byte instanced SDF quad payload (matches WGSL storage/vertex struct). */
 typedef struct {
@@ -164,15 +169,17 @@ typedef struct {
     uint32_t pad1;
 } NplUiGlyphWire;
 
-/* Wire payload for CMD_ICON (48 bytes). */
+/* Wire payload for CMD_GLASS (56 bytes; clip rect comes from clip stack). */
 typedef struct {
     float x, y, w, h;
-    uint32_t color_rgba;
-    int32_t icon_id;
-    float stroke;
+    float r0, r1, r2, r3;
+    uint32_t tint_rgba;
+    uint32_t rim_rgba;
+    float edge_width;   /* rim/refraction band width in logical px */
+    float strength;     /* 0..1 refraction strength */
+    float dispersion;   /* 0..1 chromatic dispersion */
     float pad;
-    float clip_x, clip_y, clip_w, clip_h;
-} NplUiIconWire;
+} NplUiGlassWire;
 
 /* Wire payload for CMD_IMAGE (48 bytes). */
 typedef struct {

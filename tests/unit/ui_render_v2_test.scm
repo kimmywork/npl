@@ -64,7 +64,7 @@
     (check "rounded center is filled" (> (cadr center) 150)))
   (ui-window-destroy hnd))
 
-;; 3. SDF icons produce antialiased non-empty marks.
+;; 3. Vector icons produce antialiased non-empty marks.
 (let* ((w 200) (h 80)
        (dl (make-draw-list 65536))
        (hnd (ui-headless-create w h))

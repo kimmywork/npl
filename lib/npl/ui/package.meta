@@ -10,6 +10,7 @@
               "native/ui_gpu_wgpu.c"
               "native/ui_gpu_pipelines.c"
               "native/ui_gpu_cmds.c"
+              "native/ui_gpu_glass.c"
               "native/ui_layout.c"
               "native/ui_scene.c"
               "native/ui_text.c"
@@ -67,6 +68,7 @@
       (ui-text-shape "npl_ui_text_shape" 8)
       (ui-text-begin-frame "npl_ui_text_begin_frame" 1)
       (ui-path-tessellate "npl_ui_path_tessellate" 5)
+      (ui-icon-emit "npl_ui_icon_emit" 8)
       (ui-f32-bits "npl_ui_f32_bits" 1)
       (ui-bits-f32 "npl_ui_bits_f32" 1)))
   (platforms (or darwin linux windows))

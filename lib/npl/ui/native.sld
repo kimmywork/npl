@@ -11,7 +11,7 @@
           ui-frame-submit ui-headless-readback
           ui-clipboard-get ui-clipboard-set
           ui-layout-compute ui-text-measure ui-text-shape ui-text-begin-frame
-          ui-path-tessellate ui-scale-factor
+          ui-path-tessellate ui-icon-emit ui-scale-factor
           ui-scene-node-create ui-scene-node-set-layout
           ui-scene-node-set-meta ui-scene-node-set-style
           ui-scene-node-set-text ui-scene-node-set-custom-draw
@@ -240,6 +240,10 @@
                                           (width real) (fill fixnum)
                                           (out bytevector))
          fixnum "npl_ui_path_tessellate")
+       (define-c-primitive (icon-emit-raw (id fixnum) (x real) (y real)
+                                          (w real) (h real) (color fixnum)
+                                          (stroke real) (out bytevector))
+         fixnum "npl_ui_icon_emit")
        (define-c-primitive (f32-bits-raw (x real))
          fixnum "npl_ui_f32_bits")
        (define-c-primitive (bits-f32-raw (u fixnum))
@@ -286,6 +290,7 @@
        (define text-shape-raw #f)
        (define text-begin-raw #f)
        (define path-tess-raw #f)
+       (define icon-emit-raw #f)
        (define f32-bits-raw #f)
        (define bits-f32-raw #f)
 
@@ -337,6 +342,7 @@
                            (set! text-shape-raw (ffi-procedure "npl_ui_text_shape" 8))
                            (set! text-begin-raw (ffi-procedure "npl_ui_text_begin_frame" 1))
                            (set! path-tess-raw (ffi-procedure "npl_ui_path_tessellate" 5))
+                           (set! icon-emit-raw (ffi-procedure "npl_ui_icon_emit" 8))
                            (set! f32-bits-raw (ffi-procedure "npl_ui_f32_bits" 1))
                            (set! bits-f32-raw (ffi-procedure "npl_ui_bits_f32" 1))
                            (set! loaded? (and win-create-raw headless-create-raw
@@ -351,7 +357,7 @@
                                               scene-layout-raw scene-simulate-resize-raw
                                               scene-hit-test-raw scene-tick-raw
                                               text-measure-raw text-shape-raw
-                                              path-tess-raw #t))
+                                              path-tess-raw icon-emit-raw #t))
                            loaded?))))))))))
 
   (begin
@@ -432,6 +438,11 @@
     (define (ui-path-tessellate cmds color-rgba stroke-width fill? out-bv)
       (require-ui-native!)
       (path-tess-raw cmds color-rgba stroke-width (if fill? 1 0) out-bv))
+
+    ;; Tessellate a Lucide icon id into path vertices for the given box.
+    (define (ui-icon-emit icon-id x y w h color-rgba stroke out-bv)
+      (require-ui-native!)
+      (icon-emit-raw icon-id x y w h color-rgba stroke out-bv))
 
     (define (ui-scene-node-create id kind)
       (require-ui-native!)

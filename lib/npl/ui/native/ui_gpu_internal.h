@@ -32,15 +32,6 @@ typedef struct {
 } WgpuGlyphInstance;
 
 typedef struct {
-    float x, y, w, h;
-    uint32_t color_rgba;
-    int32_t icon_id;
-    float stroke;
-    float pad;
-    float clip_x, clip_y, clip_w, clip_h;
-} WgpuIconInstance;
-
-typedef struct {
     float x, y;
     float coverage;
     uint32_t rgba;
@@ -48,7 +39,16 @@ typedef struct {
 } WgpuPathVertex;
 
 typedef struct {
-    int kind; /* 0 = quad, 1 = glyph, 2 = icon, 3 = path */
+    float rect[4];
+    float radii[4];
+    float tint[4];
+    float rim[4];
+    float params[4];
+    float clip[4];
+} WgpuGlassInstance;
+
+typedef struct {
+    int kind; /* 0 = quad, 1 = glyph, 2 = path */
     uint32_t first;
     uint32_t count;
 } WgpuBatch;
@@ -73,10 +73,14 @@ struct NplUiGpuContext {
     WGPURenderPipeline quad_pipeline;
     WGPUBindGroupLayout glyph_bgl;
     WGPURenderPipeline glyph_pipeline;
-    WGPUBindGroupLayout icon_bgl;
-    WGPURenderPipeline icon_pipeline;
     WGPUBindGroupLayout path_bgl;
     WGPURenderPipeline path_pipeline;
+    WGPUBindGroupLayout blit_bgl;
+    WGPURenderPipeline blit_pipeline;
+    WGPUBindGroupLayout kawase_bgl;
+    WGPURenderPipeline kawase_pipeline;
+    WGPUBindGroupLayout glass_bgl;
+    WGPURenderPipeline glass_pipeline;
 
     /* Reusable GPU buffers */
     WGPUBuffer uniform_buf;
@@ -84,10 +88,12 @@ struct NplUiGpuContext {
     size_t quad_buf_cap;
     WGPUBuffer glyph_buf;
     size_t glyph_buf_cap;
-    WGPUBuffer icon_buf;
-    size_t icon_buf_cap;
     WGPUBuffer path_buf;
     size_t path_buf_cap;
+    WGPUBuffer glass_buf;
+    size_t glass_buf_cap;
+    WGPUBuffer blur_param_buf;
+    size_t blur_param_cap;
 
     /* Glyph atlas texture & sampler */
     WGPUTexture atlas_tex;
@@ -105,13 +111,24 @@ struct NplUiGpuContext {
     size_t glyphs_len;
     size_t glyphs_cap;
 
-    WgpuIconInstance *icons;
-    size_t icons_len;
-    size_t icons_cap;
-
     WgpuPathVertex *paths;
     size_t paths_len;
     size_t paths_cap;
+
+    WgpuGlassInstance *glasses;
+    size_t glasses_len;
+    size_t glasses_cap;
+
+    /* Offscreen scene + Kawase blur pyramid, created when glass is used. */
+    WGPUTexture scene_tex;
+    WGPUTextureView scene_view;
+    uint32_t scene_w;
+    uint32_t scene_h;
+    WGPUTexture blur_tex[3];
+    WGPUTextureView blur_view[3];
+    uint32_t blur_w[3];
+    uint32_t blur_h[3];
+    WGPUSampler blur_sampler;
 
     WgpuBatch *batches;
     size_t batches_len;
@@ -130,6 +147,10 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx);
 int npl_ui_gpu_ensure_atlas(NplUiGpuContext *ctx, uint32_t w, uint32_t h);
 int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
                                size_t len, float clear_rgba[4]);
+int npl_ui_gpu_glass_ensure(NplUiGpuContext *ctx, uint32_t w, uint32_t h);
+int npl_ui_gpu_glass_composite(NplUiGpuContext *ctx, WGPUCommandEncoder enc,
+                               WGPUTextureView target_view,
+                               const float clear_rgba[4]);
 int npl_ui_gpu_ensure_buffer(WGPUDevice device, WGPUBuffer *buf,
                              size_t *cap, size_t needed, WGPUBufferUsage usage,
                              const char *label);

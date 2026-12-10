@@ -71,7 +71,7 @@
 
 1. **WGSL 组织**：拆分为 `shaders/common.wgsl`、`quad.wgsl`、`glyph.wgsl`、`icon_sdf.wgsl`；`cmake/embed_shaders.cmake` 在构建期生成 `generated/ui_shaders_embedded.h`。设置 `NPL_UI_SHADER_DIR` 时优先读取磁盘 shader（开发期覆盖），无效文件回退内嵌版本；完整热重载 Pipeline API 留到 B2 动态 Material。
 2. **Premultiplied Alpha**：Quad/Glyph/Icon fragment 输出 premultiplied RGB，BlendState 改为 `One / OneMinusSrcAlpha`。阴影、边框、文字边缘在透明底上不再发黑。
-3. **SDF 图标**：新增 `CMD_ICON` + `NplUiIconWire`、独立 `icon_sdf.wgsl` 管线与 `draw-icon!`，实现 24 个矢量图标（chevron/check/plus/minus/x/search/sliders/folder/file/sun/moon/undo/redo/save/info/alert/check-circle 等）。
+3. **SDF 图标（已被 B2 Lucide 替换）**：新增 `CMD_ICON` + `NplUiIconWire`、独立 `icon_sdf.wgsl` 管线与 `draw-icon!`，实现 24 个手绘矢量图标；B2 起 `draw-icon!` 改用 Lucide 路径，SDF 管线删除。
 4. **文本 v2**：字体族参数（sans/mono）进入 measure/shape/style/atlas key；macOS 使用系统 fixed-pitch 字体，Windows 用 Consolas，Linux 加载 monospace face；文本区默认 mono；Glyph 增加 gamma 1.45 补偿。HiDPI scale、2048 atlas、帧起始重置沿用 Stage 0。
 5. **验收**：新增 `tests/unit/ui_render_v2_test.scm`：遮挡保序、圆角透明、check/chevron/x-close SDF 像素、Mono 等宽测量；macOS/Linux nplc/npli 全绿。
 6. **未纳入本阶段**：Quad v2 的 highlight/ring/gradient angle、SDF 图标接入组件库（D）、动态 WGSL Material 与完整热重载（B2）。
@@ -81,7 +81,9 @@
 1. **2D Path 管线（已完成）**：新增 `ui_path.c`（自适应二次/三次贝塞尔细分、圆弧展开、Earcut 风格耳切填充、1px 外扩羽化边、三带描边与圆形连接/端点），`CMD_PATH` 按 16 字节顶点上传，`path.wgsl` 独立 `TriangleList` 管线，`(npl ui path)` 提供 `make-path`/`path-move-to!`/`path-line-to!`/`path-quad-to!`/`path-cubic-to!`/`path-arc!`/`path-close!`，`draw-path!` 完成命令流→顶点→DrawCmd 编码。
 2. **GPU 后端拆分**：`ui_gpu_wgpu.c` 拆出 `ui_gpu_internal.h`、`ui_gpu_pipelines.c`（WGSL 加载与管线）、`ui_gpu_cmds.c`（DrawCmd 解析与缓冲增长），单文件回到 700 行以内。
 3. **验收**：新增 `tests/unit/ui_path_test.scm`：五角星填充/外部透明、三次贝塞尔描边、半圆弧、亚像素羽化 alpha、建造器命令与重置；macOS `nplc` 全绿。Linux 与 B2 其余管线随后统一验证。
-4. **未完成**：Kawase LiquidGlass 多 Pass、动态 WGSL Material API、`(canvas ...)` Painter 接入。
+4. **Kawase LiquidGlass（已完成首版）**：新增 `CMD_GLASS` 与 `draw-glass!`；存在玻璃节点时先把场景渲染到 `scene_tex`，经 scene→1/2→1/4→1/8 三级 Kawase down + 两级 up 得到模糊背景，再 blit 到目标并绘制玻璃四边形。`glass.wgsl` 按圆角 SDF 梯度做边缘折射 UV 偏移、RGB 色散、glass tint、菲涅尔 rim 与 dither。验收 `ui_glass_test.scm` 覆盖模糊混色、rim 亮度与面板外保色。
+5. **Lucide 矢量图标（替换手绘 SDF）**：引入 Lucide 1.89.0 的 24 个图标（ISC/MIT，`native/icons/LICENSE.lucide`），`tools/icons/gen_lucide_icons.py` 将 SVG path/circle 转成 24x24 命令表 `ui_lucide_icons.h`；`draw-icon!` 改走 `ui-icon-emit` + Path 管线，圆头圆角描边，默认 stroke 2（图标单位）。删除了 `CMD_ICON`/`icon_sdf.wgsl`/SDF 管线和手绘图形。验收 `ui_icons_test.scm`：24 个图标像素非空、plus/minus 与 chevron 上下方向、未知 id 快速失败。
+6. **未完成**：动态 WGSL Material API、`(canvas ...)` Painter 接入、Path/Glass 与组件库样式联动。
 
 ---
 

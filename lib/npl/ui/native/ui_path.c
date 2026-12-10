@@ -17,6 +17,7 @@
  */
 
 #include "ui_internal.h"
+#include "ui_lucide_icons.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -409,9 +410,13 @@ static void stroke_contour(PathOut *out, const PathContour *c, float width,
     }
 }
 
-int npl_ui_path_build(const uint8_t *cmds, size_t len,
-                      uint32_t color, float stroke_width, int fill,
-                      uint8_t *out, size_t out_cap, uint32_t *out_count)
+typedef struct {
+    float sx, sy, ox, oy;
+} PathXf;
+
+static int path_build_xf(const uint8_t *cmds, size_t len, PathXf xf,
+                         uint32_t color, float stroke_width, int fill,
+                         uint8_t *out, size_t out_cap, uint32_t *out_count)
 {
     PathBuilder b;
     PathOut vo;
@@ -420,38 +425,40 @@ int npl_ui_path_build(const uint8_t *cmds, size_t len,
     if (!cmds || !out || !out_count || len % 4 != 0) return -1;
     memset(&b, 0, sizeof(b));
     memset(&vo, 0, sizeof(vo));
+#define PX(k) (xf.sx * read_f32(cmds + pos + (k)) + xf.ox)
+#define PY(k) (xf.sy * read_f32(cmds + pos + (k)) + xf.oy)
     while (pos + 4 <= len) {
         uint32_t op = read_u32(cmds + pos);
         pos += 4;
         if (op == NPL_UI_PATH_MOVE) {
             if (pos + 8 > len) break;
-            b.cur.x = read_f32(cmds + pos);
-            b.cur.y = read_f32(cmds + pos + 4);
+            b.cur.x = PX(0);
+            b.cur.y = PY(4);
             pos += 8;
             b.have_cur = 1;
             if (!builder_new_contour(&b)) { vo.failed = 1; break; }
             contour_push(&b.contours[b.len - 1], b.cur.x, b.cur.y);
         } else if (op == NPL_UI_PATH_LINE) {
             if (pos + 8 > len) break;
-            b.cur.x = read_f32(cmds + pos);
-            b.cur.y = read_f32(cmds + pos + 4);
+            b.cur.x = PX(0);
+            b.cur.y = PY(4);
             pos += 8;
             if (b.len == 0) { vo.failed = 1; break; }
             contour_push(&b.contours[b.len - 1], b.cur.x, b.cur.y);
         } else if (op == NPL_UI_PATH_QUAD) {
             PathPoint c, d;
             if (pos + 16 > len || b.len == 0) break;
-            c.x = read_f32(cmds + pos); c.y = read_f32(cmds + pos + 4);
-            d.x = read_f32(cmds + pos + 8); d.y = read_f32(cmds + pos + 12);
+            c.x = PX(0); c.y = PY(4);
+            d.x = PX(8); d.y = PY(12);
             pos += 16;
             flatten_quad_rec(&b.contours[b.len - 1], b.cur, c, d, 0);
             b.cur = d;
         } else if (op == NPL_UI_PATH_CUBIC) {
             PathPoint c, d, e;
             if (pos + 24 > len || b.len == 0) break;
-            c.x = read_f32(cmds + pos); c.y = read_f32(cmds + pos + 4);
-            d.x = read_f32(cmds + pos + 8); d.y = read_f32(cmds + pos + 12);
-            e.x = read_f32(cmds + pos + 16); e.y = read_f32(cmds + pos + 20);
+            c.x = PX(0); c.y = PY(4);
+            d.x = PX(8); d.y = PY(12);
+            e.x = PX(16); e.y = PY(20);
             pos += 24;
             flatten_cubic_rec(&b.contours[b.len - 1], b.cur, c, d, e, 0);
             b.cur = e;
@@ -461,9 +468,9 @@ int npl_ui_path_build(const uint8_t *cmds, size_t len,
             PathPoint center;
             float radius, a0, a1;
             if (pos + 20 > len) break;
-            center.x = read_f32(cmds + pos);
-            center.y = read_f32(cmds + pos + 4);
-            radius = read_f32(cmds + pos + 8);
+            center.x = PX(0);
+            center.y = PY(4);
+            radius = read_f32(cmds + pos + 8) * xf.sx;
             a0 = read_f32(cmds + pos + 12);
             a1 = read_f32(cmds + pos + 16);
             pos += 20;
@@ -480,6 +487,8 @@ int npl_ui_path_build(const uint8_t *cmds, size_t len,
             break;
         }
     }
+#undef PX
+#undef PY
     for (i = 0; i < b.len; i++) {
         if (fill) fill_contour(&vo, &b.contours[i], color);
         if (fill) fill_feather(&vo, &b.contours[i], color);
@@ -499,4 +508,37 @@ int npl_ui_path_build(const uint8_t *cmds, size_t len,
     *out_count = (uint32_t)vo.len;
     free(vo.v);
     return 0;
+}
+
+int npl_ui_path_build(const uint8_t *cmds, size_t len,
+                      uint32_t color, float stroke_width, int fill,
+                      uint8_t *out, size_t out_cap, uint32_t *out_count)
+{
+    PathXf xf = {1.0f, 1.0f, 0.0f, 0.0f};
+    return path_build_xf(cmds, len, xf, color, stroke_width, fill,
+                         out, out_cap, out_count);
+}
+
+int npl_ui_icon_build(int32_t icon_id, float x, float y, float w, float h,
+                      uint32_t color, float stroke, uint8_t *out,
+                      size_t out_cap, uint32_t *out_count)
+{
+    PathXf xf;
+    float scale;
+    size_t i;
+    if (!out || !out_count || icon_id < 0 || icon_id >= NPL_UI_ICON_COUNT ||
+        w <= 0.0f || h <= 0.0f) {
+        return -1;
+    }
+    scale = (w < h ? w : h) / 24.0f;
+    xf.sx = scale;
+    xf.sy = scale;
+    xf.ox = x + (w - 24.0f * scale) * 0.5f;
+    xf.oy = y + (h - 24.0f * scale) * 0.5f;
+    /* Path data is 1/4 the size of the output buffer in uint32 entries;
+     * npl_ui_path_build re-checks the byte capacity. */
+    i = (size_t)npl_ui_icon_table[icon_id].count;
+    return path_build_xf((const uint8_t *)npl_ui_icon_table[icon_id].cmds,
+                         i * sizeof(uint32_t), xf, color, stroke * scale, 0,
+                         out, out_cap, out_count);
 }

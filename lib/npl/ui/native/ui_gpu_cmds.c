@@ -8,6 +8,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void unpack_rgba(float out[4], uint32_t c)
+{
+    out[0] = (float)((c >> 24) & 255u) / 255.0f;
+    out[1] = (float)((c >> 16) & 255u) / 255.0f;
+    out[2] = (float)((c >> 8) & 255u) / 255.0f;
+    out[3] = (float)(c & 255u) / 255.0f;
+}
+
 static int push_batch(NplUiGpuContext *ctx, int kind, uint32_t idx)
 {
     if (ctx->batches_len > 0 &&
@@ -40,8 +48,8 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
 
     ctx->quads_len = 0;
     ctx->glyphs_len = 0;
-    ctx->icons_len = 0;
     ctx->paths_len = 0;
+    ctx->glasses_len = 0;
     ctx->batches_len = 0;
     clear_rgba[0] = 0.08f;
     clear_rgba[1] = 0.08f;
@@ -142,36 +150,38 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
             }
             if (push_batch(ctx, 1, (uint32_t)ctx->glyphs_len) != 0) return -1;
             ctx->glyphs[ctx->glyphs_len++] = gi;
-        } else if (op == NPL_UI_CMD_ICON) {
-            NplUiIconWire wi;
-            WgpuIconInstance ii;
-            if (pos + sizeof(wi) > len) break;
-            memcpy(&wi, bytes + pos, sizeof(wi));
-            pos += sizeof(wi);
-            if (ctx->icons_len >= ctx->icons_cap) {
-                size_t ncap = ctx->icons_cap ? ctx->icons_cap * 2 : 256;
-                WgpuIconInstance *ni = (WgpuIconInstance *)realloc(
-                    ctx->icons, ncap * sizeof(*ni));
-                if (!ni) return -1;
-                ctx->icons = ni;
-                ctx->icons_cap = ncap;
+        } else if (op == NPL_UI_CMD_GLASS) {
+            NplUiGlassWire wg;
+            WgpuGlassInstance gi;
+            if (pos + sizeof(wg) > len) break;
+            memcpy(&wg, bytes + pos, sizeof(wg));
+            pos += sizeof(wg);
+            if (ctx->glasses_len >= ctx->glasses_cap) {
+                size_t ncap = ctx->glasses_cap ? ctx->glasses_cap * 2 : 64;
+                WgpuGlassInstance *ng = (WgpuGlassInstance *)realloc(
+                    ctx->glasses, ncap * sizeof(*ng));
+                if (!ng) return -1;
+                ctx->glasses = ng;
+                ctx->glasses_cap = ncap;
             }
-            memset(&ii, 0, sizeof(ii));
-            ii.x = wi.x; ii.y = wi.y; ii.w = wi.w; ii.h = wi.h;
-            ii.color_rgba = wi.color_rgba;
-            ii.icon_id = wi.icon_id;
-            ii.stroke = wi.stroke;
+            memset(&gi, 0, sizeof(gi));
+            gi.rect[0] = wg.x; gi.rect[1] = wg.y;
+            gi.rect[2] = wg.w; gi.rect[3] = wg.h;
+            gi.radii[0] = wg.r0; gi.radii[1] = wg.r1;
+            gi.radii[2] = wg.r2; gi.radii[3] = wg.r3;
+            unpack_rgba(gi.tint, wg.tint_rgba);
+            unpack_rgba(gi.rim, wg.rim_rgba);
+            gi.params[0] = wg.edge_width;
+            gi.params[1] = wg.strength;
+            gi.params[2] = wg.dispersion;
+            gi.params[3] = 1.0f;
             if (clip_depth > 0) {
-                ii.clip_x = clip_stack[clip_depth - 1][0];
-                ii.clip_y = clip_stack[clip_depth - 1][1];
-                ii.clip_w = clip_stack[clip_depth - 1][2];
-                ii.clip_h = clip_stack[clip_depth - 1][3];
+                memcpy(gi.clip, clip_stack[clip_depth - 1], 16);
             } else {
-                ii.clip_w = -1.0f;
-                ii.clip_h = -1.0f;
+                gi.clip[2] = -1.0f;
+                gi.clip[3] = -1.0f;
             }
-            if (push_batch(ctx, 2, (uint32_t)ctx->icons_len) != 0) return -1;
-            ctx->icons[ctx->icons_len++] = ii;
+            ctx->glasses[ctx->glasses_len++] = gi;
         } else if (op == NPL_UI_CMD_PATH) {
             uint32_t count, k;
             uint32_t first;
@@ -212,12 +222,12 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
                 }
             }
             if (ctx->batches_len > 0 &&
-                ctx->batches[ctx->batches_len - 1].kind == 3 &&
+                ctx->batches[ctx->batches_len - 1].kind == 2 &&
                 ctx->batches[ctx->batches_len - 1].first +
                         ctx->batches[ctx->batches_len - 1].count == first) {
                 ctx->batches[ctx->batches_len - 1].count += count;
             } else {
-                if (push_batch(ctx, 3, first) != 0) return -1;
+                if (push_batch(ctx, 2, first) != 0) return -1;
                 ctx->batches[ctx->batches_len - 1].count = count;
             }
         } else {
