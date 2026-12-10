@@ -401,6 +401,16 @@ typedef struct {
         float stiffness;
         float damping;
     } anim[4];
+    /* Four oscillator channels; they take precedence over springs and keep
+     * moving during native live resize (the live resize callback ticks them).
+     */
+    struct {
+        int active;
+        float base;
+        float amp;
+        float freq;
+        float phase;
+    } osc[4];
 } NplUiSceneNode;
 
 int npl_ui_scene_node_create(int32_t id, int32_t kind);
@@ -428,6 +438,9 @@ int npl_ui_scene_layout(int32_t root, float width, float height,
 int npl_ui_scene_hit_test(int32_t root, float x, float y);
 int npl_ui_scene_animate_spring(int32_t id, int32_t channel, float target,
                                 float stiffness, float damping);
+int npl_ui_scene_oscillate(int32_t id, int32_t channel, float base,
+                           float amp, float freq, float phase);
+int npl_ui_scene_oscillate_stop(int32_t id, int32_t channel);
 int npl_ui_scene_tick(float dt);
 int npl_ui_scene_active_anims(void);
 int npl_ui_text_measure_count(void);

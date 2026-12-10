@@ -12,10 +12,34 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 static NplUiSceneNode *g_nodes;
 static int32_t g_cap;
 static int g_active_anims;
+static int g_active_osc;
+static double g_anim_clock;
+static double g_last_wall;
+static int g_have_wall;
+
+static double scene_wall_seconds(void)
+{
+#ifdef _WIN32
+    LARGE_INTEGER freq, count;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&count);
+    if (freq.QuadPart <= 0) return 0.0;
+    return (double)count.QuadPart / (double)freq.QuadPart;
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0.0;
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#endif
+}
 static int64_t g_live_window;
 static int32_t g_live_root;
 static float g_last_clear_r = 0.04f;
@@ -201,6 +225,16 @@ void npl_ui_scene_node_destroy(int32_t id)
     for (i = 0; i < n->child_count; i++) {
         npl_ui_scene_node_destroy(n->children[i]);
     }
+    for (i = 0; i < 4; i++) {
+        if (n->anim[i].active) {
+            n->anim[i].active = 0;
+            if (g_active_anims > 0) g_active_anims--;
+        }
+        if (n->osc[i].active) {
+            n->osc[i].active = 0;
+            if (g_active_osc > 0) g_active_osc--;
+        }
+    }
     free(n->children);
     free(n->text);
     free(n->custom);
@@ -374,10 +408,29 @@ int npl_ui_scene_tick(float dt)
     int i, c;
     if (!(dt > 0.0f)) dt = 1.0f / 120.0f;
     if (dt > 0.033f) dt = 0.033f;
+    if (!(dt > 0.0f)) {
+        double now = scene_wall_seconds();
+        dt = g_have_wall ? (float)(now - g_last_wall) : 1.0f / 120.0f;
+        g_last_wall = now;
+        g_have_wall = 1;
+    } else {
+        g_last_wall = scene_wall_seconds();
+        g_have_wall = 1;
+    }
+    if (!(dt > 0.0f)) dt = 1.0f / 120.0f;
+    if (dt > 0.033f) dt = 0.033f;
     for (i = 1; i < g_cap; i++) {
         NplUiSceneNode *n = &g_nodes[i];
         if (!n->used) continue;
         for (c = 0; c < 4; c++) {
+            if (n->osc[c].active) {
+                channel_store(n, c,
+                              n->osc[c].base +
+                              n->osc[c].amp *
+                                  sinf(n->osc[c].phase +
+                                       (float)g_anim_clock * n->osc[c].freq));
+                continue;
+            }
             if (!n->anim[c].active) continue;
             {
                 int steps = (int)ceilf(dt / (1.0f / 240.0f));
@@ -404,12 +457,40 @@ int npl_ui_scene_tick(float dt)
             }
         }
     }
-    return g_active_anims;
+    g_anim_clock += dt;
+    return g_active_anims + g_active_osc;
 }
 
 int npl_ui_scene_active_anims(void)
 {
-    return g_active_anims;
+    return g_active_anims + g_active_osc;
+}
+
+int npl_ui_scene_oscillate(int32_t id, int32_t channel, float base,
+                           float amp, float freq, float phase)
+{
+    NplUiSceneNode *n = scene_node(id);
+    if (!n || channel < 0 || channel > 3) return -1;
+    if (!n->osc[channel].active) g_active_osc++;
+    n->osc[channel].active = 1;
+    n->osc[channel].base = base;
+    n->osc[channel].amp = amp;
+    n->osc[channel].freq = freq;
+    n->osc[channel].phase = phase;
+    channel_store(n, channel,
+                  base + amp * sinf(phase + (float)g_anim_clock * freq));
+    return 0;
+}
+
+int npl_ui_scene_oscillate_stop(int32_t id, int32_t channel)
+{
+    NplUiSceneNode *n = scene_node(id);
+    if (!n || channel < 0 || channel > 3) return -1;
+    if (n->osc[channel].active) {
+        n->osc[channel].active = 0;
+        if (g_active_osc > 0) g_active_osc--;
+    }
+    return 0;
 }
 
 typedef struct {
@@ -666,6 +747,9 @@ void npl_ui_scene_live_resize_cb(void *userdata, int phys_w, int phys_h,
     if (g_live_window <= 0 || g_live_root <= 0 || phys_w <= 0 || phys_h <= 0) {
         return;
     }
+    /* Keep C-owned springs/oscillators alive during the native resize modal
+     * loop; the Scheme run loop is blocked while AppKit/DefWindowProc resizes. */
+    npl_ui_scene_tick(0.0f);
     if (!(scale > 0.0f)) scale = 1.0f;
     lw = (float)phys_w / scale;
     lh = (float)phys_h / scale;

@@ -555,6 +555,25 @@ NplVal npl_ui_scene_animate_spring_ffi(NplVal id_v, NplVal ch_v, NplVal target_v
         (float)npl_real_double(d_v)));
 }
 
+/* (ui-scene-oscillate id channel base amp freq phase) -> 0/-1
+ * (ui-scene-oscillate-stop id channel) -> 0/-1 */
+NplVal npl_ui_scene_oscillate_ffi(NplVal id_v, NplVal ch_v, NplVal base_v,
+                                 NplVal amp_v, NplVal freq_v, NplVal phase_v)
+{
+    if (!npl_is_fixnum(id_v) || !npl_is_fixnum(ch_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_oscillate(
+        (int32_t)npl_fixnum_value(id_v), (int32_t)npl_fixnum_value(ch_v),
+        (float)npl_real_double(base_v), (float)npl_real_double(amp_v),
+        (float)npl_real_double(freq_v), (float)npl_real_double(phase_v)));
+}
+
+NplVal npl_ui_scene_oscillate_stop_ffi(NplVal id_v, NplVal ch_v)
+{
+    if (!npl_is_fixnum(id_v) || !npl_is_fixnum(ch_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_oscillate_stop(
+        (int32_t)npl_fixnum_value(id_v), (int32_t)npl_fixnum_value(ch_v)));
+}
+
 /* (ui-scene-tick dt) -> active animation count */
 NplVal npl_ui_scene_tick_ffi(NplVal dt_v)
 {

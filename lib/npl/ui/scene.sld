@@ -25,7 +25,8 @@
           scene-dispatch-key! scene-dispatch-char! scene-dispatch-ime!
           scene-focus-next! scene-node-count
           scene-dirty? scene-dirty-set! scene-sync-transforms!
-          node-animate-spring! node-absolute-xy
+          node-animate-spring! node-oscillate! node-oscillate-stop!
+          node-absolute-xy
           node-translate-x node-translate-y node-scale-x node-scale-y
           node-rotate node-opacity
           ANIM-TX ANIM-TY ANIM-SCALE ANIM-OPACITY)
@@ -147,6 +148,19 @@
       (if (ui-native-available?)
           (ui-scene-animate-spring (node-id node) channel target
                                    stiffness damping)))
+
+    ;; Continuous sine motion owned by C, so it keeps running while the native
+    ;; resize loop blocks Scheme (positive base/amp/freq in logical units).
+    (define (node-oscillate! node channel base amp freq phase)
+      (if (ui-native-available?)
+          (begin
+            (ui-scene-oscillate (node-id node) channel base amp freq phase)
+            (set! scene-dirty #t)
+            (set! scene-paint-dirty #t))))
+
+    (define (node-oscillate-stop! node channel)
+      (if (ui-native-available?)
+          (ui-scene-oscillate-stop (node-id node) channel)))
 
     (define (node-mark-dirty! node flag)
       (set! scene-dirty #t)

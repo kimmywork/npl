@@ -17,9 +17,7 @@
         (npl ui)
         (npl ui scene)
         (npl ui canvas)
-        (npl ui path)
-        (npl ui async)
-        (npl thread virtual))
+        (npl ui path))
 
 (define W 960)
 (define H 620)
@@ -45,7 +43,7 @@
          (curve (make-path))
          (paint-fn
           (lambda (p w h)
-            (let ((t (signal-get t-sig)))
+            (let ((t 0.9))
               (painter-quad! p 0 0 w h #x0B1018FF)
               (painter-quad! p 0 0 w 210 #x111A2AFF)
               (painter-text! p "Vector Playground" 40.0 40.0 28.0 #xFFFFFFFF 500.0)
@@ -103,20 +101,6 @@
                              12.0 #x9FB0C8FF 400.0))))
          (background
           (canvas W H paint-fn 'clip #t)))
-
-    (if animate?
-        (let ((running #t))
-          (on-cleanup (lambda () (set! running #f)))
-          (ui-spawn-async
-            (lambda ()
-              (let loop ((t 0.0))
-                (if running
-                    (begin
-                      (virtual-thread-sleep! 0.033)
-                      (ui-enqueue-main!
-                        (lambda () (signal-set! t-sig t)))
-                      (loop (+ t 0.033))))))
-            #f)))
 
     `(box (flex 1 width ,W height ,H bg #x0B1018FF)
        ,background)))

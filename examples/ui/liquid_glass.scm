@@ -16,9 +16,7 @@
         (scheme process-context)
         (scheme write)
         (npl ui)
-        (npl ui scene)
-        (npl ui async)
-        (npl thread virtual))
+        (npl ui scene))
 
 (define window-w 960)
 (define window-h 640)
@@ -51,27 +49,6 @@
          (card #f)
          (orb #f))
 
-    (define (tick! t)
-      (node-animate-spring! b0 0 (* 70.0 (sin (* 0.31 t))) 13.0 5.0)
-      (node-animate-spring! b0 1 (* 52.0 (cos (* 0.37 t))) 13.0 5.0)
-      (node-animate-spring! b1 0 (* 84.0 (sin (+ 1.4 (* 0.27 t)))) 13.0 5.0)
-      (node-animate-spring! b1 1 (* 46.0 (cos (+ 2.1 (* 0.33 t)))) 13.0 5.0)
-      (node-animate-spring! b2 0 (* 60.0 (sin (+ 3.0 (* 0.23 t)))) 13.0 5.0)
-      (node-animate-spring! b2 1 (* 70.0 (cos (+ 0.7 (* 0.29 t)))) 13.0 5.0)
-      (node-animate-spring! b3 0 (* 90.0 (sin (+ 4.2 (* 0.21 t)))) 13.0 5.0)
-      (node-animate-spring! b3 1 (* 58.0 (cos (+ 1.9 (* 0.35 t)))) 13.0 5.0)
-
-      (if (not (signal-get dragging))
-          (begin
-            (node-animate-spring! card 0
-              (+ base-x (* 7.0 (sin (* 0.70 t)))) 60.0 15.0)
-            (node-animate-spring! card 1
-              (+ base-y (* 13.0 (cos (* 1.07 t)))) 60.0 15.0)))
-
-      (node-animate-spring! orb 0 (* 46.0 (sin (* 0.48 t))) 42.0 13.0)
-      (node-animate-spring! orb 1 (* 34.0 (cos (* 0.67 t))) 42.0 13.0)
-      (node-animate-spring! orb 2 (+ 1.0 (* 0.055 (sin (* 1.9 t)))) 70.0 18.0))
-
     (define (card-render drag-sig)
       (set! dragging drag-sig)
       `(box (position absolute
@@ -86,6 +63,8 @@
     (set! card
       (draggable
         (lambda (sx sy)
+          (node-oscillate-stop! card 0)
+          (node-oscillate-stop! card 1)
           (set! drag-x (node-translate-x card))
           (set! drag-y (node-translate-y card)))
         (lambda (dx dy mx my)
@@ -93,7 +72,9 @@
           (node-animate-spring! card 1 (+ drag-y dy) 760.0 44.0))
         (lambda (dx dy mx my)
           (set! base-x (+ drag-x dx))
-          (set! base-y (+ drag-y dy)))
+          (set! base-y (+ drag-y dy))
+          (node-oscillate! card 0 base-x 8.0 0.70 0.0)
+          (node-oscillate! card 1 base-y 14.0 1.07 1.5708))
         card-render))
 
     ;; Hover response: the glass gets a little stronger and lifts slightly.
@@ -114,18 +95,20 @@
                glass-tint #xFFFFFF14
                glass-rim #xFFFFFFFF))))
 
-    (if animate?
-        (let ((running #t))
-          (on-cleanup (lambda () (set! running #f)))
-          (ui-spawn-async
-            (lambda ()
-              (let loop ((t 0.0))
-                (if running
-                    (begin
-                      (virtual-thread-sleep! 0.033)
-                      (ui-enqueue-main! (lambda () (tick! t)))
-                      (loop (+ t 0.033))))))
-            #f)))
+    ;; C-owned oscillations keep moving during the native live-resize loop.
+    (node-oscillate! b0 0 0.0 70.0 0.31 0.0)
+    (node-oscillate! b0 1 0.0 52.0 0.37 1.5708)
+    (node-oscillate! b1 0 0.0 84.0 0.27 1.4)
+    (node-oscillate! b1 1 0.0 46.0 0.33 3.6708)
+    (node-oscillate! b2 0 0.0 60.0 0.23 3.0)
+    (node-oscillate! b2 1 0.0 70.0 0.29 2.2708)
+    (node-oscillate! b3 0 0.0 90.0 0.21 4.2)
+    (node-oscillate! b3 1 0.0 58.0 0.35 3.4708)
+    (node-oscillate! card 0 base-x 8.0 0.70 0.0)
+    (node-oscillate! card 1 base-y 14.0 1.07 1.5708)
+    (node-oscillate! orb 0 0.0 46.0 0.48 0.0)
+    (node-oscillate! orb 1 0.0 34.0 0.67 1.5708)
+    (node-oscillate! orb 2 1.0 0.055 1.9 0.0)
 
     `(box (flex 1 direction column
            bg ,(lambda () (theme-token 'bg #x0B0E14FF)))
