@@ -10,7 +10,8 @@ sockets and filesystems, and a pure-NPL web and data stack:
 | `(npl uri)` | RFC 3986 URI parser, serializer, resolver, codec | Pure NPL |
 | `(npl json)` / `(srfi 180)` | RFC 8259 / SRFI 180 JSON datum & streaming codec | Pure NPL |
 | `(npl sxml)` / `(npl xml)` | XML 1.0 parser, serializer, and SXML queries | Pure NPL |
-| `(npl http)` | HTTP/1.1 client and virtual-thread server | Pure NPL on `(npl net)`, `(npl uri)`, `(npl thread virtual)` |
+| `(npl tls)` | Nonblocking TLS 1.2/1.3 client | `npl_tls` external native package (Mbed TLS 3.6 LTS, memory BIO) + pure NPL on `(npl net)` |
+| `(npl http)` | HTTP/1.1 & HTTPS client and virtual-thread server | Pure NPL on `(npl net)`, `(npl tls)`, `(npl uri)`, `(npl thread virtual)` |
 
 ## Async I/O Model
 
@@ -184,12 +185,50 @@ Exports: `xml->sxml`, `sxml->xml`, `sxml->string`, `sxml-element?`, `sxml-tag`,
 
 ---
 
-## HTTP/1.1 (`(npl http)`)
+## TLS Client (`(npl tls)`)
 
-Pure-NPL HTTP/1.1 client and virtual-thread concurrent server built on
-`(npl net)`, `(npl uri)`, and `(npl thread virtual)`. Supports
-`Content-Length`, `Transfer-Encoding: chunked`, `Connection: keep-alive`/`close`,
-case-insensitive header lookup, and client redirects.
+Nonblocking TLS 1.2/1.3 client backed by Mbed TLS 3.6 LTS (`npl_tls` external
+native package, enabled by default via `-DNPL_ENABLE_TLS=ON`). All network I/O
+runs through `(npl net)`'s `<tcp-socket>` (inheriting `io-poller` virtual-thread
+parking and `socket-timeout`), while `libnpl_tls` operates strictly on an
+in-memory BIO with zero blocking socket syscalls.
+
+Certificate chain verification and SNI/hostname matching are enabled by default.
+`(default-tls-config)` loads the platform's system root CA bundle (Linux/macOS
+standard PEM paths and `SSL_CERT_FILE`, Windows `ROOT` certificate store via
+CryptoAPI) and caches the resulting `<tls-config>`. Passing `-DNPL_ENABLE_TLS=OFF`
+builds a zero-dependency stub where `(tls-available?)` returns `#f`.
+
+```scheme
+(import (scheme base) (npl tls))
+
+(define sock (tls-connect "example.com" 443))
+(tls-peer-verified? sock)     ; => #t
+(tls-protocol-version sock)   ; => "TLSv1.3"
+(tls-write-all sock "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+(tls-read-line sock)          ; => "HTTP/1.1 200 OK"
+(tls-close sock)
+```
+
+Exports: `tls-available?`, `tls-version`, `tls-config?`, `make-tls-config`,
+`default-tls-config`, `tls-config-free!`, `tls-config-verify-set!`,
+`tls-config-add-ca-pem!`, `tls-config-add-ca-file!`,
+`tls-config-load-system-ca!`, `tls-socket?`, `tls-connect`, `tls-wrap-client`,
+`tls-read`, `tls-read-exact`, `tls-read-line`, `tls-write`, `tls-write-all`,
+`tls-timeout`, `tls-timeout-set!`, `tls-close`, `tls-peer-verified?`,
+`tls-protocol-version`, `tls-cipher-suite`, `tls-open-session-count`.
+
+---
+
+## HTTP/1.1 and HTTPS (`(npl http)`)
+
+Pure-NPL HTTP/1.1 & HTTPS client and virtual-thread concurrent server built on
+`(npl net)`, `(npl tls)`, `(npl uri)`, and `(npl thread virtual)`. Supports
+`https://` client requests (with default port 443, system CA verification via
+`(default-tls-config)`, or a custom `<tls-config>` via the
+`current-http-tls-config` parameter), `Content-Length`,
+`Transfer-Encoding: chunked`, `Connection: keep-alive`/`close`,
+case-insensitive header lookup, and cross-origin credential-stripping redirects.
 
 ```scheme
 (import (scheme base) (npl http) (npl json))
@@ -215,7 +254,7 @@ Exports: `make-http-request`, `http-request?`, `http-request-method`,
 `http-request-uri`, `http-request-headers`, `http-request-body`,
 `make-http-response`, `http-response?`, `http-response-status`,
 `http-response-reason`, `http-response-headers`, `http-response-body`,
-`http-header-ref`, `http-header-set`, `http-request`, `http-get`, `http-post`,
+`http-header-ref`, `http-header-set`, `current-http-tls-config`, `http-request`, `http-get`, `http-post`,
 `http-server?`, `http-server-port`, `http-server-start`, `http-server-stop`,
 `http-serve`.
 

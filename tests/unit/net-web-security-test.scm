@@ -140,11 +140,11 @@
         (uri-decode "%2")
         (uri-decode "%ZZ")))
 
-;; 8. HTTPS rejected (no silent plaintext), HEAD/204 body suppressed, generational handle safety, copy-file self-copy rejected
+;; 8. Unsupported URI scheme rejected (no silent plaintext), HEAD/204 body suppressed, generational handle safety, copy-file self-copy rejected
 (test-assert "coderabbit-regressions"
-  (let* ((https-rejected
+  (let* ((scheme-rejected
            (guard (exn (else #t))
-             (http-get "https://example.com/")
+             (http-get "ftp://example.com/")
              #f))
          ;; Generational handle safety: closing A twice after opening B must not close B
          (u1 (udp-open))
@@ -163,7 +163,7 @@
                (let ((raised (guard (exn (else #t)) (copy-file tmp tmp) #f)))
                  (and raised (string=? (read-file-string tmp) "keep-content"))))
              (lambda () (when (fs-exists? tmp) (fs-delete-file tmp))))))
-    (and https-rejected u2-still-alive self-copy-safe)))
+    (and scheme-rejected u2-still-alive self-copy-safe)))
 
 ;; 9. Deep security audit regressions:
 ;;    - NUL-byte rejection in FS paths & net hostnames
