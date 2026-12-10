@@ -439,11 +439,45 @@ Options:
           (cons (datum-string-text (car values))
                 (driver-native-system-list (cdr values))))))
 
+; A system-library entry is normally a bare library name (-lNAME).  Entries
+; beginning with "-" are linker flags already, which native.meta uses for
+; platform linker inputs that are not plain -l libraries (for example
+; "-Wl,-framework,Cocoa" on Darwin).
+(define (driver-native-system-flag name)
+  (if (if (> (string-length name) 0)
+          (string=? (substring name 0 1) "-")
+          #f)
+      name
+      (string-append "-l" name)))
+
 (define (driver-native-system-flags names)
   (if (null? names)
       ()
-      (cons (string-append "-l" (car names))
+      (cons (driver-native-system-flag (car names))
             (driver-native-system-flags (cdr names)))))
+
+; Put the native package directories on the linker search path so a package
+; can name a bundled library (for example wgpu_native) as -lNAME instead of
+; requiring a system-wide install or a full path in native.meta.
+(define (driver-native-search-flags config)
+  (let loop ((rest (driver-native-search-directories config)) (out ()))
+    (if (null? rest)
+        (rev out)
+        (loop (cdr rest)
+              (cons (string-append "-L" (car rest)) out)))))
+
+; A statically linked program may still need a bundled shared library from a
+; native package at run time, so record the search directories in the run
+; path even in static mode.
+(define (driver-native-search-rpath-args config)
+  (if (driver-windows?)
+      ()
+      (let loop ((rest (driver-native-search-directories config)) (out ()))
+        (if (null? rest)
+            (rev out)
+            (loop (cdr rest)
+                  (cons (string-append "-Wl,-rpath," (car rest))
+                        out))))))
 
 (define (driver-native-system-args entry)
   (if entry
@@ -594,14 +628,18 @@ Options:
     (let ((native (driver-native-directory config)))
       (let ((names (driver-native-package-names directory))
             (entries (if native (driver-native-entries native) ())))
-        (if (string=? mode "shared")
-            (append
-              (driver-native-shared-args config names entries)
+        (append
+          (driver-native-search-flags config)
+          (if (string=? mode "shared")
               (append
-                (driver-runtime-slots config)
-                (cons (driver-runtime-shared config)
-                      (driver-native-rpath-args config))))
-            (driver-native-static-args config directory names entries))))))
+                (driver-native-shared-args config names entries)
+                (append
+                  (driver-runtime-slots config)
+                  (cons (driver-runtime-shared config)
+                        (driver-native-rpath-args config))))
+              (append
+                (driver-native-static-args config directory names entries)
+                (driver-native-search-rpath-args config))))))))
 
 ; User libraries precede the native packages and the runtime: native and
 ; shared objects may call into the runtime.  Static mode links the runtime

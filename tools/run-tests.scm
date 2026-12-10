@@ -78,6 +78,17 @@
   (if (file-exists? "build/lib/npl/native/libnpl_demo_zlib.so") #t
       (file-exists? "build/lib/npl/native/libnpl_demo_zlib.dylib")))
 
+; The optional GPU UI package needs wgpu-native; nplc links its static
+; archive, so skip its unit tests when the package was not built.
+(define (ui-built?)
+  (if (file-exists? "build/lib/npl/native/libnpl_ui.a") #t
+      (file-exists? "build/lib/npl/native/libnpl_ui.lib")))
+
+(define (ui-unit-test? name)
+  (if (>= (string-length name) 3)
+      (string=? (substring name 0 3) "ui_")
+      #f))
+
 (define (run-fixture name)
   (if (if (string=? name "native-zlib") (not (zlib-built?)) #f)
       (begin
@@ -127,29 +138,37 @@
       (if (null? rest)
           0
           (let* ((path (car rest))
-                 (name (path-stem path))
-                 (directory (make-temporary-directory))
-                 (binary (path-join directory name))
-                 (output (path-join directory "out"))
-                 (error (path-join directory "err"))
-                 (compile (run-process* (list NPLC path "-o" binary)
-                                        #f output error))
-                 (status (if (= compile 0)
-                             (run-process* (list binary) #f output error)
-                             compile)))
-            (if (= status 0)
+                 (name (path-stem path)))
+            (if (if (not (ui-built?)) (ui-unit-test? name) #f)
                 (begin
-                  (report (string-append "unit " name) #t)
-                  (display (read-file output)))
-                (begin
-                  (display (read-file output))
-                  (display (read-file error))
-                  (report (string-append "unit " name) #f)))
-            (if (file-exists? binary) (delete-file binary))
-            (if (file-exists? output) (delete-file output))
-            (if (file-exists? error) (delete-file error))
-            (delete-directory directory)
-            (loop (cdr rest)))))))
+                  (display "unit ")
+                  (display name)
+                  (display " SKIP (npl_ui not built)")
+                  (newline)
+                  (flush-output-port)
+                  (loop (cdr rest)))
+                (let* ((directory (make-temporary-directory))
+                       (binary (path-join directory name))
+                       (output (path-join directory "out"))
+                       (error (path-join directory "err"))
+                       (compile (run-process* (list NPLC path "-o" binary)
+                                              #f output error))
+                       (status (if (= compile 0)
+                                   (run-process* (list binary) #f output error)
+                                   compile)))
+                  (if (= status 0)
+                      (begin
+                        (report (string-append "unit " name) #t)
+                        (display (read-file output)))
+                      (begin
+                        (display (read-file output))
+                        (display (read-file error))
+                        (report (string-append "unit " name) #f)))
+                  (if (file-exists? binary) (delete-file binary))
+                  (if (file-exists? output) (delete-file output))
+                  (if (file-exists? error) (delete-file error))
+                  (delete-directory directory)
+                  (loop (cdr rest)))))))))
 
 (define (run-properties)
   (let ((files (glob "tests/property/*.scm")))

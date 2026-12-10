@@ -27,14 +27,14 @@
        (define (zlib-available?) #t)))
     (else
      (begin
-       (define loaded? #f)
+       (define zlib-loaded? #f)
        (define version-raw #f)
        (define bound-raw #f)
        (define compress-raw #f)
        (define uncompress-raw #f)
 
        (define (zlib-available?)
-         (if loaded?
+         (if zlib-loaded?
              #t
              (let ((path (native-library-path "npl_demo_zlib")))
                (if (not path)
@@ -51,7 +51,7 @@
                                  (ffi-procedure "npl_demo_zlib_compress" 2))
                            (set! uncompress-raw
                                  (ffi-procedure "npl_demo_zlib_uncompress" 2))
-                           (set! loaded?
+                           (set! zlib-loaded?
                                  (if version-raw
                                      (if bound-raw
                                          (if compress-raw
@@ -59,7 +59,7 @@
                                              #f)
                                          #f)
                                      #f))
-                           loaded?))))))))))
+                           zlib-loaded?))))))))))
   (begin
     (define (require-loaded)
       (if (not (zlib-available?))
