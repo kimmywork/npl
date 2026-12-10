@@ -270,8 +270,28 @@ if(NPL_ENABLE_UI)
       endif()
     endif()
 
+    # WGSL sources stay as standalone files; the build embeds them so the
+    # installed library has no loose shader files at runtime.
+    set(_npl_ui_shader_dir ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/shaders)
+    set(_npl_ui_shader_header ${CMAKE_BINARY_DIR}/generated/ui_shaders_embedded.h)
+    file(GLOB _npl_ui_shader_files CONFIGURE_DEPENDS
+      ${_npl_ui_shader_dir}/*.wgsl)
+    add_custom_command(
+      OUTPUT ${_npl_ui_shader_header}
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
+      COMMAND ${CMAKE_COMMAND}
+              -DSHADER_DIR=${_npl_ui_shader_dir}
+              -DOUT=${_npl_ui_shader_header}
+              -P ${CMAKE_SOURCE_DIR}/cmake/embed_shaders.cmake
+      DEPENDS ${_npl_ui_shader_files} ${CMAKE_SOURCE_DIR}/cmake/embed_shaders.cmake
+      COMMENT "Embedding WGSL shaders"
+      VERBATIM)
+    add_custom_target(npl_ui_shaders DEPENDS ${_npl_ui_shader_header})
+
     add_library(npl_ui_objects OBJECT ${_npl_ui_sources})
-    target_include_directories(npl_ui_objects PRIVATE ${_npl_ui_includes})
+    add_dependencies(npl_ui_objects npl_ui_shaders)
+    target_include_directories(npl_ui_objects PRIVATE ${_npl_ui_includes}
+      ${CMAKE_BINARY_DIR}/generated)
     if(_npl_ui_defs)
       target_compile_definitions(npl_ui_objects PRIVATE ${_npl_ui_defs})
     endif()

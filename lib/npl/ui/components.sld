@@ -142,6 +142,12 @@
                     text-buf
                     (+ (text-buffer-line-start text-buf line) col) #f)))
               'stop)))
+        ;; Text areas default to the mono stack; the text child owns the
+        ;; font-family property used by layout and C paint.
+        (if (and (pair? (node-children node))
+                 (eq? (node-kind (car (node-children node))) 'text))
+            (node-prop-set! (car (node-children node)) 'font-family
+                            (if multiline? 'mono 'sans)))
         ;; Caret/selection are custom draw; repaint when cursor/selection or
         ;; focus changes, not on every frame.
         (create-effect

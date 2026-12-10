@@ -20,6 +20,7 @@ typedef struct {
     char *text;
     size_t len;
     int weight;
+    int family;
     float font_size;
     float max_width;
     float scale;
@@ -31,7 +32,7 @@ static uint32_t g_measure_next;
 static int g_measure_count;
 
 static uint32_t measure_hash(const char *text, size_t len, float fs,
-                             int weight, float maxw, float scale)
+                             int weight, int family, float maxw, float scale)
 {
     uint32_t h = 2166136261u;
     size_t i;
@@ -44,37 +45,39 @@ static uint32_t measure_hash(const char *text, size_t len, float fs,
     memcpy(&bits, &maxw, 4); h = (h ^ bits) * 16777619u;
     memcpy(&bits, &scale, 4); h = (h ^ bits) * 16777619u;
     h = (h ^ (uint32_t)weight) * 16777619u;
+    h = (h ^ (uint32_t)family) * 16777619u;
     return h;
 }
 
 static int measure_matches(const MeasureCacheEntry *e, const char *text,
-                           size_t len, float fs, int weight, float maxw,
-                           float scale)
+                           size_t len, float fs, int weight, int family,
+                           float maxw, float scale)
 {
     return e->used && e->len == len && e->weight == weight &&
+           e->family == family &&
            e->font_size == fs && e->max_width == maxw && e->scale == scale &&
            (len == 0 || memcmp(e->text, text, len) == 0);
 }
 
 int npl_ui_text_measure_utf8(const char *utf8, size_t len, float font_size,
                              int weight, float max_width, float scale,
-                             NplUiTextMetrics *out_metrics)
+                             int family, NplUiTextMetrics *out_metrics)
 {
     uint32_t slot, i;
     int rc;
     if (!out_metrics) return -1;
     if (!utf8) len = 0;
-    slot = measure_hash(utf8, len, font_size, weight, max_width, scale) %
+    slot = measure_hash(utf8, len, font_size, weight, family, max_width, scale) %
            MEASURE_CACHE_CAP;
     for (i = 0; i < MEASURE_CACHE_CAP; i++) {
         MeasureCacheEntry *e = &g_measure_cache[(slot + i) % MEASURE_CACHE_CAP];
-        if (measure_matches(e, utf8, len, font_size, weight, max_width, scale)) {
+        if (measure_matches(e, utf8, len, font_size, weight, family, max_width, scale)) {
             *out_metrics = e->metrics;
             return 0;
         }
     }
     rc = npl_ui_text_measure_uncached(utf8, len, font_size, weight,
-                                      max_width, scale, out_metrics);
+                                      max_width, scale, family, out_metrics);
     if (rc == 0) {
         MeasureCacheEntry *e = &g_measure_cache[g_measure_next++ %
                                                 MEASURE_CACHE_CAP];
@@ -86,6 +89,7 @@ int npl_ui_text_measure_utf8(const char *utf8, size_t len, float font_size,
             e->text = copy;
             e->len = len;
             e->weight = weight;
+            e->family = family;
             e->font_size = font_size;
             e->max_width = max_width;
             e->scale = scale;

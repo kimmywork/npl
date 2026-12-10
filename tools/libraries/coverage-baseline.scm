@@ -4,7 +4,7 @@
 ; unit/expect/property assertion yet.  The gate fails when a library
 ; gains a gap not listed here, when a listed gap is covered (remove
 ; it), or when the overall ratio falls below (overall covered total).
-(overall 1581 2265)
+(overall 1581 2266)
 (library npl/control/fluids define-fluid define-thread-fluid define-fluidified)
 (library npl/data/generator circular-generator make-for-each-generator gcombine gtake-while gstate-filter generator->vector generator->vector! generator->string generator-for-each make-accumulator count-accumulator reverse-list-accumulator vector-accumulator reverse-vector-accumulator vector-accumulator! string-accumulator bytevector-accumulator bytevector-accumulator! product-accumulator)
 (library npl/data/range subrange range-segment range-take-right range-drop-right range-map->list range-for-each range-filter->list range-remove->list range-map->vector range-filter-map range-filter-map->list range-index-right range-drop-while range-take-while-right range-drop-while-right vector->range range->generator)
@@ -34,7 +34,7 @@
 (library npl/ui/signal make-signal signal? signal-get signal-set! signal-update! make-computed computed? create-effect batch untrack create-root create-owner dispose-owner! on-cleanup current-owner suspense-prompt-tag error-boundary-prompt-tag make-resource resource? resource-state resource-error resource-resolve! resource-reject! resource-refetch!)
 (library npl/ui/primitives virtual-list-lazy pressable draggable scroll-view virtual-list focus-trap roving-tabindex portal)
 (library npl/ui/inspector make-inspector-stats inspector-stats? inspector-record-frame! ui-inspector-overlay)
-(library npl/ui/draw draw-list-replace! draw-text-line! make-draw-list draw-list? draw-list-reset! draw-clear! draw-quad! draw-glyph! draw-text! draw-push-clip! draw-pop-clip!)
+(library npl/ui/draw draw-icon! draw-list-replace! draw-text-line! make-draw-list draw-list? draw-list-reset! draw-clear! draw-quad! draw-glyph! draw-text! draw-push-clip! draw-pop-clip!)
 (library scheme/case-lambda case-lambda)
 (library scheme/repl interaction-environment)
 (library scheme/cxr caaar cadar caddr cdaar cdadr cddar cdddr caaadr caadar caaddr cadaar cadadr caddar cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar)

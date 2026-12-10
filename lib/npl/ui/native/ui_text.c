@@ -48,6 +48,7 @@ typedef struct {
     int used;
     int px_size;
     int weight;
+    int family;
     float ascent;
     float descent;
 } FontMetricsEntry;
@@ -70,14 +71,17 @@ typedef struct {
     FT_Library ft;
     FT_Face ft_face;
     FT_Face ft_cjk_face;
+    FT_Face ft_mono_face;
 #endif
 } TextAtlasState;
 
 static TextAtlasState g_atlas;
 
-static uint64_t make_glyph_key(uint32_t cp, int px_size, int weight)
+static uint64_t make_glyph_key(uint32_t cp, int px_size, int weight,
+                               int family)
 {
-    return ((uint64_t)cp << 20) | ((uint64_t)(px_size & 0x3FF) << 10) |
+    return ((uint64_t)(family & 3) << 60) | ((uint64_t)cp << 20) |
+           ((uint64_t)(px_size & 0x3FF) << 10) |
            ((uint64_t)(weight & 0x3FF));
 }
 
@@ -151,6 +155,7 @@ static int atlas_ensure_init(void)
         if (!linux_load_face("Noto Sans CJK SC", &g_atlas.ft_cjk_face)) {
             linux_load_face("sans-serif:lang=zh-cn", &g_atlas.ft_cjk_face);
         }
+        linux_load_face("monospace", &g_atlas.ft_mono_face);
     }
 #endif
     g_atlas.initialized = 1;
@@ -248,10 +253,11 @@ static void rasterize_fallback_glyph(uint32_t cp, int px_size, AtlasGlyph *out)
 }
 
 #ifdef __APPLE__
-static CTFontRef mac_make_base_font(int px_size, int weight)
+static CTFontRef mac_make_base_font(int px_size, int weight, int family)
 {
-    CTFontUIFontType type = weight >= 600 ? kCTFontUIFontEmphasizedSystem
-                                          : kCTFontUIFontSystem;
+    CTFontUIFontType type = family == 1 ? kCTFontUIFontUserFixedPitch
+                                        : (weight >= 600 ? kCTFontUIFontEmphasizedSystem
+                                                         : kCTFontUIFontSystem);
     CTFontRef font = CTFontCreateUIFontForLanguage(type, (CGFloat)px_size, NULL);
     if (!font) {
         font = CTFontCreateWithName(
@@ -278,7 +284,7 @@ static CFStringRef mac_string_for_cp(uint32_t cp, UniChar *chars,
 
 /* Returns a font that has a glyph for cp.  The caller owns the font. */
 static CTFontRef mac_glyph_font(uint32_t cp, int px_size, int weight,
-                                CGGlyph *out_glyph)
+                                int family, CGGlyph *out_glyph)
 {
     UniChar chars[2];
     CFIndex count = 0;
@@ -287,7 +293,7 @@ static CTFontRef mac_glyph_font(uint32_t cp, int px_size, int weight,
     CGGlyph glyph = 0;
 
     if (!str) return NULL;
-    base = mac_make_base_font(px_size, weight);
+    base = mac_make_base_font(px_size, weight, family);
     if (!base) {
         CFRelease(str);
         return NULL;
@@ -316,16 +322,17 @@ static CTFontRef mac_glyph_font(uint32_t cp, int px_size, int weight,
 }
 #endif
 
-static int get_font_metrics(int px_size, int weight, float *out_ascent,
-                            float *out_descent)
+static int get_font_metrics(int px_size, int weight, int family,
+                            float *out_ascent, float *out_descent)
 {
     uint32_t i;
-    uint32_t slot = hash_key(make_glyph_key(0, px_size, weight)) %
+    uint32_t slot = hash_key(make_glyph_key(0, px_size, weight, family)) %
                     FONT_METRIC_CACHE_CAP;
 
     for (i = 0; i < FONT_METRIC_CACHE_CAP; i++) {
         FontMetricsEntry *m = &g_atlas.metrics[(slot + i) % FONT_METRIC_CACHE_CAP];
-        if (m->used && m->px_size == px_size && m->weight == weight) {
+        if (m->used && m->px_size == px_size && m->weight == weight &&
+            m->family == family) {
             *out_ascent = m->ascent;
             *out_descent = m->descent;
             return 0;
@@ -334,13 +341,14 @@ static int get_font_metrics(int px_size, int weight, float *out_ascent,
             m->used = 1;
             m->px_size = px_size;
             m->weight = weight;
+            m->family = family;
             m->ascent = (float)px_size * 0.82f;
             m->descent = (float)px_size * 0.22f;
 #ifdef _WIN32
             {
                 HDC dc = GetDC(NULL);
                 if (dc) {
-                    const wchar_t *face = L"Segoe UI";
+                    const wchar_t *face = family == 1 ? L"Consolas" : L"Segoe UI";
                     HFONT hfont = CreateFontW(
                         -px_size, 0, 0, 0, weight >= 600 ? FW_BOLD : FW_NORMAL,
                         FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
@@ -358,17 +366,20 @@ static int get_font_metrics(int px_size, int weight, float *out_ascent,
                 }
             }
 #elif defined(__linux__) && defined(NPL_UI_HAS_FREETYPE)
-            if (g_atlas.ft_face &&
-                FT_Set_Pixel_Sizes(g_atlas.ft_face, 0, (FT_UInt)px_size) == 0) {
-                float asc = (float)(g_atlas.ft_face->size->metrics.ascender >> 6);
-                float desc = (float)(g_atlas.ft_face->size->metrics.descender >> 6);
+            {
+              FT_Face face = (family == 1 && g_atlas.ft_mono_face)
+                                 ? g_atlas.ft_mono_face : g_atlas.ft_face;
+              if (face && FT_Set_Pixel_Sizes(face, 0, (FT_UInt)px_size) == 0) {
+                float asc = (float)(face->size->metrics.ascender >> 6);
+                float desc = (float)(face->size->metrics.descender >> 6);
                 if (desc < 0.0f) desc = -desc;
                 if (asc > 0.0f) m->ascent = asc;
                 if (desc > 0.0f) m->descent = desc;
+              }
             }
 #elif defined(__APPLE__)
             {
-                CTFontRef font = mac_make_base_font(px_size, weight);
+                CTFontRef font = mac_make_base_font(px_size, weight, family);
                 if (font) {
                     m->ascent = (float)CTFontGetAscent(font);
                     m->descent = (float)CTFontGetDescent(font);
@@ -384,7 +395,8 @@ static int get_font_metrics(int px_size, int weight, float *out_ascent,
     return -1;
 }
 
-static const AtlasGlyph *get_or_rasterize_glyph(uint32_t cp, int px_size, int weight)
+static const AtlasGlyph *get_or_rasterize_glyph(uint32_t cp, int px_size,
+                                                int weight, int family)
 {
     uint64_t key;
     uint32_t slot, i;
@@ -395,7 +407,7 @@ static const AtlasGlyph *get_or_rasterize_glyph(uint32_t cp, int px_size, int we
     if (px_size < 6) px_size = 6;
     if (px_size > 512) px_size = 512;
 
-    key = make_glyph_key(cp, px_size, weight);
+    key = make_glyph_key(cp, px_size, weight, family);
     slot = hash_key(key);
     for (i = 0; i < 16; i++) {
         uint32_t idx = (slot + i) & (GLYPH_CACHE_CAP - 1);
@@ -414,7 +426,8 @@ static const AtlasGlyph *get_or_rasterize_glyph(uint32_t cp, int px_size, int we
 
 #ifdef _WIN32
     if (g_atlas.hdc) {
-        const wchar_t *face = (cp >= 0x2E80) ? L"Microsoft YaHei UI" : L"Segoe UI";
+        const wchar_t *face = (cp >= 0x2E80) ? L"Microsoft YaHei UI"
+                                               : (family == 1 ? L"Consolas" : L"Segoe UI");
         HFONT hfont = CreateFontW(
             -px_size, 0, 0, 0, weight >= 600 ? FW_BOLD : FW_NORMAL,
             FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
@@ -473,8 +486,12 @@ static const AtlasGlyph *get_or_rasterize_glyph(uint32_t cp, int px_size, int we
         FT_Face faces[2];
         uint32_t face_count = 0;
         uint32_t fi;
-        faces[face_count++] = g_atlas.ft_face;
-        if (g_atlas.ft_cjk_face && g_atlas.ft_cjk_face != g_atlas.ft_face) {
+        if (family == 1 && g_atlas.ft_mono_face) {
+            faces[face_count++] = g_atlas.ft_mono_face;
+        } else {
+            faces[face_count++] = g_atlas.ft_face;
+        }
+        if (g_atlas.ft_cjk_face && g_atlas.ft_cjk_face != faces[0]) {
             faces[face_count++] = g_atlas.ft_cjk_face;
         }
         /* Prefer the CJK face for CJK code points. */
@@ -513,7 +530,7 @@ static const AtlasGlyph *get_or_rasterize_glyph(uint32_t cp, int px_size, int we
 #elif defined(__APPLE__)
     {
         CGGlyph glyph = 0;
-        CTFontRef font = mac_glyph_font(cp, px_size, weight, &glyph);
+        CTFontRef font = mac_glyph_font(cp, px_size, weight, family, &glyph);
         if (font) {
             CGSize adv;
             CGRect bbox;
@@ -602,7 +619,7 @@ static size_t next_utf8_cp(const char *s, size_t len, size_t pos, uint32_t *out_
 }
 
 static void text_line_metrics(float font_size, int weight, float scale,
-                              float *out_line_h, float *out_ascent,
+                              int family, float *out_line_h, float *out_ascent,
                               float *out_descent)
 {
     int px = (int)lroundf(font_size > 0.0f ? font_size * scale : 14.0f * scale);
@@ -610,7 +627,7 @@ static void text_line_metrics(float font_size, int weight, float scale,
     if (px < 6) px = 6;
     if (px > 512) px = 512;
     atlas_ensure_init();
-    if (get_font_metrics(px, weight, &ascent, &descent) != 0) {
+    if (get_font_metrics(px, weight, family, &ascent, &descent) != 0) {
         ascent = (float)px * 0.82f;
         descent = (float)px * 0.22f;
     }
@@ -625,7 +642,7 @@ static void text_line_metrics(float font_size, int weight, float scale,
 
 int npl_ui_text_measure_uncached(const char *utf8, size_t len, float font_size,
                             int weight, float max_width, float scale,
-                            NplUiTextMetrics *out_metrics)
+                            int family, NplUiTextMetrics *out_metrics)
 {
     float line_h, ascent, descent, cur_x = 0.0f, max_x = 0.0f;
     int lines = 1;
@@ -633,7 +650,7 @@ int npl_ui_text_measure_uncached(const char *utf8, size_t len, float font_size,
 
     if (!out_metrics) return -1;
     if (!(scale > 0.0f)) scale = 1.0f;
-    text_line_metrics(font_size, weight, scale, &line_h, &ascent, &descent);
+    text_line_metrics(font_size, weight, scale, family, &line_h, &ascent, &descent);
     if (!utf8) len = 0;
 
     while (pos < len) {
@@ -652,7 +669,7 @@ int npl_ui_text_measure_uncached(const char *utf8, size_t len, float font_size,
             float adv;
             if (px < 6) px = 6;
             if (px > 512) px = 512;
-            g = get_or_rasterize_glyph(cp, px, weight);
+            g = get_or_rasterize_glyph(cp, px, weight, family);
             adv = g ? g->advance / scale : (font_size > 0.0f ? font_size : 14.0f) * 0.6f;
             if (max_width > 0.0f && cur_x > 0.0f && cur_x + adv > max_width) {
                 if (cur_x > max_x) max_x = cur_x;
@@ -674,8 +691,8 @@ int npl_ui_text_measure_uncached(const char *utf8, size_t len, float font_size,
  * wrap_mode: 0 = wrap at max_width, 1 = stop at max_width, 2 = ellipsis. */
 int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
                            int weight, float max_width, float scale,
-                           int wrap_mode, uint8_t *out_glyphs, size_t out_cap,
-                           uint32_t *out_count)
+                           int wrap_mode, int family, uint8_t *out_glyphs,
+                           size_t out_cap, uint32_t *out_count)
 {
     float line_h, ascent, descent, half_leading;
     float cur_x = 0.0f;
@@ -691,7 +708,7 @@ int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
     if (!out_glyphs) return -1;
     if (!(scale > 0.0f)) scale = 1.0f;
     if (!utf8) len = 0;
-    text_line_metrics(font_size, weight, scale, &line_h, &ascent, &descent);
+    text_line_metrics(font_size, weight, scale, family, &line_h, &ascent, &descent);
     half_leading = (line_h - (ascent + descent)) * 0.5f;
     if (half_leading < 0.0f) half_leading = 0.0f;
     px = (int)lroundf((font_size > 0.0f ? font_size : 14.0f) * scale);
@@ -709,7 +726,7 @@ int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
         }
         if (cp == '\r') continue;
         {
-            const AtlasGlyph *g = get_or_rasterize_glyph(cp, px, weight);
+            const AtlasGlyph *g = get_or_rasterize_glyph(cp, px, weight, family);
             float adv;
             float baseline_y;
             if (!g) continue;
@@ -720,7 +737,7 @@ int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
                     cur_y += line_h;
                 } else {
                     if (wrap_mode == 2) {
-                        const AtlasGlyph *dot = get_or_rasterize_glyph(0x2026, px, weight);
+                        const AtlasGlyph *dot = get_or_rasterize_glyph(0x2026, px, weight, family);
                         float dot_adv = dot ? dot->advance / scale : 0.0f;
                         /* Make room for the ellipsis by dropping the last
                          * glyph rather than losing the indicator entirely. */

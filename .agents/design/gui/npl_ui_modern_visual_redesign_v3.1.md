@@ -67,6 +67,15 @@
 4. **code_editor / text-edit**：新增 `text-x-for-col` / `text-col-for-x` / `text-buffer-line-start`；文本区点击按字体实测宽度定位光标，caret 使用同一测量；on-paint 自定义绘制改由 C scene 缓存并在节点处回放，不再每帧执行 Scheme 回调。Mono 字体族、行号槽、当前行高亮仍归入 B1 文本引擎。
 5. **验收**：新增 `tests/unit/ui_live_resize_vlist_test.scm`（10 次 resize 回调 + readback 尺寸、筛选即时更新、lazy 只物化可见行）。macOS/Linux，nplc/npli 双绿；Linux Xvfb 下用 `xdotool windowsize` 实拍确认窗口放大后内容同步重排无拉伸。
 
+### 0.6 Prompt B1 落地记录（2026-12-10）
+
+1. **WGSL 组织**：拆分为 `shaders/common.wgsl`、`quad.wgsl`、`glyph.wgsl`、`icon_sdf.wgsl`；`cmake/embed_shaders.cmake` 在构建期生成 `generated/ui_shaders_embedded.h`。设置 `NPL_UI_SHADER_DIR` 时优先读取磁盘 shader（开发期覆盖），无效文件回退内嵌版本；完整热重载 Pipeline API 留到 B2 动态 Material。
+2. **Premultiplied Alpha**：Quad/Glyph/Icon fragment 输出 premultiplied RGB，BlendState 改为 `One / OneMinusSrcAlpha`。阴影、边框、文字边缘在透明底上不再发黑。
+3. **SDF 图标**：新增 `CMD_ICON` + `NplUiIconWire`、独立 `icon_sdf.wgsl` 管线与 `draw-icon!`，实现 24 个矢量图标（chevron/check/plus/minus/x/search/sliders/folder/file/sun/moon/undo/redo/save/info/alert/check-circle 等）。
+4. **文本 v2**：字体族参数（sans/mono）进入 measure/shape/style/atlas key；macOS 使用系统 fixed-pitch 字体，Windows 用 Consolas，Linux 加载 monospace face；文本区默认 mono；Glyph 增加 gamma 1.45 补偿。HiDPI scale、2048 atlas、帧起始重置沿用 Stage 0。
+5. **验收**：新增 `tests/unit/ui_render_v2_test.scm`：遮挡保序、圆角透明、check/chevron/x-close SDF 像素、Mono 等宽测量；macOS/Linux nplc/npli 全绿。
+6. **未纳入本阶段**：Quad v2 的 highlight/ring/gradient angle、SDF 图标接入组件库（D）、动态 WGSL Material 与完整热重载（B2）。
+
 ---
 
 ## 一、macOS 真机实测截图与源码交叉诊断（根因总表）

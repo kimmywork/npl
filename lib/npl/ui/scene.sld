@@ -111,7 +111,7 @@
 
     (define node-table (make-hash-table eq?))
     (define layout-spec-buf (make-bytevector 100 0))
-    (define scene-style-buf (make-bytevector 44 0))
+    (define scene-style-buf (make-bytevector 48 0))
     (define scene-paint-buf (make-bytevector (* 1024 1024) 0))
     (define scene-paint-dirty #t)
     (define scene-custom-dl (make-draw-list 65536))
@@ -219,6 +219,9 @@
             (bv-set-u32-le! b 36 (node-prop-ref node 'color #xFFFFFFFF))
             (bv-set-i32-le! b 40
                             (if (eq? (node-prop-ref node 'wrap 'word) 'none) 2 0))
+            (bv-set-i32-le! b 44
+                            (if (eq? (node-prop-ref node 'font-family 'sans) 'mono)
+                                1 0))
             (ui-scene-node-set-style (node-id node) scene-style-buf)
             (if (eq? (node-kind node) 'text)
                 (ui-scene-node-set-text
@@ -392,13 +395,16 @@
                                   (fs (node-prop-ref node 'font-size 14.0))
                                   (wt (node-prop-ref node 'weight 400))
                                   (wrap (node-prop-ref node 'wrap 'word))
-                                  (mw (node-prop-ref node 'width -1.0)))
+                                  (mw (node-prop-ref node 'width -1.0))
+                                  (fam (if (eq? (node-prop-ref node 'font-family 'sans)
+                                                'mono) 1 0)))
                               (if (ui-native-available?)
                                   (let-values (((tw th _a _d)
                                                 (ui-text-measure txt fs wt
                                                   (if (or (eq? wrap 'none)
                                                           (<= mw 0.0))
-                                                      0.0 mw))))
+                                                      0.0 mw)
+                                                  fam)))
                                     (values tw th))
                                   (values (* (string-length txt) fs 0.6) (* fs 1.38))))
                             (values 0.0 0.0))))
@@ -562,11 +568,17 @@
                                                        (node-rect-x node))))
                                         w)))
                               (if (ui-native-available?)
-                                  (if (eq? wrap 'none)
-                                      (draw-text-line! dl txt x y (inexact fs)
-                                                       wt col (inexact maxw))
-                                      (draw-text! dl txt x y (inexact fs)
-                                                  wt col (inexact maxw))))))
+                                  (let ((fam (if (eq? (node-prop-ref node
+                                                                     'font-family
+                                                                     'sans)
+                                                     'mono) 1 0)))
+                                    (if (eq? wrap 'none)
+                                        (draw-text-line! dl txt x y (inexact fs)
+                                                         wt col (inexact maxw)
+                                                         fam)
+                                        (draw-text! dl txt x y (inexact fs)
+                                                    wt col (inexact maxw) 0
+                                                    fam))))))
                         (let ((custom (node-prop-ref node 'on-paint #f)))
                           (if custom (custom dl x y w h)))
                         (if clip? (draw-push-clip! dl x y w h))

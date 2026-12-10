@@ -6,6 +6,7 @@
   (export make-draw-list draw-list? draw-list-reset!
           draw-list-bytes draw-list-length draw-list-replace!
           draw-clear! draw-quad! draw-glyph! draw-text! draw-text-line!
+          draw-icon!
           draw-push-clip! draw-pop-clip!)
   (import (scheme base)
           (npl ui native))
@@ -15,6 +16,7 @@
     (define CMD-GLYPH 3)
     (define CMD-PUSH-CLIP 4)
     (define CMD-POP-CLIP 5)
+    (define CMD-ICON 7)
 
     (define-record-type <draw-list>
       (%make-draw-list buf len glyph-scratch)
@@ -121,6 +123,26 @@
           (bv-set-f32-le! bv (+ off 64) shadow-oy)
           (dl-len-set! dl (+ off 68)))))
 
+    ;; 52-byte CMD_ICON (4-byte op + 48-byte NplUiIconWire).
+    (define (draw-icon! dl x y w h color-rgba icon-id stroke)
+      (dl-ensure! dl 52)
+      (let ((bv (dl-buf dl))
+            (off (dl-len dl)))
+        (bv-set-u32-le! bv off CMD-ICON)
+        (bv-set-f32-le! bv (+ off 4) x)
+        (bv-set-f32-le! bv (+ off 8) y)
+        (bv-set-f32-le! bv (+ off 12) w)
+        (bv-set-f32-le! bv (+ off 16) h)
+        (bv-set-u32-le! bv (+ off 20) color-rgba)
+        (bv-set-i32-le! bv (+ off 24) icon-id)
+        (bv-set-f32-le! bv (+ off 28) stroke)
+        (bv-set-f32-le! bv (+ off 32) 0.0)
+        (bv-set-f32-le! bv (+ off 36) 0.0)
+        (bv-set-f32-le! bv (+ off 40) 0.0)
+        (bv-set-f32-le! bv (+ off 44) 0.0)
+        (bv-set-f32-le! bv (+ off 48) 0.0)
+        (dl-len-set! dl (+ off 52))))
+
     ;; Encode 52-byte CMD_GLYPH (4-byte op + 48-byte NplUiGlyphWire).
     (define (draw-glyph! dl x y w h u0 v0 u1 v1 color-rgba is-color)
       (dl-ensure! dl 52)
@@ -146,7 +168,11 @@
       (if (and (string? text) (> (string-length text) 0))
           (let* ((scratch (dl-glyph-scratch dl))
                  (wrap (if (null? opt-wrap-mode) 0 (car opt-wrap-mode)))
-                 (cnt (ui-text-shape text font-size weight max-width scratch wrap)))
+                 (family (if (and (pair? opt-wrap-mode)
+                                  (pair? (cdr opt-wrap-mode)))
+                             (cadr opt-wrap-mode) 0))
+                 (cnt (ui-text-shape text font-size weight max-width scratch
+                                     wrap family)))
             (let loop ((i 0))
               (if (< i cnt)
                   (let ((base (* i 32)))
@@ -163,5 +189,7 @@
                     (loop (+ i 1))))))))
 
     ;; Single-line text with ellipsis (wrap mode 2) for log rows and controls.
-    (define (draw-text-line! dl text x y font-size weight color-rgba max-width)
-      (draw-text! dl text x y font-size weight color-rgba max-width 2))))
+    (define (draw-text-line! dl text x y font-size weight color-rgba max-width
+                             . opt-family)
+      (draw-text! dl text x y font-size weight color-rgba max-width 2
+                  (if (null? opt-family) 0 (car opt-family))))))

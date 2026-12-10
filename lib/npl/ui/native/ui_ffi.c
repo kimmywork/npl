@@ -575,15 +575,18 @@ NplVal npl_ui_scene_text_measure_count(NplVal unused)
     return npl_fixnum(npl_ui_text_measure_count());
 }
 
-/* (ui-text-measure utf8-bv font-size weight max-width scale out-16-bv) -> 0 or -1 */
+/* (ui-text-measure utf8-bv font-size weight max-width scale family out-16-bv)
+ * -> 0 or -1 */
 NplVal npl_ui_text_measure(NplVal utf8_v, NplVal size_v, NplVal weight_v,
-                           NplVal maxw_v, NplVal scale_v, NplVal out_v)
+                           NplVal maxw_v, NplVal scale_v, NplVal family_v,
+                           NplVal out_v)
 {
     const NplBytevector *utf8 = bv_const(utf8_v);
     NplBytevector *out = bv_mut(out_v);
     NplUiTextMetrics m;
 
-    if (!utf8 || !out || out->length < 16 || !npl_is_fixnum(weight_v)) {
+    if (!utf8 || !out || out->length < 16 || !npl_is_fixnum(weight_v) ||
+        !npl_is_fixnum(family_v)) {
         return npl_fixnum(-1);
     }
     if (npl_ui_text_measure_utf8(
@@ -591,7 +594,8 @@ NplVal npl_ui_text_measure(NplVal utf8_v, NplVal size_v, NplVal weight_v,
             (float)npl_real_double(size_v),
             (int)npl_fixnum_value(weight_v),
             (float)npl_real_double(maxw_v),
-            (float)npl_real_double(scale_v), &m) != 0) {
+            (float)npl_real_double(scale_v),
+            (int)npl_fixnum_value(family_v), &m) != 0) {
         return npl_fixnum(-1);
     }
     memcpy(out->data + 0, &m.width, 4);
@@ -601,17 +605,18 @@ NplVal npl_ui_text_measure(NplVal utf8_v, NplVal size_v, NplVal weight_v,
     return npl_fixnum(0);
 }
 
-/* (ui-text-shape utf8-bv font-size weight max-width scale wrap-mode out-glyphs-bv)
- * -> glyph count or -1 */
+/* (ui-text-shape utf8-bv font-size weight max-width scale wrap-mode family
+ * out-glyphs-bv) -> glyph count or -1 */
 NplVal npl_ui_text_shape(NplVal utf8_v, NplVal size_v, NplVal weight_v,
                          NplVal maxw_v, NplVal scale_v, NplVal wrap_v,
-                         NplVal out_v)
+                         NplVal family_v, NplVal out_v)
 {
     const NplBytevector *utf8 = bv_const(utf8_v);
     NplBytevector *out = bv_mut(out_v);
     uint32_t count = 0;
 
-    if (!utf8 || !out || !npl_is_fixnum(weight_v) || !npl_is_fixnum(wrap_v)) {
+    if (!utf8 || !out || !npl_is_fixnum(weight_v) || !npl_is_fixnum(wrap_v) ||
+        !npl_is_fixnum(family_v)) {
         return npl_fixnum(-1);
     }
     if (npl_ui_text_shape_utf8(
@@ -621,6 +626,7 @@ NplVal npl_ui_text_shape(NplVal utf8_v, NplVal size_v, NplVal weight_v,
             (float)npl_real_double(maxw_v),
             (float)npl_real_double(scale_v),
             (int)npl_fixnum_value(wrap_v),
+            (int)npl_fixnum_value(family_v),
             out->data, out->length, &count) < 0) {
         return npl_fixnum(-1);
     }

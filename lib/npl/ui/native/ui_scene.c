@@ -526,6 +526,7 @@ static void paint_node(int32_t id, float ox, float oy, float inherited,
         if (npl_ui_text_shape_utf8(n->text, (size_t)n->text_len,
                                    n->style.font_size, n->style.weight,
                                    maxw, scale, n->style.wrap,
+                                   n->style.family,
                                    glyphs, glyph_cap, &count) >= 0) {
             uint32_t g;
             for (g = 0; g < count; g++) {

@@ -96,7 +96,8 @@ typedef enum {
     NPL_UI_CMD_GLYPH = 3,
     NPL_UI_CMD_PUSH_CLIP = 4,
     NPL_UI_CMD_POP_CLIP = 5,
-    NPL_UI_CMD_IMAGE = 6
+    NPL_UI_CMD_IMAGE = 6,
+    NPL_UI_CMD_ICON = 7
 } NplUiDrawCmdOp;
 
 /* 80-byte instanced SDF quad payload (matches WGSL storage/vertex struct). */
@@ -137,6 +138,16 @@ typedef struct {
     uint32_t pad0;
     uint32_t pad1;
 } NplUiGlyphWire;
+
+/* Wire payload for CMD_ICON (48 bytes). */
+typedef struct {
+    float x, y, w, h;
+    uint32_t color_rgba;
+    int32_t icon_id;
+    float stroke;
+    float pad;
+    float clip_x, clip_y, clip_w, clip_h;
+} NplUiIconWire;
 
 /* Wire payload for CMD_IMAGE (48 bytes). */
 typedef struct {
@@ -304,6 +315,7 @@ typedef struct {
     int32_t weight;
     uint32_t color;
     int32_t wrap;
+    int32_t family;             /* 0 = sans, 1 = mono */
 } NplUiNodeStyle;
 
 typedef struct {
@@ -375,15 +387,15 @@ typedef struct {
 
 int npl_ui_text_measure_uncached(const char *utf8, size_t len, float font_size,
                                  int weight, float max_width, float scale,
-                                 NplUiTextMetrics *out_metrics);
+                                 int family, NplUiTextMetrics *out_metrics);
 int npl_ui_text_measure_utf8(const char *utf8, size_t len, float font_size,
                              int weight, float max_width, float scale,
-                             NplUiTextMetrics *out_metrics);
+                             int family, NplUiTextMetrics *out_metrics);
 int npl_ui_text_measure_count(void);
 int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
                            int weight, float max_width, float scale,
-                           int wrap_mode, uint8_t *out_glyphs, size_t out_cap,
-                           uint32_t *out_count);
+                           int wrap_mode, int family, uint8_t *out_glyphs,
+                           size_t out_cap, uint32_t *out_count);
 void npl_ui_text_frame_begin(void);
 void npl_ui_text_frame_end(void);
 int npl_ui_text_sync_atlas(NplUiGpuContext *gpu,

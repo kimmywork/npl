@@ -11,13 +11,14 @@
  */
 
 #include "ui_internal.h"
-#include "ui_shaders_wgsl.h"
+#include "ui_shaders_embedded.h"
 
 #include <webgpu/webgpu.h>
 #include <webgpu/wgpu.h>
 
 #include <math.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -43,7 +44,16 @@ typedef struct {
 } WgpuGlyphInstance;
 
 typedef struct {
-    int kind; /* 0 = quad, 1 = glyph */
+    float x, y, w, h;
+    uint32_t color_rgba;
+    int32_t icon_id;
+    float stroke;
+    float pad;
+    float clip_x, clip_y, clip_w, clip_h;
+} WgpuIconInstance;
+
+typedef struct {
+    int kind; /* 0 = quad, 1 = glyph, 2 = icon */
     uint32_t first;
     uint32_t count;
 } WgpuBatch;
@@ -68,6 +78,8 @@ struct NplUiGpuContext {
     WGPURenderPipeline quad_pipeline;
     WGPUBindGroupLayout glyph_bgl;
     WGPURenderPipeline glyph_pipeline;
+    WGPUBindGroupLayout icon_bgl;
+    WGPURenderPipeline icon_pipeline;
 
     /* Reusable GPU buffers */
     WGPUBuffer uniform_buf;
@@ -75,6 +87,8 @@ struct NplUiGpuContext {
     size_t quad_buf_cap;
     WGPUBuffer glyph_buf;
     size_t glyph_buf_cap;
+    WGPUBuffer icon_buf;
+    size_t icon_buf_cap;
 
     /* Glyph atlas texture & sampler */
     WGPUTexture atlas_tex;
@@ -91,6 +105,10 @@ struct NplUiGpuContext {
     WgpuGlyphInstance *glyphs;
     size_t glyphs_len;
     size_t glyphs_cap;
+
+    WgpuIconInstance *icons;
+    size_t icons_len;
+    size_t icons_cap;
 
     WgpuBatch *batches;
     size_t batches_len;
@@ -154,6 +172,64 @@ static void on_buffer_mapped(WGPUMapAsyncStatus status, WGPUStringView message,
     (void)userdata2;
     st->status = status;
     st->done = 1;
+}
+
+
+static char *read_text_file(const char *path)
+{
+    FILE *f;
+    long n;
+    char *buf;
+#ifndef _WIN32
+    {
+        struct stat st;
+        if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return NULL;
+    }
+#endif
+    f = fopen(path, "rb");
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+    n = ftell(f);
+    if (n < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
+    buf = (char *)malloc((size_t)n + 1);
+    if (!buf) { fclose(f); return NULL; }
+    if (n > 0 && fread(buf, 1, (size_t)n, f) != (size_t)n) {
+        free(buf); fclose(f); return NULL;
+    }
+    buf[n] = '\0';
+    fclose(f);
+    return buf;
+}
+
+/* Development override: NPL_UI_SHADER_DIR points at shaders/*.wgsl.  The
+ * embedded copy is used when the directory is absent or the file is missing. */
+static char *load_shader_override(const char *name)
+{
+    const char *dir = getenv("NPL_UI_SHADER_DIR");
+    char path[1024];
+    char *common;
+    char *body;
+    char *out;
+    size_t cl, bl;
+    if (!dir || !dir[0]) return NULL;
+    snprintf(path, sizeof(path), "%s/common.wgsl", dir);
+    common = read_text_file(path);
+    if (!common) return NULL;
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    body = read_text_file(path);
+    if (!body) { free(common); return NULL; }
+    cl = strlen(common);
+    bl = strlen(body);
+    out = (char *)malloc(cl + bl + 2);
+    if (out) {
+        memcpy(out, common, cl);
+        out[cl] = '\n';
+        memcpy(out + cl + 1, body, bl);
+        out[cl + 1 + bl] = '\0';
+    }
+    free(common);
+    free(body);
+    return out;
 }
 
 static WGPUShaderModule create_wgsl_module(WGPUDevice device, const char *code,
@@ -220,7 +296,7 @@ static int create_pipelines(NplUiGpuContext *ctx)
 
     memset(&blend, 0, sizeof(blend));
     blend.color.operation = WGPUBlendOperation_Add;
-    blend.color.srcFactor = WGPUBlendFactor_SrcAlpha;
+    blend.color.srcFactor = WGPUBlendFactor_One;
     blend.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
     blend.alpha.operation = WGPUBlendOperation_Add;
     blend.alpha.srcFactor = WGPUBlendFactor_One;
@@ -258,7 +334,13 @@ static int create_pipelines(NplUiGpuContext *ctx)
     pl_desc.bindGroupLayoutCount = 1;
     pl_desc.bindGroupLayouts = &ctx->quad_bgl;
     pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
-    quad_mod = create_wgsl_module(ctx->device, NPL_UI_QUAD_WGSL, "npl_ui_quad_wgsl");
+    {
+        char *src = load_shader_override("quad.wgsl");
+        quad_mod = create_wgsl_module(ctx->device,
+                                      src ? src : NPL_UI_QUAD_WGSL,
+                                      "npl_ui_quad_wgsl");
+        free(src);
+    }
 
     memset(&frag, 0, sizeof(frag));
     frag.module = quad_mod;
@@ -309,7 +391,13 @@ static int create_pipelines(NplUiGpuContext *ctx)
     pl_desc.bindGroupLayoutCount = 1;
     pl_desc.bindGroupLayouts = &ctx->glyph_bgl;
     pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
-    glyph_mod = create_wgsl_module(ctx->device, NPL_UI_GLYPH_WGSL, "npl_ui_glyph_wgsl");
+    {
+        char *src = load_shader_override("glyph.wgsl");
+        glyph_mod = create_wgsl_module(ctx->device,
+                                       src ? src : NPL_UI_GLYPH_WGSL,
+                                       "npl_ui_glyph_wgsl");
+        free(src);
+    }
 
     frag.module = glyph_mod;
     rp_desc.label = wgpu_str("npl_ui_glyph_pipeline");
@@ -319,6 +407,55 @@ static int create_pipelines(NplUiGpuContext *ctx)
     wgpuShaderModuleRelease(glyph_mod);
     wgpuPipelineLayoutRelease(pl);
     if (!ctx->glyph_pipeline) return -1;
+
+    /* Icon SDF pipeline */
+    {
+        WGPUBindGroupLayoutEntry icon_entries[2];
+        WGPUShaderModule icon_mod;
+        memset(icon_entries, 0, sizeof(icon_entries));
+        icon_entries[0].binding = 0;
+        icon_entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+        icon_entries[0].buffer.type = WGPUBufferBindingType_Uniform;
+        icon_entries[1].binding = 1;
+        icon_entries[1].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+        icon_entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+        memset(&bgl_desc, 0, sizeof(bgl_desc));
+        bgl_desc.entryCount = 2;
+        bgl_desc.entries = icon_entries;
+        ctx->icon_bgl = wgpuDeviceCreateBindGroupLayout(ctx->device, &bgl_desc);
+        if (!ctx->icon_bgl) return -1;
+        memset(&pl_desc, 0, sizeof(pl_desc));
+        pl_desc.bindGroupLayoutCount = 1;
+        pl_desc.bindGroupLayouts = &ctx->icon_bgl;
+        pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
+        {
+            char *src = load_shader_override("icon_sdf.wgsl");
+            icon_mod = create_wgsl_module(ctx->device,
+                                          src ? src : NPL_UI_ICON_SDF_WGSL,
+                                          "npl_ui_icon_wgsl");
+            free(src);
+        }
+        memset(&frag, 0, sizeof(frag));
+        frag.module = icon_mod;
+        frag.entryPoint = wgpu_str("fs_main");
+        frag.targetCount = 1;
+        frag.targets = &color_target;
+        memset(&rp_desc, 0, sizeof(rp_desc));
+        rp_desc.label = wgpu_str("npl_ui_icon_pipeline");
+        rp_desc.layout = pl;
+        rp_desc.vertex.module = icon_mod;
+        rp_desc.vertex.entryPoint = wgpu_str("vs_main");
+        rp_desc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+        rp_desc.primitive.frontFace = WGPUFrontFace_CCW;
+        rp_desc.primitive.cullMode = WGPUCullMode_None;
+        rp_desc.multisample.count = 1;
+        rp_desc.multisample.mask = ~0u;
+        rp_desc.fragment = &frag;
+        ctx->icon_pipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &rp_desc);
+        wgpuShaderModuleRelease(icon_mod);
+        wgpuPipelineLayoutRelease(pl);
+        if (!ctx->icon_pipeline) return -1;
+    }
 
     memset(&samp_desc, 0, sizeof(samp_desc));
     samp_desc.addressModeU = WGPUAddressMode_ClampToEdge;
@@ -393,8 +530,10 @@ static void wgpu_destroy_ctx(NplUiGpuContext *ctx)
     free(ctx->quads);
     free(ctx->glyphs);
     free(ctx->batches);
+    free(ctx->icons);
     if (ctx->quad_buf) wgpuBufferRelease(ctx->quad_buf);
     if (ctx->glyph_buf) wgpuBufferRelease(ctx->glyph_buf);
+    if (ctx->icon_buf) wgpuBufferRelease(ctx->icon_buf);
     if (ctx->uniform_buf) wgpuBufferRelease(ctx->uniform_buf);
     if (ctx->atlas_sampler) wgpuSamplerRelease(ctx->atlas_sampler);
     if (ctx->atlas_view) wgpuTextureViewRelease(ctx->atlas_view);
@@ -403,6 +542,7 @@ static void wgpu_destroy_ctx(NplUiGpuContext *ctx)
     if (ctx->offscreen_tex) wgpuTextureRelease(ctx->offscreen_tex);
     if (ctx->quad_pipeline) wgpuRenderPipelineRelease(ctx->quad_pipeline);
     if (ctx->glyph_pipeline) wgpuRenderPipelineRelease(ctx->glyph_pipeline);
+    if (ctx->icon_pipeline) wgpuRenderPipelineRelease(ctx->icon_pipeline);
     if (ctx->quad_bgl) wgpuBindGroupLayoutRelease(ctx->quad_bgl);
     if (ctx->glyph_bgl) wgpuBindGroupLayoutRelease(ctx->glyph_bgl);
     if (ctx->queue) wgpuQueueRelease(ctx->queue);
@@ -611,6 +751,7 @@ static int parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
 
     ctx->quads_len = 0;
     ctx->glyphs_len = 0;
+    ctx->icons_len = 0;
     ctx->batches_len = 0;
     clear_rgba[0] = 0.08f;
     clear_rgba[1] = 0.08f;
@@ -711,6 +852,36 @@ static int parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
             }
             if (push_batch(ctx, 1, (uint32_t)ctx->glyphs_len) != 0) return -1;
             ctx->glyphs[ctx->glyphs_len++] = gi;
+        } else if (op == NPL_UI_CMD_ICON) {
+            NplUiIconWire wi;
+            WgpuIconInstance ii;
+            if (pos + sizeof(wi) > len) break;
+            memcpy(&wi, bytes + pos, sizeof(wi));
+            pos += sizeof(wi);
+            if (ctx->icons_len >= ctx->icons_cap) {
+                size_t ncap = ctx->icons_cap ? ctx->icons_cap * 2 : 256;
+                WgpuIconInstance *ni = (WgpuIconInstance *)realloc(
+                    ctx->icons, ncap * sizeof(*ni));
+                if (!ni) return -1;
+                ctx->icons = ni;
+                ctx->icons_cap = ncap;
+            }
+            memset(&ii, 0, sizeof(ii));
+            ii.x = wi.x; ii.y = wi.y; ii.w = wi.w; ii.h = wi.h;
+            ii.color_rgba = wi.color_rgba;
+            ii.icon_id = wi.icon_id;
+            ii.stroke = wi.stroke;
+            if (clip_depth > 0) {
+                ii.clip_x = clip_stack[clip_depth - 1][0];
+                ii.clip_y = clip_stack[clip_depth - 1][1];
+                ii.clip_w = clip_stack[clip_depth - 1][2];
+                ii.clip_h = clip_stack[clip_depth - 1][3];
+            } else {
+                ii.clip_w = -1.0f;
+                ii.clip_h = -1.0f;
+            }
+            if (push_batch(ctx, 2, (uint32_t)ctx->icons_len) != 0) return -1;
+            ctx->icons[ctx->icons_len++] = ii;
         } else {
             break;
         }
@@ -755,6 +926,7 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
     WGPURenderPassEncoder pass;
     WGPUBindGroup quad_bg = NULL;
     WGPUBindGroup glyph_bg = NULL;
+    WGPUBindGroup icon_bg = NULL;
     WGPUCommandBuffer cmd_buf;
     size_t i;
 
@@ -818,6 +990,31 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
         glyph_bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
     }
 
+    if (ctx->icons_len > 0) {
+        size_t bytes = ctx->icons_len * sizeof(WgpuIconInstance);
+        WGPUBindGroupEntry entries[2];
+        WGPUBindGroupDescriptor bgd;
+        if (ensure_storage_buffer(ctx->device, &ctx->icon_buf, &ctx->icon_buf_cap,
+                                  bytes, "npl_ui_icons") != 0) {
+            if (quad_bg) wgpuBindGroupRelease(quad_bg);
+            if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
+            return -1;
+        }
+        wgpuQueueWriteBuffer(ctx->queue, ctx->icon_buf, 0, ctx->icons, bytes);
+        memset(entries, 0, sizeof(entries));
+        entries[0].binding = 0;
+        entries[0].buffer = ctx->uniform_buf;
+        entries[0].size = sizeof(WgpuUniforms);
+        entries[1].binding = 1;
+        entries[1].buffer = ctx->icon_buf;
+        entries[1].size = bytes;
+        memset(&bgd, 0, sizeof(bgd));
+        bgd.layout = ctx->icon_bgl;
+        bgd.entryCount = 2;
+        bgd.entries = entries;
+        icon_bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
+    }
+
     memset(&surf_tex, 0, sizeof(surf_tex));
     if (ctx->surface) {
         wgpuSurfaceGetCurrentTexture(ctx->surface, &surf_tex);
@@ -827,6 +1024,7 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
             configure_surface(ctx, ctx->width, ctx->height);
             if (quad_bg) wgpuBindGroupRelease(quad_bg);
             if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
+            if (icon_bg) wgpuBindGroupRelease(icon_bg);
             return 0;
         }
         target_view = wgpuTextureCreateView(surf_tex.texture, NULL);
@@ -860,6 +1058,10 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
             wgpuRenderPassEncoderSetPipeline(pass, ctx->glyph_pipeline);
             wgpuRenderPassEncoderSetBindGroup(pass, 0, glyph_bg, 0, NULL);
             wgpuRenderPassEncoderDraw(pass, 6, b.count, 0, b.first);
+        } else if (b.kind == 2 && icon_bg) {
+            wgpuRenderPassEncoderSetPipeline(pass, ctx->icon_pipeline);
+            wgpuRenderPassEncoderSetBindGroup(pass, 0, icon_bg, 0, NULL);
+            wgpuRenderPassEncoderDraw(pass, 6, b.count, 0, b.first);
         }
     }
     wgpuRenderPassEncoderEnd(pass);
@@ -880,6 +1082,7 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
 
     if (quad_bg) wgpuBindGroupRelease(quad_bg);
     if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
+    if (icon_bg) wgpuBindGroupRelease(icon_bg);
     return 0;
 }
 
