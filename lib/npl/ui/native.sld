@@ -11,7 +11,7 @@
           ui-frame-submit ui-headless-readback
           ui-clipboard-get ui-clipboard-set
           ui-layout-compute ui-text-measure ui-text-shape ui-text-begin-frame
-          ui-scale-factor
+          ui-path-tessellate ui-scale-factor
           ui-scene-node-create ui-scene-node-set-layout
           ui-scene-node-set-meta ui-scene-node-set-style
           ui-scene-node-set-text ui-scene-node-set-custom-draw
@@ -236,6 +236,10 @@
          fixnum "npl_ui_text_shape")
        (define-c-primitive (text-begin-raw (dummy fixnum))
          fixnum "npl_ui_text_begin_frame")
+       (define-c-primitive (path-tess-raw (cmds bytevector) (color fixnum)
+                                          (width real) (fill fixnum)
+                                          (out bytevector))
+         fixnum "npl_ui_path_tessellate")
        (define-c-primitive (f32-bits-raw (x real))
          fixnum "npl_ui_f32_bits")
        (define-c-primitive (bits-f32-raw (u fixnum))
@@ -281,6 +285,7 @@
        (define text-measure-raw #f)
        (define text-shape-raw #f)
        (define text-begin-raw #f)
+       (define path-tess-raw #f)
        (define f32-bits-raw #f)
        (define bits-f32-raw #f)
 
@@ -331,6 +336,7 @@
                            (set! text-measure-raw (ffi-procedure "npl_ui_text_measure" 7))
                            (set! text-shape-raw (ffi-procedure "npl_ui_text_shape" 8))
                            (set! text-begin-raw (ffi-procedure "npl_ui_text_begin_frame" 1))
+                           (set! path-tess-raw (ffi-procedure "npl_ui_path_tessellate" 5))
                            (set! f32-bits-raw (ffi-procedure "npl_ui_f32_bits" 1))
                            (set! bits-f32-raw (ffi-procedure "npl_ui_bits_f32" 1))
                            (set! loaded? (and win-create-raw headless-create-raw
@@ -344,7 +350,8 @@
                                               scene-paint-raw
                                               scene-layout-raw scene-simulate-resize-raw
                                               scene-hit-test-raw scene-tick-raw
-                                              text-measure-raw text-shape-raw #t))
+                                              text-measure-raw text-shape-raw
+                                              path-tess-raw #t))
                            loaded?))))))))))
 
   (begin
@@ -418,6 +425,13 @@
     (define (ui-text-begin-frame)
       (require-ui-native!)
       (text-begin-raw 0))
+
+    ;; Tessellate a path command bytevector into 16-byte path vertices.
+    ;; Returns the vertex count, or -1 when the command stream is invalid or
+    ;; the caller's output buffer is too small.
+    (define (ui-path-tessellate cmds color-rgba stroke-width fill? out-bv)
+      (require-ui-native!)
+      (path-tess-raw cmds color-rgba stroke-width (if fill? 1 0) out-bv))
 
     (define (ui-scene-node-create id kind)
       (require-ui-native!)

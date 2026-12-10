@@ -633,6 +633,30 @@ NplVal npl_ui_text_shape(NplVal utf8_v, NplVal size_v, NplVal weight_v,
     return npl_fixnum((int64_t)count);
 }
 
+/* (ui-path-tessellate cmds-bv color-rgba stroke-width fill-flag out-vertices-bv)
+ * -> vertex count or -1.  Output vertices are 16-byte NplUiPathVertex values. */
+NplVal npl_ui_path_tessellate(NplVal cmds_v, NplVal color_v, NplVal width_v,
+                              NplVal fill_v, NplVal out_v)
+{
+    const NplBytevector *cmds = bv_const(cmds_v);
+    NplBytevector *out = bv_mut(out_v);
+    uint32_t count = 0;
+    uint32_t color;
+    int fill;
+
+    if (!cmds || !out || !npl_is_fixnum(color_v) || !npl_is_fixnum(fill_v)) {
+        return npl_fixnum(-1);
+    }
+    color = (uint32_t)npl_fixnum_value(color_v);
+    fill = npl_fixnum_value(fill_v) != 0;
+    if (npl_ui_path_build(cmds->data, cmds->length, color,
+                          (float)npl_real_double(width_v), fill,
+                          out->data, out->length, &count) != 0) {
+        return npl_fixnum(-1);
+    }
+    return npl_fixnum((int64_t)count);
+}
+
 /* (ui-text-begin-frame) -> 0 */
 NplVal npl_ui_text_begin_frame(NplVal unused)
 {

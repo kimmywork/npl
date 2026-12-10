@@ -6,7 +6,7 @@
   (export make-draw-list draw-list? draw-list-reset!
           draw-list-bytes draw-list-length draw-list-replace!
           draw-clear! draw-quad! draw-glyph! draw-text! draw-text-line!
-          draw-icon!
+          draw-icon! draw-path!
           draw-push-clip! draw-pop-clip!)
   (import (scheme base)
           (npl ui native))
@@ -17,17 +17,21 @@
     (define CMD-PUSH-CLIP 4)
     (define CMD-POP-CLIP 5)
     (define CMD-ICON 7)
+    (define CMD-PATH 8)
 
     (define-record-type <draw-list>
-      (%make-draw-list buf len glyph-scratch)
+      (%make-draw-list buf len glyph-scratch path-scratch)
       draw-list?
       (buf dl-buf dl-buf-set!)
       (len dl-len dl-len-set!)
-      (glyph-scratch dl-glyph-scratch))
+      (glyph-scratch dl-glyph-scratch)
+      (path-scratch dl-path-scratch dl-path-scratch-set!))
 
     (define (make-draw-list . rest)
       (let ((cap (if (null? rest) 65536 (car rest))))
-        (%make-draw-list (make-bytevector cap 0) 0 (make-bytevector (* 512 32) 0))))
+        (%make-draw-list (make-bytevector cap 0) 0
+                         (make-bytevector (* 512 32) 0)
+                         (make-bytevector (* 8192 16) 0))))
 
     (define (draw-list-reset! dl)
       (dl-len-set! dl 0))
@@ -142,6 +146,28 @@
         (bv-set-f32-le! bv (+ off 44) 0.0)
         (bv-set-f32-le! bv (+ off 48) 0.0)
         (dl-len-set! dl (+ off 52))))
+
+    ;; Tessellate path commands and encode CMD_PATH (op + count + vertices).
+    ;; Vertices are 16-byte NplUiPathVertex records produced by C.
+    (define (draw-path! dl cmds color-rgba stroke-width fill?)
+      (let loop ((scratch (dl-path-scratch dl)))
+        (let ((n (ui-path-tessellate cmds color-rgba stroke-width fill?
+                                     scratch)))
+          (if (< n 0)
+              (if (< (bytevector-length scratch) 4194304)
+                  (let ((bigger (make-bytevector (* 2 (bytevector-length scratch))
+                                                 0)))
+                    (dl-path-scratch-set! dl bigger)
+                    (loop bigger))
+                  (error "draw-path!: invalid command stream or path too large"))
+              (let* ((bytes (* n 16))
+                     (off (dl-len dl)))
+                (dl-ensure! dl (+ 8 bytes))
+                (let ((bv (dl-buf dl)))
+                  (bv-set-u32-le! bv off CMD-PATH)
+                  (bv-set-u32-le! bv (+ off 4) n)
+                  (bytevector-copy! bv (+ off 8) scratch 0 bytes)
+                  (dl-len-set! dl (+ off 8 bytes))))))))
 
     ;; Encode 52-byte CMD_GLYPH (4-byte op + 48-byte NplUiGlyphWire).
     (define (draw-glyph! dl x y w h u0 v0 u1 v1 color-rgba is-color)

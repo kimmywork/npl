@@ -8,10 +8,13 @@
   (native
     (sources ("native/ui_handles.c"
               "native/ui_gpu_wgpu.c"
+              "native/ui_gpu_pipelines.c"
+              "native/ui_gpu_cmds.c"
               "native/ui_layout.c"
               "native/ui_scene.c"
               "native/ui_text.c"
               "native/ui_text_cache.c"
+              "native/ui_path.c"
               "native/ui_ffi.c"))
     (headers "native")
     (include-dirs)
@@ -63,6 +66,7 @@
       (ui-text-measure "npl_ui_text_measure" 7)
       (ui-text-shape "npl_ui_text_shape" 8)
       (ui-text-begin-frame "npl_ui_text_begin_frame" 1)
+      (ui-path-tessellate "npl_ui_path_tessellate" 5)
       (ui-f32-bits "npl_ui_f32_bits" 1)
       (ui-bits-f32 "npl_ui_bits_f32" 1)))
   (platforms (or darwin linux windows))

@@ -208,10 +208,13 @@ if(NPL_ENABLE_UI)
     set(_npl_ui_sources
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_handles.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_gpu_wgpu.c
+      ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_gpu_pipelines.c
+      ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_gpu_cmds.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_layout.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_scene.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_text.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_text_cache.c
+      ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_path.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_ffi.c
     )
     set(_npl_ui_libs "")

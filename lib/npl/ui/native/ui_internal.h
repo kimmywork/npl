@@ -89,6 +89,8 @@ typedef struct {
  *   CMD_PUSH_CLIP (4): [x, y, w, h] (4 x f32 = 16 bytes)
  *   CMD_POP_CLIP  (5): (0 bytes)
  *   CMD_IMAGE     (6): NplUiImageCmd (48 bytes)
+ *   CMD_ICON      (7): NplUiIconWire (48 bytes)
+ *   CMD_PATH      (8): [vertex_count: u32] + vertex_count * NplUiPathVertex
  */
 typedef enum {
     NPL_UI_CMD_CLEAR = 1,
@@ -97,8 +99,31 @@ typedef enum {
     NPL_UI_CMD_PUSH_CLIP = 4,
     NPL_UI_CMD_POP_CLIP = 5,
     NPL_UI_CMD_IMAGE = 6,
-    NPL_UI_CMD_ICON = 7
+    NPL_UI_CMD_ICON = 7,
+    NPL_UI_CMD_PATH = 8
 } NplUiDrawCmdOp;
+
+/* CPU-tessellated path vertex (16 bytes).  `coverage` is the antialiasing
+ * ramp: 1 inside the shape, 0 outside the 1px feather band. */
+typedef struct {
+    float x, y;
+    float coverage;
+    uint32_t rgba;
+} NplUiPathVertex;
+
+/* Path command opcodes used by npl_ui_path_build(). */
+enum {
+    NPL_UI_PATH_MOVE = 0,
+    NPL_UI_PATH_LINE = 1,
+    NPL_UI_PATH_QUAD = 2,
+    NPL_UI_PATH_CUBIC = 3,
+    NPL_UI_PATH_CLOSE = 4,
+    NPL_UI_PATH_ARC = 5
+};
+
+int npl_ui_path_build(const uint8_t *cmds, size_t len,
+                      uint32_t color, float stroke_width, int fill,
+                      uint8_t *out, size_t out_cap, uint32_t *out_count);
 
 /* 80-byte instanced SDF quad payload (matches WGSL storage/vertex struct). */
 typedef struct {

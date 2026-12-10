@@ -76,6 +76,13 @@
 5. **验收**：新增 `tests/unit/ui_render_v2_test.scm`：遮挡保序、圆角透明、check/chevron/x-close SDF 像素、Mono 等宽测量；macOS/Linux nplc/npli 全绿。
 6. **未纳入本阶段**：Quad v2 的 highlight/ring/gradient angle、SDF 图标接入组件库（D）、动态 WGSL Material 与完整热重载（B2）。
 
+### 0.7 Prompt B2 进行中记录（2026-12-10）
+
+1. **2D Path 管线（已完成）**：新增 `ui_path.c`（自适应二次/三次贝塞尔细分、圆弧展开、Earcut 风格耳切填充、1px 外扩羽化边、三带描边与圆形连接/端点），`CMD_PATH` 按 16 字节顶点上传，`path.wgsl` 独立 `TriangleList` 管线，`(npl ui path)` 提供 `make-path`/`path-move-to!`/`path-line-to!`/`path-quad-to!`/`path-cubic-to!`/`path-arc!`/`path-close!`，`draw-path!` 完成命令流→顶点→DrawCmd 编码。
+2. **GPU 后端拆分**：`ui_gpu_wgpu.c` 拆出 `ui_gpu_internal.h`、`ui_gpu_pipelines.c`（WGSL 加载与管线）、`ui_gpu_cmds.c`（DrawCmd 解析与缓冲增长），单文件回到 700 行以内。
+3. **验收**：新增 `tests/unit/ui_path_test.scm`：五角星填充/外部透明、三次贝塞尔描边、半圆弧、亚像素羽化 alpha、建造器命令与重置；macOS `nplc` 全绿。Linux 与 B2 其余管线随后统一验证。
+4. **未完成**：Kawase LiquidGlass 多 Pass、动态 WGSL Material API、`(canvas ...)` Painter 接入。
+
 ---
 
 ## 一、macOS 真机实测截图与源码交叉诊断（根因总表）
