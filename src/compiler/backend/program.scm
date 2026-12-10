@@ -353,12 +353,14 @@
     (set-current-buffer! ())
     (let ((env (bind-direct-params params temps ())))
       (let ((cells (current-buffer)))
-        (set-current-buffer! prologue)
-        (emit-hoisted-body
-          (if (self-loop-eligible? name signature) name #f)
-          params #f body env
-          (lambda (jumps) (append-list cells (guard jumps)))
-          #t)))))
+        (let ((allocs (body-lines cells #t))
+              (inits (body-lines cells #f)))
+          (set-current-buffer! (append-list allocs prologue))
+          (emit-hoisted-body
+            (if (self-loop-eligible? name signature) name #f)
+            params #f body env
+            (lambda (jumps) (append-list inits (guard jumps)))
+            #t))))))
 
 ; The entry nplc generates (CONTROL-ENTRY-NAME, frontend/control-program.scm)
 ; is the C main. Emitted programs follow the same runtime ABI as stage0
@@ -379,6 +381,7 @@
 
 (define (emit-top-level f)
   (cell-set! ASSIGNED-NAMES (collect-assigned f ()))
+  (cell-set! CAPTURED-NAMES (collect-captured-expr f ()))
   (cell-set! LOCAL-LOOP-CELLS ())
   (if (fun-def? f)
       ; sig = ((100 . nm) . params); body-list = (car (cdr (cdr f)))
@@ -550,9 +553,11 @@
         (saved-self (cell-get SELF-FUNCTION))
         (saved-cells (cell-get LOCAL-LOOP-CELLS))
         (saved-direct (cell-get DIRECT-ENTRY))
+        (saved-captured (cell-get CAPTURED-NAMES))
         (ops (direct-param-ops params 0)) (slot (new-tmp)))
     (cell-set! LOCAL-BUF ())
     (cell-set! LOCAL-LOOP-CELLS ())
+    (cell-set! CAPTURED-NAMES (collect-captured-list body ()))
     (cell-set! CURBUF "X")
     (cell-set! SELF-FUNCTION #f)
     (func-line
@@ -582,6 +587,7 @@
     (cell-set! LOCAL-LOOP-CELLS saved-cells)
     (cell-set! SELF-FUNCTION saved-self)
     (cell-set! DIRECT-ENTRY saved-direct)
+    (cell-set! CAPTURED-NAMES saved-captured)
     (cell-set! CURBUF saved-mode)))
 
 (define (emit-lambda-direct-body params body temps capture-env guard)
@@ -589,7 +595,9 @@
     (set-current-buffer! ())
     (let ((env (bind-direct-params params temps capture-env)))
       (let ((cells (current-buffer)))
-        (set-current-buffer! prologue)
-        (emit-hoisted-body #f params #f body env
-          (lambda (jumps) (append-list cells (guard jumps)))
-          #t)))))
+        (let ((allocs (body-lines cells #t))
+              (inits (body-lines cells #f)))
+          (set-current-buffer! (append-list allocs prologue))
+          (emit-hoisted-body #f params #f body env
+            (lambda (jumps) (append-list inits (guard jumps)))
+            #t))))))

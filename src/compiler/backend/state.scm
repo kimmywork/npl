@@ -42,6 +42,9 @@
 (define HAS-INIT (cell 0))
 ; set! targets of the top-level form being emitted; see collect-assigned.
 (define ASSIGNED-NAMES (cell ()))
+; Names referenced inside any nested lambda of the current C function;
+; assigned locals not in this set use a QBE stack slot instead of a heap cell.
+(define CAPTURED-NAMES (cell ()))
 ; data-segment global slots registered as GC roots at program start
 (define GLOBAL-ROOTS (cell ()))
 ; primitives referenced as values; their closure wrappers are emitted once

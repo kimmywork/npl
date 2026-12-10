@@ -222,56 +222,6 @@
                                      (number->string tag)))))))
     (else (mir-lower-app expr cont))))
 
-; ---- Conservative effect summary for a MirTerm ----
-
-(define (mir-term-has-tag? term tag)
-  (cond
-    ((not (pair-shape? term)) #f)
-    ((mir-tagged? term tag) #t)
-    ((mir-tagged? term MIR-LET-TAG)
-     (if (mir-simple-has-tag? (mir-let-rhs term) tag)
-         #t
-         (mir-term-has-tag? (mir-let-body term) tag)))
-    ((mir-tagged? term MIR-JOIN-TAG)
-     (if (mir-term-has-tag? (mir-join-jbody term) tag)
-         #t
-         (mir-term-has-tag? (mir-join-body term) tag)))
-    ((mir-tagged? term MIR-IF-TAG)
-     (if (mir-term-has-tag? (mir-if-then term) tag)
-         #t
-         (mir-term-has-tag? (mir-if-else term) tag)))
-    ((mir-tagged? term MIR-LETREC-TAG)
-     (if (mir-bindings-have-tag? (mir-letrec-bindings term) tag)
-         #t
-         (mir-term-has-tag? (mir-letrec-body term) tag)))
-    ((mir-tagged? term MIR-MARK-TAG)
-     (mir-term-has-tag? (mir-mark-body term) tag))
-    ((mir-tagged? term MIR-SEQ-TAG)
-     (if (mir-simple-has-tag? (mir-seq-simple term) tag)
-         #t
-         (mir-term-has-tag? (mir-seq-next term) tag)))
-    (else #f)))
-
-(define (mir-simple-has-tag? s tag)
-  (cond
-    ((mir-tagged? s tag) #t)
-    ((mir-tagged? s MIR-LAMBDA-TAG)
-     (mir-term-has-tag? (mir-lambda-body s) tag))
-    (else #f)))
-
-(define (mir-bindings-have-tag? bs tag)
-  (if (null? bs)
-      #f
-      (if (mir-term-has-tag? (cdr (car bs)) tag)
-          #t
-          (mir-bindings-have-tag? (cdr bs) tag))))
-
-(define (mir-compute-effects term)
-  (+ (if (mir-term-has-tag? term MIR-SET-TAG) MIR-EFF-WRITE 0)
-     (+ (if (mir-term-has-tag? term MIR-MARK-TAG) MIR-EFF-MARKS 0)
-        (+ (if (mir-term-has-tag? term MIR-CALL-TAG) MIR-EFF-CONT 0)
-           (if (mir-term-has-tag? term MIR-CALL-VAL-TAG) MIR-EFF-CONT 0)))))
-
 ; ---- Top-level program lowering ----
 
 (define (mir-lower-forms forms globals fns inits)

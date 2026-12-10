@@ -142,8 +142,7 @@
         (func-line (string-append result " =l copy " prod))))
     (func-line (string-append "jmp " merge))
     (func-line slow)
-    (func-line (string-append result " =l call $npl_number_mul(l "
-                              va ", l " vb ")"))
+    (emit-float-arith-or-call result "npl_number_mul" "mul" va vb merge)
     (func-line merge)
     result))
 
@@ -208,7 +207,7 @@
       (func-line (string-append result " =l copy " value))
       (func-line (string-append "jmp " merge))
       (func-line slow)
-      (func-line (string-append result " =l call $" fn "(l " va ", l " vb ")"))
+      (emit-float-arith-or-call result fn opcode va vb merge)
       (func-line merge)
       result)))
 

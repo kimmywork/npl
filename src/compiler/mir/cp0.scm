@@ -248,19 +248,13 @@
 
 ; ---- Pure primitive check & constant folding ----
 
-(define (mir-pure-prim? op)
-  (cond
-    ((string=? op "not") #t)
-    ((string=? op "null?") #t)
-    ((string=? op "pair?") #t)
-    ((string=? op "eq?") #t)
-    (else #f)))
+(define (mir-pure-prim? op) (mir-prim-pure? op))
 
 (define (mir-simple-pure? s)
   (cond
     ((mir-atom? s) #t)
     ((mir-tagged? s MIR-LAMBDA-TAG) #t)
-    ((mir-tagged? s MIR-PRIM-TAG) (mir-pure-prim? (mir-prim-op s)))
+    ((mir-tagged? s MIR-PRIM-TAG) (mir-prim-pure? (mir-prim-op s)))
     (else #f)))
 
 (define (mir-bool-atom b) (if b (cons 108 ()) (cons 109 ())))
@@ -287,20 +281,60 @@
          ((null? a) (cons 108 ()))
          ((if (mir-const-false? a) #t (mir-const-truthy? a)) (cons 109 ()))
          (else (mir-prim op args)))))
+    ((if (string=? fop "boolean?") (if (pair? args) (null? (cdr args)) #f) #f)
+     (let ((a (car args)))
+       (cond
+         ((if (mir-tagged? a 108) #t (mir-tagged? a 109)) (cons 108 ()))
+         ((if (number? a) #t (if (null? a) #t (if (mir-tagged? a 101) #t (mir-tagged? a 102))))
+          (cons 109 ()))
+         (else (mir-prim op args)))))
+    ((if (string=? fop "number?") (if (pair? args) (null? (cdr args)) #f) #f)
+     (let ((a (car args)))
+       (cond
+         ((number? a) (cons 108 ()))
+         ((if (null? a) #t (if (mir-tagged? a 108) #t (if (mir-tagged? a 109) #t (mir-tagged? a 101))))
+          (cons 109 ()))
+         (else (mir-prim op args)))))
+    ((if (string=? fop "pair?") (if (pair? args) (null? (cdr args)) #f) #f)
+     (let ((a (car args)))
+       (if (if (number? a) #t
+               (if (null? a) #t
+                   (if (mir-tagged? a 108) #t
+                       (if (mir-tagged? a 109) #t
+                           (if (mir-tagged? a 101) #t (mir-tagged? a 102))))))
+           (cons 109 ())
+           (mir-prim op args))))
     ((if (pair? args) (if (pair? (cdr args)) (null? (cdr (cdr args))) #f) #f)
      (let ((a (car args)) (b (car (cdr args))))
-       (if (if (mir-small-fixnum? a) (mir-small-fixnum? b) #f)
-           (cond
-             ((string=? fop "+") (+ a b))
-             ((string=? fop "-") (- a b))
-             ((string=? fop "*") (* a b))
-             ((string=? fop "=") (mir-bool-atom (= a b)))
-             ((string=? fop "<") (mir-bool-atom (< a b)))
-             ((string=? fop "<=") (mir-bool-atom (<= a b)))
-             ((string=? fop ">") (mir-bool-atom (> a b)))
-             ((string=? fop ">=") (mir-bool-atom (>= a b)))
-             (else (mir-prim op args)))
-           (mir-prim op args))))
+       (cond
+         ((if (string=? fop "eq?")
+              (if (mir-small-fixnum? a) (mir-small-fixnum? b) #f)
+              #f)
+          (mir-bool-atom (= a b)))
+         ((if (string=? fop "eq?")
+              (if (if (mir-tagged? a 108) #t (if (mir-tagged? a 109) #t (null? a)))
+                  (if (mir-tagged? b 108) #t (if (mir-tagged? b 109) #t (null? b)))
+                  #f)
+              #f)
+          (mir-bool-atom
+            (if (null? a) (null? b)
+                (if (null? b) #f (= (car a) (car b))))))
+         ((if (mir-small-fixnum? a) (mir-small-fixnum? b) #f)
+          (cond
+            ((string=? fop "+") (+ a b))
+            ((string=? fop "-") (- a b))
+            ((string=? fop "*") (* a b))
+            ((string=? fop "=") (mir-bool-atom (= a b)))
+            ((string=? fop "<") (mir-bool-atom (< a b)))
+            ((string=? fop "<=") (mir-bool-atom (<= a b)))
+            ((string=? fop ">") (mir-bool-atom (> a b)))
+            ((string=? fop ">=") (mir-bool-atom (>= a b)))
+            ((if (string=? fop "npl_number_quotient") (not (= b 0)) #f)
+             (npl_number_quotient a b))
+            ((if (string=? fop "npl_number_remainder") (not (= b 0)) #f)
+             (npl_number_remainder a b))
+            (else (mir-prim op args))))
+         (else (mir-prim op args)))))
     (else (mir-prim op args))))
 
 ; ---- cp0 transformation ----
@@ -417,30 +451,118 @@
        (if (mir-simple-pure? s) next (mir-seq s next))))
     (else term)))
 
-(define (mir-cp0-fns fns)
+; Collect all set!-targeted names across the entire module.
+(define (mir-collect-sets-simple s acc)
+  (cond
+    ((mir-tagged? s MIR-SET-TAG)
+     (let ((sym (mir-set-sym s)))
+       (if (sym-atom? sym) (cons (cdr sym) acc) acc)))
+    ((mir-tagged? s MIR-LAMBDA-TAG)
+     (mir-collect-sets-term (mir-lambda-body s) acc))
+    (else acc)))
+
+(define (mir-collect-sets-bindings bs acc)
+  (if (null? bs)
+      acc
+      (mir-collect-sets-bindings (cdr bs)
+        (mir-collect-sets-term (cdr (car bs)) acc))))
+
+(define (mir-collect-sets-term term acc)
+  (cond
+    ((mir-tagged? term MIR-LET-TAG)
+     (mir-collect-sets-term (mir-let-body term)
+       (mir-collect-sets-simple (mir-let-rhs term) acc)))
+    ((mir-tagged? term MIR-JOIN-TAG)
+     (mir-collect-sets-term (mir-join-body term)
+       (mir-collect-sets-term (mir-join-jbody term) acc)))
+    ((mir-tagged? term MIR-IF-TAG)
+     (mir-collect-sets-term (mir-if-else term)
+       (mir-collect-sets-term (mir-if-then term) acc)))
+    ((mir-tagged? term MIR-LETREC-TAG)
+     (mir-collect-sets-term (mir-letrec-body term)
+       (mir-collect-sets-bindings (mir-letrec-bindings term) acc)))
+    ((mir-tagged? term MIR-MARK-TAG)
+     (mir-collect-sets-term (mir-mark-body term) acc))
+    ((mir-tagged? term MIR-SEQ-TAG)
+     (mir-collect-sets-term (mir-seq-next term)
+       (mir-collect-sets-simple (mir-seq-simple term) acc)))
+    (else acc)))
+
+(define (mir-collect-sets-fns fns acc)
+  (if (null? fns)
+      acc
+      (mir-collect-sets-fns (cdr fns)
+        (mir-collect-sets-term (mir-fn-body (car fns)) acc))))
+
+(define (mir-collect-sets-inits inits acc)
+  (if (null? inits)
+      acc
+      (let ((item (car inits)))
+        (mir-collect-sets-inits (cdr inits)
+          (mir-collect-sets-term
+            (if (mir-tagged? item MIR-INIT-GLOBAL-TAG)
+                (car (cdr (cdr item)))
+                (car (cdr item)))
+            acc)))))
+
+(define (mir-name-in-list? name xs)
+  (if (null? xs)
+      #f
+      (if (string=? name (car xs)) #t (mir-name-in-list? name (cdr xs)))))
+
+; Only number? and null? globals are statically emitted in .data before any
+; initializer runs, so propagating them is sound even if a function runs
+; during an earlier top-level initializer.
+(define (mir-static-global-const? atom)
+  (if (number? atom) #t (null? atom)))
+
+(define (mir-collect-const-globals inits mutated acc)
+  (if (null? inits)
+      acc
+      (let ((item (car inits)))
+        (if (mir-tagged? item MIR-INIT-GLOBAL-TAG)
+            (let ((name (car (cdr item)))
+                  (term (car (cdr (cdr item)))))
+              (if (if (not (mir-name-in-list? name mutated))
+                      (if (mir-tagged? term MIR-RET-TAG)
+                          (mir-static-global-const? (mir-return-atom term))
+                          #f)
+                      #f)
+                  (mir-collect-const-globals (cdr inits) mutated
+                    (cons (cons name (mir-return-atom term)) acc))
+                  (mir-collect-const-globals (cdr inits) mutated acc)))
+            (mir-collect-const-globals (cdr inits) mutated acc)))))
+
+(define (mir-cp0-fns fns global-env)
   (if (null? fns)
       ()
       (let ((fn (car fns)))
-        (let ((body (mir-cp0-term (mir-fn-body fn) ())))
-          (cons (make-mir-fn (mir-fn-name fn) (mir-fn-params fn)
-                             (mir-fn-vis fn) (mir-compute-effects body) body)
-                (mir-cp0-fns (cdr fns)))))))
+        (let ((fn-env (mir-env-shadow-params (mir-fn-params fn) global-env)))
+          (let ((body (mir-cp0-term (mir-fn-body fn) fn-env)))
+            (cons (make-mir-fn (mir-fn-name fn) (mir-fn-params fn)
+                               (mir-fn-vis fn) (mir-compute-effects body) body)
+                  (mir-cp0-fns (cdr fns) global-env)))))))
 
-(define (mir-cp0-inits inits)
+(define (mir-cp0-inits inits global-env)
   (if (null? inits)
       ()
       (let ((item (car inits)))
         (cons
           (if (mir-tagged? item MIR-INIT-GLOBAL-TAG)
               (make-mir-init-global (car (cdr item))
-                (mir-cp0-term (car (cdr (cdr item))) ()))
-              (make-mir-init-expr (mir-cp0-term (car (cdr item)) ())))
-          (mir-cp0-inits (cdr inits))))))
+                (mir-cp0-term (car (cdr (cdr item))) global-env))
+              (make-mir-init-expr (mir-cp0-term (car (cdr item)) global-env)))
+          (mir-cp0-inits (cdr inits) global-env)))))
 
 (define (mir-cp0-module mod)
-  (make-mir-module
-    (mir-module-id mod)
-    (mir-module-kind mod)
-    (mir-module-globals mod)
-    (mir-cp0-fns (mir-module-functions mod))
-    (mir-cp0-inits (mir-module-inits mod))))
+  (let ((fns (mir-module-functions mod))
+        (inits (mir-module-inits mod)))
+    (let ((mutated (mir-collect-sets-inits inits
+                     (mir-collect-sets-fns fns ()))))
+      (let ((global-env (mir-collect-const-globals inits mutated ())))
+        (make-mir-module
+          (mir-module-id mod)
+          (mir-module-kind mod)
+          (mir-module-globals mod)
+          (mir-cp0-fns fns global-env)
+          (mir-cp0-inits inits global-env))))))

@@ -31,13 +31,12 @@
     (let ((expression (car (cdr (cdr e)))))
       (let ((value (emit-set-value name expression env)))
         (if (lambda-form? expression) (name-closure name value) 0)
-        (let ((local (env-lookup env name)))
-          (if (> (string-length local) 0)
-              (write-cell-op local value)
-              (let ((global (lookup-glob name)))
-                (if (> (string-length global) 0)
-                    (func-line (string-append "storel " value ", " global))
-                    (fatal (string-append "set!: unbound " name))))))
+        (if (env-write! env name value)
+            0
+            (let ((global (lookup-glob name)))
+              (if (> (string-length global) 0)
+                  (func-line (string-append "storel " value ", " global))
+                  (fatal (string-append "set!: unbound " name)))))
         "18"))))
 
 ; A direct lambda initializer names its closure after the local binding.

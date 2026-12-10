@@ -364,20 +364,7 @@
                               " " va ", " vb))
     (func-line (string-append "jmp " merge))
     (func-line slow)
-    (let ((order (new-tmp)))
-      (func-line (string-append order " =w call $npl_number_compare(l "
-                                va ", l " vb ")"))
-      ; npl_number_compare returns -1, 0, 1, or 2 (unordered / NaN).
-      ; For <, <=, =, comparing against 0 rejects 2; for > and >=,
-      ; compare against 1 (ceqw / unsigned culew) so 2 yields false.
-      (cond
-        ((string=? opn ">")
-         (func-line (string-append raw " =w ceqw " order ", 1")))
-        ((string=? opn ">=")
-         (func-line (string-append raw " =w culew " order ", 1")))
-        (else
-         (func-line (string-append raw " =w " (compare-instruction opn "w")
-                                   " " order ", 0")))))
+    (emit-float-compare-or-call raw opn va vb merge)
     (func-line merge)
     raw))
 
@@ -454,8 +441,11 @@
                    (user-call nm args env)))
            (unknown-call nm)))
       ((string=? (primitive-row-kind row) "fixed")
-       (checked-call (primitive-row-symbol row)
-                     (primitive-row-required row) args env))
+       (let ((inlined (try-inline-fixed-primitive nm args env)))
+         (if inlined
+             inlined
+             (checked-call (primitive-row-symbol row)
+                           (primitive-row-required row) args env))))
       ((string=? (primitive-row-kind row) "out-port")
        (optional-output-call (primitive-row-symbol row)
                              (primitive-row-required row) args env))
@@ -486,7 +476,7 @@
     ((string=? nm "exit") (progn-exit args env))
     ((string=? nm "set-car!") (two-to-unspecified (primitive-row-symbol row) args env))
     ((string=? nm "set-cdr!") (two-to-unspecified (primitive-row-symbol row) args env))
-    ((string=? nm "string-length") (len-as-fixnum args env))
+    ((string=? nm "string-length") (inline-string-length args env))
     ((string=? nm "string=?") (streq-builtin args env))
     ((string=? nm "apply")
      (fatal "apply outside tail position after control conversion"))
