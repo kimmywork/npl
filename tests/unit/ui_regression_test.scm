@@ -10,7 +10,9 @@
         (npl ui)
         (npl ui native)
         (npl ui scene)
-        (npl ui text-edit))
+        (npl ui text-edit)
+        (npl ui async)
+        (npl thread virtual))
 
 (define failures 0)
 (define (check name cond)
@@ -161,6 +163,32 @@
                     (if (> (bytevector-u8-ref rgba i) 40) (+ n 1) n))
               n))))
   (check "CJK text rasterizes visible glyphs" (> lit 100)))
+
+;; 7b. Nested input click uses absolute layout coordinates, not rect sums.
+(create-root
+  (lambda (dispose)
+    (let* ((tb (make-text-buffer "abcdef"))
+           (input (ui-text-input tb ""))
+           (root (mount-vnode
+                   `(box (width 400 height 200)
+                      (box (padding 50) ,input))))
+           (sr (make-scene-root root)))
+      (scene-layout! sr 400.0 200.0)
+      (let-values (((ax ay) (node-absolute-xy input)))
+        (check "nested input absolute origin" (and (> ax 40.0) (> ay 40.0)))
+        (scene-dispatch-mouse! sr EVT-MOUSE-DOWN 1
+                               (+ ax 40.0) (+ ay 18.0) 0)
+        (check "click moves caret off the end"
+               (< (text-buffer-cursor tb) 6)))
+      (dispose))))
+
+;; 7c. ui-spawn-async must actually start the virtual thread.
+(let ((result #f))
+  (let ((vt (ui-spawn-async (lambda () 42)
+                            (lambda (v) (set! result v)))))
+    (virtual-thread-join! vt))
+  (ui-drain-main-queue!)
+  (check "ui-spawn-async starts work" (= result 42)))
 
 ;; 8. C scene only re-measures the changed text node and springs converge.
 (create-root

@@ -116,15 +116,18 @@
     (define scene-paint-dirty #t)
     (define scene-custom-dl (make-draw-list 65536))
 
+    ; Layout rects are absolute root coordinates; ancestors only contribute
+    ; their translation minus scroll offset (the same rule paint uses).
     (define (node-absolute-xy node)
-      (let loop ((n node) (x 0.0) (y 0.0))
+      (let loop ((n (node-parent node))
+                 (x (node-translate-x node))
+                 (y (node-translate-y node)))
         (if n
             (loop (node-parent n)
-                  (+ (- x (node-scroll-x n))
-                     (node-rect-x n) (node-translate-x n))
-                  (+ (- y (node-scroll-y n))
-                     (node-rect-y n) (node-translate-y n)))
-            (values x y))))
+                  (+ (- x (node-scroll-x n)) (node-translate-x n))
+                  (+ (- y (node-scroll-y n)) (node-translate-y n)))
+            (values (+ x (node-rect-x node))
+                    (+ y (node-rect-y node))))))
 
     (define (make-scene-node kind)
       (let* ((id (alloc-node-id))

@@ -43,23 +43,26 @@
       (let ((ctx (current-parameterization))
             (win (ui-current-window-handle))
             (on-err (if (null? opt-on-err) #f (car opt-on-err))))
-        (make-virtual-thread
-          (lambda ()
-            (call-with-parameterization ctx
-              (lambda ()
-                (guard (err
-                        (else
-                         (if on-err
-                             (ui-enqueue-main!
-                               (lambda ()
-                                 (ui-with-window-handle win
-                                   (lambda () (on-err err))))))))
-                  (let ((res (work-thunk)))
-                    (if on-done
-                        (ui-enqueue-main!
-                          (lambda ()
-                            (ui-with-window-handle win
-                              (lambda () (on-done res))))))))))))))
+        (let ((vt
+               (make-virtual-thread
+                 (lambda ()
+                   (call-with-parameterization ctx
+                     (lambda ()
+                       (guard (err
+                               (else
+                                (if on-err
+                                    (ui-enqueue-main!
+                                      (lambda ()
+                                        (ui-with-window-handle win
+                                          (lambda () (on-err err))))))))
+                         (let ((res (work-thunk)))
+                           (if on-done
+                               (ui-enqueue-main!
+                                 (lambda ()
+                                   (ui-with-window-handle win
+                                     (lambda () (on-done res))))))))))))))
+          (virtual-thread-start! vt)
+          vt)))
 
     ;; Async Resource backed by a virtual thread fetcher
     (define (ui-create-async-resource fetch-thunk)
