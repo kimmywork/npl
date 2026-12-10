@@ -472,6 +472,11 @@ int npl_ui_scene_oscillate(int32_t id, int32_t channel, float base,
     NplUiSceneNode *n = scene_node(id);
     if (!n || channel < 0 || channel > 3) return -1;
     if (!n->osc[channel].active) g_active_osc++;
+    if (n->anim[channel].active) {
+        n->anim[channel].active = 0;
+        n->anim[channel].vel = 0.0f;
+        if (g_active_anims > 0) g_active_anims--;
+    }
     n->osc[channel].active = 1;
     n->osc[channel].base = base;
     n->osc[channel].amp = amp;
