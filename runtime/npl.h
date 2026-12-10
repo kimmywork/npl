@@ -328,6 +328,9 @@ void npl_wrong_argument_count(int64_t argc);
 void npl_apply_tail(int64_t argc, NplVal *argv);
 void npl_tail_request_closure(NplVal closure, int64_t argc, NplVal *argv);
 NplVal npl_call_cc(NplVal procedure);
+NplVal npl_fiber_run(NplVal proc);
+NplVal npl_fiber_call_cc(NplVal proc);
+NplVal npl_fiber_active_p(void);
 NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
                       int64_t argc, NplVal *argv);
 void npl_tail_request(NplGenericFunction function, NplVal environment,

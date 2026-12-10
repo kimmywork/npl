@@ -316,6 +316,7 @@ uintptr_t npl_gc_stack_bottom_internal(void)
 uintptr_t npl_gc_stack_high_internal(void)
 {
     NplThreadContext *context = CTX;
+    if (context->fiber_stack_top) return context->fiber_stack_top;
     if (context->stack_os_top > context->stack_bottom)
         return context->stack_os_top;
     return context->stack_bottom;

@@ -1,0 +1,200 @@
+(define-library (npl lsp)
+  (export lsp-main)
+  (import (scheme base)
+          (scheme write)
+          (scheme process-context)
+          (npl lsp transport)
+          (npl lsp analyzer))
+  (begin
+    (define (alist-set alist key val)
+      (cond
+        ((null? alist) (list (cons key val)))
+        ((equal? (caar alist) key) (cons (cons key val) (cdr alist)))
+        (else (cons (car alist) (alist-set (cdr alist) key val)))))
+
+    (define (alist-remove alist key)
+      (cond
+        ((null? alist) '())
+        ((equal? (caar alist) key) (cdr alist))
+        (else (cons (car alist) (alist-remove (cdr alist) key)))))
+
+    (define (alist-lookup alist key default)
+      (let ((p (assoc key alist)))
+        (if p (cdr p) default)))
+
+    (define (publish-diagnostics out uri text)
+      (let ((diags (lsp-analyze-diagnostics text)))
+        (lsp-notify out "textDocument/publishDiagnostics"
+          (list (cons 'uri uri)
+                (cons 'diagnostics diags)))))
+
+    (define (clear-diagnostics out uri)
+      (lsp-notify out "textDocument/publishDiagnostics"
+        (list (cons 'uri uri)
+              (cons 'diagnostics '#()))))
+
+    (define (extract-root params)
+      (let ((ruri (lsp-alist-ref 'rootUri params #f))
+            (rpath (lsp-alist-ref 'rootPath params #f)))
+        (cond
+          ((string? ruri) (uri->path ruri))
+          ((string? rpath) rpath)
+          (else "."))))
+
+    (define (server-capabilities)
+      (list
+        (cons 'capabilities
+          (list
+            (cons 'textDocumentSync 1)
+            (cons 'hoverProvider #t)
+            (cons 'definitionProvider #t)
+            (cons 'referencesProvider #t)
+            (cons 'documentSymbolProvider #t)
+            (cons 'workspaceSymbolProvider #t)
+            (cons 'renameProvider #t)
+            (cons 'documentFormattingProvider #t)
+            (cons 'completionProvider
+              (list (cons 'resolveProvider #f)
+                    (cons 'triggerCharacters (vector "(" " " "-"))))))
+        (cons 'serverInfo
+          (list (cons 'name "npl-lsp")
+                (cons 'version "0.1.0")))))
+
+    (define (get-td-uri params)
+      (let ((td (lsp-alist-ref 'textDocument params #f)))
+        (and td (lsp-alist-ref 'uri td #f))))
+
+    (define (get-pos params)
+      (let ((pos (lsp-alist-ref 'position params #f)))
+        (if pos
+            (cons (lsp-alist-ref 'line pos 0)
+                  (lsp-alist-ref 'character pos 0))
+            (cons 0 0))))
+
+    (define (lsp-main)
+      (let ((in (current-input-port))
+            (out (current-output-port)))
+        (let loop ((docs '()) (root ".") (shutdown? #f))
+          (let ((msg (lsp-read-message in)))
+            (if (not msg)
+                (exit (if shutdown? 0 1))
+                (let ((method (lsp-alist-ref 'method msg #f))
+                      (id (lsp-alist-ref 'id msg #f))
+                      (params (lsp-alist-ref 'params msg '())))
+                  (cond
+                    ((not (string? method))
+                     (loop docs root shutdown?))
+
+                    ((string=? method "initialize")
+                     (let ((new-root (extract-root params)))
+                       (when id (lsp-reply out id (server-capabilities)))
+                       (loop docs new-root shutdown?)))
+
+                    ((string=? method "initialized")
+                     (loop docs root shutdown?))
+
+                    ((string=? method "shutdown")
+                     (when id (lsp-reply out id 'null))
+                     (loop docs root #t))
+
+                    ((string=? method "exit")
+                     (exit (if shutdown? 0 1)))
+
+                    ((string=? method "$/cancelRequest")
+                     (loop docs root shutdown?))
+
+                    ((string=? method "textDocument/didOpen")
+                     (let* ((td (lsp-alist-ref 'textDocument params '()))
+                            (uri (lsp-alist-ref 'uri td ""))
+                            (txt (lsp-alist-ref 'text td "")))
+                       (publish-diagnostics out uri txt)
+                       (loop (alist-set docs uri txt) root shutdown?)))
+
+                    ((string=? method "textDocument/didChange")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (changes (lsp-alist-ref 'contentChanges params '#()))
+                            (txt (if (and (vector? changes) (> (vector-length changes) 0))
+                                     (lsp-alist-ref 'text
+                                       (vector-ref changes (- (vector-length changes) 1))
+                                       (alist-lookup docs uri ""))
+                                     (alist-lookup docs uri ""))))
+                       (publish-diagnostics out uri txt)
+                       (loop (alist-set docs uri txt) root shutdown?)))
+
+                    ((string=? method "textDocument/didSave")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (lsp-alist-ref 'text params (alist-lookup docs uri ""))))
+                       (publish-diagnostics out uri txt)
+                       (loop (alist-set docs uri txt) root shutdown?)))
+
+                    ((string=? method "textDocument/didClose")
+                     (let ((uri (or (get-td-uri params) "")))
+                       (clear-diagnostics out uri)
+                       (loop (alist-remove docs uri) root shutdown?)))
+
+                    ((string=? method "textDocument/documentSymbol")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri "")))
+                       (when id (lsp-reply out id (lsp-document-symbols txt)))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "workspace/symbol")
+                     (let ((q (lsp-alist-ref 'query params "")))
+                       (when id (lsp-reply out id (lsp-workspace-symbols docs q)))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "textDocument/definition")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri ""))
+                            (pos (get-pos params)))
+                       (when id
+                         (lsp-reply out id
+                           (lsp-definition root uri txt (car pos) (cdr pos))))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "textDocument/references")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri ""))
+                            (pos (get-pos params)))
+                       (when id
+                         (lsp-reply out id
+                           (lsp-references docs uri txt (car pos) (cdr pos))))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "textDocument/hover")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri ""))
+                            (pos (get-pos params)))
+                       (when id
+                         (lsp-reply out id
+                           (lsp-hover root txt (car pos) (cdr pos))))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "textDocument/completion")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri ""))
+                            (pos (get-pos params)))
+                       (when id
+                         (lsp-reply out id
+                           (lsp-completion root txt (car pos) (cdr pos))))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "textDocument/rename")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri ""))
+                            (pos (get-pos params))
+                            (new-name (lsp-alist-ref 'newName params "")))
+                       (when id
+                         (lsp-reply out id
+                           (lsp-rename uri txt (car pos) (cdr pos) new-name)))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "textDocument/formatting")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri "")))
+                       (when id (lsp-reply out id (lsp-format-text txt)))
+                       (loop docs root shutdown?)))
+
+                    (else
+                     (when id (lsp-reply-error out id -32601 "Method not found"))
+                     (loop docs root shutdown?)))))))))))

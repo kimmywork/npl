@@ -228,6 +228,23 @@ typedef struct NplThreadContext {
  * so they survive the unwind; npl_shared_release_all releases them. */
     struct NplCleanupFrame *cleanup;
     int cleanup_depth;
+
+    /* DAP debugger per-thread pause & stepping state. */
+    uintptr_t dap_saved_fp;
+    uintptr_t dap_saved_pc;
+    int dap_step_mode;          /* 0=none, 1=in, 2=over, 3=out */
+    uintptr_t dap_step_fp;
+    uintptr_t dap_step_pc;
+    const char *dap_step_loc;
+    uintptr_t dap_last_bp_fp;
+    const char *dap_last_bp_loc;
+    int dap_parked;
+    /* Fiber stack-switching & zero-trampoline call/cc state. */
+    struct NplFiber *current_fiber;
+    uintptr_t fiber_stack_top;
+    NplVal fiber_resume_val;
+    NplVal fiber_restored_cap;
+    intptr_t fiber_reloc_delta;
 } NplThreadContext;
 
 /* The current context lives in one native TLS slot. npl_ctx() is the hot

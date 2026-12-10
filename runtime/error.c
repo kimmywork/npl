@@ -17,6 +17,7 @@
  * uncaught raise. */
 
 #include "npl.h"
+#include "dap.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -69,6 +70,7 @@ void npl_report_error_object(NplVal object)
             npl_newline_port(error_port);
             npl_flush_output_port(error_port);
             npl_debug_print_backtrace(stderr);
+    npl_dap_on_exception("uncaught", object);
             return;
         }
     }

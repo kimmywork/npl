@@ -7,6 +7,7 @@
  * are not. */
 
 #include "npl.h"
+#include "dap.h"
 #include "thread.h"
 #include <setjmp.h>
 #include <stdio.h>
@@ -336,6 +337,7 @@ static NplVal raise_handler_returned(NplVal environment, int64_t argc,
 void npl_raise(NplVal value, NplVal continuation, int64_t continuable)
 {
     npl_debug_capture_backtrace();
+    npl_dap_on_exception("raised", value);
     if (npl_is_nil(CTX->current_handler)) {
         /* A continuation captured on the primordial thread has an empty
  * handler chain. Invoked on a worker, its uncaught raise must reach

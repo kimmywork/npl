@@ -114,6 +114,7 @@ typedef NplVal (*NplGenericFunction)(NplVal, int64_t, NplVal *);
 /* parameterization mapping cell and opaque thread local. */
 #define BOX_PARAMETER_CELL 46
 #define BOX_THREAD_LOCAL 47
+#define BOX_CAPTURED_STACK 48
 /* Root completion protocol selected by npl_default_prompt_set_root. */
 #define NPL_PROMPT_ROOT_NONE 0
 #define NPL_PROMPT_ROOT_PROGRAM 1
@@ -758,5 +759,25 @@ static inline uint32_t npl_box_tag(NplVal v) {
     return npl_header(v)->tag;
 }
 
+typedef struct {
+#if defined(__aarch64__)
+    uint64_t regs[13];
+#else
+    uint64_t rbx, rbp, r12, r13, r14, r15, rsp, rip;
+#endif
+} NplFiberRegs;
+
+typedef struct {
+    NplHeader header;
+    NplFiberRegs regs;
+    uintptr_t orig_stack_top, saved_stack_limit;
+    size_t used_bytes;
+    NplVal stack_bv;
+    NplVal wind, handler, parameters, prompts, prompt_overrides;
+    NplVal prompt_splices, parameterization, parameter_cells;
+    NplVal thread_cells, default_prompt, marks;
+    void *saved_tail_context, *saved_tail_buffers, *saved_sync_frame;
+    int saved_escape_depth, saved_root_count, saved_handle_count;
+} NplCapturedStack;
 
 #endif /* NPL_VALUE_H */

@@ -37,6 +37,8 @@ static void mark_context_tails(NplThreadContext *owner, void *data)
 {
     (void)data;
     if (!owner->attached) return;
+    npl_gc_mark_candidate_internal(owner->fiber_resume_val);
+    npl_gc_mark_candidate_internal(owner->fiber_restored_cap);
     for (NplTailContext *context = owner->tail_context; context;
          context = context->previous) {
         npl_gc_mark_candidate_internal(context->environment);

@@ -14,6 +14,7 @@
 
 #include "npl.h"
 #include "thread.h"
+#include "dap.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -267,4 +268,173 @@ NplVal npl_debug_backtrace(void)
     }
     npl_gc_unroot(&result);
     return result;
+}
+
+
+/* ---- DAP Debug Descriptor helpers ---- */
+
+static const char *path_basename_ptr(const char *p)
+{
+    if (!p) return "";
+    const char *base = p;
+    for (const char *s = p; *s; s++) {
+        if (*s == '/' || *s == '\\') base = s + 1;
+    }
+    return base;
+}
+
+static void parse_loc_str(const char *loc, char *file_out, size_t file_cap,
+                          int *line_out, int *col_out)
+{
+    if (file_out && file_cap > 0) file_out[0] = '\0';
+    if (line_out) *line_out = 0;
+    if (col_out) *col_out = 0;
+    if (!loc || !loc[0]) return;
+    const char *c1 = strchr(loc, ':');
+    if (!c1) {
+        if (file_out && file_cap > 0) {
+            snprintf(file_out, file_cap, "%s", loc);
+        }
+        return;
+    }
+    size_t flen = (size_t)(c1 - loc);
+    if (file_out && file_cap > 0) {
+        if (flen >= file_cap) flen = file_cap - 1;
+        memcpy(file_out, loc, flen);
+        file_out[flen] = '\0';
+    }
+    const char *c2 = strchr(c1 + 1, ':');
+    if (line_out) *line_out = atoi(c1 + 1);
+    if (col_out && c2) *col_out = atoi(c2 + 1);
+}
+
+int npl_debug_resolve_pc(uintptr_t pc, NplDapFrame *out)
+{
+    if (!out) return 0;
+    memset(out, 0, sizeof(*out));
+    out->pc = pc;
+    int is_direct = 0;
+    const NplDebugDesc *desc = lookup_pc(pc, &is_direct);
+    if (!desc || !desc->display_name) return 0;
+    out->name = desc->display_name;
+    out->is_direct = is_direct;
+    parse_loc_str(desc->module_name, out->file, sizeof(out->file),
+                  &out->line, &out->col);
+    return 1;
+}
+
+int npl_debug_resolve_cps_addr(uintptr_t fn_addr, NplDapFrame *out)
+{
+    if (!out) return 0;
+    memset(out, 0, sizeof(*out));
+    out->pc = fn_addr;
+    const NplDebugDesc *desc = lookup_exact_cps(fn_addr);
+    if (!desc || !desc->display_name) return 0;
+    out->name = desc->display_name;
+    out->is_direct = 0;
+    parse_loc_str(desc->module_name, out->file, sizeof(out->file),
+                  &out->line, &out->col);
+    return 1;
+}
+
+int npl_debug_match_source_line(const char *path, int line,
+                                int *resolved_line)
+{
+    const char *target_base = path_basename_ptr(path);
+    if (!target_base[0] || line <= 0) return 0;
+    int best_line = 0;
+    int best_dist = 0x7fffffff;
+    for (size_t s = 0; s < g_slice_count; s++) {
+        const NplDebugDesc *arr = g_slices[s].descs;
+        size_t n = g_slices[s].count;
+        for (size_t i = 0; i < n; i++) {
+            if (!arr[i].module_name) continue;
+            char fbuf[256];
+            int fline = 0, fcol = 0;
+            parse_loc_str(arr[i].module_name, fbuf, sizeof(fbuf), &fline, &fcol);
+            if (fline <= 0) continue;
+            if (strcmp(path_basename_ptr(fbuf), target_base) != 0) continue;
+            if (fline == line) {
+                if (resolved_line) *resolved_line = fline;
+                return 1;
+            }
+            /* Snap to nearest enclosing function start (fline <= line). */
+            if (fline <= line && (line - fline) < best_dist) {
+                best_dist = line - fline;
+                best_line = fline;
+            }
+        }
+    }
+    if (best_line > 0) {
+        if (resolved_line) *resolved_line = best_line;
+        return 1;
+    }
+    return 0;
+}
+
+int npl_debug_match_function(const char *name)
+{
+    if (!name || !name[0]) return 0;
+    for (size_t s = 0; s < g_slice_count; s++) {
+        const NplDebugDesc *arr = g_slices[s].descs;
+        size_t n = g_slices[s].count;
+        for (size_t i = 0; i < n; i++) {
+            if (arr[i].display_name && strcmp(arr[i].display_name, name) == 0)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+size_t npl_debug_capture_frames_from(NplThreadContext *ctx,
+                                     uintptr_t start_fp, uintptr_t start_pc,
+                                     NplDapFrame *out, size_t max_frames)
+{
+    size_t count = 0;
+    if (!ctx || !out || max_frames == 0 || g_slice_count == 0) return 0;
+
+    if (start_pc) {
+        NplDapFrame top;
+        if (npl_debug_resolve_pc(start_pc, &top)) {
+            top.fp = start_fp;
+            out[count++] = top;
+        }
+    }
+
+    uintptr_t stack_bottom = ctx->stack_bottom;
+    void **fp = (void **)start_fp;
+    for (int step = 0; step < 256 && fp && count < max_frames; step++) {
+        uintptr_t fp_addr = (uintptr_t)fp;
+        if ((fp_addr & (sizeof(void *) - 1)) != 0) break;
+        if (stack_bottom && fp_addr >= stack_bottom) break;
+        void **next_fp = (void **)fp[0];
+        uintptr_t ret_pc = (uintptr_t)fp[1];
+        if (ret_pc) {
+            NplDapFrame f;
+            if (npl_debug_resolve_pc(ret_pc, &f)) {
+                f.fp = fp_addr;
+                if (count == 0 || out[count - 1].name != f.name) {
+                    out[count++] = f;
+                }
+            }
+        }
+        uintptr_t next_addr = (uintptr_t)next_fp;
+        if (!next_fp || next_addr <= fp_addr || (next_addr - fp_addr) > (1u << 20))
+            break;
+        fp = next_fp;
+    }
+
+    NplTailContext *tc = ctx->tail_context;
+    for (; tc && count < max_frames; tc = tc->previous) {
+        uintptr_t fn_addr = (uintptr_t)tc->function;
+        NplDapFrame f;
+        if (npl_debug_resolve_cps_addr(fn_addr, &f)) {
+            int seen = 0;
+            for (size_t j = 0; j < count; j++) {
+                if (out[j].name == f.name) { seen = 1; break; }
+            }
+            if (!seen) out[count++] = f;
+        }
+    }
+    return count;
 }

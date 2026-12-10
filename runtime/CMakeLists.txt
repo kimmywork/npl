@@ -10,10 +10,15 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/control.c
   ${RUNTIME_SRC_DIR}/dynamic-context.c
   ${RUNTIME_SRC_DIR}/coordinator.c
+  ${RUNTIME_SRC_DIR}/dap.c
+  ${RUNTIME_SRC_DIR}/dap-inspect.c
+  ${RUNTIME_SRC_DIR}/dap-json.c
   ${RUNTIME_SRC_DIR}/debug.c
   ${RUNTIME_SRC_DIR}/diag.c
   ${RUNTIME_SRC_DIR}/error.c
   ${RUNTIME_SRC_DIR}/ffi.c
+  ${RUNTIME_SRC_DIR}/fiber.c
+  ${RUNTIME_SRC_DIR}/fiber_switch.S
   ${RUNTIME_SRC_DIR}/ffi-memory.c
   ${RUNTIME_SRC_DIR}/gc.c
   ${RUNTIME_SRC_DIR}/gc-sweep.c

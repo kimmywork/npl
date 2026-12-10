@@ -148,12 +148,13 @@ Float 内联 + 选择性 export +      (return_call / Wasm SIMD /      + ThinLTO
   * vendored QBE 1.3 上游未实现 `Otail`（`tail call`），跨后端 ABI 改造风险高且 NPL 已有 `contify` + `tail.scm` 自循环消除与 CPS trampoline，留待 P3 统一评估。
   * `formal/` Lean 4（`Mir.lean`、Mangling 单射性与模块初始化 DAG 良基性证明）需在具备 Lean 4 / `lake` 工具链的环境中补充并校验。
 
-### 5.2 P3 — Wasm 一等目标、协作式 DAP 与可选 LLVM Release 后端
+### 5.2 P3 — 协作式 DAP、LSP、零 trampoline `call/cc` 与延后项
 
-* 基于 `NPL-MIR` 实现直出 `.wasm` 后端（`return_call` + Wasm SIMD + Stack Switching / 选择性 CPS）。
-* 原生端演进至分段栈/栈拷贝实现零 trampoline `call/cc`。
-* 基于 Safepoint 慢路径实现零特权进程内 DAP Server（断点、单步、虚拟线程检视）。
-* 可选 `nplc --release` LLVM IR 后端（VPlan 向量化、ThinLTO、PGO、`gc.statepoint`）与 packed 数值数组。
+* **已完成**：
+  * **零特权进程内 DAP Server**（`runtime/dap.c`、`runtime/dap-inspect.c`、`runtime/dap-json.c`、`tools/check_p3_dap.sh`）：基于 Safepoint 慢路径与 `NplDebugDesc`，支持 TCP/STDIO 接入、源码/函数/异常断点、单步（`stepIn`/`next`/`stepOut`）、OS 线程与虚拟线程检视、调用栈与运行时/GC 变量查看及 `evaluate`。
+  * **NPL LSP Server**（`lib/npl/lsp.sld`、`lib/npl/lsp/transport.sld`、`lib/npl/lsp/analyzer.sld`、`tools/npl-lsp`、`tools/check_p3_lsp.sh`）：支持诊断（`publishDiagnostics`）、文档/工作区符号、跨模块定义跳转、引用查找、悬停提示、补全、重命名与格式化。
+  * **原生栈拷贝零 trampoline `call/cc`**（`runtime/fiber.c`、`runtime/fiber_switch.S`、`lib/npl/fiber.sld`、`tools/check_p3_fiber_callcc.sh`）：基于 2 MiB `mmap` 护栏页纤程栈池、`rbp` 链重定位与 GC 栈扫描，实现 direct-safe 下单次与跨纤程多次重入的 `fiber-run` / `fiber-call/cc`。
+* **延后/未启用项**：直出 `.wasm` 后端与可选 `nplc --release` LLVM IR 后端暂不实现。
 
 ## 6. 验收门禁（每阶段强制）
 

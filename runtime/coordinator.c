@@ -30,6 +30,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "diag.h"
+#include "dap.h"
 #include "model-trace.h"
 #include "npl.h"
 #include "thread.h"
@@ -66,7 +67,7 @@ static void refresh_stop_flag(void)
  * backedges: once a mutator observes a non-zero flag, it enters
  * npl_safepoint_poll() and acquires g_coord_lock. */
     __atomic_store_n(NPL_GC_STOP_PTR(),
-                     (g_stop_requested || g_cancel_pending > 0) ? 1 : 0,
+                     (g_stop_requested || g_cancel_pending > 0 || npl_dap_stop_needed()) ? 1 : 0,
                      __ATOMIC_RELEASE);
 }
 
@@ -173,6 +174,11 @@ void npl_safepoint_poll(void)
     }
     if (!__atomic_load_n(NPL_GC_STOP_PTR(), __ATOMIC_RELAXED))
         return;
+    if (npl_dap_stop_needed() && !context->blocked && !context->gc_excluded) {
+        npl_dap_safepoint_hook(context,
+                               (uintptr_t)__builtin_frame_address(0),
+                               (uintptr_t)__builtin_return_address(0));
+    }
 
     /* marker lives in this frame, which stays live across the condvar wait,
  * so the published stack range includes every older NPL C frame. */
@@ -257,7 +263,9 @@ static void mark_one_stack(NplThreadContext *context, void *data)
      * conservative scan validates each candidate, so the wider range is
      * safe. */
     uintptr_t stack_end = context->stack_bottom;
-    if (context->stack_os_top > stack_end)
+    if (context->fiber_stack_top)
+        stack_end = context->fiber_stack_top;
+    else if (context->stack_os_top > stack_end)
         stack_end = context->stack_os_top;
     if (npl_diag_stats && stack_end > context->saved_stack_pointer) {
         uintptr_t bytes = stack_end - context->saved_stack_pointer;
@@ -436,4 +444,11 @@ void npl_cancel_consumed(void)
 int npl_thread_cancel_pending(void)
 {
     return npl_ctx()->cancel_observed;
+}
+
+void npl_coordinator_refresh_stop_flag_internal(void)
+{
+    pthread_mutex_lock(&g_coord_lock);
+    refresh_stop_flag();
+    pthread_mutex_unlock(&g_coord_lock);
 }

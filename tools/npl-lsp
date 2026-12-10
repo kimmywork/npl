@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+NPLI="${NPLI:-$ROOT/build/bin/npli}"
+exec "$NPLI" "$ROOT/tools/npl-lsp.scm"

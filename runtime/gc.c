@@ -258,6 +258,29 @@ void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot)
             visit_slot(&(local->value));
             break;
         }
+        case BOX_CAPTURED_STACK: {
+            NplCapturedStack *cap = (NplCapturedStack *)header;
+            visit_slot(&(cap->stack_bv));
+            visit_slot(&(cap->wind));
+            visit_slot(&(cap->handler));
+            visit_slot(&(cap->parameters));
+            visit_slot(&(cap->prompts));
+            visit_slot(&(cap->prompt_overrides));
+            visit_slot(&(cap->prompt_splices));
+            visit_slot(&(cap->parameterization));
+            visit_slot(&(cap->parameter_cells));
+            visit_slot(&(cap->thread_cells));
+            visit_slot(&(cap->default_prompt));
+            visit_slot(&(cap->marks));
+            if (npl_is_boxed(cap->stack_bv) &&
+                npl_header(cap->stack_bv)->tag == BOX_BYTEVECTOR) {
+                NplBytevector *bv = (NplBytevector *)npl_header(cap->stack_bv);
+                uintptr_t begin = (uintptr_t)(const void *)bv->data;
+                uintptr_t end = begin + cap->used_bytes;
+                mark_words(begin, end);
+            }
+            break;
+        }
         case BOX_PARAMETER_BINDING: {
             NplParameterBinding *binding = (NplParameterBinding *)header;
             visit_slot(&(binding->parent));

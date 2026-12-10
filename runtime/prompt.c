@@ -13,6 +13,7 @@
  * through the same prompt uses the ordinary continuation.
  */
 #include "npl.h"
+#include "dap.h"
 #include "thread.h"
 #include "thread-sched.h"
 #include <stdlib.h>
@@ -660,6 +661,7 @@ NplVal npl_program_run(NplVal body, NplVal halt)
     if (setjmp(jump) == 0) {
         npl_default_prompt_begin();
         npl_default_prompt_set_root(npl_nil(), NPL_PROMPT_ROOT_PROGRAM);
+        if (!previous_jump) npl_dap_wait_configuration_if_needed();
         result = npl_apply(body, 1, &halt);
     } else {
         npl_shared_release_all();
