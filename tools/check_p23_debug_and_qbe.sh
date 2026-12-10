@@ -54,7 +54,7 @@ if [ "$RC" -eq 0 ]; then
   echo "FAIL: trace_direct unexpectedly succeeded" >&2
   exit 1
 fi
-for expected in "car: expected a pair: 42" "Stack trace:" "at boom (direct)" "at middle (direct)" "at outer (direct)"; do
+for expected in "car: expected a pair: 42" "Stack trace:" "at boom (direct)" "at middle (direct)" "at outer (direct)" "(trace_direct.scm:"; do
   if ! printf '%s\n' "$ERR_OUT" | grep -qF "$expected"; then
     echo "FAIL: missing '$expected' in backtrace output:" >&2
     printf '%s\n' "$ERR_OUT" >&2
@@ -99,7 +99,7 @@ if [ "$MOD_RC" -eq 0 ]; then
   echo "FAIL: use_err unexpectedly succeeded" >&2
   exit 1
 fi
-for expected in "Stack trace:" "at demo/err:explode" "at trigger"; do
+for expected in "Stack trace:" "at demo/err:explode" "at trigger" "(err.sld:" "(use_err.scm:"; do
   if ! printf '%s\n' "$MOD_OUT" | grep -qF "$expected"; then
     echo "FAIL: missing '$expected' in cross-module backtrace:" >&2
     printf '%s\n' "$MOD_OUT" >&2

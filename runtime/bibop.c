@@ -23,6 +23,7 @@ NPL_STATIC_ASSERT(bibop_is_old, offsetof(NplBibopPage, is_old) == 8);
 NPL_STATIC_ASSERT(bibop_live_count, offsetof(NplBibopPage, live_count) == 10);
 NPL_STATIC_ASSERT(bibop_bump_idx, offsetof(NplBibopPage, bump_idx) == 12);
 NPL_STATIC_ASSERT(bibop_alloc_bits, offsetof(NplBibopPage, alloc_bits) == 40);
+NPL_STATIC_ASSERT(bibop_literal_bits, offsetof(NplBibopPage, literal_bits) == 1576);
 NPL_STATIC_ASSERT(ctx_bibop_page, offsetof(NplThreadContext, bibop_page) == 40);
 
 #define BIBOP_SUPERBLOCK_PAGES 16u

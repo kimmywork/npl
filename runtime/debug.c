@@ -42,6 +42,7 @@ static size_t g_slice_count = 0;
 
 typedef struct NplResolvedFrame {
     const char *name;
+    const char *loc;
     int is_direct;
 } NplResolvedFrame;
 
@@ -169,6 +170,7 @@ static size_t collect_frames(NplResolvedFrame *out, size_t max_frames)
             if (desc && desc->display_name) {
                 if (count == 0 || out[count - 1].name != desc->display_name) {
                     out[count].name = desc->display_name;
+                    out[count].loc = desc->module_name;
                     out[count].is_direct = is_direct;
                     count++;
                 }
@@ -196,6 +198,7 @@ static size_t collect_frames(NplResolvedFrame *out, size_t max_frames)
             }
             if (!seen) {
                 out[count].name = desc->display_name;
+                out[count].loc = desc->module_name;
                 out[count].is_direct = 0;
                 count++;
             }
@@ -235,9 +238,16 @@ void npl_debug_print_backtrace(FILE *out)
 
     fprintf(out, "Stack trace:\n");
     for (size_t i = 0; i < n; i++) {
-        fprintf(out, "  at %s%s\n",
-                frames[i].name,
-                frames[i].is_direct ? " (direct)" : "");
+        if (frames[i].loc && frames[i].loc[0]) {
+            fprintf(out, "  at %s%s (%s)\n",
+                    frames[i].name,
+                    frames[i].is_direct ? " (direct)" : "",
+                    frames[i].loc);
+        } else {
+            fprintf(out, "  at %s%s\n",
+                    frames[i].name,
+                    frames[i].is_direct ? " (direct)" : "");
+        }
     }
     fflush(out);
 }

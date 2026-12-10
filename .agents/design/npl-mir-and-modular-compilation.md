@@ -124,7 +124,7 @@ Float 内联 + 选择性 export +      (return_call / Wasm SIMD /      + ThinLTO
   * 新增 `external/qbe-1.3/qbe_embed.c`（暴露强符号 `npl_qbe_compile_ssa_file`）与 CMake 静态库 `libnpl_qbe.a` / 对象库 `npl_qbe_embed`，仅链接进 `nplc`（普通用户可执行文件通过 `runtime/qbe-stub.c` 的弱符号桩保持精简体积）。
   * `driver-shared.scm` 默认通过原语 `npl_qbe_compile_ssa` 在进程内完成 SSA → 汇编编译（与外部 `qbe` 二进制逐字节一致）；显式传入 `--qbe`、`NPL_QBE` 或 `NPL_QBE_EXTERNAL=1` 时自动回退外部 `qbe` 子进程。
 * **只读 Debug Descriptor 与逻辑 Scheme 栈回溯**：
-  * 编译器后端 `backend/debug.scm` 为每个顶层编译函数发射 32 字节只读 `NplDebugDesc`（`cps_addr`、`direct_addr`、反修饰后的 `module:proc` 名称），并在程序/模块初始化时幂等注册切片（常态执行零开销）。
+  * 编译器后端 `backend/debug.scm` 结合 `frontend/source.scm` 的 `SOURCE-LOC-HOOK` 为每个顶层编译函数发射 32 字节只读 `NplDebugDesc`（`cps_addr`、`direct_addr`、反修饰后的 `module:proc` 名称及 `file:line:col` 源码位置），并在程序/模块初始化时幂等注册切片（常态执行零开销）。
   * 运行时 `runtime/debug.c` 在 `npl_raise` 触发栈展开前捕获原生直接调用帧指针链（通过 `runtime_code_floor` 过滤运行时 C 帧，避免误匹配）与 `tail_context` CPS 帧，未捕获异常默认输出可读 `Stack trace:`（可通过 `NPL_BACKTRACE=0` 关闭），并暴露 `npl_debug_backtrace` 原语。
   * 验证脚本 `tools/check_p23_debug_and_qbe.sh` 覆盖强符号链接、进程内 vs 外部 QBE 逐字节一致、直调异常栈、`NPL_BACKTRACE=0` 抑制以及跨模块（`.sld` 分离编译）反修饰栈回溯。
 
@@ -137,18 +137,16 @@ Float 内联 + 选择性 export +      (return_call / Wasm SIMD /      + ThinLTO
    * Pair 分配迁入 64 KiB 对齐的 BIBOP 页（页头位图管理 `alloc_bits`/`mark_bits`/`pin_bits`/`literal_bits`/`remembered_bits`/`forwarded_bits`），Minor GC 对未 Pin 的年轻 Pair 执行复制搬迁至老年代 BIBOP 页，并通过 `accounted_live` 惰性同步至全局 `g_live_objects`/`g_allocated`。
 3. **M3（`$npl_exec_ctx` TLS + 内联 BIBOP/TLAB 分配与写屏障，`backend/inline-alloc.scm`）**：
    * 仿照 `$npl_stack_limit`，在可执行文件与独立模块间通过可执行文件拥有的 TLS 槽位 `export thread data $npl_exec_ctx` 暴露当前 `NplThreadContext*`（并保留 Windows DLL 桥接与 `standalone-slots.c`），将热路径分配字段置于 `NplThreadContext` 偏移 `0..48`（由 C99 静态断言强约束）。
-   * `cons`、`make-cell-op` 与变参 `direct-list-op` 直接内联 BIBOP 年轻页指针碰撞分配；`BOX_FLOAT` 运算与 `<= 8` 捕获的扁平闭包（`emit-inline-flat-closure`）直接内联 TLAB 碰撞分配与 48B `NplAllocMeta` 初始化；`write-cell-op` 内联校验 `NplBibopPage.is_old` 后再决定是否进入写屏障慢路径。
+   * `cons`、`make-cell-op` 与变参 `direct-list-op` 直接内联 BIBOP 年轻页指针碰撞分配；`set-car!`/`set-cdr!` 对当前年轻 BIBOP 页内的非字面量 Pair 直接内联写回并跳过写屏障；`BOX_FLOAT` 运算与 `<= 8` 捕获的扁平闭包（`emit-inline-flat-closure`）直接内联 TLAB 碰撞分配与 48B `NplAllocMeta` 初始化；`write-cell-op` 内联校验 `NplBibopPage.is_old` 后再决定是否进入写屏障慢路径。
 
 ## 5. 后续阶段演进计划（P2.4 后续 & P3）
 
-### 5.1 P2 剩余里程碑（Runtime/GC 升级）
+### 5.1 P2 收尾状态与延后项（P3 衔接）
 
-1. **P2.3 后续增强（与 P2.4/P3 衔接）**：
-   * 源码位置表（`file:line:col`）精细化与 QBE `tail call` 补齐（配合后续直调尾调用消除）。
-2. **P2.4 — 运行时与 GC 升级（GUI 60fps 底座）**：
-   * 引入 `NplHandleScope` 与对象 Pin 机制保障阻塞 FFI / `io-poller` 虚拟线程安全。
-   * 推进 BIBOP 16B 无头 Pair + 3-bit 低位标签、精确分代 Copying Nursery，以及隐式 `ctx*` 寄存器 + 内联 TLAB / 写屏障 / 安全点。
-3. **`formal/` Lean 4 同步演进**：新增 `Mir.lean` 与确定性 Mangling 单射性 / 模块初始化 DAG 良基性证明。
+* **已完成**：P2.1（MIR 效应/cp0/栈槽消除/内联）、P2.2（支配树类型传播/`named-let` 提升）、P2.3（进程内 QBE 1.3 + `NplDebugDesc` + `file:line:col` 源码位置表）、P2.4（`NplHandleScope`/Pin、BIBOP 16B 无头 Pair + Copying Nursery、`$npl_exec_ctx` TLS + 内联分配/写屏障/`set-car!`/`set-cdr!` + 内联安全点）。
+* **延后至独立工具链/P3**：
+  * vendored QBE 1.3 上游未实现 `Otail`（`tail call`），跨后端 ABI 改造风险高且 NPL 已有 `contify` + `tail.scm` 自循环消除与 CPS trampoline，留待 P3 统一评估。
+  * `formal/` Lean 4（`Mir.lean`、Mangling 单射性与模块初始化 DAG 良基性证明）需在具备 Lean 4 / `lake` 工具链的环境中补充并校验。
 
 ### 5.2 P3 — Wasm 一等目标、协作式 DAP 与可选 LLVM Release 后端
 

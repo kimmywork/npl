@@ -145,4 +145,24 @@ if [ "$OUT_MOD" != "2:2.25:4.5" ]; then
   exit 1
 fi
 
+
+# 4. Verify inline set-car!/set-cdr! catches literal pair mutation and non-pair error.
+cat > "$WORK/lit_err.scm" << 'EOF'
+(import (scheme base) (scheme write))
+(guard (e (else (display "caught-lit\n")))
+  (set-car! '(1 . 2) 99))
+(guard (e (else (display "caught-cdr\n")))
+  (let ((p (cons 1 2)))
+    (set-cdr! p 3)
+    (display (cdr p))
+    (newline))
+  (set-cdr! 42 1))
+EOF
+"$NPLC" -o "$WORK/lit_err" "$WORK/lit_err.scm"
+LIT_OUT="$("$WORK/lit_err")"
+if [ "$LIT_OUT" != $'caught-lit\n3\ncaught-cdr' ]; then
+  echo "FAIL: unexpected lit_err output: '$LIT_OUT'" >&2
+  exit 1
+fi
+
 echo "PASS: P2.4-M3 inline BIBOP/TLAB allocation, cell write barrier, and \$npl_exec_ctx TLS"
