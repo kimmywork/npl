@@ -5,6 +5,26 @@
  * Runs a dedicated non-mutator pthread that communicates over Content-Length
  * framed JSON and coordinates with mutators via the safepoint slow path.
  */
+#ifdef _WIN32
+#include "dap.h"
+#include "dap-json.h"
+#include "thread.h"
+#include <stddef.h>
+
+void npl_dap_init(void) {}
+void npl_dap_shutdown(void) {}
+int npl_dap_active(void) { return 0; }
+int npl_dap_stop_needed(void) { return 0; }
+void npl_dap_safepoint_hook(struct NplThreadContext *ctx,
+                            uintptr_t fp, uintptr_t ret_pc)
+{ (void)ctx; (void)fp; (void)ret_pc; }
+void npl_dap_on_exception(const char *message, NplVal err)
+{ (void)message; (void)err; }
+void npl_dap_wait_configuration_if_needed(void) {}
+void npl_dap_send_response(int64_t req_seq, const char *cmd, int success,
+                           const char *body_json, const char *err_msg)
+{ (void)req_seq; (void)cmd; (void)success; (void)body_json; (void)err_msg; }
+#else
 #define _POSIX_C_SOURCE 200809L
 #include "dap.h"
 #include "dap-json.h"
@@ -13,6 +33,7 @@
 #include "thread-sched.h"
 #include <arpa/inet.h>
 #include <errno.h>
+#include <limits.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -37,6 +58,7 @@ typedef struct {
     int verified;
 } DapFuncBp;
 static pthread_mutex_t g_dap_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_dap_write_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_dap_resume_cond = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t g_dap_config_cond = PTHREAD_COND_INITIALIZER;
 static int g_dap_active = 0;
@@ -117,6 +139,7 @@ static void send_json(const char *json, size_t len)
 
 static void send_event(const char *event_name, const char *body_json)
 {
+    pthread_mutex_lock(&g_dap_write_lock);
     DapStrBuf sb;
     dap_sb_init(&sb);
     dap_sb_cstr(&sb, "{\"seq\":");
@@ -129,12 +152,14 @@ static void send_event(const char *event_name, const char *body_json)
     }
     dap_sb_char(&sb, '}');
     send_json(sb.data, sb.len);
+    pthread_mutex_unlock(&g_dap_write_lock);
     dap_sb_free(&sb);
 }
 
 void npl_dap_send_response(int64_t req_seq, const char *cmd, int success,
                           const char *body_json, const char *err_msg)
 {
+    pthread_mutex_lock(&g_dap_write_lock);
     DapStrBuf sb;
     dap_sb_init(&sb);
     dap_sb_cstr(&sb, "{\"seq\":");
@@ -155,6 +180,7 @@ void npl_dap_send_response(int64_t req_seq, const char *cmd, int success,
     }
     dap_sb_char(&sb, '}');
     send_json(sb.data, sb.len);
+    pthread_mutex_unlock(&g_dap_write_lock);
     dap_sb_free(&sb);
 }
 
@@ -193,21 +219,26 @@ static int match_bp_locked(const NplDapFrame *f)
     return 0;
 }
 
-static void park_mutator_locked(NplThreadContext *ctx, uintptr_t fp,
-                                uintptr_t ret_pc)
+static void park_mutator_and_unlock(NplThreadContext *ctx, uintptr_t fp,
+                                    uintptr_t ret_pc)
 {
     ctx->dap_saved_fp = fp;
     ctx->dap_saved_pc = ret_pc;
     ctx->dap_parked = 1;
+    pthread_mutex_unlock(&g_dap_lock);
+    npl_gc_block_begin();
+    pthread_mutex_lock(&g_dap_lock);
     while (g_dap_world_paused && g_dap_active)
         pthread_cond_wait(&g_dap_resume_cond, &g_dap_lock);
     ctx->dap_parked = 0;
+    pthread_mutex_unlock(&g_dap_lock);
+    npl_gc_block_end();
 }
 
 void npl_dap_safepoint_hook(NplThreadContext *ctx,
                             uintptr_t fp, uintptr_t ret_pc)
 {
-    if (!g_dap_active || !ctx) return;
+    if (!__atomic_load_n(&g_dap_active, __ATOMIC_ACQUIRE) || !ctx) return;
     uintptr_t caller_fp = 0;
     if (fp && ((fp & (sizeof(void *) - 1)) == 0)) {
         caller_fp = ((uintptr_t *)fp)[0];
@@ -221,8 +252,7 @@ void npl_dap_safepoint_hook(NplThreadContext *ctx,
     }
 
     if (g_dap_world_paused) {
-        park_mutator_locked(ctx, caller_fp ? caller_fp : fp, ret_pc);
-        pthread_mutex_unlock(&g_dap_lock);
+        park_mutator_and_unlock(ctx, caller_fp ? caller_fp : fp, ret_pc);
         return;
     }
 
@@ -270,7 +300,8 @@ void npl_dap_safepoint_hook(NplThreadContext *ctx,
         pthread_mutex_unlock(&g_dap_lock);
         npl_coordinator_refresh_stop_flag_internal();
         pthread_mutex_lock(&g_dap_lock);
-        park_mutator_locked(ctx, caller_fp ? caller_fp : fp, ret_pc);
+        park_mutator_and_unlock(ctx, caller_fp ? caller_fp : fp, ret_pc);
+        return;
     }
 
     pthread_mutex_unlock(&g_dap_lock);
@@ -279,7 +310,7 @@ void npl_dap_safepoint_hook(NplThreadContext *ctx,
 void npl_dap_on_exception(const char *message, NplVal err)
 {
     (void)err;
-    if (!g_dap_active) return;
+    if (!__atomic_load_n(&g_dap_active, __ATOMIC_ACQUIRE)) return;
     pthread_mutex_lock(&g_dap_lock);
     int should_stop = (strcmp(message, "uncaught") == 0 && g_dap_exc_uncaught) ||
                       g_dap_exc_all;
@@ -298,19 +329,25 @@ void npl_dap_on_exception(const char *message, NplVal err)
     }
     update_stop_needed_locked();
     emit_stopped_event("exception", tid, message);
+    pthread_mutex_unlock(&g_dap_lock);
+    npl_gc_block_begin();
+    pthread_mutex_lock(&g_dap_lock);
     while (g_dap_world_paused && g_dap_active)
         pthread_cond_wait(&g_dap_resume_cond, &g_dap_lock);
     if (ctx) ctx->dap_parked = 0;
     pthread_mutex_unlock(&g_dap_lock);
+    npl_gc_block_end();
 }
 
 void npl_dap_wait_configuration_if_needed(void)
 {
-    if (!g_dap_active) return;
+    if (!__atomic_load_n(&g_dap_active, __ATOMIC_ACQUIRE)) return;
+    npl_gc_block_begin();
     pthread_mutex_lock(&g_dap_lock);
     while (g_dap_wait_config && !g_dap_configured && g_dap_active)
         pthread_cond_wait(&g_dap_config_cond, &g_dap_lock);
     pthread_mutex_unlock(&g_dap_lock);
+    npl_gc_block_end();
 }
 
 /* ---- DAP request handlers ---- */
@@ -501,7 +538,7 @@ static void dispatch_message(const DapJson *msg)
     } else if (strcmp(cmd, "disconnect") == 0 || strcmp(cmd, "terminate") == 0) {
         npl_dap_send_response(seq, cmd, 1, NULL, NULL);
         pthread_mutex_lock(&g_dap_lock);
-        g_dap_active = 0;
+        __atomic_store_n(&g_dap_active, 0, __ATOMIC_RELEASE);
         g_dap_world_paused = 0;
         g_dap_pause_requested = 0;
         g_dap_configured = 1;
@@ -539,7 +576,7 @@ static void *dap_server_thread(void *arg)
         }
     }
     pthread_mutex_lock(&g_dap_lock);
-    g_dap_active = 0;
+    __atomic_store_n(&g_dap_active, 0, __ATOMIC_RELEASE);
     g_dap_world_paused = 0;
     g_dap_configured = 1;
     __atomic_store_n(&g_dap_stop_needed, 0, __ATOMIC_RELEASE);
@@ -561,7 +598,14 @@ void npl_dap_init(void)
         g_dap_in_fd = STDIN_FILENO;
         g_dap_out_fd = STDOUT_FILENO;
     } else {
-        int port = atoi(port_env);
+        char *end = NULL;
+        errno = 0;
+        long parsed_port = strtol(port_env, &end, 10);
+        if (errno != 0 || end == port_env || *end != '\0' ||
+            parsed_port < 0 || parsed_port > 65535) {
+            return;
+        }
+        int port = (int)parsed_port;
         int fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) return;
         int opt = 1;
@@ -595,7 +639,7 @@ void npl_dap_init(void)
 void npl_dap_shutdown(void)
 {
     pthread_mutex_lock(&g_dap_lock);
-    g_dap_active = 0;
+    __atomic_store_n(&g_dap_active, 0, __ATOMIC_RELEASE);
     g_dap_world_paused = 0;
     g_dap_configured = 1;
     __atomic_store_n(&g_dap_stop_needed, 0, __ATOMIC_RELEASE);
@@ -605,3 +649,5 @@ void npl_dap_shutdown(void)
     if (g_dap_listen_fd >= 0) { close(g_dap_listen_fd); g_dap_listen_fd = -1; }
     if (g_dap_in_fd > 2) { close(g_dap_in_fd); g_dap_in_fd = -1; }
 }
+
+#endif /* !_WIN32 */

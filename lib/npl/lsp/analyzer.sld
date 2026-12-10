@@ -16,10 +16,12 @@
           (scheme read)
           (scheme write)
           (scheme process-context)
-          (npl string)
+          (only (npl string) string-contains string-trim)
           (npl list))
   (begin
     ;; ---- URI & path helpers ----
+
+    (define BACKSLASH (integer->char 92))
 
     (define (string-prefix? prefix s)
       (let ((plen (string-length prefix))
@@ -110,7 +112,7 @@
                               (cons (make-diag line col l c 1 "unclosed string literal")
                                     diags)
                               pstack))
-                       ((char=? (string-ref text j) #\\)
+                       ((char=? (string-ref text j) BACKSLASH)
                         (if (< (+ j 1) len)
                             (if (char=? (string-ref text (+ j 1)) #\newline)
                                 (sskip (+ j 2) (+ l 1) 0)
@@ -365,18 +367,24 @@
                    defs))
             '())))
 
+    (define (prepend-reversed items acc)
+      (let fold ((xs items) (out acc))
+        (if (null? xs) out (fold (cdr xs) (cons (car xs) out)))))
+
     (define (resolve-imported-symbols root imports)
       (let loop ((imps imports) (acc '()))
         (if (null? imps)
-            acc
+            (reverse acc)
             (let* ((segs (car imps))
                    (nplm (first-existing-file (lib-segs->nplm-candidates root segs)))
                    (sld (first-existing-file (lib-segs->sld-candidates root segs))))
               (cond
                 (nplm
                  (loop (cdr imps)
-                       (append acc (map (lambda (e) (append e (list (or sld nplm))))
-                                        (read-nplm-exports nplm)))))
+                       (prepend-reversed
+                        (map (lambda (e) (append e (list (or sld nplm))))
+                             (read-nplm-exports nplm))
+                        acc)))
                 (sld
                  (let ((txt (read-file-string sld)))
                    (if txt
@@ -391,7 +399,9 @@
                                                      (list-ref d 7) (list-ref d 8)
                                                      (list-ref d 9) (list-ref d 10)))
                                              defs)))
-                         (loop (cdr imps) (append acc sld-defs inc-defs)))
+                         (loop (cdr imps)
+                               (prepend-reversed inc-defs
+                                                 (prepend-reversed sld-defs acc))))
                        (loop (cdr imps) acc))))
                 (else (loop (cdr imps) acc)))))))
 
@@ -634,7 +644,7 @@
                             (let ((c (string-ref trimmed i)))
                               (cond
                                 (in-str
-                                 (cond ((char=? c #\\) (dscan (+ i 2) d #t))
+                                 (cond ((char=? c BACKSLASH) (dscan (+ i 2) d #t))
                                        ((char=? c #\") (dscan (+ i 1) d #f))
                                        (else (dscan (+ i 1) d #t))))
                                 ((char=? c #\;) d)

@@ -167,12 +167,13 @@ if(WIN32)
     COMMENT "nplc: define-c-struct layout cache (Windows)"
     VERBATIM)
   add_custom_target(npl_c_struct_layouts ALL DEPENDS ${NPL_STRUCT_CACHE})
+add_dependencies(npl_c_struct_layouts nplc)
 
   add_custom_target(npli ALL DEPENDS ${NPLI_BIN}
                     ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll
                     ${CMAKE_BINARY_DIR}/bin/libnpl_net.dll
                     ${CMAKE_BINARY_DIR}/bin/libnpl_fs.dll)
-  add_dependencies(npli npl_time npl_time_shared
+  add_dependencies(npli nplc npl_time npl_time_shared
                    npl_net npl_net_shared npl_fs npl_fs_shared
                    npl_runtime_shared
                    npl_c_struct_layouts
@@ -214,6 +215,7 @@ add_custom_command(
   COMMENT "nplc: define-c-struct layout cache"
   VERBATIM)
 add_custom_target(npl_c_struct_layouts ALL DEPENDS ${NPL_STRUCT_CACHE})
+add_dependencies(npl_c_struct_layouts nplc)
 
 # The build tree mirrors the install layout with links, so build/bin/nplc and
 # build/bin/npli resolve tools and libraries exactly as an installation does.
@@ -275,7 +277,7 @@ add_custom_command(
 add_custom_target(npli ALL DEPENDS ${NPLI_BIN})
 # The gate builds only nplc and npli, so npli also pulls in every native
 # artifact that nplc's static or shared link modes need at test time.
-add_dependencies(npli npl_time npl_unix npl_net npl_fs
+add_dependencies(npli nplc npl_time npl_unix npl_net npl_fs
                  npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared
                  npl_runtime_shared npl_c_struct_layouts
                  npl_demo_crc32 npl_demo_crc32_static)

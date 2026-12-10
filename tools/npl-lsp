@@ -2,4 +2,8 @@
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NPLI="${NPLI:-$ROOT/build/bin/npli}"
+if [ ! -x "$NPLI" ]; then
+  echo "npl-lsp: npli not found at $NPLI" >&2
+  exit 1
+fi
 exec "$NPLI" "$ROOT/tools/npl-lsp.scm"

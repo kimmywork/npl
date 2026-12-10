@@ -7,7 +7,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <unistd.h>
+#endif
 
 static char *dup_range(const char *s, size_t n)
 {
@@ -235,7 +239,12 @@ static DapJson *parse_value(JsonParser *p)
         if (!num_str) return NULL;
         DapJson *v = new_json(DAP_JSON_NUM);
         if (v) {
-            v->int_val = strtoll(num_str, NULL, 10);
+            char *end = NULL;
+            errno = 0;
+            long long iv = strtoll(num_str, &end, 10);
+            if (errno == ERANGE || end == num_str) iv = 0;
+            v->int_val = (int64_t)iv;
+            errno = 0;
             v->num_val = strtod(num_str, NULL);
         }
         free(num_str);

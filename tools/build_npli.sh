@@ -5,12 +5,15 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUTPUT=${1:-"$ROOT/build/bin/npli"}
+BUILD_DIR="${NPL_BUILD_DIR:-$ROOT/build}"
+OUTPUT=${1:-"$BUILD_DIR/bin/npli"}
 
 # CMake builds nplc first and sets NPL_SKIP_NPLC_BUILD to avoid recursion.
 if [ -z "${NPL_SKIP_NPLC_BUILD:-}" ]; then
-    cmake -S "$ROOT" -B "$ROOT/build" -G Ninja >/dev/null
-    ninja -C "$ROOT/build" nplc npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared >/dev/null
+    if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
+        cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja >/dev/null
+    fi
+    cmake --build "$BUILD_DIR" --target nplc npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared >/dev/null
 fi
 mkdir -p "$(dirname "$OUTPUT")"
 
@@ -42,9 +45,9 @@ npl_escape() {
 # shared objects beside the executable.  This is one runtime instance, so
 # shared package objects and C libraries loaded with npli -l resolve the same
 # runtime symbols.
-RUNTIME_DIR="$ROOT/build/lib/npl"
-NATIVE="$ROOT/build/lib/npl/native"
-"$ROOT/build/bin/nplc" --native=shared -c "$work/repl.scm" -o "$work/repl.o"
+RUNTIME_DIR="$BUILD_DIR/lib/npl"
+NATIVE="$BUILD_DIR/lib/npl/native"
+"$BUILD_DIR/bin/nplc" --native=shared -c "$work/repl.scm" -o "$work/repl.o"
 case "$(uname -s)" in
     Darwin)
         extra=()

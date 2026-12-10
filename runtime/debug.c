@@ -15,6 +15,9 @@
 #include "npl.h"
 #include "thread.h"
 #include "dap.h"
+#include <errno.h>
+#include <limits.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +43,7 @@ enum {
 
 static NplDebugSlice g_slices[NPL_DEBUG_MAX_SLICES];
 static size_t g_slice_count = 0;
+static pthread_mutex_t g_debug_lock = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct NplResolvedFrame {
     const char *name;
@@ -54,14 +58,20 @@ void npl_debug_register_descriptors(const void *descs_ptr, int64_t count)
 {
     if (!descs_ptr || count <= 0) return;
     const NplDebugDesc *descs = (const NplDebugDesc *)descs_ptr;
-    for (size_t i = 0; i < g_slice_count; i++) {
-        if (g_slices[i].descs == descs) return;
+    pthread_mutex_lock(&g_debug_lock);
+    size_t n = __atomic_load_n(&g_slice_count, __ATOMIC_RELAXED);
+    for (size_t i = 0; i < n; i++) {
+        if (g_slices[i].descs == descs) {
+            pthread_mutex_unlock(&g_debug_lock);
+            return;
+        }
     }
-    if (g_slice_count < NPL_DEBUG_MAX_SLICES) {
-        g_slices[g_slice_count].descs = descs;
-        g_slices[g_slice_count].count = (size_t)count;
-        g_slice_count++;
+    if (n < NPL_DEBUG_MAX_SLICES) {
+        g_slices[n].descs = descs;
+        g_slices[n].count = (size_t)count;
+        __atomic_store_n(&g_slice_count, n + 1, __ATOMIC_RELEASE);
     }
+    pthread_mutex_unlock(&g_debug_lock);
 }
 
 /* Lower bound of libnpl_runtime code addresses in the current image so that
@@ -106,7 +116,8 @@ static const NplDebugDesc *lookup_pc(uintptr_t pc, int *is_direct_out)
     int best_direct = 0;
     uintptr_t rt_floor = runtime_code_floor();
 
-    for (size_t s = 0; s < g_slice_count; s++) {
+    size_t slice_n = __atomic_load_n(&g_slice_count, __ATOMIC_ACQUIRE);
+    for (size_t s = 0; s < slice_n; s++) {
         const NplDebugDesc *arr = g_slices[s].descs;
         size_t n = g_slices[s].count;
         for (size_t i = 0; i < n; i++) {
@@ -141,7 +152,8 @@ static const NplDebugDesc *lookup_pc(uintptr_t pc, int *is_direct_out)
 static const NplDebugDesc *lookup_exact_cps(uintptr_t fn_addr)
 {
     if (!fn_addr) return NULL;
-    for (size_t s = 0; s < g_slice_count; s++) {
+    size_t slice_n = __atomic_load_n(&g_slice_count, __ATOMIC_ACQUIRE);
+    for (size_t s = 0; s < slice_n; s++) {
         const NplDebugDesc *arr = g_slices[s].descs;
         size_t n = g_slices[s].count;
         for (size_t i = 0; i < n; i++) {
@@ -283,6 +295,22 @@ static const char *path_basename_ptr(const char *p)
     return base;
 }
 
+static int parse_nonneg_int(const char *s, size_t len, int *out)
+{
+    if (!s || len == 0 || len >= 32) return 0;
+    char buf[32];
+    memcpy(buf, s, len);
+    buf[len] = '\0';
+    char *end = NULL;
+    errno = 0;
+    long val = strtol(buf, &end, 10);
+    if (errno == 0 && end != buf && *end == '\0' && val >= 0 && val <= INT_MAX) {
+        *out = (int)val;
+        return 1;
+    }
+    return 0;
+}
+
 static void parse_loc_str(const char *loc, char *file_out, size_t file_cap,
                           int *line_out, int *col_out)
 {
@@ -290,22 +318,32 @@ static void parse_loc_str(const char *loc, char *file_out, size_t file_cap,
     if (line_out) *line_out = 0;
     if (col_out) *col_out = 0;
     if (!loc || !loc[0]) return;
-    const char *c1 = strchr(loc, ':');
-    if (!c1) {
-        if (file_out && file_cap > 0) {
-            snprintf(file_out, file_cap, "%s", loc);
-        }
+    size_t len = strlen(loc);
+    const char *c2 = strrchr(loc, ':');
+    int v2 = 0;
+    if (!c2 || !parse_nonneg_int(c2 + 1, (size_t)((loc + len) - (c2 + 1)), &v2)) {
+        if (file_out && file_cap > 0) snprintf(file_out, file_cap, "%s", loc);
         return;
     }
-    size_t flen = (size_t)(c1 - loc);
+    const char *c1 = NULL;
+    for (const char *p = c2; p > loc; p--) {
+        if (p[-1] == ':') { c1 = p - 1; break; }
+    }
+    int v1 = 0;
+    const char *file_end = c2;
+    if (c1 && parse_nonneg_int(c1 + 1, (size_t)(c2 - (c1 + 1)), &v1)) {
+        if (line_out) *line_out = v1;
+        if (col_out) *col_out = v2;
+        file_end = c1;
+    } else {
+        if (line_out) *line_out = v2;
+    }
+    size_t flen = (size_t)(file_end - loc);
     if (file_out && file_cap > 0) {
         if (flen >= file_cap) flen = file_cap - 1;
         memcpy(file_out, loc, flen);
         file_out[flen] = '\0';
     }
-    const char *c2 = strchr(c1 + 1, ':');
-    if (line_out) *line_out = atoi(c1 + 1);
-    if (col_out && c2) *col_out = atoi(c2 + 1);
 }
 
 int npl_debug_resolve_pc(uintptr_t pc, NplDapFrame *out)
@@ -344,7 +382,8 @@ int npl_debug_match_source_line(const char *path, int line,
     if (!target_base[0] || line <= 0) return 0;
     int best_line = 0;
     int best_dist = 0x7fffffff;
-    for (size_t s = 0; s < g_slice_count; s++) {
+    size_t slice_n = __atomic_load_n(&g_slice_count, __ATOMIC_ACQUIRE);
+    for (size_t s = 0; s < slice_n; s++) {
         const NplDebugDesc *arr = g_slices[s].descs;
         size_t n = g_slices[s].count;
         for (size_t i = 0; i < n; i++) {
@@ -375,7 +414,8 @@ int npl_debug_match_source_line(const char *path, int line,
 int npl_debug_match_function(const char *name)
 {
     if (!name || !name[0]) return 0;
-    for (size_t s = 0; s < g_slice_count; s++) {
+    size_t slice_n = __atomic_load_n(&g_slice_count, __ATOMIC_ACQUIRE);
+    for (size_t s = 0; s < slice_n; s++) {
         const NplDebugDesc *arr = g_slices[s].descs;
         size_t n = g_slices[s].count;
         for (size_t i = 0; i < n; i++) {

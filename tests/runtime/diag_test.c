@@ -79,8 +79,7 @@ static int profile_child(const char *out_path)
 
 static int crash_child(void)
 {
-    volatile int *null_pointer = (int *)(void *)0;
-    *null_pointer = 1;
+    raise(SIGSEGV);
     return 0;
 }
 

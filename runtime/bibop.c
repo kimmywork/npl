@@ -139,7 +139,30 @@ static void init_page_fields(NplBibopPage *page, uint8_t is_old)
 static void map_superblock_locked(void)
 {
 #ifdef _WIN32
-    npl_runtime_oom_internal();
+    void *raw = VirtualAlloc(NULL, BIBOP_SUPERBLOCK_BYTES,
+                             MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!raw || (((uintptr_t)raw & (NPL_BIBOP_PAGE_SIZE - 1u)) != 0)) {
+        if (raw) VirtualFree(raw, 0, MEM_RELEASE);
+        size_t total = BIBOP_SUPERBLOCK_BYTES + NPL_BIBOP_PAGE_SIZE;
+        void *resv = VirtualAlloc(NULL, total, MEM_RESERVE, PAGE_NOACCESS);
+        if (!resv) npl_runtime_oom_internal();
+        uintptr_t aligned = ((uintptr_t)resv + NPL_BIBOP_PAGE_SIZE - 1u) &
+                            NPL_BIBOP_PAGE_MASK;
+        raw = VirtualAlloc((void *)aligned, BIBOP_SUPERBLOCK_BYTES,
+                           MEM_COMMIT, PAGE_READWRITE);
+        if (!raw) npl_runtime_oom_internal();
+    }
+    uintptr_t aligned = (uintptr_t)raw;
+    for (size_t i = 0; i < BIBOP_SUPERBLOCK_PAGES; i++) {
+        NplBibopPage *page =
+            (NplBibopPage *)(aligned + i * NPL_BIBOP_PAGE_SIZE);
+        init_page_fields(page, 0);
+        page->next = g_bibop_pages;
+        g_bibop_pages = page;
+        page->avail_next = g_bibop_free_pages;
+        g_bibop_free_pages = page;
+        page_table_insert((uintptr_t)page);
+    }
 #else
     size_t total = BIBOP_SUPERBLOCK_BYTES + NPL_BIBOP_PAGE_SIZE;
     void *raw = mmap(NULL, total, PROT_READ | PROT_WRITE,

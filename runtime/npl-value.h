@@ -762,6 +762,7 @@ static inline uint32_t npl_box_tag(NplVal v) {
 typedef struct {
 #if defined(__aarch64__)
     uint64_t regs[13];
+    uint64_t fpregs[8];
 #else
     uint64_t rbx, rbp, r12, r13, r14, r15, rsp, rip;
 #endif

@@ -12,6 +12,19 @@
     ((string=? name (car (car env))) (cdr (car env)))
     (else (mir-type-lookup name (cdr env)))))
 
+(define (mir-penv-invalidate name penv)
+  (if (null? penv)
+      ()
+      (let ((entry (car penv))
+            (rest (mir-penv-invalidate name (cdr penv))))
+        (let ((k (car entry))
+              (v (cdr entry)))
+          (if (string=? k name)
+              rest
+              (if (if v (string=? (cdr v) name) #f)
+                  (cons (cons k #f) rest)
+                  (cons entry rest)))))))
+
 (define (mir-type-shadow-params params env)
   (cond
     ((null? params) env)
@@ -21,11 +34,29 @@
        (cons (cons (cdr (car params)) #f) env)))
     (else env)))
 
+(define (mir-penv-shadow-params params penv)
+  (cond
+    ((null? params) penv)
+    ((sym-atom? params)
+     (cons (cons (cdr params) #f) (mir-penv-invalidate (cdr params) penv)))
+    ((pair-shape? params)
+     (let ((nm (cdr (car params))))
+       (mir-penv-shadow-params (cdr params)
+         (cons (cons nm #f) (mir-penv-invalidate nm penv)))))
+    (else penv)))
+
 (define (mir-type-shadow-bindings bs env)
   (if (null? bs)
       env
       (mir-type-shadow-bindings (cdr bs)
         (cons (cons (car (car bs)) #f) env))))
+
+(define (mir-penv-shadow-bindings bs penv)
+  (if (null? bs)
+      penv
+      (let ((nm (car (car bs))))
+        (mir-penv-shadow-bindings (cdr bs)
+          (cons (cons nm #f) (mir-penv-invalidate nm penv))))))
 
 (define (mir-atom-type atom tenv)
   (cond
@@ -128,7 +159,7 @@
        (mir-lambda ps
          (mir-types-term (mir-lambda-body s)
            (mir-type-shadow-params ps tenv)
-           (mir-type-shadow-params ps penv)))))
+           (mir-penv-shadow-params ps penv)))))
     (else s)))
 
 (define (mir-types-bindings bs tenv penv)
@@ -147,7 +178,7 @@
                       (not (mir-var-set-in-term? arg-name body))
                       #f)
                   (cons (cons var (cons op arg-name)) penv)
-                  (cons (cons var #f) penv)))
+                  (cons (cons var #f) (mir-penv-invalidate var penv))))
             (cons (cons var #f) penv)))
       (cons (cons var #f) penv)))
 
@@ -162,14 +193,14 @@
            (let ((next-tenv (cons (cons var rhs-ty) tenv))
                  (next-penv (if mutable
                                 (cons (cons var #f) penv)
-                                (mir-record-pred-fact var rhs body penv))))
+                                (mir-record-pred-fact var rhs body (mir-penv-invalidate var penv)))))
              (mir-let var rhs (mir-types-term body next-tenv next-penv)))))))
     ((mir-tagged? term MIR-JOIN-TAG)
      (let ((param (mir-join-param term)))
        (mir-let-join (mir-join-id term) param
          (mir-types-term (mir-join-jbody term)
            (cons (cons param #f) tenv)
-           (cons (cons param #f) penv))
+           (cons (cons param #f) (mir-penv-invalidate param penv)))
          (mir-types-term (mir-join-body term) tenv penv))))
     ((mir-tagged? term MIR-IF-TAG)
      (let ((test (mir-if-test term))
@@ -205,7 +236,7 @@
     ((mir-tagged? term MIR-LETREC-TAG)
      (let ((bs (mir-letrec-bindings term)))
        (let ((inner-t (mir-type-shadow-bindings bs tenv))
-             (inner-p (mir-type-shadow-bindings bs penv)))
+             (inner-p (mir-penv-shadow-bindings bs penv)))
          (mir-letrec (mir-letrec-kind term)
            (mir-types-bindings bs inner-t inner-p)
            (mir-types-term (mir-letrec-body term) inner-t inner-p)))))

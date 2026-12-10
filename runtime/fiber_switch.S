@@ -3,7 +3,7 @@
  * and stack-copy restore for zero-trampoline call/cc.
  */
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) && !defined(_WIN32)
 .text
 
 /* int npl_fiber_save_regs_ret(NplFiberRegs *regs)
@@ -106,6 +106,10 @@ npl_fiber_save_regs_ret:
     mov x9, sp
     stp x29, x9, [x0, #80]
     str x30, [x0, #96]
+    stp d8, d9, [x0, #104]
+    stp d10, d11, [x0, #120]
+    stp d12, d13, [x0, #136]
+    stp d14, d15, [x0, #152]
     mov w0, #0
     ret
 
@@ -119,6 +123,10 @@ npl_fiber_swap:
     mov x9, sp
     stp x29, x9, [x0, #80]
     str x30, [x0, #96]
+    stp d8, d9, [x0, #104]
+    stp d10, d11, [x0, #120]
+    stp d12, d13, [x0, #136]
+    stp d14, d15, [x0, #152]
 
     ldp x19, x20, [x1, #0]
     ldp x21, x22, [x1, #16]
@@ -128,6 +136,10 @@ npl_fiber_swap:
     ldp x29, x9, [x1, #80]
     mov sp, x9
     ldr x30, [x1, #96]
+    ldp d8, d9, [x1, #104]
+    ldp d10, d11, [x1, #120]
+    ldp d12, d13, [x1, #136]
+    ldp d14, d15, [x1, #152]
     ret
 
 .globl npl_fiber_restore_stack_and_jump
@@ -151,6 +163,10 @@ npl_fiber_restore_stack_and_jump:
     ldp x29, x9, [x3, #80]
     mov sp, x9
     ldr x30, [x3, #96]
+    ldp d8, d9, [x3, #104]
+    ldp d10, d11, [x3, #120]
+    ldp d12, d13, [x3, #136]
+    ldp d14, d15, [x3, #152]
     mov w0, #1
     ret
 

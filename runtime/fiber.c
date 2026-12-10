@@ -1,3 +1,16 @@
+#ifdef _WIN32
+#include "fiber.h"
+#include "thread.h"
+void npl_fiber_entry_c(void) {}
+NplVal npl_fiber_run(NplVal proc) { return npl_apply_sync(proc, 0, NULL); }
+NplVal npl_fiber_call_cc(NplVal proc)
+{
+    (void)proc;
+    npl_primitive_error("fiber-call/cc", "not supported on Windows yet", npl_nil());
+    return npl_nil();
+}
+NplVal npl_fiber_active_p(void) { return npl_false(); }
+#else
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif
@@ -7,8 +20,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 #define CTX npl_ctx()
 #define FIBER_POOL_MAX 8
@@ -35,6 +53,24 @@ static NplFiber *fiber_alloc(void)
     }
     pthread_mutex_unlock(&g_fiber_pool_lock);
 
+#ifdef _WIN32
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    size_t psize = si.dwPageSize ? (size_t)si.dwPageSize : 4096;
+    size_t total = psize + NPL_FIBER_STACK_SIZE;
+    void *base = VirtualAlloc(NULL, total, MEM_COMMIT | MEM_RESERVE,
+                              PAGE_READWRITE);
+    if (!base) {
+        fprintf(stderr, "npl_fiber: VirtualAlloc failed\n");
+        exit(1);
+    }
+    DWORD old_prot = 0;
+    if (!VirtualProtect(base, psize, PAGE_NOACCESS, &old_prot)) {
+        VirtualFree(base, 0, MEM_RELEASE);
+        fprintf(stderr, "npl_fiber: VirtualProtect guard failed\n");
+        exit(1);
+    }
+#else
     long page = sysconf(_SC_PAGESIZE);
     size_t psize = page > 0 ? (size_t)page : 4096;
     size_t total = psize + NPL_FIBER_STACK_SIZE;
@@ -49,6 +85,7 @@ static NplFiber *fiber_alloc(void)
         fprintf(stderr, "npl_fiber: mprotect guard failed\n");
         exit(1);
     }
+#endif
     NplFiber *f = (NplFiber *)calloc(1, sizeof(NplFiber));
     if (!f) npl_runtime_oom_internal();
     f->mmap_base = base;
@@ -72,7 +109,11 @@ static void fiber_free(NplFiber *f)
         return;
     }
     pthread_mutex_unlock(&g_fiber_pool_lock);
+#ifdef _WIN32
+    if (f->mmap_base) VirtualFree(f->mmap_base, 0, MEM_RELEASE);
+#else
     if (f->mmap_base) munmap(f->mmap_base, f->mmap_size);
+#endif
     free(f);
 }
 
@@ -303,19 +344,49 @@ static void save_dynamic_state(NplCapturedStack *cap)
     npl_gc_write_barrier(cap, cap->marks);
 }
 
+static uintptr_t reloc_ptr(uintptr_t addr, uintptr_t old_sp,
+                           uintptr_t old_top, intptr_t delta)
+{
+    if (addr != 0 && delta != 0 && addr >= old_sp && addr < old_top)
+        return (uintptr_t)((intptr_t)addr + delta);
+    return addr;
+}
+
 static void restore_dynamic_state(const NplCapturedStack *cap, intptr_t delta)
 {
-    uintptr_t tc_addr = (uintptr_t)cap->saved_tail_context;
-    if (tc_addr != 0 && delta != 0 &&
-        tc_addr >= (uintptr_t)cap->orig_stack_top - cap->used_bytes &&
-        tc_addr < cap->orig_stack_top) {
-        tc_addr = (uintptr_t)((intptr_t)tc_addr + delta);
-    }
+    uintptr_t old_top = cap->orig_stack_top;
+    uintptr_t old_sp = old_top - cap->used_bytes;
+    uintptr_t tc_addr = reloc_ptr((uintptr_t)cap->saved_tail_context,
+                                  old_sp, old_top, delta);
     CTX->tail_context = (NplTailContext *)tc_addr;
+    if (delta != 0) {
+        for (NplTailContext *tc = CTX->tail_context; tc != NULL; ) {
+            uintptr_t prev = reloc_ptr((uintptr_t)tc->previous,
+                                       old_sp, old_top, delta);
+            tc->previous = (NplTailContext *)prev;
+            tc = tc->previous;
+        }
+    }
     CTX->tail_buffers = (NplTailBuffer *)cap->saved_tail_buffers;
-    CTX->sync_frame = (NplSyncFrame *)cap->saved_sync_frame;
+    uintptr_t sf_addr = reloc_ptr((uintptr_t)cap->saved_sync_frame,
+                                  old_sp, old_top, delta);
+    CTX->sync_frame = (NplSyncFrame *)sf_addr;
+    if (delta != 0) {
+        for (NplSyncFrame *sf = CTX->sync_frame; sf != NULL; sf = sf->previous) {
+            sf->previous = (NplSyncFrame *)reloc_ptr(
+                (uintptr_t)sf->previous, old_sp, old_top, delta);
+            sf->saved_tail_context = (NplTailContext *)reloc_ptr(
+                (uintptr_t)sf->saved_tail_context, old_sp, old_top, delta);
+        }
+    }
     CTX->escape_depth = cap->saved_escape_depth;
     npl_gc_restore_root_count_internal(cap->saved_root_count);
+    if (delta != 0) {
+        for (int i = 0; i < CTX->root_count; i++) {
+            CTX->roots[i] = (NplVal *)reloc_ptr(
+                (uintptr_t)CTX->roots[i], old_sp, old_top, delta);
+        }
+    }
     npl_handle_restore_count_internal(cap->saved_handle_count);
     CTX->current_wind = cap->wind;
     CTX->current_handler = cap->handler;
@@ -412,3 +483,5 @@ NplVal npl_fiber_call_cc(NplVal proc)
     CTX->fiber_restored_cap = npl_nil();
     return res;
 }
+
+#endif /* !_WIN32 */
