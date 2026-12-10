@@ -149,13 +149,19 @@ static void wgpu_destroy_ctx(NplUiGpuContext *ctx)
     free(ctx->batches);
     free(ctx->paths);
     free(ctx->glasses);
+    free(ctx->material_cmds);
+    free(ctx->material_ids);
     if (ctx->quad_buf) wgpuBufferRelease(ctx->quad_buf);
     if (ctx->glyph_buf) wgpuBufferRelease(ctx->glyph_buf);
     if (ctx->path_buf) wgpuBufferRelease(ctx->path_buf);
     if (ctx->glass_buf) wgpuBufferRelease(ctx->glass_buf);
+    if (ctx->material_buf) wgpuBufferRelease(ctx->material_buf);
     if (ctx->blur_param_buf) wgpuBufferRelease(ctx->blur_param_buf);
     if (ctx->uniform_buf) wgpuBufferRelease(ctx->uniform_buf);
     if (ctx->blur_sampler) wgpuSamplerRelease(ctx->blur_sampler);
+    if (ctx->material_sampler) wgpuSamplerRelease(ctx->material_sampler);
+    if (ctx->material_dummy_view) wgpuTextureViewRelease(ctx->material_dummy_view);
+    if (ctx->material_dummy_tex) wgpuTextureRelease(ctx->material_dummy_tex);
     if (ctx->scene_view) wgpuTextureViewRelease(ctx->scene_view);
     if (ctx->scene_tex) wgpuTextureRelease(ctx->scene_tex);
     for (int bi = 0; bi < 3; bi++) {
@@ -173,12 +179,19 @@ static void wgpu_destroy_ctx(NplUiGpuContext *ctx)
     if (ctx->blit_pipeline) wgpuRenderPipelineRelease(ctx->blit_pipeline);
     if (ctx->kawase_pipeline) wgpuRenderPipelineRelease(ctx->kawase_pipeline);
     if (ctx->glass_pipeline) wgpuRenderPipelineRelease(ctx->glass_pipeline);
+    if (ctx->default_material_pipeline) wgpuRenderPipelineRelease(ctx->default_material_pipeline);
+    for (int mi = 0; mi < 64; mi++) {
+        if (ctx->material_pipes[mi].pipeline)
+            wgpuRenderPipelineRelease(ctx->material_pipes[mi].pipeline);
+    }
+    if (ctx->material_pl) wgpuPipelineLayoutRelease(ctx->material_pl);
     if (ctx->quad_bgl) wgpuBindGroupLayoutRelease(ctx->quad_bgl);
     if (ctx->glyph_bgl) wgpuBindGroupLayoutRelease(ctx->glyph_bgl);
     if (ctx->path_bgl) wgpuBindGroupLayoutRelease(ctx->path_bgl);
     if (ctx->blit_bgl) wgpuBindGroupLayoutRelease(ctx->blit_bgl);
     if (ctx->kawase_bgl) wgpuBindGroupLayoutRelease(ctx->kawase_bgl);
     if (ctx->glass_bgl) wgpuBindGroupLayoutRelease(ctx->glass_bgl);
+    if (ctx->material_bgl) wgpuBindGroupLayoutRelease(ctx->material_bgl);
     if (ctx->queue) wgpuQueueRelease(ctx->queue);
     if (ctx->device) wgpuDeviceRelease(ctx->device);
     if (ctx->adapter) wgpuAdapterRelease(ctx->adapter);
@@ -476,7 +489,7 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
         target_view = ctx->offscreen_view;
     }
 
-    use_glass = ctx->glasses_len > 0;
+    use_glass = ctx->glasses_len > 0 || ctx->material_cmds_len > 0;
     if (use_glass) {
         if (npl_ui_gpu_glass_ensure(ctx, ctx->width, ctx->height) != 0) {
             if (ctx->surface) {

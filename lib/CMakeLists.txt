@@ -211,6 +211,7 @@ if(NPL_ENABLE_UI)
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_gpu_pipelines.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_gpu_cmds.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_gpu_glass.c
+      ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_material.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_layout.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_scene.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_text.c

@@ -657,6 +657,56 @@ NplVal npl_ui_path_tessellate(NplVal cmds_v, NplVal color_v, NplVal width_v,
     return npl_fixnum((int64_t)count);
 }
 
+/* (ui-shader-compile source) -> material id or diagnostic string */
+NplVal npl_ui_shader_compile(NplVal src_v)
+{
+    const NplString *src = str_const(src_v);
+    char *utf8;
+    char diag[2048];
+    uint32_t id;
+    if (!src) {
+        return npl_string("shader source must be a string",
+                          (uint32_t)strlen("shader source must be a string"));
+    }
+    utf8 = npl_c_string_internal(src);
+    if (!utf8) return npl_string("out of memory", 13);
+    diag[0] = '\0';
+    id = npl_ui_material_compile(utf8, (uint32_t)strlen(utf8), diag,
+                                 sizeof(diag));
+    free(utf8);
+    if (id != 0) return npl_fixnum((int64_t)id);
+    return npl_string(diag, (uint32_t)strlen(diag));
+}
+
+/* (ui-shader-reload! id source) -> 0 or diagnostic string */
+NplVal npl_ui_shader_reload(NplVal id_v, NplVal src_v)
+{
+    const NplString *src = str_const(src_v);
+    char *utf8;
+    char diag[2048];
+    int rc;
+    if (!npl_is_fixnum(id_v) || !src) {
+        return npl_string("reload needs a material id and a string",
+                          (uint32_t)strlen("reload needs a material id and a string"));
+    }
+    utf8 = npl_c_string_internal(src);
+    if (!utf8) return npl_string("out of memory", 13);
+    diag[0] = '\0';
+    rc = npl_ui_material_reload((uint32_t)npl_fixnum_value(id_v), utf8,
+                                (uint32_t)strlen(utf8), diag, sizeof(diag));
+    free(utf8);
+    if (rc == 0) return npl_fixnum(0);
+    return npl_string(diag, (uint32_t)strlen(diag));
+}
+
+/* (ui-shader-destroy! id) -> 0 or -1 */
+NplVal npl_ui_shader_destroy(NplVal id_v)
+{
+    if (!npl_is_fixnum(id_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_material_destroy(
+        (uint32_t)npl_fixnum_value(id_v)));
+}
+
 /* (ui-icon-emit icon-id x y w h color-rgba stroke out-vertices-bv)
  * -> vertex count or -1.  Vertices are 16-byte NplUiPathVertex values. */
 NplVal npl_ui_icon_emit(NplVal id_v, NplVal x_v, NplVal y_v, NplVal w_v,

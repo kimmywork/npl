@@ -90,6 +90,8 @@ typedef struct {
  *   CMD_POP_CLIP  (5): (0 bytes)
  *   CMD_IMAGE     (6): NplUiImageCmd (48 bytes)
  *   CMD_PATH      (8): [vertex_count: u32] + vertex_count * NplUiPathVertex
+ *   CMD_GLASS     (9): NplUiGlassWire (56 bytes)
+ *   CMD_MATERIAL (10): NplUiMaterialWire (84 bytes)
  */
 typedef enum {
     NPL_UI_CMD_CLEAR = 1,
@@ -99,7 +101,8 @@ typedef enum {
     NPL_UI_CMD_POP_CLIP = 5,
     NPL_UI_CMD_IMAGE = 6,
     NPL_UI_CMD_PATH = 8,
-    NPL_UI_CMD_GLASS = 9
+    NPL_UI_CMD_GLASS = 9,
+    NPL_UI_CMD_MATERIAL = 10
 } NplUiDrawCmdOp;
 
 /* CPU-tessellated path vertex (16 bytes).  `coverage` is the antialiasing
@@ -129,6 +132,13 @@ int npl_ui_path_build(const uint8_t *cmds, size_t len,
 int npl_ui_icon_build(int32_t icon_id, float x, float y, float w, float h,
                       uint32_t color, float stroke, uint8_t *out,
                       size_t out_cap, uint32_t *out_count);
+
+/* Dynamic WGSL material registry (validation device is created lazily). */
+uint32_t npl_ui_material_compile(const char *src, uint32_t len,
+                                 char *diag, size_t diag_cap);
+int npl_ui_material_reload(uint32_t id, const char *src, uint32_t len,
+                           char *diag, size_t diag_cap);
+int npl_ui_material_destroy(uint32_t id);
 
 /* 80-byte instanced SDF quad payload (matches WGSL storage/vertex struct). */
 typedef struct {
@@ -180,6 +190,13 @@ typedef struct {
     float dispersion;   /* 0..1 chromatic dispersion */
     float pad;
 } NplUiGlassWire;
+
+/* Wire payload for CMD_MATERIAL (84 bytes; clip rect comes from clip stack). */
+typedef struct {
+    float x, y, w, h;
+    int32_t material_id;
+    float params[16];       /* p0..p3, 4 x vec4<f32> */
+} NplUiMaterialWire;
 
 /* Wire payload for CMD_IMAGE (48 bytes). */
 typedef struct {

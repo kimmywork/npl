@@ -83,7 +83,8 @@
 3. **验收**：新增 `tests/unit/ui_path_test.scm`：五角星填充/外部透明、三次贝塞尔描边、半圆弧、亚像素羽化 alpha、建造器命令与重置；macOS `nplc` 全绿。Linux 与 B2 其余管线随后统一验证。
 4. **Kawase LiquidGlass（已完成首版）**：新增 `CMD_GLASS` 与 `draw-glass!`；存在玻璃节点时先把场景渲染到 `scene_tex`，经 scene→1/2→1/4→1/8 三级 Kawase down + 两级 up 得到模糊背景，再 blit 到目标并绘制玻璃四边形。`glass.wgsl` 按圆角 SDF 梯度做边缘折射 UV 偏移、RGB 色散、glass tint、菲涅尔 rim 与 dither。验收 `ui_glass_test.scm` 覆盖模糊混色、rim 亮度与面板外保色。
 5. **Lucide 矢量图标（替换手绘 SDF）**：引入 Lucide 1.89.0 的 24 个图标（ISC/MIT，`native/icons/LICENSE.lucide`），`tools/icons/gen_lucide_icons.py` 将 SVG path/circle 转成 24x24 命令表 `ui_lucide_icons.h`；`draw-icon!` 改走 `ui-icon-emit` + Path 管线，圆头圆角描边，默认 stroke 2（图标单位）。删除了 `CMD_ICON`/`icon_sdf.wgsl`/SDF 管线和手绘图形。验收 `ui_icons_test.scm`：24 个图标像素非空、plus/minus 与 chevron 上下方向、未知 id 快速失败。
-6. **未完成**：动态 WGSL Material API、`(canvas ...)` Painter 接入、Path/Glass 与组件库样式联动。
+6. **动态 WGSL Material API（已完成）**：`ui-shader-compile` / `ui-shader-reload!` / `ui-shader-destroy!`；用户只写 `fn npl_material(in: MaterialIn) -> vec4<f32>`，框架自动拼接 `common.wgsl`、顶点着色器、`@group(0)`（Uniforms + 材质存储 + `backdrop_tex`/sampler）、`MaterialIn` 与片元包装器（直通 alpha 自动预乘）。编译在惰性创建的 headless probe device 上用 `wgpuDevicePushErrorScope(Validation)` 验证：成功返回 id，失败返回诊断字符串且不崩溃；每个渲染上下文按 id+generation 懒建管线，reload 失败保留旧管线，未知/销毁 id 回退默认 Quad（输出 `p0.rgb`）。新增 `draw-material!` 与 `CMD_MATERIAL`；材质与玻璃一样走离屏场景+模糊合成，因此 `material_backdrop(uv)` 读到真实的 Kawase 背景。验收 `ui_material_test.scm`：合法编译、像素输出、reload 热更新、错误诊断字符串、失败 reload 保留、backdrop 混色、destroy 回退。
+7. **未完成**：`(canvas ...)` Painter 接入、Path/Glass/Material 与组件库样式联动、材质参数在场景层的声明式 API。
 
 ---
 

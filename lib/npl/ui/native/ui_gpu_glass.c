@@ -175,6 +175,7 @@ int npl_ui_gpu_glass_composite(NplUiGpuContext *ctx, WGPUCommandEncoder enc,
     WGPUBindGroupDescriptor bgd;
     WGPUBindGroup blit_bg = NULL;
     WGPUBindGroup glass_bg = NULL;
+    WGPUBindGroup material_bg = NULL;
     WGPURenderPassColorAttachment att;
     WGPURenderPassDescriptor rpd;
     WGPURenderPassEncoder pass;
@@ -216,6 +217,34 @@ int npl_ui_gpu_glass_composite(NplUiGpuContext *ctx, WGPUCommandEncoder enc,
                                      WGPUBufferUsage_Storage,
                                      "npl_ui_glasses") != 0) return -1;
         wgpuQueueWriteBuffer(ctx->queue, ctx->glass_buf, 0, ctx->glasses, bytes);
+    }
+
+    if (ctx->material_cmds_len > 0) {
+        size_t bytes = ctx->material_cmds_len * sizeof(NplUiMaterialInstance);
+        WGPUBindGroupEntry mentries[4];
+        if (npl_ui_gpu_ensure_buffer(ctx->device, &ctx->material_buf,
+                                     &ctx->material_buf_cap, bytes,
+                                     WGPUBufferUsage_Storage,
+                                     "npl_ui_materials") != 0) return -1;
+        wgpuQueueWriteBuffer(ctx->queue, ctx->material_buf, 0,
+                             ctx->material_cmds, bytes);
+        memset(mentries, 0, sizeof(mentries));
+        mentries[0].binding = 0;
+        mentries[0].buffer = ctx->uniform_buf;
+        mentries[0].size = 16;
+        mentries[1].binding = 1;
+        mentries[1].buffer = ctx->material_buf;
+        mentries[1].size = bytes;
+        mentries[2].binding = 2;
+        mentries[2].textureView = ctx->blur_view[0];
+        mentries[3].binding = 3;
+        mentries[3].sampler = ctx->material_sampler;
+        memset(&bgd, 0, sizeof(bgd));
+        bgd.layout = ctx->material_bgl;
+        bgd.entryCount = 4;
+        bgd.entries = mentries;
+        material_bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
+        if (!material_bg) { wgpuBindGroupRelease(blit_bg); return -1; }
     }
 
     memset(blit_entries, 0, sizeof(blit_entries));
@@ -275,10 +304,22 @@ int npl_ui_gpu_glass_composite(NplUiGpuContext *ctx, WGPUCommandEncoder enc,
         wgpuRenderPassEncoderSetBindGroup(pass, 0, glass_bg, 0, NULL);
         wgpuRenderPassEncoderDraw(pass, 6, (uint32_t)ctx->glasses_len, 0, 0);
     }
+    if (material_bg) {
+        size_t mi;
+        for (mi = 0; mi < ctx->material_cmds_len; mi++) {
+            WGPURenderPipeline mp = npl_ui_gpu_material_pipeline(
+                ctx, (uint32_t)ctx->material_ids[mi]);
+            wgpuRenderPassEncoderSetPipeline(
+                pass, mp ? mp : ctx->default_material_pipeline);
+            wgpuRenderPassEncoderSetBindGroup(pass, 0, material_bg, 0, NULL);
+            wgpuRenderPassEncoderDraw(pass, 6, 1, 0, 0);
+        }
+    }
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
 
     wgpuBindGroupRelease(blit_bg);
     if (glass_bg) wgpuBindGroupRelease(glass_bg);
+    if (material_bg) wgpuBindGroupRelease(material_bg);
     return 0;
 }

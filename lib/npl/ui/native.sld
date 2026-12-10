@@ -11,7 +11,9 @@
           ui-frame-submit ui-headless-readback
           ui-clipboard-get ui-clipboard-set
           ui-layout-compute ui-text-measure ui-text-shape ui-text-begin-frame
-          ui-path-tessellate ui-icon-emit ui-scale-factor
+          ui-path-tessellate ui-icon-emit
+          ui-shader-compile ui-shader-reload! ui-shader-destroy!
+          ui-scale-factor
           ui-scene-node-create ui-scene-node-set-layout
           ui-scene-node-set-meta ui-scene-node-set-style
           ui-scene-node-set-text ui-scene-node-set-custom-draw
@@ -244,6 +246,12 @@
                                           (w real) (h real) (color fixnum)
                                           (stroke real) (out bytevector))
          fixnum "npl_ui_icon_emit")
+       (define-c-primitive (shader-compile-raw (src string))
+         any "npl_ui_shader_compile")
+       (define-c-primitive (shader-reload-raw (id fixnum) (src string))
+         any "npl_ui_shader_reload")
+       (define-c-primitive (shader-destroy-raw (id fixnum))
+         fixnum "npl_ui_shader_destroy")
        (define-c-primitive (f32-bits-raw (x real))
          fixnum "npl_ui_f32_bits")
        (define-c-primitive (bits-f32-raw (u fixnum))
@@ -291,6 +299,9 @@
        (define text-begin-raw #f)
        (define path-tess-raw #f)
        (define icon-emit-raw #f)
+       (define shader-compile-raw #f)
+       (define shader-reload-raw #f)
+       (define shader-destroy-raw #f)
        (define f32-bits-raw #f)
        (define bits-f32-raw #f)
 
@@ -343,6 +354,9 @@
                            (set! text-begin-raw (ffi-procedure "npl_ui_text_begin_frame" 1))
                            (set! path-tess-raw (ffi-procedure "npl_ui_path_tessellate" 5))
                            (set! icon-emit-raw (ffi-procedure "npl_ui_icon_emit" 8))
+                           (set! shader-compile-raw (ffi-procedure "npl_ui_shader_compile" 1))
+                           (set! shader-reload-raw (ffi-procedure "npl_ui_shader_reload" 2))
+                           (set! shader-destroy-raw (ffi-procedure "npl_ui_shader_destroy" 1))
                            (set! f32-bits-raw (ffi-procedure "npl_ui_f32_bits" 1))
                            (set! bits-f32-raw (ffi-procedure "npl_ui_bits_f32" 1))
                            (set! loaded? (and win-create-raw headless-create-raw
@@ -357,7 +371,9 @@
                                               scene-layout-raw scene-simulate-resize-raw
                                               scene-hit-test-raw scene-tick-raw
                                               text-measure-raw text-shape-raw
-                                              path-tess-raw icon-emit-raw #t))
+                                              path-tess-raw icon-emit-raw
+                                              shader-compile-raw shader-reload-raw
+                                              shader-destroy-raw #t))
                            loaded?))))))))))
 
   (begin
@@ -443,6 +459,22 @@
     (define (ui-icon-emit icon-id x y w h color-rgba stroke out-bv)
       (require-ui-native!)
       (icon-emit-raw icon-id x y w h color-rgba stroke out-bv))
+
+    ;; Compile a user fragment `fn npl_material(in: MaterialIn) -> vec4<f32>`.
+    ;; Returns a positive material id, or a diagnostic string on failure.
+    (define (ui-shader-compile source)
+      (require-ui-native!)
+      (shader-compile-raw source))
+
+    ;; Rebuild a material with new source.  Returns 0, or a diagnostic string;
+    ;; the previous pipeline keeps rendering when compilation fails.
+    (define (ui-shader-reload! material-id source)
+      (require-ui-native!)
+      (shader-reload-raw material-id source))
+
+    (define (ui-shader-destroy! material-id)
+      (require-ui-native!)
+      (shader-destroy-raw material-id))
 
     (define (ui-scene-node-create id kind)
       (require-ui-native!)

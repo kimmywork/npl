@@ -69,8 +69,8 @@ static char *load_shader_override(const char *name)
     return out;
 }
 
-static WGPUShaderModule create_wgsl_module(WGPUDevice device, const char *code,
-                                           const char *label)
+WGPUShaderModule npl_ui_gpu_create_module(WGPUDevice device, const char *code,
+                                             const char *label)
 {
     WGPUShaderSourceWGSL wgsl;
     WGPUShaderModuleDescriptor desc;
@@ -143,7 +143,7 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx)
     pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
     {
         char *src = load_shader_override("quad.wgsl");
-        quad_mod = create_wgsl_module(ctx->device,
+        quad_mod = npl_ui_gpu_create_module(ctx->device,
                                       src ? src : NPL_UI_QUAD_WGSL,
                                       "npl_ui_quad_wgsl");
         free(src);
@@ -200,7 +200,7 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx)
     pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
     {
         char *src = load_shader_override("glyph.wgsl");
-        glyph_mod = create_wgsl_module(ctx->device,
+        glyph_mod = npl_ui_gpu_create_module(ctx->device,
                                        src ? src : NPL_UI_GLYPH_WGSL,
                                        "npl_ui_glyph_wgsl");
         free(src);
@@ -236,7 +236,7 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx)
         pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
         {
             char *src = load_shader_override("path.wgsl");
-            path_mod = create_wgsl_module(ctx->device,
+            path_mod = npl_ui_gpu_create_module(ctx->device,
                                           src ? src : NPL_UI_PATH_WGSL,
                                           "npl_ui_path_wgsl");
             free(src);
@@ -325,7 +325,7 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx)
 
         {
             char *src = load_shader_override("blit.wgsl");
-            mod = create_wgsl_module(ctx->device, src ? src : NPL_UI_BLIT_WGSL,
+            mod = npl_ui_gpu_create_module(ctx->device, src ? src : NPL_UI_BLIT_WGSL,
                                      "npl_ui_blit_wgsl");
             free(src);
         }
@@ -341,7 +341,7 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx)
         pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
         {
             char *src = load_shader_override("kawase.wgsl");
-            mod = create_wgsl_module(ctx->device, src ? src : NPL_UI_KAWASE_WGSL,
+            mod = npl_ui_gpu_create_module(ctx->device, src ? src : NPL_UI_KAWASE_WGSL,
                                      "npl_ui_kawase_wgsl");
             free(src);
         }
@@ -358,7 +358,7 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx)
             WGPUBindGroupLayoutEntry glass_entries[4];
             WGPUShaderModule gmod;
             char *src = load_shader_override("glass.wgsl");
-            gmod = create_wgsl_module(ctx->device, src ? src : NPL_UI_GLASS_WGSL,
+            gmod = npl_ui_gpu_create_module(ctx->device, src ? src : NPL_UI_GLASS_WGSL,
                                       "npl_ui_glass_wgsl");
             free(src);
             memset(glass_entries, 0, sizeof(glass_entries));
@@ -418,5 +418,6 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx)
         wgpuQueueWriteTexture(ctx->queue, &dst, white_px, 4, &layout, &ext);
     }
 
+    if (npl_ui_gpu_material_init(ctx) != 0) return -1;
     return 0;
 }

@@ -50,6 +50,7 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
     ctx->glyphs_len = 0;
     ctx->paths_len = 0;
     ctx->glasses_len = 0;
+    ctx->material_cmds_len = 0;
     ctx->batches_len = 0;
     clear_rgba[0] = 0.08f;
     clear_rgba[1] = 0.08f;
@@ -182,6 +183,41 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
                 gi.clip[3] = -1.0f;
             }
             ctx->glasses[ctx->glasses_len++] = gi;
+        } else if (op == NPL_UI_CMD_MATERIAL) {
+            NplUiMaterialWire wm;
+            NplUiMaterialInstance mi;
+            if (pos + sizeof(wm) > len) break;
+            memcpy(&wm, bytes + pos, sizeof(wm));
+            pos += sizeof(wm);
+            if (ctx->material_cmds_len >= ctx->material_cmds_cap) {
+                size_t ncap = ctx->material_cmds_cap ? ctx->material_cmds_cap * 2 : 64;
+                NplUiMaterialInstance *nm = (NplUiMaterialInstance *)realloc(
+                    ctx->material_cmds, ncap * sizeof(*nm));
+                int32_t *ni = (int32_t *)realloc(
+                    ctx->material_ids, ncap * sizeof(*ni));
+                if (!nm || !ni) {
+                    if (nm) ctx->material_cmds = nm;
+                    if (ni) ctx->material_ids = ni;
+                    return -1;
+                }
+                ctx->material_cmds = nm;
+                ctx->material_ids = ni;
+                ctx->material_cmds_cap = ncap;
+            }
+            memset(&mi, 0, sizeof(mi));
+            mi.rect[0] = wm.x;
+            mi.rect[1] = wm.y;
+            mi.rect[2] = wm.w;
+            mi.rect[3] = wm.h;
+            memcpy(mi.params, wm.params, sizeof(mi.params));
+            if (clip_depth > 0) {
+                memcpy(mi.clip, clip_stack[clip_depth - 1], 16);
+            } else {
+                mi.clip[2] = -1.0f;
+                mi.clip[3] = -1.0f;
+            }
+            ctx->material_ids[ctx->material_cmds_len] = wm.material_id;
+            ctx->material_cmds[ctx->material_cmds_len++] = mi;
         } else if (op == NPL_UI_CMD_PATH) {
             uint32_t count, k;
             uint32_t first;

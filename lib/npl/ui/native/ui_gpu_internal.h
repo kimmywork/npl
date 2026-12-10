@@ -48,7 +48,19 @@ typedef struct {
 } WgpuGlassInstance;
 
 typedef struct {
-    int kind; /* 0 = quad, 1 = glyph, 2 = path */
+    float rect[4];
+    float params[16];
+    float clip[4];
+} NplUiMaterialInstance;
+
+typedef struct {
+    uint32_t id;
+    uint32_t gen;
+    WGPURenderPipeline pipeline;
+} NplUiMaterialPipe;
+
+typedef struct {
+    int kind; /* 0 = quad, 1 = glyph, 2 = path, 4 = material */
     uint32_t first;
     uint32_t count;
 } WgpuBatch;
@@ -81,6 +93,13 @@ struct NplUiGpuContext {
     WGPURenderPipeline kawase_pipeline;
     WGPUBindGroupLayout glass_bgl;
     WGPURenderPipeline glass_pipeline;
+    WGPUBindGroupLayout material_bgl;
+    WGPUPipelineLayout material_pl;
+    WGPURenderPipeline default_material_pipeline;
+    WGPUTexture material_dummy_tex;
+    WGPUTextureView material_dummy_view;
+    WGPUSampler material_sampler;
+    NplUiMaterialPipe material_pipes[64];
 
     /* Reusable GPU buffers */
     WGPUBuffer uniform_buf;
@@ -92,6 +111,8 @@ struct NplUiGpuContext {
     size_t path_buf_cap;
     WGPUBuffer glass_buf;
     size_t glass_buf_cap;
+    WGPUBuffer material_buf;
+    size_t material_buf_cap;
     WGPUBuffer blur_param_buf;
     size_t blur_param_cap;
 
@@ -119,6 +140,11 @@ struct NplUiGpuContext {
     size_t glasses_len;
     size_t glasses_cap;
 
+    NplUiMaterialInstance *material_cmds;
+    int32_t *material_ids;
+    size_t material_cmds_len;
+    size_t material_cmds_cap;
+
     /* Offscreen scene + Kawase blur pyramid, created when glass is used. */
     WGPUTexture scene_tex;
     WGPUTextureView scene_view;
@@ -144,10 +170,15 @@ static inline WGPUStringView wgpu_str(const char *s)
 }
 
 int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx);
+WGPUShaderModule npl_ui_gpu_create_module(WGPUDevice device, const char *code,
+                                          const char *label);
 int npl_ui_gpu_ensure_atlas(NplUiGpuContext *ctx, uint32_t w, uint32_t h);
 int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
                                size_t len, float clear_rgba[4]);
 int npl_ui_gpu_glass_ensure(NplUiGpuContext *ctx, uint32_t w, uint32_t h);
+int npl_ui_gpu_material_init(NplUiGpuContext *ctx);
+WGPURenderPipeline npl_ui_gpu_material_pipeline(NplUiGpuContext *ctx,
+                                                uint32_t id);
 int npl_ui_gpu_glass_composite(NplUiGpuContext *ctx, WGPUCommandEncoder enc,
                                WGPUTextureView target_view,
                                const float clear_rgba[4]);

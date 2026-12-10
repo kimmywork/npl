@@ -6,7 +6,7 @@
   (export make-draw-list draw-list? draw-list-reset!
           draw-list-bytes draw-list-length draw-list-replace!
           draw-clear! draw-quad! draw-glyph! draw-text! draw-text-line!
-          draw-icon! draw-path! draw-glass!
+          draw-icon! draw-path! draw-glass! draw-material!
           draw-push-clip! draw-pop-clip!)
   (import (scheme base)
           (npl ui native))
@@ -17,6 +17,7 @@
     (define CMD-PUSH-CLIP 4)
     (define CMD-POP-CLIP 5)
     (define CMD-PATH 8)
+    (define CMD-MATERIAL 10)
     (define CMD-GLASS 9)
 
     (define-record-type <draw-list>
@@ -119,6 +120,28 @@
                     (loop bigger))
                   (error "draw-icon!: unknown icon id or icon too large"))
               (dl-append-path! dl scratch n)))))
+
+    ;; 88-byte CMD_MATERIAL (op + rect + id + 4 vec4 params).
+    (define (draw-material! dl x y w h material-id p0 p1 p2 p3)
+      (dl-ensure! dl 88)
+      (let ((bv (dl-buf dl))
+            (off (dl-len dl))
+            (params (list p0 p1 p2 p3)))
+        (bv-set-u32-le! bv off CMD-MATERIAL)
+        (bv-set-f32-le! bv (+ off 4) x)
+        (bv-set-f32-le! bv (+ off 8) y)
+        (bv-set-f32-le! bv (+ off 12) w)
+        (bv-set-f32-le! bv (+ off 16) h)
+        (bv-set-i32-le! bv (+ off 20) material-id)
+        (let loop ((ps params) (i 0))
+          (if (pair? ps)
+              (let ((p (car ps)))
+                (bv-set-f32-le! bv (+ off 24 (* i 16)) (list-ref p 0))
+                (bv-set-f32-le! bv (+ off 28 (* i 16)) (list-ref p 1))
+                (bv-set-f32-le! bv (+ off 32 (* i 16)) (list-ref p 2))
+                (bv-set-f32-le! bv (+ off 36 (* i 16)) (list-ref p 3))
+                (loop (cdr ps) (+ i 1)))))
+        (dl-len-set! dl (+ off 88))))
 
     ;; 60-byte CMD_GLASS (4-byte op + 56-byte NplUiGlassWire).
     (define (draw-glass! dl x y w h radius tint-rgba rim-rgba
