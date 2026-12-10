@@ -468,6 +468,24 @@ static void emit_quad(SceneWriter *out, float x, float y, float w, float h,
     writer_bytes(out, &q, sizeof(q));
 }
 
+static void emit_glass(SceneWriter *out, float x, float y, float w, float h,
+                       float radius, float edge, float strength,
+                       float dispersion, uint32_t tint, uint32_t rim,
+                       float opacity)
+{
+    NplUiGlassWire g;
+    memset(&g, 0, sizeof(g));
+    g.x = x; g.y = y; g.w = w; g.h = h;
+    g.r0 = g.r1 = g.r2 = g.r3 = radius;
+    g.tint_rgba = alpha_mul(tint, opacity);
+    g.rim_rgba = alpha_mul(rim, opacity);
+    g.edge_width = edge;
+    g.strength = strength;
+    g.dispersion = dispersion;
+    writer_u32(out, NPL_UI_CMD_GLASS);
+    writer_bytes(out, &g, sizeof(g));
+}
+
 static int g_portal_ids[4096];
 
 static void collect_portals(int32_t id, int *count)
@@ -511,6 +529,12 @@ static void paint_node(int32_t id, float ox, float oy, float inherited,
                   n->style.radius, n->style.bg, n->style.bg2,
                   n->style.border, n->style.border_w, n->style.shadow,
                   n->style.shadow_blur, op);
+    }
+    if (n->style.glass > 0) {
+        emit_glass(w, x, y, n->rect.w * n->sx, n->rect.h * n->sy,
+                   n->style.radius, n->style.glass_edge,
+                   n->style.glass_strength, n->style.glass_dispersion,
+                   n->style.glass_tint, n->style.glass_rim, op);
     }
     if (n->kind == 1 && n->text_len > 0 && glyph_scratch) {
         float maxw = n->rect.w;

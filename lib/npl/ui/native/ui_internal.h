@@ -365,6 +365,12 @@ typedef struct {
     uint32_t color;
     int32_t wrap;
     int32_t family;             /* 0 = sans, 1 = mono */
+    float glass_strength;       /* 0 = no glass overlay */
+    float glass_edge;
+    float glass_dispersion;
+    uint32_t glass_tint;
+    uint32_t glass_rim;
+    int32_t glass;
 } NplUiNodeStyle;
 
 typedef struct {

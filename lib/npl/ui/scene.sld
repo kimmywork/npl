@@ -111,7 +111,7 @@
 
     (define node-table (make-hash-table eq?))
     (define layout-spec-buf (make-bytevector 100 0))
-    (define scene-style-buf (make-bytevector 48 0))
+    (define scene-style-buf (make-bytevector 72 0))
     (define scene-paint-buf (make-bytevector (* 1024 1024) 0))
     (define scene-paint-dirty #t)
     (define scene-custom-dl (make-draw-list 65536))
@@ -222,6 +222,12 @@
             (bv-set-i32-le! b 44
                             (if (eq? (node-prop-ref node 'font-family 'sans) 'mono)
                                 1 0))
+            (bv-set-f32-le! b 48 (inexact (node-prop-ref node 'glass-strength 0.0)))
+            (bv-set-f32-le! b 52 (inexact (node-prop-ref node 'glass-edge 24.0)))
+            (bv-set-f32-le! b 56 (inexact (node-prop-ref node 'glass-dispersion 0.5)))
+            (bv-set-u32-le! b 60 (node-prop-ref node 'glass-tint #xFFFFFF26))
+            (bv-set-u32-le! b 64 (node-prop-ref node 'glass-rim #xFFFFFFFF))
+            (bv-set-i32-le! b 68 (if (node-prop-ref node 'glass #f) 1 0))
             (ui-scene-node-set-style (node-id node) scene-style-buf)
             (if (eq? (node-kind node) 'text)
                 (ui-scene-node-set-text
