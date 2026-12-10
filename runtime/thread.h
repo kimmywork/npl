@@ -96,6 +96,15 @@ typedef struct NplSyncFrame {
  * and the EOF singleton stay process-wide. */
 
 typedef struct NplThreadContext {
+    /* Hot inline-allocation state (offsets 0..48, identical on all 64-bit targets). */
+    unsigned char *tlab_cursor;
+    unsigned char *tlab_limit;
+    void *tlab_chunk;              /* NplChunk *, opaque here */
+    size_t tlab_bytes;             /* bytes handed out, not yet flushed */
+    size_t tlab_objects;           /* blocks handed out, not yet flushed */
+    void *bibop_page;              /* current young NplBibopPage * */
+    size_t tlab_region;            /* index into the young-region log */
+
     struct NplThreadContext *next;   /* process-wide registry linkage */
     uintptr_t native_handle;         /* pthread_self() at registration */
     uint64_t id;                     /* stable runtime-assigned id */
@@ -212,18 +221,7 @@ typedef struct NplThreadContext {
     /* logical thread currently mounted on this carrier. */
     void *logical_thread;
 
-    /* Thread-local allocation buffer (alloc.c). An ordinary mutator bumps
-     * its own region of a chunk with no lock and no shared counter; the
-     * region is sealed at refill, at every collection, and at detach. A
-     * GC-excluded or blocked thread must not hold one: it keeps running
-     * while the collector sweeps. `tlab_cursor` is NULL without a buffer. */
-    unsigned char *tlab_cursor;
-    unsigned char *tlab_limit;
-    void *tlab_chunk;              /* NplChunk *, opaque here */
-    size_t tlab_region;            /* index into the young-region log */
-    size_t tlab_bytes;             /* bytes handed out, not yet flushed */
-    size_t tlab_objects;           /* blocks handed out, not yet flushed */
-    void *bibop_page;              /* current young NplBibopPage * */
+
 
     /* C-side scratch buffers that must be freed when a cancellation or
  * primitive-error longjmp skips their function. Frames are heap allocated

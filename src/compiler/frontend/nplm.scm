@@ -117,7 +117,8 @@
           (let ((b (string-byte-ref text i)))
             (cond
               ((= b 34) (display "\\\"" port))
-              ((= b 92) (display "\\\\" port))
+              ; 92 = backslash
+              ((= b (+ 91 1)) (display "\\\\" port))
               ((= b 10) (display "\\n" port))
               ((= b 13) (display "\\r" port))
               ((= b 9) (display "\\t" port))

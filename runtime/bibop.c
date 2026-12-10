@@ -18,6 +18,13 @@
 #endif
 #endif
 
+#define NPL_STATIC_ASSERT(name, cond) typedef char npl_sa_##name[(cond) ? 1 : -1]
+NPL_STATIC_ASSERT(bibop_is_old, offsetof(NplBibopPage, is_old) == 8);
+NPL_STATIC_ASSERT(bibop_live_count, offsetof(NplBibopPage, live_count) == 10);
+NPL_STATIC_ASSERT(bibop_bump_idx, offsetof(NplBibopPage, bump_idx) == 12);
+NPL_STATIC_ASSERT(bibop_alloc_bits, offsetof(NplBibopPage, alloc_bits) == 40);
+NPL_STATIC_ASSERT(ctx_bibop_page, offsetof(NplThreadContext, bibop_page) == 40);
+
 #define BIBOP_SUPERBLOCK_PAGES 16u
 #define BIBOP_SUPERBLOCK_BYTES (BIBOP_SUPERBLOCK_PAGES * NPL_BIBOP_PAGE_SIZE)
 
@@ -165,6 +172,7 @@ static NplBibopPage *take_free_page_locked(uint8_t is_old)
     page->is_old = is_old;
     page->has_pinned = 0;
     page->live_count = 0;
+    page->accounted_live = 0;
     page->bump_idx = NPL_BIBOP_FIRST_SLOT;
     page->free_head = NPL_BIBOP_NONE;
     return page;
@@ -172,10 +180,12 @@ static NplBibopPage *take_free_page_locked(uint8_t is_old)
 
 static void flush_page_counters(NplBibopPage *page)
 {
-    if (!page) return;
-    /* Unused tail is counted in live_count vs bump_idx; we only flush
-     * live_count delta on retire/GC. */
-    (void)page;
+    if (!page || page->live_count <= page->accounted_live) return;
+    uint16_t delta = (uint16_t)(page->live_count - page->accounted_live);
+    page->accounted_live = page->live_count;
+    (void)__atomic_fetch_add(&g_live_objects, delta, __ATOMIC_RELAXED);
+    (void)__atomic_fetch_add(&g_allocated, (size_t)delta * sizeof(NplPair),
+                             __ATOMIC_RELAXED);
 }
 
 void npl_bibop_retire_thread_page(NplThreadContext *ctx)
@@ -247,9 +257,6 @@ NplPair *npl_bibop_alloc_pair(void)
             uint16_t idx = page->bump_idx++;
             npl_bibop_bit_set(page->alloc_bits, idx);
             page->live_count++;
-            (void)__atomic_fetch_add(&g_live_objects, 1u, __ATOMIC_RELAXED);
-            (void)__atomic_fetch_add(&g_allocated, sizeof(NplPair),
-                                     __ATOMIC_RELAXED);
             return npl_bibop_slot_ptr(page, idx);
         }
         npl_gc_maybe_collect_bytes_internal(sizeof(NplPair));
@@ -268,9 +275,6 @@ NplPair *npl_bibop_alloc_pair(void)
         uint16_t idx = page->bump_idx++;
         npl_bibop_bit_set(page->alloc_bits, idx);
         page->live_count++;
-        (void)__atomic_fetch_add(&g_live_objects, 1u, __ATOMIC_RELAXED);
-        (void)__atomic_fetch_add(&g_allocated, sizeof(NplPair),
-                                 __ATOMIC_RELAXED);
         npl_heap_unlock();
         return npl_bibop_slot_ptr(page, idx);
     }
@@ -508,6 +512,7 @@ void npl_bibop_minor_evacuate_and_sweep(size_t *out_survivor_bytes)
                                          __ATOMIC_RELAXED);
             }
             page->live_count = 0;
+            page->accounted_live = 0;
             page->bump_idx = NPL_BIBOP_FIRST_SLOT;
             page->free_head = NPL_BIBOP_NONE;
             memset(page->alloc_bits, 0, sizeof(page->alloc_bits));
@@ -545,6 +550,7 @@ void npl_bibop_minor_evacuate_and_sweep(size_t *out_survivor_bytes)
             page->is_old = 1;
             page->has_pinned = 0;
             page->live_count = new_live;
+            page->accounted_live = new_live;
             page->free_head = free_head;
             memset(page->mark_bits, 0, sizeof(page->mark_bits));
             memset(page->pin_bits, 0, sizeof(page->pin_bits));
@@ -603,6 +609,7 @@ void npl_bibop_full_sweep(void)
         if (new_live == 0) {
             page->is_old = 0;
             page->live_count = 0;
+            page->accounted_live = 0;
             page->bump_idx = NPL_BIBOP_FIRST_SLOT;
             page->free_head = NPL_BIBOP_NONE;
             page->avail_next = g_bibop_free_pages;
@@ -610,6 +617,7 @@ void npl_bibop_full_sweep(void)
         } else {
             page->is_old = 1;
             page->live_count = new_live;
+            page->accounted_live = new_live;
             page->free_head = free_head;
             if (free_head != NPL_BIBOP_NONE || page->bump_idx < NPL_BIBOP_SLOTS) {
                 page->avail_next = g_bibop_old_avail_pages;

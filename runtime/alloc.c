@@ -50,6 +50,27 @@
 #endif
 #endif
 
+#define NPL_STATIC_ASSERT(name, cond) typedef char npl_sa_##name[(cond) ? 1 : -1]
+NPL_STATIC_ASSERT(ctx_tlab_cursor, offsetof(NplThreadContext, tlab_cursor) == 0);
+NPL_STATIC_ASSERT(ctx_tlab_limit, offsetof(NplThreadContext, tlab_limit) == 8);
+NPL_STATIC_ASSERT(ctx_tlab_chunk, offsetof(NplThreadContext, tlab_chunk) == 16);
+NPL_STATIC_ASSERT(ctx_tlab_bytes, offsetof(NplThreadContext, tlab_bytes) == 24);
+NPL_STATIC_ASSERT(ctx_tlab_objects, offsetof(NplThreadContext, tlab_objects) == 32);
+NPL_STATIC_ASSERT(meta_size, NPL_META_SIZE == 48);
+NPL_STATIC_ASSERT(meta_magic, offsetof(NplAllocMeta, magic) == 0);
+NPL_STATIC_ASSERT(meta_link, offsetof(NplAllocMeta, link) == 8);
+NPL_STATIC_ASSERT(meta_owner, offsetof(NplAllocMeta, owner) == 16);
+NPL_STATIC_ASSERT(meta_size_field, offsetof(NplAllocMeta, size) == 24);
+NPL_STATIC_ASSERT(meta_capacity, offsetof(NplAllocMeta, capacity) == 32);
+NPL_STATIC_ASSERT(meta_marked, offsetof(NplAllocMeta, marked) == 40);
+NPL_STATIC_ASSERT(closure_function, offsetof(NplClosure, function) == 8);
+NPL_STATIC_ASSERT(closure_env, offsetof(NplClosure, environment) == 16);
+NPL_STATIC_ASSERT(closure_arity, offsetof(NplClosure, arity) == 24);
+NPL_STATIC_ASSERT(closure_count, offsetof(NplClosure, capture_count) == 32);
+NPL_STATIC_ASSERT(closure_direct, offsetof(NplClosure, direct) == 40);
+NPL_STATIC_ASSERT(closure_captures, offsetof(NplClosure, captures) == 48);
+NPL_STATIC_ASSERT(float_size, sizeof(NplFloat) == 16);
+
 #define CTX npl_ctx()
 
 #ifndef NPL_GC_MIN_THRESHOLD

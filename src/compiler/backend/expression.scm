@@ -123,9 +123,7 @@
          (exit 31)))
 
 (define (make-cell-op value)
-  (let ((cell-op (new-tmp)))
-    (func-line (string-append cell-op " =l call $npl_cons(l " value ", l 2)"))
-    cell-op))
+  (emit-inline-cons value "2"))
 
 ; Cells are always fresh mutable NplPairs (TAG_PTR = 1, car at byte offset 8,
 ; so tagged address + 7 points directly to the car slot).
@@ -139,12 +137,18 @@
 ; slot (tagged address - 1) followed by the pair write barrier on pointer stores.
 (define (write-cell-op cell-op value)
   (let ((address (new-tmp)) (vtag (new-tmp)) (is-ptr (new-tmp))
-        (slow (new-label)) (done (new-label)))
+        (check-old (new-label)) (slow (new-label)) (done (new-label)))
     (func-line (string-append address " =l sub " cell-op ", 1"))
     (func-line (string-append "storel " value ", " address))
     (func-line (string-append vtag " =l and " value ", 3"))
     (func-line (string-append is-ptr " =w ceql " vtag ", 1"))
-    (func-line (string-append "jnz " is-ptr ", " slow ", " done))
+    (func-line (string-append "jnz " is-ptr ", " check-old ", " done))
+    (func-line check-old)
+    (let ((page (new-tmp)) (old-addr (new-tmp)) (is-old (new-tmp)))
+      (func-line (string-append page " =l and " address ", -65536"))
+      (func-line (string-append old-addr " =l add " page ", 8"))
+      (func-line (string-append is-old " =w loadub " old-addr))
+      (func-line (string-append "jnz " is-old ", " slow ", " done)))
     (func-line slow)
     (func-line (string-append "call $npl_gc_write_barrier_value(l "
                               cell-op ", l " value ")"))
@@ -513,8 +517,7 @@
 (define (direct-list-op ops)
   (if (null? ops)
       "2"
-      (call-with-ops "npl_cons"
-        (cons (car ops) (cons (direct-list-op (cdr ops)) ())))))
+      (emit-inline-cons (car ops) (direct-list-op (cdr ops)))))
 
 (define (user-call nm args env)
   (let ((argn (count-up args 0)))

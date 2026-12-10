@@ -27,6 +27,9 @@ struct NplBibopPage {
     uint16_t live_count;
     uint16_t bump_idx;
     uint16_t free_head;
+    uint16_t accounted_live;  /* live_count already flushed to g_live_objects */
+    uint16_t pad0;
+    uint32_t pad1;
     NplBibopPage *next;       /* all active BIBOP pages */
     NplBibopPage *avail_next; /* old pages with free slots / free pages */
     uint64_t alloc_bits[NPL_BIBOP_WORDS];

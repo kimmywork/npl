@@ -55,6 +55,7 @@
   "backend/data.scm"
   "backend/debug.scm"
   "backend/numeric.scm"
+  "backend/inline-alloc.scm"
   "backend/environment.scm"
   "backend/expression.scm"
   "backend/inline.scm"

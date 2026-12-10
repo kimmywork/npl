@@ -16,5 +16,6 @@
 #include "npl.h"
 
 NPL_TLS uintptr_t npl_stack_limit = 0;
+NPL_TLS uintptr_t npl_exec_ctx = 0;
 uintptr_t npl_opaque_zero = 0;
 uintptr_t npl_gc_stop_requested = 0;

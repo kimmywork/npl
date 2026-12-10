@@ -186,7 +186,7 @@
       (func-line (string-append da " =d loadd " (field-address va 8)))
       (func-line (string-append db " =d loadd " (field-address vb 8)))
       (func-line (string-append dr " =d " opcode " " da ", " db))
-      (func-line (string-append result " =l call $npl_float(d " dr ")")))
+      (func-line (string-append result " =l copy " (emit-inline-float dr))))
     (func-line (string-append "jmp " merge))
     (func-line generic)
     (func-line (string-append result " =l call $" fn "(l " va ", l " vb ")"))))
@@ -234,6 +234,7 @@
 ; Dispatch table for fixed-arity primitives with inline fast paths.
 (define (try-inline-fixed-primitive nm args env)
   (cond
+    ((string=? nm "cons") (inline-cons args env))
     ((string=? nm "bytevector-length") (inline-bytevector-length args env))
     ((string=? nm "bytevector-u8-ref") (inline-bytevector-u8-ref args env))
     ((string=? nm "bytevector-u8-set!") (inline-bytevector-u8-set args env))

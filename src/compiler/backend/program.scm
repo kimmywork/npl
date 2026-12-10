@@ -531,6 +531,7 @@
         ; backend has no link-mode special case here.  C-only harnesses link
         ; runtime/standalone-slots.c instead.
         (data-line "export thread data $npl_stack_limit = { l 0 }")
+        (data-line "export thread data $npl_exec_ctx = { l 0 }")
         (data-line "export data $npl_opaque_zero = { l 0 }")
         ; T1.3: one process-wide world-stop flag read by generated polls.
         ; The coordinator sets it when a collection asks mutators to publish

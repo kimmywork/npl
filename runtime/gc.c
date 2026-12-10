@@ -31,7 +31,9 @@ uintptr_t npl_gc_stack_bottom_internal(void);
 uintptr_t npl_gc_stack_high_internal(void);
 
 #if defined(__clang__)
-__attribute__((no_sanitize("address", "thread")))
+__attribute__((noinline, no_sanitize("address", "thread")))
+#elif defined(__GNUC__)
+__attribute__((noinline, no_sanitize_address))
 #endif
 static void mark_words(uintptr_t begin, uintptr_t end)
 {

@@ -301,14 +301,8 @@
         (cons (env-entry-op (car captures)) (capture-ops (cdr captures))))))
 
 (define (emit-flat-closure name params captures)
-  (let ((ops (capture-ops captures)))
-    (let ((argv (argv-op ops)) (closure (new-tmp)))
-      (func-line
-        (string-append closure " =l call $npl_make_flat_closure(l $" name
-                       ", l " (number->string (parameter-arity params))
-                       ", l " (number->string (count-up ops 0))
-                       ", l " argv ")"))
-      closure)))
+  (emit-inline-flat-closure name (parameter-arity params)
+    (capture-ops captures)))
 
 (define (emit-lambda e env) (emit-named-lambda e env #f))
 

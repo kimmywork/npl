@@ -128,7 +128,18 @@ Float 内联 + 选择性 export +      (return_call / Wasm SIMD /      + ThinLTO
   * 运行时 `runtime/debug.c` 在 `npl_raise` 触发栈展开前捕获原生直接调用帧指针链（通过 `runtime_code_floor` 过滤运行时 C 帧，避免误匹配）与 `tail_context` CPS 帧，未捕获异常默认输出可读 `Stack trace:`（可通过 `NPL_BACKTRACE=0` 关闭），并暴露 `npl_debug_backtrace` 原语。
   * 验证脚本 `tools/check_p23_debug_and_qbe.sh` 覆盖强符号链接、进程内 vs 外部 QBE 逐字节一致、直调异常栈、`NPL_BACKTRACE=0` 抑制以及跨模块（`.sld` 分离编译）反修饰栈回溯。
 
-## 5. 后续阶段演进计划（P2.4 & P3）
+### 4.5 运行时、BIBOP 与内联分配快速路径（P2.4 M1–M3 实现）
+
+1. **M1（`NplHandleScope` & 对象 Pinning，`runtime/gc-handles.c`）**：
+   * 新增线程局部句柄栈 `NplHandleScope` / `NPL_HANDLE_SCOPE(...)` 与引用计数 Pin 表 `npl_gc_pin` / `npl_gc_unpin`，保障阻塞 FFI、`io-poller` 与虚拟线程挂起期间的堆对象安全。
+2. **M2（BIBOP 16B 无头 Pair + 3-bit 低位标签 + Copying Nursery，`runtime/bibop.c` / `runtime/bibop.h`）**：
+   * 将 64-bit Tagged Pointer 细分为 `TAG_PAIR = 1`（16B 无头 Pair）、`TAG_BOXED = 5`（含 8B `NplHeader` 堆对象）、`TAG_FIXNUM = 0` 与 `TAG_IMM = 2`（保持 `(v & 3) == 1` 兼容）。
+   * Pair 分配迁入 64 KiB 对齐的 BIBOP 页（页头位图管理 `alloc_bits`/`mark_bits`/`pin_bits`/`literal_bits`/`remembered_bits`/`forwarded_bits`），Minor GC 对未 Pin 的年轻 Pair 执行复制搬迁至老年代 BIBOP 页，并通过 `accounted_live` 惰性同步至全局 `g_live_objects`/`g_allocated`。
+3. **M3（`$npl_exec_ctx` TLS + 内联 BIBOP/TLAB 分配与写屏障，`backend/inline-alloc.scm`）**：
+   * 仿照 `$npl_stack_limit`，在可执行文件与独立模块间通过可执行文件拥有的 TLS 槽位 `export thread data $npl_exec_ctx` 暴露当前 `NplThreadContext*`（并保留 Windows DLL 桥接与 `standalone-slots.c`），将热路径分配字段置于 `NplThreadContext` 偏移 `0..48`（由 C99 静态断言强约束）。
+   * `cons`、`make-cell-op` 与变参 `direct-list-op` 直接内联 BIBOP 年轻页指针碰撞分配；`BOX_FLOAT` 运算与 `<= 8` 捕获的扁平闭包（`emit-inline-flat-closure`）直接内联 TLAB 碰撞分配与 48B `NplAllocMeta` 初始化；`write-cell-op` 内联校验 `NplBibopPage.is_old` 后再决定是否进入写屏障慢路径。
+
+## 5. 后续阶段演进计划（P2.4 后续 & P3）
 
 ### 5.1 P2 剩余里程碑（Runtime/GC 升级）
 

@@ -23,12 +23,18 @@ static void npl_exe_set_stack_limit(uintptr_t value)
     npl_stack_limit = value;
 }
 
+static void npl_exe_set_exec_ctx(uintptr_t value)
+{
+    npl_exec_ctx = value;
+}
+
 __attribute__((constructor))
 static void npl_win32_bind_exe_slots(void)
 {
     npl_win_register_slots(&npl_gc_stop_requested,
                            npl_exe_get_stack_limit,
                            npl_exe_set_stack_limit);
+    npl_win_register_exec_ctx(npl_exe_set_exec_ctx);
 }
 
 #endif /* _WIN32 */

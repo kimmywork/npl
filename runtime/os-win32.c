@@ -665,6 +665,8 @@ static void win_fallback_set_stack_limit(uintptr_t value)
 static uintptr_t *g_win_gc_stop_ptr = &g_win_fallback_gc_stop;
 static uintptr_t (*g_win_get_stack_limit)(void) = win_fallback_get_stack_limit;
 static void (*g_win_set_stack_limit)(uintptr_t) = win_fallback_set_stack_limit;
+static void win_fallback_set_exec_ctx(uintptr_t value) { (void)value; }
+static void (*g_win_set_exec_ctx)(uintptr_t) = win_fallback_set_exec_ctx;
 
 void npl_win_register_slots(uintptr_t *gc_stop_ptr,
                             uintptr_t (*get_stack_limit)(void),
@@ -673,6 +675,16 @@ void npl_win_register_slots(uintptr_t *gc_stop_ptr,
     if (gc_stop_ptr) g_win_gc_stop_ptr = gc_stop_ptr;
     if (get_stack_limit) g_win_get_stack_limit = get_stack_limit;
     if (set_stack_limit) g_win_set_stack_limit = set_stack_limit;
+}
+
+void npl_win_register_exec_ctx(void (*set_exec_ctx)(uintptr_t))
+{
+    if (set_exec_ctx) g_win_set_exec_ctx = set_exec_ctx;
+}
+
+void npl_win_set_exec_ctx(uintptr_t value)
+{
+    g_win_set_exec_ctx(value);
 }
 
 uintptr_t npl_win_get_stack_limit(void)
