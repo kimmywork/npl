@@ -23,7 +23,8 @@
           scene-layout! scene-paint!
           scene-hit-test scene-dispatch-mouse! scene-dispatch-wheel!
           scene-dispatch-key! scene-dispatch-char! scene-dispatch-ime!
-          scene-focus-next! scene-node-count)
+          scene-focus-next! scene-node-count
+          scene-dirty? scene-dirty-set!)
   (import (scheme base)
           (npl list)
           (npl ui native)
@@ -40,24 +41,25 @@
         (set! next-node-id (+ id 1))
         id))
 
-    ;; Bitwise OR for small non-negative integer bitmasks (pure R7RS).
-    (define (bit-or a b)
-      (let loop ((x a) (y b) (bit 1) (acc 0))
-        (if (and (= x 0) (= y 0))
-            acc
-            (let ((bx (modulo x 2))
-                  (by (modulo y 2)))
-              (loop (quotient x 2) (quotient y 2) (* bit 2)
-                    (if (or (= bx 1) (= by 1)) (+ acc bit) acc))))))
-
+    ;; Dirty flags are the three low bits (CLEAN/LAYOUT/PAINT/TRANSFORM), so
+    ;; the masks stay in 0..7.  Keep this O(1) and allocation-free; the old
+    ;; recursive per-bit loops ran on every node mutation.
     (define (bit-and a b)
-      (let loop ((x a) (y b) (bit 1) (acc 0))
-        (if (or (= x 0) (= y 0))
-            acc
-            (let ((bx (modulo x 2))
-                  (by (modulo y 2)))
-              (loop (quotient x 2) (quotient y 2) (* bit 2)
-                    (if (and (= bx 1) (= by 1)) (+ acc bit) acc))))))
+      (+ (if (and (odd? a) (odd? b)) 1 0)
+         (if (and (odd? (quotient a 2)) (odd? (quotient b 2))) 2 0)
+         (if (and (odd? (quotient a 4)) (odd? (quotient b 4))) 4 0)))
+
+    (define (bit-or a b)
+      (+ (if (or (odd? a) (odd? b)) 1 0)
+         (if (or (odd? (quotient a 2)) (odd? (quotient b 2))) 2 0)
+         (if (or (odd? (quotient a 4)) (odd? (quotient b 4))) 4 0)))
+
+    ;; A frame-level dirty flag lets the driver skip layout/paint/submit
+    ;; entirely when nothing changed.  Node mutations set it; the frame loop
+    ;; clears it before laying out and checks it again after events.
+    (define scene-dirty #t)
+    (define (scene-dirty?) scene-dirty)
+    (define (scene-dirty-set! value) (set! scene-dirty value))
 
     (define-record-type <scene-node>
       (%make-scene-node id kind parent children props dirty
@@ -88,6 +90,7 @@
                         #f #f #f #f))
 
     (define (node-mark-dirty! node flag)
+      (set! scene-dirty #t)
       (node-dirty-set! node (bit-or (node-dirty node) flag))
       (if (and (> (bit-and flag DIRTY-LAYOUT) 0)
                (not (node-layout-boundary? node)))
@@ -182,15 +185,18 @@
                     (let ((cb (node-prop-ref node 'on-focus #f)))
                       (if cb (cb node)))))))))
 
-    ;; Flatten tree into parallel vector for C99 layout solver
+    ;; Flatten tree into a parallel vector for the C99 layout solver.
+    ;; Pre-order with a counter keeps this O(N) (the old append was O(N^2)).
     (define (flatten-tree root)
-      (let ((nodes '()))
+      (let ((nodes '())
+            (next-idx 0))
         (define (visit n parent-idx)
-          (let ((my-idx (length nodes)))
-            (set! nodes (append nodes (list (cons n parent-idx))))
+          (let ((my-idx next-idx))
+            (set! next-idx (+ next-idx 1))
+            (set! nodes (cons (cons n parent-idx) nodes))
             (for-each (lambda (c) (visit c my-idx)) (node-children n))))
         (visit root -1)
-        (list->vector nodes)))
+        (list->vector (reverse nodes))))
 
     (define (scene-node-count root)
       (let loop ((n root))
@@ -254,11 +260,17 @@
                         (if (eq? (node-kind node) 'text)
                             (let ((txt (node-prop-ref node 'text ""))
                                   (fs (node-prop-ref node 'font-size 14.0))
-                                  (wt (node-prop-ref node 'weight 400)))
+                                  (wt (node-prop-ref node 'weight 400))
+                                  (wrap (node-prop-ref node 'wrap 'word))
+                                  (mw (node-prop-ref node 'width -1.0)))
                               (if (ui-native-available?)
-                                  (let-values (((tw th _a _d) (ui-text-measure txt fs wt 0.0)))
+                                  (let-values (((tw th _a _d)
+                                                (ui-text-measure txt fs wt
+                                                  (if (or (eq? wrap 'none)
+                                                          (<= mw 0.0))
+                                                      0.0 mw))))
                                     (values tw th))
-                                  (values (* (string-length txt) fs 0.6) (* fs 1.35))))
+                                  (values (* (string-length txt) fs 0.6) (* fs 1.38))))
                             (values 0.0 0.0))))
             (bv-set-i32-le! bv (+ o 0) parent-idx)
             (bv-set-u32-le! bv (+ o 4) flags)
@@ -343,12 +355,25 @@
                                 bg2 border-color (inexact border-width)
                                 shadow-color (inexact shadow-blur) 0.0 2.0))
                 (if (eq? (node-kind node) 'text)
-                    (let ((txt (node-prop-ref node 'text ""))
+                    (let* ((txt (node-prop-ref node 'text ""))
                           (fs (node-prop-ref node 'font-size 14.0))
                           (wt (node-prop-ref node 'weight 400))
-                          (col (node-prop-ref node 'color #xFFFFFFFF)))
+                          (col (node-prop-ref node 'color #xFFFFFFFF))
+                          (wrap (node-prop-ref node 'wrap 'word))
+                          (parent (node-parent node))
+                          (maxw
+                           (if (and (eq? wrap 'none) parent)
+                               (min w (max 0.0
+                                           (- (+ (node-rect-x parent)
+                                                 (node-rect-w parent))
+                                              (node-rect-x node))))
+                               w)))
                       (if (ui-native-available?)
-                          (draw-text! dl txt x y (inexact fs) wt col (inexact w)))))
+                          (if (eq? wrap 'none)
+                              (draw-text-line! dl txt x y (inexact fs) wt col
+                                               (inexact maxw))
+                              (draw-text! dl txt x y (inexact fs) wt col
+                                          (inexact maxw))))))
                 (let ((custom (node-prop-ref node 'on-paint #f)))
                   (if custom (custom dl x y w h)))
                 (if clip? (draw-push-clip! dl x y w h))
@@ -376,24 +401,50 @@
         (and (>= mx x) (<= mx (+ x (node-rect-w node)))
              (>= my y) (<= my (+ y (node-rect-h node))))))
 
-    (define (hit-test-node node mx my ox oy)
+    (define (hit-test-node node mx my ox oy portals?)
       (if (node-prop-ref node 'hidden #f)
           #f
-          (let ((inside? (point-in-node? node mx my ox oy))
-                (clip? (or (node-prop-ref node 'clip #f)
-                           (eq? (node-kind node) 'scroll-view))))
-            (if (and clip? (not inside?))
-                #f
-                (let ((cx (- ox (node-scroll-x node)))
-                      (cy (- oy (node-scroll-y node))))
-                  (let loop ((cs (reverse (node-children node))))
-                    (if (null? cs)
-                        (if inside? node #f)
-                        (let ((hit (hit-test-node (car cs) mx my cx cy)))
-                          (if hit hit (loop (cdr cs)))))))))))
+          (if (if (not portals?) (eq? (node-kind node) 'portal) #f)
+              #f
+              (let ((inside? (point-in-node? node mx my ox oy))
+                    (clip? (or (node-prop-ref node 'clip #f)
+                               (eq? (node-kind node) 'scroll-view))))
+                (if (and clip? (not inside?))
+                    #f
+                    (let ((cx (- ox (node-scroll-x node)))
+                          (cy (- oy (node-scroll-y node))))
+                      (let loop ((cs (reverse (node-children node))))
+                        (if (null? cs)
+                            (if inside? node #f)
+                            (let ((hit (hit-test-node (car cs) mx my cx cy portals?)))
+                              (if hit hit (loop (cdr cs))))))))))))
+
+    ;; Portals are painted in a separate top layer; collect them in paint order
+    ;; so hit-testing can walk the topmost overlay first.
+    (define (collect-portals node acc)
+      (if (eq? (node-kind node) 'portal)
+          (cons node acc)
+          (let loop ((cs (node-children node)) (a acc))
+            (if (null? cs)
+                a
+                (loop (cdr cs) (collect-portals (car cs) a))))))
 
     (define (scene-hit-test sr mx my)
-      (hit-test-node (scene-root-node sr) mx my 0.0 0.0))
+      ;; collect-portals accumulates in reverse paint order, so the first
+      ;; element is the topmost overlay.
+      (let loop ((ps (collect-portals (scene-root-node sr) '())))
+        (if (null? ps)
+            (hit-test-node (scene-root-node sr) mx my 0.0 0.0 #f)
+            (let ((hit (hit-test-node (car ps) mx my 0.0 0.0 #t)))
+              (if hit hit (loop (cdr ps)))))))
+
+    (define (find-focusable node)
+      (let loop ((cur node))
+        (if cur
+            (if (node-prop-ref cur 'focusable #f)
+                cur
+                (loop (node-parent cur)))
+            #f)))
 
     (define (bubble-event node prop-key ev)
       (let loop ((cur node))
@@ -428,12 +479,16 @@
           ((= type EVT-MOUSE-DOWN)
            (if hit
                (begin
-                 (if (node-prop-ref hit 'focusable #f)
-                     (scene-root-focus! sr hit))
+                 ;; A leaf (e.g. the text inside an input) is not focusable
+                 ;; itself; focus the nearest focusable ancestor.
+                 (let ((focus (find-focusable hit)))
+                   (if (not (eq? focus (scene-root-focused sr)))
+                       (scene-root-focus! sr focus)))
                  (if (node-prop-ref hit 'capture-pointer #f)
                      (scene-root-capture! sr hit))
                  (node-active-set! hit #t)
-                 (bubble-event hit 'on-mouse-down (list button mx my mods)))))
+                 (bubble-event hit 'on-mouse-down (list button mx my mods)))
+               (scene-root-focus! sr #f)))
           ((= type EVT-MOUSE-UP)
            (if cap (scene-root-capture! sr #f))
            (if hit

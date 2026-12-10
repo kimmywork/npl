@@ -54,12 +54,10 @@ NplVal npl_ui_window_create(NplVal title_v, NplVal w_v, NplVal h_v)
     handle = npl_ui_slot_alloc(&slot);
     if (handle <= 0 || !slot) return npl_fixnum(-1);
 
+    /* NPL strings may be narrow bytes or wide code points; use the runtime
+     * conversion instead of assuming the internal buffer is UTF-8. */
     if (title_s) {
-        title_c = (char *)malloc(title_s->length + 1);
-        if (title_c) {
-            memcpy(title_c, title_s->data, title_s->length);
-            title_c[title_s->length] = '\0';
-        }
+        title_c = npl_c_string_internal(title_s);
     }
 
     memset(&surf, 0, sizeof(surf));
@@ -227,6 +225,39 @@ NplVal npl_ui_window_set_ime_rect(NplVal h_v, NplVal x_v, NplVal y_v,
     return npl_fixnum(0);
 }
 
+/* (ui-window-title handle out-bv) -> UTF-8 bytes written or -1 */
+NplVal npl_ui_window_title(NplVal h_v, NplVal out_v)
+{
+    NplUiWindowSlot *slot;
+    NplBytevector *out = bv_mut(out_v);
+    int rc = -1;
+    if (!npl_is_fixnum(h_v) || !out) return npl_fixnum(-1);
+    slot = npl_ui_slot_acquire(npl_fixnum_value(h_v));
+    if (!slot) return npl_fixnum(-1);
+    if (slot->platform) {
+        rc = npl_ui_platform_get_title(slot->platform, (char *)out->data,
+                                       out->length);
+    }
+    npl_ui_slot_release(slot);
+    return npl_fixnum(rc);
+}
+
+/* (ui-window-set-appearance handle mode) -> 0 or -1
+ * mode: 0 = system, 1 = dark, 2 = light */
+NplVal npl_ui_window_set_appearance(NplVal h_v, NplVal mode_v)
+{
+    NplUiWindowSlot *slot;
+    if (!npl_is_fixnum(h_v) || !npl_is_fixnum(mode_v)) return npl_fixnum(-1);
+    slot = npl_ui_slot_acquire(npl_fixnum_value(h_v));
+    if (!slot) return npl_fixnum(-1);
+    if (slot->platform) {
+        npl_ui_platform_set_appearance(slot->platform,
+                                       (int)npl_fixnum_value(mode_v));
+    }
+    npl_ui_slot_release(slot);
+    return npl_fixnum(0);
+}
+
 /* (ui-frame-submit handle cmd-bv cmd-len) -> 0 or -1 */
 NplVal npl_ui_frame_submit(NplVal h_v, NplVal cmd_v, NplVal len_v)
 {
@@ -261,6 +292,7 @@ NplVal npl_ui_frame_submit(NplVal h_v, NplVal cmd_v, NplVal len_v)
         (float)slot->width / (slot->scale > 0.0f ? slot->scale : 1.0f),
         (float)slot->height / (slot->scale > 0.0f ? slot->scale : 1.0f),
         slot->scale);
+    npl_ui_text_frame_end();
 
     npl_ui_slot_release(slot);
     return npl_fixnum(rc);
@@ -337,9 +369,9 @@ NplVal npl_ui_layout_compute(NplVal nodes_v, NplVal count_v,
         nodes->data, (size_t)count * 100, rw, rh, out->data, out->length));
 }
 
-/* (ui-text-measure utf8-bv font-size weight max-width out-16-bv) -> 0 or -1 */
+/* (ui-text-measure utf8-bv font-size weight max-width scale out-16-bv) -> 0 or -1 */
 NplVal npl_ui_text_measure(NplVal utf8_v, NplVal size_v, NplVal weight_v,
-                           NplVal maxw_v, NplVal out_v)
+                           NplVal maxw_v, NplVal scale_v, NplVal out_v)
 {
     const NplBytevector *utf8 = bv_const(utf8_v);
     NplBytevector *out = bv_mut(out_v);
@@ -352,7 +384,8 @@ NplVal npl_ui_text_measure(NplVal utf8_v, NplVal size_v, NplVal weight_v,
             (const char *)utf8->data, utf8->length,
             (float)npl_real_double(size_v),
             (int)npl_fixnum_value(weight_v),
-            (float)npl_real_double(maxw_v), &m) != 0) {
+            (float)npl_real_double(maxw_v),
+            (float)npl_real_double(scale_v), &m) != 0) {
         return npl_fixnum(-1);
     }
     memcpy(out->data + 0, &m.width, 4);
@@ -362,22 +395,65 @@ NplVal npl_ui_text_measure(NplVal utf8_v, NplVal size_v, NplVal weight_v,
     return npl_fixnum(0);
 }
 
-/* (ui-text-shape utf8-bv font-size weight max-width out-glyphs-bv) -> glyph count or -1 */
+/* (ui-text-shape utf8-bv font-size weight max-width scale wrap-mode out-glyphs-bv)
+ * -> glyph count or -1 */
 NplVal npl_ui_text_shape(NplVal utf8_v, NplVal size_v, NplVal weight_v,
-                         NplVal maxw_v, NplVal out_v)
+                         NplVal maxw_v, NplVal scale_v, NplVal wrap_v,
+                         NplVal out_v)
 {
     const NplBytevector *utf8 = bv_const(utf8_v);
     NplBytevector *out = bv_mut(out_v);
     uint32_t count = 0;
 
-    if (!utf8 || !out || !npl_is_fixnum(weight_v)) return npl_fixnum(-1);
+    if (!utf8 || !out || !npl_is_fixnum(weight_v) || !npl_is_fixnum(wrap_v)) {
+        return npl_fixnum(-1);
+    }
     if (npl_ui_text_shape_utf8(
             (const char *)utf8->data, utf8->length,
             (float)npl_real_double(size_v),
             (int)npl_fixnum_value(weight_v),
             (float)npl_real_double(maxw_v),
+            (float)npl_real_double(scale_v),
+            (int)npl_fixnum_value(wrap_v),
             out->data, out->length, &count) < 0) {
         return npl_fixnum(-1);
     }
     return npl_fixnum((int64_t)count);
+}
+
+/* (ui-text-begin-frame) -> 0 */
+NplVal npl_ui_text_begin_frame(NplVal unused)
+{
+    (void)unused;
+    npl_ui_text_frame_begin();
+    return npl_fixnum(0);
+}
+
+/* (ui-text-end-frame) -> 0 */
+NplVal npl_ui_text_end_frame(NplVal unused)
+{
+    (void)unused;
+    npl_ui_text_frame_end();
+    return npl_fixnum(0);
+}
+
+/* (ui-f32-bits x) -> uint32 bits as a non-negative fixnum */
+NplVal npl_ui_f32_bits(NplVal x_v)
+{
+    float f = (float)npl_real_double(x_v);
+    uint32_t bits;
+    memcpy(&bits, &f, sizeof(bits));
+    return npl_fixnum((int64_t)bits);
+}
+
+/* (ui-bits-f32 u) -> flonum */
+NplVal npl_ui_bits_f32(NplVal u_v)
+{
+    uint64_t u;
+    uint32_t bits;
+    float f;
+    u = npl_ffi_to_uint64(u_v, 0xFFFFFFFFu, "uint32_t", "npl_ui_bits_f32");
+    bits = (uint32_t)u;
+    memcpy(&f, &bits, sizeof(f));
+    return npl_float((double)f);
 }

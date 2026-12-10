@@ -265,6 +265,7 @@ add_custom_command(
   DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES} ${CMAKE_SOURCE_DIR}/tools/build_npli.sh
           npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared
   COMMAND ${CMAKE_COMMAND} -E env NPL_SKIP_NPLC_BUILD=1
+          NPL_BUILD_DIR=${CMAKE_BINARY_DIR}
           bash ${CMAKE_SOURCE_DIR}/tools/build_npli.sh ${NPLI_BIN}
   COMMENT "npli: nplc src/repl/main.scm"
   VERBATIM)

@@ -160,16 +160,20 @@
                                  (theme-token 'surface-alt)))
                        on-click ,(lambda (_) (signal-set! selected-entry entry) 'stop))
                    (box (width 64)
-                     (text (font-size 12.0 color ,(lambda () (theme-token 'text-muted)))
+                     (text (font-size 12.0 wrap none
+                            color ,(lambda () (theme-token 'text-muted)))
                            ,(string-append "#" (number->string seq))))
                    (box (width 64)
-                     (text (font-size 12.0 weight 700 color ,(lambda () (level-color lvl)))
+                     (text (font-size 12.0 weight 700 wrap none
+                            color ,(lambda () (level-color lvl)))
                            ,lvl))
                    (box (width 96)
-                     (text (font-size 12.0 color ,(lambda () (theme-token 'accent)))
+                     (text (font-size 12.0 wrap none
+                            color ,(lambda () (theme-token 'accent)))
                            ,svc))
                    (box (flex 1)
-                     (text (font-size 12.0 color ,(lambda () (theme-token 'text)))
+                     (text (font-size 12.0 flex 1 wrap none
+                            color ,(lambda () (theme-token 'text)))
                            ,json))))))
           `(box (direction column gap 10 padding 14 radius 8.0 flex 1
                  bg ,(lambda () (theme-token 'surface))

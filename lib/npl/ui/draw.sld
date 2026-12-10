@@ -5,7 +5,7 @@
 (define-library (npl ui draw)
   (export make-draw-list draw-list? draw-list-reset!
           draw-list-bytes draw-list-length
-          draw-clear! draw-quad! draw-glyph! draw-text!
+          draw-clear! draw-quad! draw-glyph! draw-text! draw-text-line!
           draw-push-clip! draw-pop-clip!)
   (import (scheme base)
           (npl ui native))
@@ -138,10 +138,12 @@
         (bv-set-u32-le! bv (+ off 48) 0)
         (dl-len-set! dl (+ off 52))))
 
-    (define (draw-text! dl text x y font-size weight color-rgba max-width)
+    (define (draw-text! dl text x y font-size weight color-rgba max-width
+                       . opt-wrap-mode)
       (if (and (string? text) (> (string-length text) 0))
           (let* ((scratch (dl-glyph-scratch dl))
-                 (cnt (ui-text-shape text font-size weight max-width scratch)))
+                 (wrap (if (null? opt-wrap-mode) 0 (car opt-wrap-mode)))
+                 (cnt (ui-text-shape text font-size weight max-width scratch wrap)))
             (let loop ((i 0))
               (if (< i cnt)
                   (let ((base (* i 32)))
@@ -155,4 +157,8 @@
                                  (bv-ref-f32-le scratch (+ base 24))
                                  (bv-ref-f32-le scratch (+ base 28))
                                  color-rgba #f)
-                    (loop (+ i 1))))))))))
+                    (loop (+ i 1))))))))
+
+    ;; Single-line text with ellipsis (wrap mode 2) for log rows and controls.
+    (define (draw-text-line! dl text x y font-size weight color-rgba max-width)
+      (draw-text! dl text x y font-size weight color-rgba max-width 2))))

@@ -401,10 +401,30 @@ void npl_ui_platform_wake(NplUiPlatformWindow *win)
     }
 }
 
+void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode)
+{
+    (void)win; (void)mode;
+}
+
 void npl_ui_platform_set_ime_rect(NplUiPlatformWindow *win, int x, int y,
                                   int w, int h)
 {
     (void)win; (void)x; (void)y; (void)w; (void)h;
+}
+
+int npl_ui_platform_get_title(NplUiPlatformWindow *win, char *out_utf8,
+                              size_t cap)
+{
+    char *name = NULL;
+    size_t n;
+    if (!win || !win->dpy || !win->xwin || !out_utf8 || cap == 0) return -1;
+    if (!XFetchName(win->dpy, win->xwin, &name) || !name) return -1;
+    n = strlen(name);
+    if (n >= cap) n = cap - 1;
+    memcpy(out_utf8, name, n);
+    out_utf8[n] = '\0';
+    XFree(name);
+    return (int)n;
 }
 
 int npl_ui_platform_clipboard_get(NplUiPlatformWindow *win, char *out_utf8,

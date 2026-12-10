@@ -218,8 +218,13 @@ void npl_ui_platform_get_size(NplUiPlatformWindow *win, int *out_w, int *out_h,
 void npl_ui_platform_poll_events(NplUiPlatformWindow *win);
 void npl_ui_platform_wait_events(NplUiPlatformWindow *win, int timeout_ms);
 void npl_ui_platform_wake(NplUiPlatformWindow *win);
+/* mode: 0 = system, 1 = dark, 2 = light */
+void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode);
 void npl_ui_platform_set_ime_rect(NplUiPlatformWindow *win, int x, int y,
                                   int w, int h);
+/* Copy the native window title as UTF-8; returns bytes written or -1. */
+int npl_ui_platform_get_title(NplUiPlatformWindow *win, char *out_utf8,
+                              size_t cap);
 int npl_ui_platform_clipboard_get(NplUiPlatformWindow *win, char *out_utf8,
                                   size_t cap);
 int npl_ui_platform_clipboard_set(NplUiPlatformWindow *win, const char *utf8,
@@ -260,12 +265,14 @@ typedef struct {
 } NplUiTextMetrics;
 
 int npl_ui_text_measure_utf8(const char *utf8, size_t len, float font_size,
-                             int weight, float max_width,
+                             int weight, float max_width, float scale,
                              NplUiTextMetrics *out_metrics);
 int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
-                           int weight, float max_width,
-                           uint8_t *out_glyphs, size_t out_cap,
+                           int weight, float max_width, float scale,
+                           int wrap_mode, uint8_t *out_glyphs, size_t out_cap,
                            uint32_t *out_count);
+void npl_ui_text_frame_begin(void);
+void npl_ui_text_frame_end(void);
 int npl_ui_text_sync_atlas(NplUiGpuContext *gpu,
                            const NplUiGpuBackend *backend);
 

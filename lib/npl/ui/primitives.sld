@@ -91,6 +91,12 @@
                         (let ((p (untrack (lambda () (signal-get pair-sig)))))
                           `(box (height ,row-height direction row)
                              ,(render-row (car p) (cdr p))))))))))
+        ;; Keep the scroll offset's sub-row remainder so a wheel notch moves
+        ;; content by pixels instead of snapping whole rows.
+        (create-effect
+          (lambda ()
+            (node-scroll-set! container 0.0
+                              (modulo (signal-get scroll-y-sig) row-height))))
         (node-prop-set! container 'on-wheel
           (lambda (ev)
             (let* ((dy (cadr ev))

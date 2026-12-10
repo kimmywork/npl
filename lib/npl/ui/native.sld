@@ -6,9 +6,11 @@
   (export ui-native-available?
           ui-window-create ui-headless-create ui-window-destroy
           ui-window-info ui-window-poll ui-window-wake ui-window-set-ime-rect
+          ui-window-set-appearance ui-window-title
           ui-frame-submit ui-headless-readback
           ui-clipboard-get ui-clipboard-set
-          ui-layout-compute ui-text-measure ui-text-shape
+          ui-layout-compute ui-text-measure ui-text-shape ui-text-begin-frame
+          ui-scale-factor
           ;; Binary little-endian helpers shared by draw/layout/event layers
           bv-set-u32-le! bv-ref-u32-le
           bv-set-i32-le! bv-ref-i32-le
@@ -29,6 +31,11 @@
           (npl native))
   (begin
     (native-package "npl_ui")
+
+    ;; Logical-to-physical text scale for the current frame.  The frame loop
+    ;; parameterizes this from the window's backing scale so layout and glyph
+    ;; shaping stay in logical pixels while rasterization uses physical pixels.
+    (define ui-scale-factor (make-parameter 1.0))
 
     (define EVT-NONE 0)
     (define EVT-CLOSE 1)
@@ -87,8 +94,9 @@
       (let ((u (bv-ref-u32-le bv off)))
         (if (>= u 2147483648) (- u 4294967296) u)))
 
-    ;; Pure R7RS IEEE-754 binary32 encode/decode (little-endian).
-    (define (f32->bits x)
+    ;; Pure R7RS fallback for environments without libnpl_ui; the native
+    ;; branch below uses a C conversion instead (no log/expt hot path).
+    (define (scheme-f32->bits x)
       (let ((xf (inexact x)))
         (cond
           ((= xf 0.0) 0)
@@ -115,7 +123,7 @@
                                 (+ (* sign #x80000000) (* (+ biased 1) 8388608))
                                 (+ (* sign #x80000000) (* biased 8388608) frac))))))))))))))
 
-    (define (bits->f32 u)
+    (define (scheme-bits->f32 u)
       (let* ((sign (if (>= u #x80000000) -1.0 1.0))
              (exp (modulo (quotient u 8388608) 256))
              (frac (modulo u 8388608)))
@@ -125,13 +133,7 @@
           ((= exp 255)
            (if (= frac 0) (* sign +inf.0) +nan.0))
           (else
-           (* sign (+ 1.0 (/ frac 8388608.0)) (expt 2.0 (- exp 127)))))))
-
-    (define (bv-set-f32-le! bv off x)
-      (bv-set-u32-le! bv off (f32->bits x)))
-
-    (define (bv-ref-f32-le bv off)
-      (bits->f32 (bv-ref-u32-le bv off))))
+           (* sign (+ 1.0 (/ frac 8388608.0)) (expt 2.0 (- exp 127))))))))
 
   (cond-expand
     (npl-native-linked
@@ -152,6 +154,10 @@
        (define-c-primitive (win-ime-raw (h fixnum) (x fixnum) (y fixnum)
                                         (w fixnum) (h2 fixnum))
          fixnum "npl_ui_window_set_ime_rect")
+       (define-c-primitive (win-appearance-raw (h fixnum) (mode fixnum))
+         fixnum "npl_ui_window_set_appearance")
+       (define-c-primitive (win-title-raw (h fixnum) (out bytevector))
+         fixnum "npl_ui_window_title")
        (define-c-primitive (frame-submit-raw (h fixnum) (cmd bytevector) (len fixnum))
          fixnum "npl_ui_frame_submit")
        (define-c-primitive (readback-raw (h fixnum) (out bytevector))
@@ -164,11 +170,20 @@
                                        (rw real) (rh real) (out bytevector))
          fixnum "npl_ui_layout_compute")
        (define-c-primitive (text-measure-raw (utf8 bytevector) (sz real)
-                                             (wt fixnum) (mw real) (out bytevector))
+                                             (wt fixnum) (mw real)
+                                             (scale real) (out bytevector))
          fixnum "npl_ui_text_measure")
        (define-c-primitive (text-shape-raw (utf8 bytevector) (sz real)
-                                           (wt fixnum) (mw real) (out bytevector))
+                                           (wt fixnum) (mw real)
+                                           (scale real) (wrap fixnum)
+                                           (out bytevector))
          fixnum "npl_ui_text_shape")
+       (define-c-primitive (text-begin-raw (dummy fixnum))
+         fixnum "npl_ui_text_begin_frame")
+       (define-c-primitive (f32-bits-raw (x real))
+         fixnum "npl_ui_f32_bits")
+       (define-c-primitive (bits-f32-raw (u fixnum))
+         real "npl_ui_bits_f32")
        (define (ui-native-available?) #t)))
     (else
      (begin
@@ -180,6 +195,8 @@
        (define win-poll-raw #f)
        (define win-wake-raw #f)
        (define win-ime-raw #f)
+       (define win-appearance-raw #f)
+       (define win-title-raw #f)
        (define frame-submit-raw #f)
        (define readback-raw #f)
        (define clip-get-raw #f)
@@ -187,6 +204,9 @@
        (define layout-raw #f)
        (define text-measure-raw #f)
        (define text-shape-raw #f)
+       (define text-begin-raw #f)
+       (define f32-bits-raw #f)
+       (define bits-f32-raw #f)
 
        (define (ui-native-available?)
          (if loaded?
@@ -205,15 +225,22 @@
                            (set! win-poll-raw (ffi-procedure "npl_ui_window_poll" 4))
                            (set! win-wake-raw (ffi-procedure "npl_ui_window_wake" 1))
                            (set! win-ime-raw (ffi-procedure "npl_ui_window_set_ime_rect" 5))
+                           (set! win-appearance-raw (ffi-procedure "npl_ui_window_set_appearance" 2))
+                           (set! win-title-raw (ffi-procedure "npl_ui_window_title" 2))
                            (set! frame-submit-raw (ffi-procedure "npl_ui_frame_submit" 3))
                            (set! readback-raw (ffi-procedure "npl_ui_headless_readback" 2))
                            (set! clip-get-raw (ffi-procedure "npl_ui_clipboard_get" 2))
                            (set! clip-set-raw (ffi-procedure "npl_ui_clipboard_set" 2))
                            (set! layout-raw (ffi-procedure "npl_ui_layout_compute" 5))
-                           (set! text-measure-raw (ffi-procedure "npl_ui_text_measure" 5))
-                           (set! text-shape-raw (ffi-procedure "npl_ui_text_shape" 5))
+                           (set! text-measure-raw (ffi-procedure "npl_ui_text_measure" 6))
+                           (set! text-shape-raw (ffi-procedure "npl_ui_text_shape" 7))
+                           (set! text-begin-raw (ffi-procedure "npl_ui_text_begin_frame" 1))
+                           (set! f32-bits-raw (ffi-procedure "npl_ui_f32_bits" 1))
+                           (set! bits-f32-raw (ffi-procedure "npl_ui_bits_f32" 1))
                            (set! loaded? (and win-create-raw headless-create-raw
                                               frame-submit-raw layout-raw
+                                              win-appearance-raw win-title-raw text-begin-raw
+                                              f32-bits-raw bits-f32-raw
                                               text-measure-raw text-shape-raw #t))
                            loaded?))))))))))
 
@@ -221,6 +248,24 @@
     (define (require-ui-native!)
       (if (not (ui-native-available?))
           (error "npl-ui native library (libnpl_ui) not built or not found")))
+
+    ;; The C branch avoids the log/expt IEEE-754 derivation used for the pure
+    ;; fallback.  Keep the wrappers here so they see the cond-expand bindings.
+    (define (f32->bits x)
+      (if (ui-native-available?)
+          (f32-bits-raw x)
+          (scheme-f32->bits x)))
+
+    (define (bits->f32 u)
+      (if (ui-native-available?)
+          (bits-f32-raw u)
+          (scheme-bits->f32 u)))
+
+    (define (bv-set-f32-le! bv off x)
+      (bv-set-u32-le! bv off (f32->bits x)))
+
+    (define (bv-ref-f32-le bv off)
+      (bits->f32 (bv-ref-u32-le bv off)))
 
     (define (ui-window-create title width height)
       (require-ui-native!)
@@ -250,6 +295,20 @@
       (require-ui-native!)
       (win-ime-raw handle x y w h))
 
+    (define (ui-window-set-appearance handle mode)
+      (require-ui-native!)
+      (win-appearance-raw handle mode))
+
+    (define (ui-window-title handle)
+      (require-ui-native!)
+      (let ((buf (make-bytevector 1024)))
+        (let ((n (win-title-raw handle buf)))
+          (if (<= n 0) "" (utf8->string (bytevector-copy buf 0 n))))))
+
+    (define (ui-text-begin-frame)
+      (require-ui-native!)
+      (text-begin-raw 0))
+
     (define (ui-frame-submit handle cmd-bv cmd-len)
       (require-ui-native!)
       (frame-submit-raw handle cmd-bv cmd-len))
@@ -276,7 +335,8 @@
       (require-ui-native!)
       (let* ((utf8 (if (bytevector? text) text (string->utf8 text)))
              (out (make-bytevector 16))
-             (rc (text-measure-raw utf8 font-size weight max-width out)))
+             (rc (text-measure-raw utf8 font-size weight max-width
+                                   (ui-scale-factor) out)))
         (if (< rc 0)
             (values 0.0 0.0 0.0 0.0)
             (values (bv-ref-f32-le out 0)
@@ -284,7 +344,10 @@
                     (bv-ref-f32-le out 8)
                     (bv-ref-f32-le out 12)))))
 
-    (define (ui-text-shape text font-size weight max-width out-glyphs-bv)
+    (define (ui-text-shape text font-size weight max-width out-glyphs-bv
+                           . opt-wrap-mode)
       (require-ui-native!)
-      (let ((utf8 (if (bytevector? text) text (string->utf8 text))))
-        (text-shape-raw utf8 font-size weight max-width out-glyphs-bv)))))
+      (let ((utf8 (if (bytevector? text) text (string->utf8 text)))
+            (wrap (if (null? opt-wrap-mode) 0 (car opt-wrap-mode))))
+        (text-shape-raw utf8 font-size weight max-width
+                        (ui-scale-factor) wrap out-glyphs-bv)))))

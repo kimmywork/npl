@@ -98,14 +98,21 @@ if(WIN32)
   )
   add_custom_target(qbe_build DEPENDS qbe_native)
 else()
-  # Build QBE as an external project (plain make, no dependency on cmake)
+  # Build QBE out-of-source in this build tree.  QBE's Makefile generates
+  # config.h from the host uname, so sharing external/qbe-1.3 across build
+  # trees (macOS host and a Linux container, for example) would silently
+  # produce a binary for the wrong object format.  Each build tree gets its
+  # own copy of the sources and artifacts.
+  set(QBE_BUILD_SRC ${CMAKE_BINARY_DIR}/qbe-src)
   add_custom_command(
     OUTPUT ${QBE_BIN}
+    COMMAND ${CMAKE_COMMAND} -E remove_directory ${QBE_BUILD_SRC}
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${QBE_SOURCE_DIR} ${QBE_BUILD_SRC}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/qbe
-    COMMAND make -C ${QBE_SOURCE_DIR} -j4
-    COMMAND ${CMAKE_COMMAND} -E copy ${QBE_SOURCE_DIR}/qbe ${QBE_BIN}
-    WORKING_DIRECTORY ${QBE_SOURCE_DIR}
-    COMMENT "Building QBE"
+    COMMAND make -C ${QBE_BUILD_SRC} clean-gen
+    COMMAND make -C ${QBE_BUILD_SRC} -j4
+    COMMAND ${CMAKE_COMMAND} -E copy ${QBE_BUILD_SRC}/qbe ${QBE_BIN}
+    COMMENT "Building QBE (isolated in ${QBE_BUILD_SRC})"
     VERBATIM
   )
   add_custom_target(qbe_build DEPENDS ${QBE_BIN})

@@ -72,6 +72,36 @@ static int32_t macos_translate_keycode(unsigned short kc)
     }
 }
 
+static int macos_is_special_keycode(unsigned short kc)
+{
+    switch (kc) {
+        case 51: case 48: case 36: case 53: case 49: case 117:
+        case 123: case 124: case 126: case 125:
+        case 115: case 119: case 116: case 121:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* Command/control shortcuts need their character code (A=65, Z=90), not the
+ * physical hardware key code, so Scheme can share the same Ctrl/Cmd logic on
+ * every platform. */
+static int32_t macos_event_keycode(NSEvent *event, NSUInteger mods)
+{
+    unsigned short kc = [event keyCode];
+    int32_t code = macos_translate_keycode(kc);
+    if ((mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) &&
+        !macos_is_special_keycode(kc)) {
+        NSString *chars = [event charactersIgnoringModifiers];
+        if ([chars length] == 1) {
+            unichar ch = [chars characterAtIndex:0];
+            if (ch < 128) return (int32_t)(ch >= 'a' && ch <= 'z' ? ch - 32 : ch);
+        }
+    }
+    return code;
+}
+
 @implementation NplUiWindowDelegate
 - (BOOL)windowShouldClose:(NSWindow *)sender
 {
@@ -206,6 +236,8 @@ static int32_t macos_translate_keycode(unsigned short kc)
     memset(&ev, 0, sizeof(ev));
     ev.type = NPL_UI_EVT_MOUSE_WHEEL;
     ev.mods = macos_mods([event modifierFlags]);
+    ev.a = 0;
+    ev.b = [event hasPreciseScrollingDeltas] ? 1 : 0;
     ev.f0 = (float)[event scrollingDeltaX];
     ev.f1 = (float)[event scrollingDeltaY];
     npl_ui_eq_push(eq, &ev, NULL, 0);
@@ -214,11 +246,12 @@ static int32_t macos_translate_keycode(unsigned short kc)
 - (void)keyDown:(NSEvent *)event
 {
     NplUiEvent ev;
+    NSUInteger mods = [event modifierFlags];
     memset(&ev, 0, sizeof(ev));
     ev.type = NPL_UI_EVT_KEY_DOWN;
-    ev.a = macos_translate_keycode([event keyCode]);
+    ev.a = macos_event_keycode(event, mods);
     ev.b = (int32_t)[event keyCode];
-    ev.mods = macos_mods([event modifierFlags]);
+    ev.mods = macos_mods(mods);
     npl_ui_eq_push(eq, &ev, NULL, 0);
     [self interpretKeyEvents:@[event]];
 }
@@ -226,9 +259,10 @@ static int32_t macos_translate_keycode(unsigned short kc)
 - (void)keyUp:(NSEvent *)event
 {
     NplUiEvent ev;
+    NSUInteger mods = [event modifierFlags];
     memset(&ev, 0, sizeof(ev));
     ev.type = NPL_UI_EVT_KEY_UP;
-    ev.a = macos_translate_keycode([event keyCode]);
+    ev.a = macos_event_keycode(event, mods);
     ev.b = (int32_t)[event keyCode];
     ev.mods = macos_mods([event modifierFlags]);
     npl_ui_eq_push(eq, &ev, NULL, 0);
@@ -309,6 +343,7 @@ NplUiPlatformWindow *npl_ui_platform_create_window(
         NSWindowStyleMask style;
         CGFloat sc;
 
+        if (![NSThread isMainThread]) return NULL;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
 
@@ -350,6 +385,7 @@ NplUiPlatformWindow *npl_ui_platform_create_window(
         win->height = (int)(frame.size.height * sc);
 
         [win->window makeKeyAndOrderFront:nil];
+        [win->window makeFirstResponder:win->view];
         [NSApp activateIgnoringOtherApps:YES];
 
         if (out_surface) {
@@ -440,11 +476,45 @@ void npl_ui_platform_wake(NplUiPlatformWindow *win)
     });
 }
 
+void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode)
+{
+    if (!win || !win->window) return;
+    @autoreleasepool {
+        if (mode == 1) {
+            [win->window setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+            [win->window setBackgroundColor:[NSColor colorWithCalibratedWhite:0.05 alpha:1.0]];
+        } else if (mode == 2) {
+            [win->window setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
+            [win->window setBackgroundColor:[NSColor colorWithCalibratedWhite:0.96 alpha:1.0]];
+        } else {
+            [win->window setAppearance:nil];
+        }
+        [win->window setTitlebarAppearsTransparent:YES];
+    }
+}
+
 void npl_ui_platform_set_ime_rect(NplUiPlatformWindow *win, int x, int y,
                                   int w, int h)
 {
     if (win && win->view) {
         win->view->imeRect = NSMakeRect(x, y, w, h);
+    }
+}
+
+int npl_ui_platform_get_title(NplUiPlatformWindow *win, char *out_utf8,
+                              size_t cap)
+{
+    if (!win || !win->window || !out_utf8 || cap == 0) return -1;
+    @autoreleasepool {
+        NSString *title = [win->window title];
+        const char *utf8 = title ? [title UTF8String] : NULL;
+        size_t n;
+        if (!utf8) return -1;
+        n = strlen(utf8);
+        if (n >= cap) n = cap - 1;
+        memcpy(out_utf8, utf8, n);
+        out_utf8[n] = '\0';
+        return (int)n;
     }
 }
 

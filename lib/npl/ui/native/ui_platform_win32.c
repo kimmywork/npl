@@ -391,6 +391,11 @@ void npl_ui_platform_wake(NplUiPlatformWindow *win)
     }
 }
 
+void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode)
+{
+    (void)win; (void)mode;
+}
+
 void npl_ui_platform_set_ime_rect(NplUiPlatformWindow *win, int x, int y,
                                   int w, int h)
 {
@@ -417,6 +422,21 @@ void npl_ui_platform_set_ime_rect(NplUiPlatformWindow *win, int x, int y,
     cand.rcArea.bottom = (LONG)((y + h) * win->scale);
     ImmSetCandidateWindow(himc, &cand);
     ImmReleaseContext(win->hwnd, himc);
+}
+
+int npl_ui_platform_get_title(NplUiPlatformWindow *win, char *out_utf8,
+                              size_t cap)
+{
+    wchar_t wide[512];
+    int n;
+    if (!win || !win->hwnd || !out_utf8 || cap == 0) return -1;
+    n = GetWindowTextW(win->hwnd, wide, (int)(sizeof(wide) / sizeof(wide[0])));
+    if (n <= 0) return -1;
+    n = WideCharToMultiByte(CP_UTF8, 0, wide, n, out_utf8, (int)cap, NULL, NULL);
+    if (n <= 0) return -1;
+    if ((size_t)n >= cap) n = (int)cap - 1;
+    out_utf8[n] = '\0';
+    return n;
 }
 
 int npl_ui_platform_clipboard_get(NplUiPlatformWindow *win, char *out_utf8,

@@ -49,11 +49,28 @@ void npl_ui_eq_push(NplUiEventQueue *q, const NplUiEvent *ev,
     mtx = (pthread_mutex_t *)q->lock;
     pthread_mutex_lock(mtx);
 
-    /* Coalesce consecutive mouse moves to avoid flooding at high poll rates. */
-    if (ev->type == NPL_UI_EVT_MOUSE_MOVE && q->count > 0) {
+    /* Coalesce consecutive mouse moves and wheel deltas: one frame should see
+     * the net motion/scroll, not a burst of intermediate events. */
+    if (q->count > 0) {
         uint32_t last_idx = (q->tail + NPL_UI_EVENT_QUEUE_CAP - 1) % NPL_UI_EVENT_QUEUE_CAP;
-        if (q->events[last_idx].type == NPL_UI_EVT_MOUSE_MOVE) {
-            q->events[last_idx] = *ev;
+        NplUiEvent *last = &q->events[last_idx];
+        if (ev->type == NPL_UI_EVT_MOUSE_MOVE &&
+            last->type == NPL_UI_EVT_MOUSE_MOVE) {
+            last->type = ev->type;
+            last->mods = ev->mods;
+            last->a = ev->a;
+            last->b = ev->b;
+            last->f0 = ev->f0;
+            last->f1 = ev->f1;
+            pthread_mutex_unlock(mtx);
+            return;
+        }
+        if (ev->type == NPL_UI_EVT_MOUSE_WHEEL &&
+            last->type == NPL_UI_EVT_MOUSE_WHEEL) {
+            last->f0 += ev->f0;
+            last->f1 += ev->f1;
+            last->mods = ev->mods;
+            last->b = ev->b;
             pthread_mutex_unlock(mtx);
             return;
         }
