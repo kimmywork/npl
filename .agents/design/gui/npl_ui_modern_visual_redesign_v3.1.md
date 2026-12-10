@@ -85,7 +85,11 @@
 5. **Lucide 矢量图标（替换手绘 SDF）**：引入 Lucide 1.89.0 的 24 个图标（ISC/MIT，`native/icons/LICENSE.lucide`），`tools/icons/gen_lucide_icons.py` 将 SVG path/circle 转成 24x24 命令表 `ui_lucide_icons.h`；`draw-icon!` 改走 `ui-icon-emit` + Path 管线，圆头圆角描边，默认 stroke 2（图标单位）。删除了 `CMD_ICON`/`icon_sdf.wgsl`/SDF 管线和手绘图形。验收 `ui_icons_test.scm`：24 个图标像素非空、plus/minus 与 chevron 上下方向、未知 id 快速失败。
 6. **动态 WGSL Material API（已完成）**：`ui-shader-compile` / `ui-shader-reload!` / `ui-shader-destroy!`；用户只写 `fn npl_material(in: MaterialIn) -> vec4<f32>`，框架自动拼接 `common.wgsl`、顶点着色器、`@group(0)`（Uniforms + 材质存储 + `backdrop_tex`/sampler）、`MaterialIn` 与片元包装器（直通 alpha 自动预乘）。编译在惰性创建的 headless probe device 上用 `wgpuDevicePushErrorScope(Validation)` 验证：成功返回 id，失败返回诊断字符串且不崩溃；每个渲染上下文按 id+generation 懒建管线，reload 失败保留旧管线，未知/销毁 id 回退默认 Quad（输出 `p0.rgb`）。新增 `draw-material!` 与 `CMD_MATERIAL`；材质与玻璃一样走离屏场景+模糊合成，因此 `material_backdrop(uv)` 读到真实的 Kawase 背景。验收 `ui_material_test.scm`：合法编译、像素输出、reload 热更新、错误诊断字符串、失败 reload 保留、backdrop 混色、destroy 回退。
 7. **场景级 Glass 与可拖拽示例**：`NplUiNodeStyle` 扩展 glass 字段（48→72 bytes），场景节点可用 `glass #t`、`glass-tint`、`glass-rim`、`glass-strength`、`glass-edge`、`glass-dispersion`；C retained-scene painter 直接发出 `CMD_GLASS`，无需 custom draw。新增 `examples/ui/liquid_glass.scm`：漂移色块/Kawase 背景上叠加可拖拽玻璃卡片与轨道玻璃球，spring 跟随、hover 增强、空闲浮动，支持 `--headless-ppm` 单帧导出；新增 `tests/unit/ui_scene_glass_test.scm` 像素验收。
-8. **未完成**：`(canvas ...)` Painter 接入、组件库 glass 便捷类、材质参数在场景层的声明式 API。
+8. **OKLCH 种子主题（C1）**：`make-theme-from-seed` 在 OKLCH 空间从单一 accent 派生 accent-fg/hover/active/subtle/focus-ring 与 5 级表面色，自动把 accent-fg-on-accent clamp 到 WCAG AA >= 4.5:1；新增 `extend-theme`、`theme-contrast`，`with-theme` 局部生效；`window-size-signal` 随窗口逻辑尺寸更新。
+9. **`(tw ...)` 宏（C2）**：`lib/npl/ui/tw.sld` 用 procedural transformer 在展开期把 `'flex-row 'items-center 'gap-2 'px-3 'h-8 'bg-elevated 'border-default 'rounded-md 'shadow-sm` 等 token 编译成 props 列表；主题色/圆角生成 `(lambda () (tw-token '…))` 保持响应式；未知 token 触发 `syntax-error`。支持 margin/padding/gap 的 4px 刻度、flex、尺寸、颜色、边框、阴影、字体、clip/cursor。
+10. **`(canvas ...)` Painter（C3）**：`lib/npl/ui/canvas.sld` 提供 quad/circle/line/icon/path/text/shader + clip/transform/opacity/save/restore；绘制命令进入 C retained custom display list，paint 函数在 dry 模式跟踪 signal 依赖并自动标脏；局部坐标 pointer/wheel/key 回调。image 与原生光标协议仍待补。
+11. **示例**：`examples/ui/theme_lab.scm`（种子切换/对比度）、`tw_gallery.scm`（宏生成的卡片）、`canvas_paint.scm`（可交互画板）、`liquid_glass.scm`（拖拽玻璃）。
+12. **未完成**：原生光标协议（default/pointer/text/resize/crosshair 的 macOS/Win32/Linux 实现与 hover 自动同步）、`(canvas ...)` 的 image 纹理、组件库 glass/tw 便捷类、材质参数场景声明式 API。
 
 ---
 

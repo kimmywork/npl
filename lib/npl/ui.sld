@@ -8,7 +8,17 @@
           with-suspense with-error-boundary make-resource resource-value
           define-component mount-vnode ui-show ui-for
           make-scene-root scene-layout! scene-paint!
-          dark-theme light-theme theme-token with-theme toggle-theme!
+          dark-theme light-theme theme-token with-theme toggle-theme! set-theme!
+          make-theme-from-seed extend-theme theme-contrast
+          tw tw-token
+          canvas
+          ui-shader-compile ui-shader-reload! ui-shader-destroy!
+          painter? painter-quad! painter-circle! painter-line!
+          painter-icon! painter-path! painter-text! painter-shader!
+          painter-clip! painter-pop-clip!
+          painter-save! painter-restore!
+          painter-translate! painter-scale! painter-opacity!
+          window-size-signal
           make-text-buffer text-buffer-text text-buffer-set!
           text-x-for-col text-col-for-x
           pressable draggable scroll-view virtual-list virtual-list-lazy portal
@@ -24,12 +34,17 @@
           (npl ui scene)
           (npl ui sxml)
           (npl ui theme)
+          (npl ui tw)
+          (npl ui canvas)
           (npl ui text-edit)
           (npl ui primitives)
           (npl ui components)
           (npl ui async)
           (npl ui inspector))
   (begin
+    ;; Logical window size for layout/canvas code (updated by the run loop).
+    (define window-size-signal (make-signal (vector 0.0 0.0)))
+
     (define (decode-bg-rgb)
       (let ((c (untrack (lambda () (theme-token 'bg #x11111BFF)))))
         (values (/ (modulo (quotient c 16777216) 256) 255.0)
@@ -114,6 +129,10 @@
                            (scale (if (> sc 0.0) sc 1.0))
                            (lw (/ (inexact pw) scale))
                            (lh (/ (inexact ph) scale)))
+                      (let ((old (signal-get window-size-signal)))
+                        (if (or (not (= (vector-ref old 0) lw))
+                                (not (= (vector-ref old 1) lh)))
+                            (signal-set! window-size-signal (vector lw lh))))
                       (if (and (> lw 0.0) (> lh 0.0))
                           (parameterize ((ui-scale-factor scale))
                             (scene-layout! sr lw lh)
