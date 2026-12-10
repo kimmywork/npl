@@ -65,5 +65,5 @@ esac
     -L"$NATIVE" "${core_libs[@]}" "${rpath[@]}" \
     ${extra[@]+"${extra[@]}"} -lm
 # The pre-rename binary is no longer produced or used.
-rm -f "$ROOT/build/bin/npl-repl"
+rm -f "$BUILD_DIR/bin/npl-repl"
 printf 'built npli: %s\n' "$OUTPUT"

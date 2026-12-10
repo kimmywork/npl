@@ -40,7 +40,10 @@
                (eq? (scene-root-focused sr) input))
         (scene-dispatch-ime! sr EVT-IME-COMMIT "你好" 0)
         (check "IME commit reaches text buffer"
-               (string=? (text-buffer-text tb) "你好")))
+               (string=? (text-buffer-text tb) "你好"))
+        (scene-dispatch-key! sr EVT-KEY-DOWN 65 0 MOD-SUPER)
+        (check "Cmd+A select-all reaches the text buffer"
+               (string=? (text-buffer-selected-text tb) "你好")))
       (dispose))))
 
 ;; 2. A child painted outside a clipped parent must not receive clicks.
