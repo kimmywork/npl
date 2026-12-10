@@ -18,7 +18,6 @@ Output kinds (default exe):
   --emit-qbe        same as --emit=ssa
   --emit=c-stubs    C stubs for define-c-function (standard output unless -o)
   --emit=c-structs  define-c-struct layout cache (standard output unless -o)
-  --emit=staticlib, --emit=dylib are reserved and not yet supported
 
 Options:
   -o PATH           output path (default: derived from the source name)
@@ -33,6 +32,8 @@ Options:
   --native=MODE     native packages: static (default) or shared
                     (env NPL_NATIVE_LINK)
   --strict-r7rs     reject cross-library import/define shadowing
+  -I DIR            search DIR for .nplm interfaces (env NPL_IFACE_PATH)
+  --module          compile as a separate module (emit .nplm + init fn)
   -h, --help        show this help
   --version         show the NPL release version
 ")
@@ -78,12 +79,9 @@ Options:
       #f
       (string=? prefix (substring text 0 (string-length prefix)))))
 
-(define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "mir" "c-stubs" "c-structs"))
+(define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "mir" "nplm" "c-stubs" "c-structs"))
 (define DRIVER-RESERVED-KINDS '("staticlib" "dylib"))
 
-; Single predicate tests: control conversion copies an if's continuation
-; into both branches, so compound tests and non-tail ifs would duplicate
-; the rest of each procedure (frontend/c-primitives.scm).
 (define (driver-listed? text items)
   (cond
     ((null? items) #f)
@@ -197,14 +195,19 @@ Options:
            (driver-parse! config rest))
           ((driver-link-option? argument)
            (driver-parse! config (driver-add-link! config argument rest)))
-          ((if (driver-prefix? "-" argument)
-               (> (string-length argument) 1) #f)
-           (driver-error (string-append "unknown option " argument)))
-          ((driver-get config DRIVER-SOURCE)
-           (driver-error "multiple source files are not supported"))
           (else
-           (driver-set! config DRIVER-SOURCE argument)
-           (driver-parse! config rest))))))
+           (let ((mod (driver-parse-module-arg! config argument rest)))
+             (if (car mod)
+                 (driver-parse! config (cdr mod))
+                 (cond
+                   ((if (driver-prefix? "-" argument)
+                        (> (string-length argument) 1) #f)
+                    (driver-error (string-append "unknown option " argument)))
+                   ((driver-get config DRIVER-SOURCE)
+                    (driver-error "multiple source files are not supported"))
+                   (else
+                    (driver-set! config DRIVER-SOURCE argument)
+                    (driver-parse! config rest))))))))))
 
 ; ---------------- tool and library resolution ----------------
 
@@ -307,14 +310,12 @@ Options:
   (let ((self (executable-path)))
     (if self self (driver-error "cannot locate the nplc executable"))))
 
-; Compiler diagnostics go to standard error; standard output is reserved for
-; SSA. A failed child therefore needs no output relay, and a large partial
-; SSA file can never bury the diagnostic.
-(define (driver-emit-ssa config ssa stubs packages)
-  (let ((tail (if (driver-get config DRIVER-STRICT-R7RS)
-                  (cons "--strict-r7rs"
-                        (cons (driver-get config DRIVER-SOURCE) ()))
-                  (cons (driver-get config DRIVER-SOURCE) ()))))
+(define (driver-emit-ssa config ssa stubs packages output)
+  (let ((tail (driver-module-child-args config output
+                (if (driver-get config DRIVER-STRICT-R7RS)
+                    (cons "--strict-r7rs"
+                          (cons (driver-get config DRIVER-SOURCE) ()))
+                    (cons (driver-get config DRIVER-SOURCE) ())))))
   (let ((status
           (run-process
             (cons (driver-self)
@@ -368,10 +369,6 @@ Options:
             #f)))
     (if (= status 0) 0 (driver-stage-failure "cc" status))))
 
-; Native packages are described by native.meta beside the runtime archive.
-; nplc links only the packages the expanded program declared, in the artifact
-; form selected by --native=static|shared.  core.meta is the fallback index
-; for older installs and for the static core package names.
 (define (driver-native-directory config)
   (let* ((runtime (driver-runtime config))
          (beside (string-append (path-dir runtime) "native"))
@@ -611,9 +608,6 @@ Options:
                       (driver-native-rpath-args config))))
             (driver-native-static-args config directory names entries))))))
 
-; User libraries precede the native packages and the runtime: native and
-; shared objects may call into the runtime.  Static mode links the runtime
-; archive; shared mode links the shared runtime plus package shared objects.
 (define (driver-link-extra)
   (cond
     ((npl_platform_feature "darwin") (cons "-lm" ()))
@@ -638,11 +632,12 @@ Options:
                 (cons "-o" (cons executable
                   (cons assembly
                     (append stubs
-                      (append
-                        (rev-into (driver-get config DRIVER-LINK) ())
+                      (append (driver-extra-link-args config)
                         (append
-                          (driver-native-link-args config directory)
-                          (append runtime extra))))))))
+                          (rev-into (driver-get config DRIVER-LINK) ())
+                        (append
+                            (driver-native-link-args config directory)
+                            (append runtime extra)))))))))
               #f)))
       (if (= status 0)
           (begin
@@ -673,7 +668,8 @@ Options:
       (let ((emitted (driver-emit-ssa config ssa
                                       (string-append directory "/stubs.c")
                                       (string-append directory
-                                                     "/native-packages.meta"))))
+                                                     "/native-packages.meta")
+                                      output)))
         (if (if (= emitted 0) (string=? kind "ssa") #t)
             emitted
             (let ((assembled (driver-assemble config ssa assembly)))
@@ -702,8 +698,6 @@ Options:
       (if (not (= status 0)) (driver-delete-if-present output))
       status)))
 
-; Expansion runs before the output is opened, so a compile error leaves no
-; partial file.
 (define (driver-c-stubs config)
   (library-set-standard-root! (driver-stdlib config))
   (native-package-set-link-mode! (driver-native-mode config))
@@ -715,8 +709,6 @@ Options:
       (write-c-stubs (current-output-port)))
   0)
 
-; Build and package cache: expand the program and its libraries, which probes
-; every define-c-struct, then write the layouts for later imports to read.
 (define (driver-c-structs config)
   (library-set-standard-root! (driver-stdlib config))
   (native-package-set-link-mode! (driver-native-mode config))
@@ -761,7 +753,10 @@ Options:
   (library-set-standard-root! (driver-stdlib config))
   (native-package-set-link-mode! (driver-native-mode config))
   (library-set-strict-r7rs! (driver-get config DRIVER-STRICT-R7RS))
-  (emit-program (driver-get config DRIVER-SOURCE))
+  (driver-init-iface-paths!)
+  (if (driver-module-mode? config)
+      (emit-module-ssa (driver-get config DRIVER-SOURCE) (cell-get DRIVER-NPLM-OUT))
+      (emit-program (driver-get config DRIVER-SOURCE)))
   (driver-write-requested-stubs config)
   (driver-write-requested-native-packages config))
 
@@ -780,10 +775,13 @@ Options:
 (define (driver-run config)
   (cond
     ((not (driver-get config DRIVER-SOURCE))
-     (display DRIVER-USAGE (current-error-port))
-     2)
+     (if (pair? (cell-get DRIVER-EXTRA-OBJECTS))
+         (driver-link-only config)
+         (begin (display DRIVER-USAGE (current-error-port)) 2)))
     ((string=? (driver-get config DRIVER-KIND) "mir")
      (driver-emit-mir config))
+    ((string=? (driver-get config DRIVER-KIND) "nplm")
+     (driver-emit-nplm-cmd config))
     ((string=? (driver-get config DRIVER-KIND) "c-stubs")
      (driver-c-stubs config))
     ((string=? (driver-get config DRIVER-KIND) "c-structs")

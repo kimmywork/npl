@@ -69,31 +69,32 @@
             (emit-global-slot (cdr nm-e) init))))))
 
 (define (emit-global-slot nm init)
-  (let ((slot (global-slot nm)))
+  (let ((slot (global-slot nm))
+        (dpfx (backend-global-data-prefix nm)))
     (if (number? init)
-        (data-line (string-append slot " = { l "
+        (data-line (string-append dpfx slot " = { l "
                                   (integer-literal-op init #t) " }"))
         (if (null? init)
-            (data-line (string-append slot " = { l 2 }"))
+            (data-line (string-append dpfx slot " = { l 2 }"))
             (if (str-atom? init)
                 (begin
                   (declare-string-box init 1)
-                  (data-line (string-append "data " slot " = { l $s_"
+                  (data-line (string-append dpfx slot " = { l $s_"
                                             (number->string (cell-get DATAN))
                                             "+1 }")))
                 (if (sym-atom? init)
-                    (data-line (string-append slot " = { l "
+                    (data-line (string-append dpfx slot " = { l "
                                               (intern-sym (cdr init))
                                               "+1 }"))
                     (if (datum-keyword? init)
                         (data-line
-                          (string-append slot " = { l "
+                          (string-append dpfx slot " = { l "
                             (intern-keyword (datum-keyword-name init))
                             "+1 }"))
                     ; runtime-computed initializer: placeholder slot now,
                     ; real value stored by $npl_global_inits at startup
                     (begin
-                      (data-line (string-append "data " slot " = { l 2 }"))
+                      (data-line (string-append dpfx slot " = { l 2 }"))
                       (cell-set! HAS-INIT 7)
                       (cell-set! CURBUF "I")
                       (let ((v (emit-expr init ())))
@@ -112,7 +113,7 @@
 
 (define (emit-function-header nm)
   (func-line
-    (string-append "function l $" (function-symbol nm)
+    (string-append (backend-export-prefix nm) "function l $" (function-symbol nm)
                    "(l %npl_env, l %npl_argc, l %npl_argv) {"))
   (func-line "@start"))
 
@@ -323,7 +324,8 @@
         (slot (new-tmp)))
     (cell-set! FUNC-BUF ())
     (func-line
-      (string-append "function l $" (direct-function-symbol name) "("
+      (string-append (backend-export-prefix name) "function l $"
+                     (direct-function-symbol name) "("
                      (if (null? ops) "" (args-join ops)) ") {"))
     (func-line "@start")
     (func-line
@@ -380,11 +382,15 @@
   (cell-set! LOCAL-LOOP-CELLS ())
   (if (fun-def? f)
       ; sig = ((100 . nm) . params); body-list = (car (cdr (cdr f)))
-      (if (string=? (defined-name f) CONTROL-ENTRY-NAME)
-          (emit-main (cdr (car (cdr f))) (car (cdr (cdr f))))
-          (emit-function (defined-name f)
-                         (cdr (car (cdr f)))
-                         (car (cdr (cdr f)))))
+      (cond
+        ((string=? (defined-name f) CONTROL-ENTRY-NAME)
+         (emit-main (cdr (car (cdr f))) (car (cdr (cdr f)))))
+        ((string=? (defined-name f) MODULE-RUNNER-NAME)
+         (emit-module-runner (car (cdr (cdr f)))))
+        (else
+         (emit-function (defined-name f)
+                        (cdr (car (cdr f)))
+                        (car (cdr (cdr f))))))
       (if (direct-def? f)
           (emit-direct-function (defined-name f)
                                 (cdr (car (cdr f)))
@@ -467,6 +473,7 @@
     (newline)
     (display "@start")
     (newline)
+    (print-nplm-dep-inits)
     (print-static-symbols (rev (cell-get SYMS)))
     (print-static-keywords (rev (cell-get KEYWORDS)))
     (print-global-roots roots)
@@ -503,6 +510,7 @@
   (let ((lowered (mir-module-to-core (compile-to-mir path))))
       (direct-calls-analyze! lowered)
       (let ((forms (control-program lowered)))
+        (register-external-nplm-symbols!)
         (pass-register-globals forms)
         (pass-register-functions forms)
         ; T1: the executable owns both direct-entry slots in EVERY link mode.

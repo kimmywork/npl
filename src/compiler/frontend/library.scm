@@ -657,7 +657,10 @@
                 (library-wrap-expressions (cdr forms) prefix (+ seq 1))))))
 
 (define (library-load name)
-  (let ((entry (library-external-entry name)))
+  (let ((from-nplm (nplm-try-load-library name)))
+    (if from-nplm
+        from-nplm
+        (let ((entry (library-external-entry name)))
     (let ((state (cell-get (library-entry-state entry))))
       (if (= state 1)
           (fatal (string-append "library cycle: "
@@ -706,7 +709,7 @@
                             (library-wrap-expressions (car expanded) prefix 1))
                           (cell-set! (library-entry-exports entry) exports)
                           (cell-set! (library-entry-state entry) 2)
-                          exports)))))))))))))
+                          exports)))))))))))))))
 
 (define (library-expand-program-conditionals forms)
   (if (null? forms)
@@ -762,6 +765,7 @@
   (cell-set! LIBRARY-STANDARD-INDEX ())
   (cell-set! LIBRARY-OUTPUT ())
   (native-package-reset!)
+  (nplm-reset!)
   (library-register-inline forms root)
   (cell-set! LIBRARY-PRIMITIVE-MACROS
     (expand-derived-syntax

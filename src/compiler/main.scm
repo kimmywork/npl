@@ -33,6 +33,8 @@
   "frontend/library.scm"
   "frontend/platform.scm"
   "frontend/library-definitions.scm"
+  "frontend/nplm.scm"
+  "frontend/package-meta.scm"
   "backend/primitives.scm"
   "frontend/control.scm"
   "frontend/control-handlers.scm"
@@ -57,5 +59,7 @@
   "backend/bindings.scm"
   "backend/c-stubs.scm"
   "backend/program.scm"
+  "backend/module.scm"
   "driver-shared.scm"
+  "driver-module.scm"
   "driver.scm")
