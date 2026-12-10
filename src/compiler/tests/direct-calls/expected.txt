@@ -10,12 +10,12 @@ direct-calls: safe makes-closure
 direct-calls: control uses-apply
 direct-calls: safe uses-error
 direct-calls: control uses-wind
-direct-calls: local-call uses-parameterize
+direct-calls: calls-unsafe uses-parameterize
 direct-calls: library-call calls-map
 direct-calls: safe calls-unsafe
 direct-calls: safe variadic
-direct-calls: named-let named-loop
-direct-calls: named-let vec-sum
+direct-calls: safe named-loop
+direct-calls: safe vec-sum
 direct-calls: safe with-set
 direct-calls: safe uses-raise
 direct-calls: safe rest-count

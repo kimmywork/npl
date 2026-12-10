@@ -407,6 +407,25 @@ self_function bad | grep -qF 'npl_tail_request'
 LOOPS="$ROOT/tests/fixtures/named-loops"
 emit "$WORK/compiler" "$LOOPS/native.scm" "$WORK/named-loops.ssa"
 loop_lambda() {
+    local lifted
+    lifted=$(awk -v f="function l \$_npl_dfn_$1(" \
+        'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
+        "$WORK/named-loops.ssa" |
+        grep -o '\$_npl_dfn__5fmir_5floop_5f[0-9]*' | head -1 |
+        sed 's/^\$//')
+    if [ -n "$lifted" ]; then
+        printf '%s\n' "$lifted"
+        return
+    fi
+    lifted=$(awk -v f="function l \$_npl_fn_$1(" \
+        'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
+        "$WORK/named-loops.ssa" |
+        grep -o '\$_npl_fn__5fmir_5floop_5f[0-9]*' | head -1 |
+        sed 's/^\$//')
+    if [ -n "$lifted" ]; then
+        printf '%s\n' "$lifted"
+        return
+    fi
     awk -v f="function l \$_npl_fn_$1(" \
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
         "$WORK/named-loops.ssa" |
@@ -414,13 +433,15 @@ loop_lambda() {
         sed 's/.*\$//'
 }
 loops_back() {
-    awk -v f="function l \$$(loop_lambda "$1")(" \
+    local sym
+    sym=$(loop_lambda "$1")
+    [ -n "$sym" ] || return 1
+    awk -v f="function l \$$sym(" \
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
         "$WORK/named-loops.ssa" | awk '
-        /^@start/ {s = 1; next}
-        s && /^@L/ && first == "" {first = $0}
-        /^jmp / {target[$2] = 1}
-        END {exit !(first != "" && (first in target))}'
+        /^@L/ {defined[$0] = 1; next}
+        /^jmp / {if ($2 in defined) back = 1}
+        END {exit !back}'
 }
 for name in sum_2dto spin swap thunks fill emit_2dall; do
     loops_back "$name" || { echo "named loop not a jump: $name" >&2; exit 1; }
@@ -437,7 +458,7 @@ DIRECT="$TESTS/direct-calls"
 NPL_DIRECT_REPORT=1 "$WORK/compiler" --emit-qbe --stdlib-root "$ROOT/lib" \
     "$DIRECT/probe.scm" > "$WORK/direct-report.ssa" \
     2> "$WORK/direct-report.txt"
-grep -v 'npl__M\|total' "$WORK/direct-report.txt" |
+grep -v 'npl__M\|_mir_loop_\|total' "$WORK/direct-report.txt" |
     cmp - "$DIRECT/expected.txt"
 emit "$WORK/compiler" "$DIRECT/probe.scm" "$WORK/direct-plain.ssa"
 cmp "$WORK/direct-report.ssa" "$WORK/direct-plain.ssa"

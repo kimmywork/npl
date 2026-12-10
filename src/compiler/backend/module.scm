@@ -270,7 +270,7 @@
          (exports (car (cdr (cdr unit))))
          (expanded (car (cdr (cdr (cdr unit)))))
          (core (arity-specialize-program (lower-program expanded)))
-         (mir (mir-verify-module! (mir-cp0-module (mir-lower-program key core))))
+         (mir (mir-verify-module! (mir-optimize-module (mir-lower-program key core))))
          (lowered (mir-module-to-core mir)))
     (direct-calls-analyze! lowered)
     (if nplm-out
@@ -300,7 +300,7 @@
          (exports (car (cdr (cdr unit))))
          (expanded (car (cdr (cdr (cdr unit)))))
          (core (arity-specialize-program (lower-program expanded)))
-         (mir (mir-verify-module! (mir-cp0-module (mir-lower-program key core))))
+         (mir (mir-verify-module! (mir-optimize-module (mir-lower-program key core))))
          (lowered (mir-module-to-core mir)))
     (direct-calls-analyze! lowered)
     (nplm-write-interface key prefix

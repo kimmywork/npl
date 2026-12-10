@@ -503,7 +503,7 @@
               (lower-program
                 (expand-source-program raw-forms (path-dir path))))))
       (mir-verify-module!
-        (mir-cp0-module
+        (mir-optimize-module
           (mir-lower-program "main" core))))))
 
 (define (emit-mir path port)

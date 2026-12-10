@@ -46,6 +46,8 @@
   "mir/lower.scm"
   "mir/verify.scm"
   "mir/cp0.scm"
+  "mir/types.scm"
+  "mir/contify.scm"
   "mir/print.scm"
   "mir/to-core.scm"
   "frontend/direct-calls.scm"
