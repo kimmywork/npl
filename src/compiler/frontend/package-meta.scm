@@ -81,6 +81,14 @@
                        (pkg-system-lib-flags (cdr items)))))
           (else (pkg-system-lib-flags (cdr items)))))))
 
+(define (pkg-resolve-string-list base items)
+  (if (null? items)
+      ()
+      (if (datum-string? (car items))
+          (cons (pkg-resolve-path base (datum-string-text (car items)))
+                (pkg-resolve-string-list base (cdr items)))
+          (pkg-resolve-string-list base (cdr items)))))
+
 (define (pkg-prebuilt-args native-clauses base mode)
   (let ((prebuilt (pkg-find-clause "prebuilt" native-clauses)))
     (if (not prebuilt)
@@ -89,9 +97,8 @@
           (if (not plat-clause)
               ()
               (let ((mode-clause (pkg-find-clause mode plat-clause)))
-                (if (if mode-clause (datum-string? (car mode-clause)) #f)
-                    (cons (pkg-resolve-path base (datum-string-text (car mode-clause)))
-                          ())
+                (if mode-clause
+                    (pkg-resolve-string-list base mode-clause)
                     ())))))))
 
 (define (pkg-system-libs-args native-clauses)

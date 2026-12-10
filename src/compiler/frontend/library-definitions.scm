@@ -195,3 +195,14 @@
 
 (define (expand-library-definitions form)
   (library-definitions-list (cdr form)))
+
+(define (library-check-top-imports body env)
+  (let loop ((ids (defined-identifiers-of body ())))
+    (if (pair? ids)
+        (begin
+          (if (> (string-length (lookup-value-binding (car ids) env)) 0)
+              (fatal (string-append
+                       "top-level definition conflicts with import: "
+                       (datum-symbol-name (car ids)))))
+          (loop (cdr ids)))
+        0)))

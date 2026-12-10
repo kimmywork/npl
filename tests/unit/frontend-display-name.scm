@@ -10,4 +10,6 @@
              (equal? (primitive-row "npl_segment_mark")
                      '("npl_segment_mark" fixed "npl_segment_mark" 3 0)))
 (test-identity "unknown procedure" (lambda () (primitive-row "user-procedure")) #f)
+(test-assert "toggle strict r7rs mode"
+             (begin (frontend-set-strict-r7rs! #t) (frontend-set-strict-r7rs! #f) #t))
 (finish-tests "frontend")

@@ -31,14 +31,14 @@
              (kind (car (cdr e)))
              (arity (car (cdr (cdr e))))
              (rest (car (cdr (cdr (cdr e))))))
-        (if (string=? kind "fn")
-            (if (= (string-length (lookup-func canon)) 0)
+        (if (if (= (string-length (lookup-func canon)) 0)
+                (= (string-length (lookup-glob canon)) 0)
+                #f)
+            (if (string=? kind "fn")
                 (register-func canon
                   (if rest (- 0 (+ arity 2)) (+ arity 1)))
-                0)
-            (if (= (string-length (lookup-glob canon)) 0)
-                (register-glob canon (global-slot canon))
-                0))
+                (register-glob canon (global-slot canon)))
+            0)
         (register-external-nplm-list (cdr entries)))))
 
 (define (register-external-nplm-symbols!)
@@ -88,11 +88,11 @@
       (rev acc)
       (let ((f (car forms)))
         (cond
-          ((if (pair-shape? f) (= (car f) 211) #f)
+          ((if (if (pair-shape? f) (number? (car f)) #f) (= (car f) 211) #f)
            (let ((nm (cdr (car (car (cdr f))))))
              (module-collect-plain-exports (cdr forms)
                (cons (library-binding nm 1 nm) acc))))
-          ((if (pair-shape? f) (= (car f) 200) #f)
+          ((if (if (pair-shape? f) (number? (car f)) #f) (= (car f) 200) #f)
            (let ((nm (cdr (car (cdr f)))))
              (module-collect-plain-exports (cdr forms)
                (cons (library-binding nm 1 nm) acc))))
@@ -132,14 +132,19 @@
                 (cons exports (cons (cell-get LIBRARY-OUTPUT) ()))))))
         (begin
           (nplm-reset!)
-          (let* ((expanded (expand-source-program raw-forms root))
+          (let* ((stem (driver-stem path))
                  (key (string-append "F"
-                        (number->string (library-hash-text path 0 17))
-                        "_" (driver-stem path))))
-            (cons key
-              (cons ""
-                (cons (module-collect-plain-exports expanded ())
-                      (cons expanded ())))))))))
+                        (number->string (library-hash-text stem 0 17))
+                        "_" stem))
+                 (prefix (string-append "npl__M" key "__"))
+                 (saved-prefix (cell-get TOP-DEFINITION-PREFIX)))
+            (cell-set! TOP-DEFINITION-PREFIX prefix)
+            (let ((expanded (expand-source-program raw-forms root)))
+              (cell-set! TOP-DEFINITION-PREFIX saved-prefix)
+              (cons key
+                (cons prefix
+                  (cons (module-collect-plain-exports expanded ())
+                        (cons expanded ()))))))))))
 
 ; ---------------- module control conversion & SSA emission ----------------
 
@@ -291,9 +296,9 @@
            (has-steps (car converted))
            (forms (cdr converted)))
       (debug-reset!)
-      (register-external-nplm-symbols!)
       (pass-register-globals forms)
       (pass-register-functions forms)
+      (register-external-nplm-symbols!)
       (emit-all-forms forms)
       (dump-and-print-module key has-steps))))
 

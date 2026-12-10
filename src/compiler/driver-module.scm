@@ -142,7 +142,8 @@
              (cons (driver-cc config)
                (cons "-o" (cons output
                  (append objs
-                   (append (rev-into (driver-get config DRIVER-LINK) ())
-                     (append pkg-args (append runtime extra)))))))
+                   (append pkg-args
+                     (append (rev-into (driver-get config DRIVER-LINK) ())
+                       (append runtime extra)))))))
              #f)))
     (if (= status 0) 0 (driver-stage-failure "link" status))))

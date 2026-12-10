@@ -194,9 +194,13 @@
 
 (define (fill-value-binding-layer table identifiers)
   (if (pair? identifiers)
-      (let ((name (datum-symbol-name (car identifiers))))
+      (let* ((name (datum-symbol-name (car identifiers)))
+             (prefix (cell-get TOP-DEFINITION-PREFIX))
+             (emitted (if (= (string-length prefix) 0)
+                          name
+                          (string-append prefix (sanitize name 0 "")))))
         (npl_hash_table_set table name
-          (cons (cons (identifier-mark (car identifiers)) name)
+          (cons (cons (identifier-mark (car identifiers)) emitted)
                 (npl_hash_table_ref table name ())))
         (fill-value-binding-layer table (cdr identifiers)))))
 

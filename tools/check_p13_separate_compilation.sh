@@ -140,4 +140,85 @@ if [ "$OUT2" != "$EXP2" ]; then
   exit 1
 fi
 
+
+# 7. Helper syntax-rules macro closure in .nplm + iface-hash sensitivity
+mkdir -p "$TMPD/macro_helper/demo"
+cat > "$TMPD/macro_helper/helper.sld" << 'EOF'
+(define-library (demo helper)
+  (export outer-macro var-or-fn)
+  (import (scheme base))
+  (begin
+    (define (secret-add x) (+ x 10))
+    (define-syntax private-helper
+      (syntax-rules ()
+        ((private-helper v) (secret-add v))))
+    (define-syntax outer-macro
+      (syntax-rules ()
+        ((outer-macro v) (private-helper v))))
+    (define (var-or-fn x) x)))
+EOF
+"$NPLC" --stdlib-root "$STDLIB" -c --nplm-out "$TMPD/macro_helper/demo/helper.nplm" -o "$TMPD/macro_helper/helper.o" "$TMPD/macro_helper/helper.sld"
+if ! grep -q "(syntax-rules" "$TMPD/macro_helper/demo/helper.nplm"; then
+  echo "FAIL: expected helper syntax-rules in .nplm" >&2
+  exit 1
+fi
+HASH1=$(grep "(iface-hash" "$TMPD/macro_helper/demo/helper.nplm")
+cat > "$TMPD/macro_helper/helper.sld" << 'EOF'
+(define-library (demo helper)
+  (export outer-macro var-or-fn)
+  (import (scheme base))
+  (begin
+    (define (secret-add x) (+ x 10))
+    (define-syntax private-helper
+      (syntax-rules ()
+        ((private-helper v) (secret-add v))))
+    (define-syntax outer-macro
+      (syntax-rules ()
+        ((outer-macro v) (+ 1 (private-helper v)))))
+    (define (var-or-fn x . rest) x)))
+EOF
+"$NPLC" --stdlib-root "$STDLIB" -c --nplm-out "$TMPD/macro_helper/demo/helper.nplm" -o "$TMPD/macro_helper/helper2.o" "$TMPD/macro_helper/helper.sld"
+HASH2=$(grep "(iface-hash" "$TMPD/macro_helper/demo/helper.nplm")
+if [ "$HASH1" = "$HASH2" ]; then
+  echo "FAIL: iface-hash did not change when macro/rest-arity changed" >&2
+  exit 1
+fi
+cat > "$TMPD/macro_helper/use.scm" << 'EOF'
+(import (scheme base) (scheme write) (demo helper))
+(display (outer-macro 32))
+(newline)
+EOF
+"$NPLC" --stdlib-root "$STDLIB" -c -I "$TMPD/macro_helper" "$TMPD/macro_helper/use.scm" -o "$TMPD/macro_helper/use.o"
+"$NPLC" --stdlib-root "$STDLIB" "$TMPD/macro_helper/use.o" "$TMPD/macro_helper/helper2.o" -o "$TMPD/macro_helper/use"
+OUT_H=$("$TMPD/macro_helper/use")
+if [ "$OUT_H" != "43" ]; then
+  echo "FAIL: helper macro across .nplm returned '$OUT_H', expected 43" >&2
+  exit 1
+fi
+
+# 8. Plain .scm -c symbol isolation and reproducible stem-based ID
+mkdir -p "$TMPD/scm_mod/dir1" "$TMPD/scm_mod/dir2"
+cat > "$TMPD/scm_mod/dir1/mod_a.scm" << 'EOF'
+(import (scheme base))
+(define shared-helper 11)
+EOF
+cat > "$TMPD/scm_mod/dir2/mod_b.scm" << 'EOF'
+(import (scheme base))
+(define shared-helper 22)
+EOF
+cat > "$TMPD/scm_mod/main.scm" << 'EOF'
+(import (scheme base) (scheme write))
+(display "SCM-MOD-OK")
+(newline)
+EOF
+"$NPLC" --stdlib-root "$STDLIB" --module -c "$TMPD/scm_mod/dir1/mod_a.scm" -o "$TMPD/scm_mod/mod_a.o"
+"$NPLC" --stdlib-root "$STDLIB" --module -c "$TMPD/scm_mod/dir2/mod_b.scm" -o "$TMPD/scm_mod/mod_b.o"
+"$NPLC" --stdlib-root "$STDLIB" -c "$TMPD/scm_mod/main.scm" -o "$TMPD/scm_mod/main.o"
+"$NPLC" --stdlib-root "$STDLIB" "$TMPD/scm_mod/main.o" "$TMPD/scm_mod/mod_a.o" "$TMPD/scm_mod/mod_b.o" -o "$TMPD/scm_mod/main"
+OUT_M=$("$TMPD/scm_mod/main")
+if [ "$OUT_M" != "SCM-MOD-OK" ]; then
+  echo "FAIL: plain .scm -c isolation failed: '$OUT_M'" >&2
+  exit 1
+fi
+
 echo "PASS: P1.3 separate compilation (.nplm + hygienic macros + diamond init + incremental relink + package.meta v2)"

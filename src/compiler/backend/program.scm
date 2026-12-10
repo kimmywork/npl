@@ -520,9 +520,9 @@
       (direct-calls-analyze! lowered)
       (let ((forms (control-program lowered)))
         (debug-reset!)
-        (register-external-nplm-symbols!)
         (pass-register-globals forms)
         (pass-register-functions forms)
+        (register-external-nplm-symbols!)
         ; T1: the executable owns both direct-entry slots in EVERY link mode.
         ; npl_stack_limit is a `thread data` TLS slot (one per OS thread);
         ; npl_opaque_zero stays a process-wide immutable zero.  The runtime

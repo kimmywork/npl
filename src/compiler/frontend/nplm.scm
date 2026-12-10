@@ -203,7 +203,7 @@
           (if (string-member? name acc) acc (cons name acc))))))
 
 (define (nplm-build-closures names def-env def-macro-env mod-prefix
-                             vals macros)
+                             vals macros visited)
   (if (null? names)
       (cons (rev vals) (rev macros))
       (let ((name (car names)))
@@ -222,15 +222,39 @@
                           (cons (cons name vbind) vals))
                         vals))
                   (next-macros
-                    (if (not (null? mcell))
+                    (if (if (not (null? mcell))
+                            (not (string-member? name visited))
+                            #f)
                         (let ((mval (cell-get mcell)))
-                          (if (core-syntax-value? mval)
-                              (cons (cons name (core-syntax-value-name mval))
-                                    macros)
-                              macros))
+                          (cond
+                            ((core-syntax-value? mval)
+                             (cons (cons name (cons 1 (core-syntax-value-name mval)))
+                                   macros))
+                            ((syntax-transformer? mval)
+                             (let ((hnames
+                                     (nplm-collect-literal-syms
+                                       (transformer-literals mval)
+                                       (nplm-collect-rule-syms
+                                         (transformer-rules mval) ()))))
+                               (let ((hclos
+                                       (nplm-build-closures
+                                         hnames
+                                         (transformer-definition-env mval)
+                                         (transformer-definition-macro-env mval)
+                                         mod-prefix () () (cons name visited))))
+                                 (cons
+                                   (cons name
+                                     (cons 2
+                                       (cons (transformer-ellipsis mval)
+                                         (cons (transformer-literals mval)
+                                           (cons (transformer-rules mval)
+                                             (cons (car hclos)
+                                               (cons (cdr hclos) ())))))))
+                                   macros))))
+                            (else macros)))
                         macros)))
               (nplm-build-closures (cdr names) def-env def-macro-env
-                                   mod-prefix next-vals next-macros)))))))
+                                   mod-prefix next-vals next-macros visited)))))))
 
 ; ---------------- interface metadata & writer ----------------
 
@@ -307,14 +331,30 @@
   (let loop ((ms macros) (first #t))
     (if (null? ms)
         (display ")" port)
-        (begin
-          (if first 0 (display " " port))
-          (display "(" port)
-          (nplm-write-escaped-string (car (car ms)) port)
-          (display " . (core " port)
-          (nplm-write-escaped-string (cdr (car ms)) port)
-          (display "))" port)
-          (loop (cdr ms) #f)))))
+        (let ((entry (car ms)))
+          (let ((name (car entry))
+                (spec (cdr entry)))
+            (if first 0 (display " " port))
+            (display "(" port)
+            (nplm-write-escaped-string name port)
+            (if (= (car spec) 1)
+                (begin
+                  (display " . (core " port)
+                  (nplm-write-escaped-string (cdr spec) port)
+                  (display "))" port))
+                (let ((ps (cdr spec)))
+                  (display " . (syntax-rules " port)
+                  (nplm-write-escaped-string (car ps) port)
+                  (display " " port)
+                  (nplm-write-datum (car (cdr ps)) port)
+                  (display " " port)
+                  (nplm-write-rules-list (car (cdr (cdr ps))) port)
+                  (display " " port)
+                  (nplm-write-val-closure (car (cdr (cdr (cdr ps)))) port)
+                  (display " " port)
+                  (nplm-write-macro-closure (car (cdr (cdr (cdr (cdr ps))))) port)
+                  (display "))" port)))
+            (loop (cdr ms) #f))))))
 
 (define (nplm-write-sig-fields sig port)
   (nplm-write-escaped-string (car sig) port)
@@ -358,7 +398,7 @@
                          names
                          (transformer-definition-env mval)
                          (transformer-definition-macro-env mval)
-                         mod-prefix () ())))
+                         mod-prefix () () (cons ext ()))))
                  (display "    (syntax-rules " port)
                  (nplm-write-escaped-string ext port)
                  (display " " port)
@@ -397,6 +437,65 @@
             0)
         (nplm-write-hidden-exports (cdr refs) forms port))))
 
+(define (nplm-hash-rules rules hash)
+  (if (null? rules)
+      hash
+      (let ((r (car rules)))
+        (nplm-hash-rules (cdr rules)
+          (library-hash-datum (car (cdr r))
+            (library-hash-datum (car r) hash))))))
+
+(define (nplm-hash-val-closure vals hash)
+  (if (null? vals)
+      hash
+      (nplm-hash-val-closure (cdr vals)
+        (library-hash-text (cdr (car vals)) 0
+          (library-hash-text (car (car vals)) 0 hash)))))
+
+(define (nplm-hash-macro-closure macros hash)
+  (if (null? macros)
+      hash
+      (let ((entry (car macros)))
+        (let ((h1 (library-hash-text (car entry) 0 hash))
+              (spec (cdr entry)))
+          (let ((h2 (if (= (car spec) 1)
+                        (library-hash-text (cdr spec) 0
+                          (library-hash-step h1 1))
+                        (let ((ps (cdr spec)))
+                          (nplm-hash-macro-closure
+                            (car (cdr (cdr (cdr (cdr ps)))))
+                            (nplm-hash-val-closure
+                              (car (cdr (cdr (cdr ps))))
+                              (nplm-hash-rules (car (cdr (cdr ps)))
+                                (library-hash-datum (car (cdr ps))
+                                  (library-hash-text (car ps) 0
+                                    (library-hash-step h1 2))))))))))
+            (nplm-hash-macro-closure (cdr macros) h2))))))
+
+(define (nplm-hash-macro-binding ext mval hash)
+  (cond
+    ((core-syntax-value? mval)
+     (library-hash-text (core-syntax-value-name mval) 0
+       (library-hash-step hash 1)))
+    ((syntax-transformer? mval)
+     (let ((names
+             (nplm-collect-literal-syms
+               (transformer-literals mval)
+               (nplm-collect-rule-syms (transformer-rules mval) ()))))
+       (let ((closures
+               (nplm-build-closures
+                 names
+                 (transformer-definition-env mval)
+                 (transformer-definition-macro-env mval)
+                 "" () () (cons ext ()))))
+         (nplm-hash-macro-closure (cdr closures)
+           (nplm-hash-val-closure (car closures)
+             (nplm-hash-rules (transformer-rules mval)
+               (library-hash-datum (transformer-literals mval)
+                 (library-hash-text (transformer-ellipsis mval) 0
+                   (library-hash-step hash 2)))))))))
+    (else (library-hash-step hash 0))))
+
 (define (nplm-hash-exports bindings forms hash)
   (if (null? bindings)
       hash
@@ -408,10 +507,16 @@
                 (let ((sig (nplm-export-sig (library-binding-payload b) forms)))
                   (library-hash-step
                     (library-hash-step
-                      (library-hash-text (library-binding-payload b) 0 h1)
-                      (car (cdr sig)))
+                      (library-hash-step
+                        (library-hash-text (car sig) 0
+                          (library-hash-text (library-binding-payload b) 0 h1))
+                        (car (cdr sig)))
+                      (if (car (cdr (cdr sig))) 1 0))
                     (if (car (cdr (cdr (cdr sig)))) 1 0)))
-                h1))))))
+                (nplm-hash-macro-binding
+                  (library-binding-name b)
+                  (cell-get (library-binding-payload b))
+                  h1)))))))
 
 (define (nplm-write-interface key prefix deps native-pkgs exports forms port)
   (let ((ihash (nplm-hash-exports exports forms (library-hash-text key 0 17))))
@@ -460,13 +565,29 @@
       (let ((p (car items)))
         (let ((name (datum-string-text (car p)))
               (spec (cdr p)))
-          (if (raw-form? spec "core")
-              (nplm-parse-macro-closure (cdr items)
-                (add-macro-cell-binding
-                  (datum-symbol name)
-                  (cell (make-core-syntax (datum-string-text (car (cdr spec)))))
-                  env))
-              (nplm-parse-macro-closure (cdr items) env))))))
+          (cond
+            ((raw-form? spec "core")
+             (nplm-parse-macro-closure (cdr items)
+               (add-macro-cell-binding
+                 (datum-symbol name)
+                 (cell (make-core-syntax (datum-string-text (car (cdr spec)))))
+                 env)))
+            ((raw-form? spec "syntax-rules")
+             (let* ((ps (cdr spec))
+                    (ellipsis (datum-string-text (car ps)))
+                    (lits (car (cdr ps)))
+                    (rules (car (cdr (cdr ps))))
+                    (vclos (car (cdr (cdr (cdr ps)))))
+                    (mclos (car (cdr (cdr (cdr (cdr ps))))))
+                    (denv (nplm-parse-val-closure vclos ()))
+                    (dmenv (nplm-parse-macro-closure mclos ()))
+                    (annotated (validate-rules rules lits ellipsis)))
+               (nplm-parse-macro-closure (cdr items)
+                 (add-macro-cell-binding
+                   (datum-symbol name)
+                   (cell (make-syntax-transformer ellipsis lits annotated denv dmenv))
+                   env))))
+            (else (nplm-parse-macro-closure (cdr items) env)))))))
 
 (define (nplm-parse-export item)
   (cond

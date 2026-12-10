@@ -779,6 +779,9 @@
               (car split)
               (cons () (cons () ())))))
       (let ((body (car (cdr split))))
+        (if (cell-get LIBRARY-STRICT-R7RS)
+            (library-check-top-imports body (car imports))
+            0)
         (let ((value-env
                 (predeclare-globals body (car imports))))
           (let ((program

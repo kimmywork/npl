@@ -159,4 +159,48 @@ if [ "$OUT_C" != "P2.1-OK" ] || [ "$OUT_I" != "P2.1-OK" ]; then
   exit 1
 fi
 
+
+# 4. Regression tests: complex constant folding, top-level primitive shadowing, --strict-r7rs, npl__M rejection.
+cat > "$TMP/p21_complex.scm" << 'EOF'
+(import (scheme base) (scheme write))
+(display (+ 1+2i 3+4i))
+(newline)
+EOF
+"$NPLC" "$TMP/p21_complex.scm" -o "$TMP/p21_complex"
+if [ "$("$TMP/p21_complex")" != "4+6i" ]; then
+  echo "FAIL: complex constant folding" >&2
+  exit 1
+fi
+
+cat > "$TMP/p21_shadow.scm" << 'EOF'
+(import (scheme base) (scheme write))
+(define (car x) (+ x 1))
+(display (car 41))
+(newline)
+EOF
+"$NPLC" --emit=mir "$TMP/p21_shadow.scm" -o "$TMP/p21_shadow.mir"
+"$NPLC" "$TMP/p21_shadow.scm" -o "$TMP/p21_shadow"
+if [ "$("$TMP/p21_shadow")" != "42" ]; then
+  echo "FAIL: top-level primitive shadowing" >&2
+  exit 1
+fi
+
+cat > "$TMP/p21_strict.scm" << 'EOF'
+(import (scheme base))
+(define (car x) x)
+EOF
+if "$NPLC" --strict-r7rs "$TMP/p21_strict.scm" -o "$TMP/p21_strict" 2>/dev/null; then
+  echo "FAIL: --strict-r7rs should reject top-level shadowing of imported binding" >&2
+  exit 1
+fi
+
+cat > "$TMP/p21_reserved.scm" << 'EOF'
+(import (scheme base))
+(define npl__Mfoo 1)
+EOF
+if "$NPLC" "$TMP/p21_reserved.scm" -o "$TMP/p21_reserved" 2>/dev/null; then
+  echo "FAIL: reserved npl__M prefix should be rejected" >&2
+  exit 1
+fi
+
 echo "PASS: P2.1 optimizations (MIR effects/cp0 + stack-slot cell elimination + inline bytevector/string/quotient/float)"

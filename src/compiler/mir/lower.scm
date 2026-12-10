@@ -7,6 +7,29 @@
 
 (define MIR-NEXT-TMP (cell 0))
 (define MIR-NEXT-JOIN (cell 0))
+(define MIR-SHADOWED-PRIMS (cell ()))
+
+(define (mir-string-member? name list)
+  (if (null? list)
+      #f
+      (if (string=? name (car list))
+          #t
+          (mir-string-member? name (cdr list)))))
+
+(define (mir-collect-defined-names forms acc)
+  (if (null? forms)
+      acc
+      (let ((form (car forms)))
+        (cond
+          ((mir-tagged? form 211)
+           (mir-collect-defined-names (cdr forms)
+             (cons (cdr (car (car (cdr form)))) acc)))
+          ((mir-tagged? form 200)
+           (mir-collect-defined-names (cdr forms)
+             (cons (cdr (car (cdr form))) acc)))
+          ((mir-tagged? form 216)
+           (mir-collect-defined-names (append-list (cdr form) (cdr forms)) acc))
+          (else (mir-collect-defined-names (cdr forms) acc))))))
 
 (define (mir-fresh-var prefix)
   (cell-set! MIR-NEXT-TMP (+ 1 (cell-get MIR-NEXT-TMP)))
@@ -25,7 +48,9 @@
 (define (mir-prim-head? head)
   (if (sym-atom? head)
       (let ((name (cdr head)))
-        (if (string=? name "apply")
+        (if (if (string=? name "apply")
+                #t
+                (mir-string-member? name (cell-get MIR-SHADOWED-PRIMS)))
             #f
             (if (primitive-row name)
                 #t
@@ -114,14 +139,8 @@
               (mir-lower-letrec-bindings (cdr bindings))))))
 
 (define (mir-lower-letrec kind bindings body cont)
-  (if cont
-      (let ((jid (mir-fresh-join))
-            (param (mir-fresh-var "_mir_r_")))
-        (mir-let-join jid param (cont (cons 100 param))
-          (mir-letrec kind (mir-lower-letrec-bindings bindings)
-            (mir-lower-body body (lambda (a) (mir-jump jid a))))))
-      (mir-letrec kind (mir-lower-letrec-bindings bindings)
-        (mir-lower-body body #f))))
+  (mir-letrec kind (mir-lower-letrec-bindings bindings)
+    (mir-lower-body body cont)))
 
 ; Lower `if` (213): tail `if` stays tail; non-tail `if` creates a join point.
 (define (mir-lower-if expr cont)
@@ -254,6 +273,7 @@
 
 (define (mir-lower-program module-id forms)
   (mir-reset-counters!)
+  (cell-set! MIR-SHADOWED-PRIMS (mir-collect-defined-names forms ()))
   (let ((parts (mir-lower-forms forms () () ())))
     (make-mir-module module-id "program"
       (car parts)

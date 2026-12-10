@@ -420,16 +420,24 @@
 ;; A registered intrinsic is emitted from its PRIMITIVE-TABLE row; any other
 ;; name is a top-level user function.
 (define (route-call nm args env)
-  (let ((row (primitive-row nm)))
-    (cond
-      ((not row)
-       (if (> (string-length (lookup-func nm)) 0)
-           (if (> (string-length (numeric-alias-primitive-name nm)) 0)
-               (emit-numeric-alias-call nm args env)
-               (if (direct-target nm (count-up args 0))
-                   (direct-call nm args env)
-                   (user-call nm args env)))
-           (unknown-call nm)))
+  (if (if (if (not (mangle-library-symbol? nm))
+              (mir-string-member? nm (cell-get MIR-SHADOWED-PRIMS))
+              #f)
+          (> (string-length (lookup-func nm)) 0)
+          #f)
+      (if (direct-target nm (count-up args 0))
+          (direct-call nm args env)
+          (user-call nm args env))
+      (let ((row (primitive-row nm)))
+        (cond
+          ((not row)
+           (if (> (string-length (lookup-func nm)) 0)
+               (if (> (string-length (numeric-alias-primitive-name nm)) 0)
+                   (emit-numeric-alias-call nm args env)
+                   (if (direct-target nm (count-up args 0))
+                       (direct-call nm args env)
+                       (user-call nm args env)))
+               (unknown-call nm)))
       ((string=? (primitive-row-kind row) "fixed")
        (let ((inlined (try-inline-fixed-primitive nm args env)))
          (if inlined
@@ -441,9 +449,9 @@
                              (primitive-row-required row) args env))
       ((string=? (primitive-row-kind row) "in-port")
        (optional-input-call (primitive-row-symbol row) args env))
-      ((string=? (primitive-row-kind row) "count")
-       (collection-call (primitive-row-symbol row) args env))
-      (else (emit-special-primitive nm row args env)))))
+          ((string=? (primitive-row-kind row) "count")
+           (collection-call (primitive-row-symbol row) args env))
+          (else (emit-special-primitive nm row args env))))))
 
 (define (emit-special-primitive nm row args env)
   (cond

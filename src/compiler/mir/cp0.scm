@@ -10,7 +10,7 @@
 (define MIR-FOLD-BOUND 1000000000)
 
 (define (mir-small-fixnum? v)
-  (if (number? v)
+  (if (if (npl_integer_p v) (not (npl_inexact_p v)) #f)
       (if (>= v (- 0 MIR-FOLD-BOUND)) (<= v MIR-FOLD-BOUND) #f)
       #f))
 
