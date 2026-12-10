@@ -171,6 +171,142 @@ if(ZLIB_FOUND)
   npl_native_meta(npl_demo_zlib external z)
 endif()
 
+# External TLS package backed by Mbed TLS 3.6 LTS (or zero-dep stub when OFF).
+if(NPL_ENABLE_TLS)
+  find_package(MbedTLS 3.6 QUIET)
+  set(_npl_tls_bundled OFF)
+  if(MbedTLS_FOUND)
+    set(_npl_tls_mbed_targets MbedTLS::mbedtls MbedTLS::mbedx509 MbedTLS::mbedcrypto)
+  else()
+    include(FetchContent)
+    set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+    set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "" FORCE)
+    set(USE_SHARED_MBEDTLS_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+    set(_saved_pic ${CMAKE_POSITION_INDEPENDENT_CODE})
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    set(_mbedtls_fetch_extra)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")
+      list(APPEND _mbedtls_fetch_extra DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    endif()
+    FetchContent_Declare(
+      mbedtls
+      URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.3/mbedtls-3.6.3.tar.bz2
+      URL_HASH SHA256=64cd73842cdc05e101172f7b437c65e7312e476206e1dbfd644433d11bc56327
+      ${_mbedtls_fetch_extra}
+    )
+    FetchContent_MakeAvailable(mbedtls)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ${_saved_pic})
+    set(_npl_tls_mbed_targets mbedtls mbedx509 mbedcrypto)
+    set(_npl_tls_bundled ON)
+  endif()
+
+  add_library(npl_tls_objects OBJECT
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/tls/native/tls.c
+  )
+  target_include_directories(npl_tls_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+  target_link_libraries(npl_tls_objects PRIVATE ${_npl_tls_mbed_targets})
+  set_target_properties(npl_tls_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+  add_library(npl_tls SHARED $<TARGET_OBJECTS:npl_tls_objects>)
+  target_link_libraries(npl_tls PRIVATE ${_npl_tls_mbed_targets})
+  if(WIN32)
+    target_link_libraries(npl_tls PRIVATE crypt32 bcrypt npl_runtime_shared)
+    target_link_options(npl_tls PRIVATE -Wl,--export-all-symbols)
+  else()
+    target_link_libraries(npl_tls PRIVATE pthread)
+  endif()
+  set_target_properties(npl_tls PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_tls
+    LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+
+  if(_npl_tls_bundled)
+    add_library(npl_tls_raw_static STATIC $<TARGET_OBJECTS:npl_tls_objects>)
+    set(_npl_tls_archive ${NPL_NATIVE_DIR}/libnpl_tls${CMAKE_STATIC_LIBRARY_SUFFIX})
+    set(_npl_tls_merge_targets npl_tls_raw_static mbedtls mbedx509 mbedcrypto)
+    if(TARGET everest)
+      list(APPEND _npl_tls_merge_targets everest)
+    endif()
+    if(TARGET p256m)
+      list(APPEND _npl_tls_merge_targets p256m)
+    endif()
+    set(_npl_tls_merge_libs "")
+    foreach(_t IN LISTS _npl_tls_merge_targets)
+      list(APPEND _npl_tls_merge_libs "$<TARGET_FILE:${_t}>")
+    endforeach()
+    add_custom_command(
+      OUTPUT ${_npl_tls_archive}
+      DEPENDS ${_npl_tls_merge_targets}
+      COMMAND ${CMAKE_COMMAND}
+        -DOUT=${_npl_tls_archive}
+        -DAR=${CMAKE_AR}
+        -DAPPLE=$<BOOL:${APPLE}>
+        "-DLIBS=${_npl_tls_merge_libs}"
+        -P ${CMAKE_SOURCE_DIR}/cmake/MergeArchives.cmake
+      COMMENT "Bundling self-contained libnpl_tls.a (Mbed TLS 3.6)"
+      VERBATIM
+    )
+    add_custom_target(npl_tls_static ALL DEPENDS ${_npl_tls_archive})
+    install(TARGETS npl_tls
+      RUNTIME DESTINATION bin
+      LIBRARY DESTINATION lib/npl/native)
+    install(FILES ${_npl_tls_archive} DESTINATION lib/npl/native)
+    if(WIN32)
+      npl_native_meta(npl_tls external crypt32 bcrypt)
+    else()
+      npl_native_meta(npl_tls external)
+    endif()
+  else()
+    add_library(npl_tls_static STATIC $<TARGET_OBJECTS:npl_tls_objects>)
+    target_link_libraries(npl_tls_static PUBLIC ${_npl_tls_mbed_targets})
+    set_target_properties(npl_tls_static PROPERTIES
+      PREFIX "lib"
+      OUTPUT_NAME npl_tls
+      ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+    install(TARGETS npl_tls npl_tls_static
+      RUNTIME DESTINATION bin
+      ARCHIVE DESTINATION lib/npl/native
+      LIBRARY DESTINATION lib/npl/native)
+    if(WIN32)
+      npl_native_meta(npl_tls external mbedtls mbedx509 mbedcrypto crypt32 bcrypt)
+    else()
+      npl_native_meta(npl_tls external mbedtls mbedx509 mbedcrypto)
+    endif()
+  endif()
+else()
+  add_library(npl_tls_objects OBJECT
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/tls/native/tls_stub.c
+  )
+  target_include_directories(npl_tls_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+  set_target_properties(npl_tls_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+  add_library(npl_tls_static STATIC $<TARGET_OBJECTS:npl_tls_objects>)
+  set_target_properties(npl_tls_static PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_tls
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+  add_library(npl_tls SHARED $<TARGET_OBJECTS:npl_tls_objects>)
+  set_target_properties(npl_tls PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_tls
+    LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+  if(WIN32)
+    target_link_libraries(npl_tls PRIVATE npl_runtime_shared)
+    target_link_options(npl_tls PRIVATE -Wl,--export-all-symbols)
+  endif()
+  install(TARGETS npl_tls npl_tls_static
+    RUNTIME DESTINATION bin
+    ARCHIVE DESTINATION lib/npl/native
+    LIBRARY DESTINATION lib/npl/native)
+  npl_native_meta(npl_tls external)
+endif()
+
 file(APPEND ${NPL_NATIVE_DIR}/native.meta ")\n")
 
 # nplc reads these beside libnpl_runtime.a.

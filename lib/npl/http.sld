@@ -14,6 +14,7 @@
           http-response-status http-response-reason
           http-response-headers http-response-body
           http-header-ref http-header-set
+          current-http-tls-config
           http-request http-get http-post
           http-server? http-server-port
           http-server-start http-server-stop http-serve)
@@ -22,6 +23,7 @@
           (scheme case-lambda)
           (npl atomic)
           (npl net)
+          (npl tls)
           (npl uri)
           (npl thread virtual))
   (begin
@@ -145,6 +147,43 @@
             ((char=? (string-ref s i) ch) i)
             (else (loop (+ i 1)))))))
 
+    ;; Optional <tls-config> parameter for HTTPS client requests.
+    ;; When #f (default), uses (default-tls-config) with system root CAs.
+    (define current-http-tls-config (make-parameter #f))
+
+    ;; ---- Transport Dispatch (TCP or TLS) ----
+
+    (define (conn-read sock max-bytes)
+      (if (tls-socket? sock)
+          (tls-read sock max-bytes)
+          (socket-read sock max-bytes)))
+
+    (define (conn-read-exact sock n)
+      (if (tls-socket? sock)
+          (tls-read-exact sock n)
+          (socket-read-exact sock n)))
+
+    (define conn-read-line
+      (case-lambda
+        ((sock)
+         (if (tls-socket? sock)
+             (tls-read-line sock)
+             (socket-read-line sock)))
+        ((sock max-len)
+         (if (tls-socket? sock)
+             (tls-read-line sock max-len)
+             (socket-read-line sock max-len)))))
+
+    (define (conn-write-all sock data)
+      (if (tls-socket? sock)
+          (tls-write-all sock data)
+          (socket-write-all sock data)))
+
+    (define (conn-close sock)
+      (if (tls-socket? sock)
+          (tls-close sock)
+          (socket-close sock)))
+
     ;; ---- Wire Framing (Headers, Content-Length, Chunked) ----
 
     (define MAX-HEADERS 128)
@@ -171,7 +210,7 @@
       (let loop ((acc '()) (count 0))
         (when (> count MAX-HEADERS)
           (error "http: too many headers" count))
-        (let ((line (socket-read-line sock 16384)))
+        (let ((line (conn-read-line sock 16384)))
           (cond
             ((eof-object? line)
              (error "http: unexpected EOF before header terminator"))
@@ -195,7 +234,7 @@
     (define (read-chunked-body sock)
       (let ((out (open-output-bytevector)))
         (let loop ((total 0))
-          (let ((line (socket-read-line sock)))
+          (let ((line (conn-read-line sock)))
             (when (eof-object? line)
               (error "http: unexpected EOF in chunked body"))
             (let* ((semi (index-of-char line #\; 0))
@@ -210,7 +249,7 @@
                   ;; section is bounded like the header section: an endless
                   ;; run of trailer lines must not hold the connection open.
                   (let drain ((trailers 0))
-                    (let ((t (socket-read-line sock 16384)))
+                    (let ((t (conn-read-line sock 16384)))
                       (when (eof-object? t)
                         (error "http: unexpected EOF in chunked trailer"))
                       (cond
@@ -218,11 +257,11 @@
                         ((>= trailers MAX-HEADERS)
                          (error "http: too many chunked trailers" trailers))
                         (else (drain (+ trailers 1))))))
-                  (let ((chunk (socket-read-exact sock size)))
+                  (let ((chunk (conn-read-exact sock size)))
                     (when (eof-object? chunk)
                       (error "http: unexpected EOF in chunk data"))
                     (write-bytevector chunk out)
-                    (let ((sep (socket-read-line sock)))
+                    (let ((sep (conn-read-line sock)))
                       (unless (and (string? sep) (string=? sep ""))
                         (error "http: expected CRLF after chunk data")))
                     (loop (+ total size)))))))))
@@ -230,7 +269,7 @@
     (define (read-until-eof sock)
       (let ((out (open-output-bytevector)))
         (let loop ((total 0))
-          (let ((chunk (socket-read sock 8192)))
+          (let ((chunk (conn-read sock 8192)))
             (if (eof-object? chunk)
                 (get-output-bytevector out)
                 (let ((n (bytevector-length chunk)))
@@ -268,7 +307,7 @@
                (error "http: invalid or oversized Content-Length" cl))
              (if (= n 0)
                  #u8()
-                 (let ((body (socket-read-exact sock n)))
+                 (let ((body (conn-read-exact sock n)))
                    (when (eof-object? body)
                      (error "http: unexpected EOF reading Content-Length body" n))
                    body))))
@@ -381,28 +420,28 @@
         (let ((hdr-bv (string->utf8 (get-output-string out))))
           (cond
             (suppress-body?
-             (socket-write-all sock hdr-bv))
+             (conn-write-all sock hdr-bv))
             (chunked?
-             (socket-write-all sock hdr-bv)
+             (conn-write-all sock hdr-bv)
              (when (> blen 0)
-               (socket-write-all
+               (conn-write-all
                  sock
                  (string-append (number->string blen 16) "\r\n"))
-               (socket-write-all sock body-bv)
-               (socket-write-all sock "\r\n"))
-             (socket-write-all sock "0\r\n\r\n"))
+               (conn-write-all sock body-bv)
+               (conn-write-all sock "\r\n"))
+             (conn-write-all sock "0\r\n\r\n"))
             ((= blen 0)
-             (socket-write-all sock hdr-bv))
+             (conn-write-all sock hdr-bv))
             ((<= blen 65536)
              ;; Coalesce headers + body into one send() syscall
              (let* ((hlen (bytevector-length hdr-bv))
                     (pkt (make-bytevector (+ hlen blen))))
                (bytevector-copy! pkt 0 hdr-bv 0 hlen)
                (bytevector-copy! pkt hlen body-bv 0 blen)
-               (socket-write-all sock pkt)))
+               (conn-write-all sock pkt)))
             (else
-             (socket-write-all sock hdr-bv)
-             (socket-write-all sock body-bv))))))
+             (conn-write-all sock hdr-bv)
+             (conn-write-all sock body-bv))))))
 
     ;; ---- HTTP/1.1 Client ----
 
@@ -437,15 +476,18 @@
     (define (send-once method url-str headers body)
       (let* ((u (if (uri? url-str) url-str (string->uri url-str)))
              (scheme (uri-scheme u)))
-        (unless (or (not scheme) (ci-string=? scheme "http"))
-          (error "http: unsupported URI scheme (TLS/https not yet supported)" scheme))
+        (unless (or (not scheme)
+                    (ci-string=? scheme "http")
+                    (ci-string=? scheme "https"))
+          (error "http: unsupported URI scheme" scheme))
         (unless (and (string? (uri-host u))
                      (> (string-length (uri-host u)) 0))
           (error "http: URI has no host" url-str))
         (assert-http-token method "http")
         (assert-request-target (uri-request-target u) "http")
-        (let* ((host (uri-host u))
-               (port (or (uri-port u) 80))
+        (let* ((https? (and scheme (ci-string=? scheme "https")))
+               (host (uri-host u))
+               (port (or (uri-port u) (if https? 443 80)))
                (target (uri-request-target u))
                (host-fmt (if (index-of-char host #\: 0)
                              (string-append "[" host "]")
@@ -459,7 +501,11 @@
                (hdrs1 (if (http-header-ref hdrs0 "connection")
                           hdrs0
                           (http-header-set hdrs0 "Connection" "close")))
-               (sock (tcp-connect host port)))
+               (sock (if https?
+                         (tls-connect host port
+                                      (or (current-http-tls-config)
+                                          (default-tls-config)))
+                         (tcp-connect host port))))
           (dynamic-wind
             (lambda () (values))
             (lambda ()
@@ -471,7 +517,7 @@
                 #f)
               ;; Skip 1xx informational responses (except 101 which is unsupported)
               (let read-resp ()
-                (let ((status-line (socket-read-line sock)))
+                (let ((status-line (conn-read-line sock)))
                   (when (eof-object? status-line)
                     (error "http: server closed connection without response"))
                   (call-with-values
@@ -490,7 +536,7 @@
                                                  #u8()
                                                  (read-body sock resp-hdrs #t))))
                              (%make-http-response status reason resp-hdrs resp-body))))))))))
-            (lambda () (socket-close sock))))))
+            (lambda () (conn-close sock))))))
 
     (define (redirect-status? code)
       (or (= code 301) (= code 302) (= code 303) (= code 307) (= code 308)))
@@ -498,12 +544,16 @@
     ;; Host and scheme are case-insensitive (RFC 3986 §3.1, §3.2.2), so
     ;; `http://Example.COM` and `http://example.com` are one origin; treating
     ;; them as different stripped credentials from a request that stayed put.
+    (define (scheme-default-port scheme)
+      (if (and scheme (ci-string=? scheme "https")) 443 80))
+
     (define (same-origin? u1 u2)
       (let ((s1 (uri-scheme u1)) (s2 (uri-scheme u2))
             (h1 (uri-host u1)) (h2 (uri-host u2)))
         (and (or (and (not s1) (not s2)) (and s1 s2 (ci-string=? s1 s2)))
              (or (and (not h1) (not h2)) (and h1 h2 (ci-string=? h1 h2)))
-             (equal? (or (uri-port u1) 80) (or (uri-port u2) 80)))))
+             (equal? (or (uri-port u1) (scheme-default-port s1))
+                     (or (uri-port u2) (scheme-default-port s2))))))
 
     (define http-request
       (case-lambda
