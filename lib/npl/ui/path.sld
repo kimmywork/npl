@@ -35,7 +35,8 @@
     (define (path-reset! p)
       (path-len-set! p 0))
 
-    (define (path-bytes p) (path-buf p))
+    ;; Only the used prefix; the backing buffer keeps spare capacity.
+    (define (path-bytes p) (bytevector-copy (path-buf p) 0 (path-len p)))
     (define (path-length p) (path-len p))
 
     (define (path-ensure! p extra)

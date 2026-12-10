@@ -88,7 +88,7 @@
 8. **OKLCH 种子主题（C1）**：`make-theme-from-seed` 在 OKLCH 空间从单一 accent 派生 accent-fg/hover/active/subtle/focus-ring 与 5 级表面色，自动把 accent-fg-on-accent clamp 到 WCAG AA >= 4.5:1；新增 `extend-theme`、`theme-contrast`，`with-theme` 局部生效；`window-size-signal` 随窗口逻辑尺寸更新。
 9. **`(tw ...)` 宏（C2）**：`lib/npl/ui/tw.sld` 用 procedural transformer 在展开期把 `'flex-row 'items-center 'gap-2 'px-3 'h-8 'bg-elevated 'border-default 'rounded-md 'shadow-sm` 等 token 编译成 props 列表；主题色/圆角生成 `(lambda () (tw-token '…))` 保持响应式；未知 token 触发 `syntax-error`。支持 margin/padding/gap 的 4px 刻度、flex、尺寸、颜色、边框、阴影、字体、clip/cursor。
 10. **`(canvas ...)` Painter（C3）**：`lib/npl/ui/canvas.sld` 提供 quad/circle/line/icon/path/text/shader + clip/transform/opacity/save/restore；绘制命令进入 C retained custom display list，paint 函数在 dry 模式跟踪 signal 依赖并自动标脏；局部坐标 pointer/wheel/key 回调。image 与原生光标协议仍待补。
-11. **示例**：`examples/ui/theme_lab.scm`（种子切换/对比度）、`tw_gallery.scm`（宏生成的卡片）、`canvas_paint.scm`（可交互画板）、`liquid_glass.scm`（拖拽玻璃）。
+11. **示例**：`examples/ui/theme_lab.scm`（种子切换/对比度）、`tw_gallery.scm`（宏生成的卡片）、`canvas_paint.scm`（可交互画板）、`vector_playground.scm`（Lucide 图标 + Path 填充/描边动画）、`liquid_glass.scm`（拖拽玻璃）。
 12. **未完成**：原生光标协议（default/pointer/text/resize/crosshair 的 macOS/Win32/Linux 实现与 hover 自动同步）、`(canvas ...)` 的 image 纹理、组件库 glass/tw 便捷类、材质参数场景声明式 API。
 
 ---
