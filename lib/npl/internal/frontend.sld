@@ -13,6 +13,7 @@
           (rename core-body-expression frontend-core-body-expression)
           frontend-bytevector-items->runtime
           frontend-set-native-hook!
+          frontend-set-strict-r7rs!
           frontend-set-c-primitive-hook!
           frontend-numeric-alias-suffixes
           (rename primitive-row frontend-primitive-row)
@@ -47,6 +48,7 @@
   (include "../../../src/compiler/frontend/c-functions.scm")
   (include "../../../src/compiler/frontend/native-packages.scm")
   (include "../../../src/compiler/frontend/numeric-aliases.scm")
+  (include "../../../src/compiler/frontend/mangle.scm")
   (include "../../../src/compiler/frontend/library.scm")
   (include "../../../src/compiler/frontend/platform.scm")
   (include "../../../src/compiler/frontend/library-definitions.scm")
@@ -69,6 +71,9 @@
     ; See src/compiler/frontend/library-definitions.scm.
     (define (frontend-set-native-hook! hook)
       (cell-set! LIBRARY-NATIVE-HOOK hook))
+
+    (define (frontend-set-strict-r7rs! flag)
+      (library-set-strict-r7rs! flag))
 
     (define (frontend-set-c-primitive-hook! hook)
       (cell-set! C-PRIMITIVE-HOOK hook))
@@ -115,7 +120,7 @@
       (vector-set! session 14 (cell-get LIBRARY-REGISTRY))
       (vector-set! session 15 (cell-get LIBRARY-OUTPUT))
       (vector-set! session 16 (cell-get LIBRARY-PRIMITIVE-MACROS))
-      (vector-set! session 17 (cell-get LIBRARY-NEXT-ID))
+      (vector-set! session 17 (cell-get LIBRARY-STRICT-R7RS))
       (vector-set! session 18 (cell-get TRANSCRIPTION-ALIASES))
       (vector-set! session 19 (cell-get TRANSCRIPTION-MACRO-ALIASES))
       (vector-set! session 20 (cell-get PHASE-VALUE-ENV))
@@ -146,7 +151,7 @@
       (cell-set! LIBRARY-REGISTRY (vector-ref session 14))
       (cell-set! LIBRARY-OUTPUT (vector-ref session 15))
       (cell-set! LIBRARY-PRIMITIVE-MACROS (vector-ref session 16))
-      (cell-set! LIBRARY-NEXT-ID (vector-ref session 17))
+      (cell-set! LIBRARY-STRICT-R7RS (vector-ref session 17))
       (cell-set! TRANSCRIPTION-ALIASES (vector-ref session 18))
       (cell-set! TRANSCRIPTION-MACRO-ALIASES (vector-ref session 19))
       (cell-set! PHASE-VALUE-ENV (vector-ref session 20))
@@ -165,7 +170,7 @@
     (define (frontend-blank-session)
       (vector FRONTEND-SESSION-TAG () ()
               () () 0 () 0 () 1000000000 0 0
-              "" () () () () 0 () ()
+              "" () () () () #f () ()
               () () () () "" ()
               () () () 0 ()))
 
@@ -240,7 +245,7 @@
       (cell-set! LIBRARY-REGISTRY ())
       (cell-set! LIBRARY-STANDARD-INDEX ())
       (cell-set! LIBRARY-OUTPUT ())
-      (cell-set! LIBRARY-NEXT-ID 0))
+      (cell-set! LIBRARY-STRICT-R7RS #f))
 
     (define (make-frontend-session)
       (let ((previous (frontend-current-state))

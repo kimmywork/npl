@@ -29,6 +29,7 @@
   "frontend/c-functions.scm"
   "frontend/native-packages.scm"
   "frontend/numeric-aliases.scm"
+  "frontend/mangle.scm"
   "frontend/library.scm"
   "frontend/platform.scm"
   "frontend/library-definitions.scm"

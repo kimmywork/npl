@@ -189,7 +189,7 @@ reject_import() {
     name=$1
     message=${2:-conflicting imported binding}
     set +e
-    "$WORK/compiler" --emit-qbe --stdlib-root "$ROOT/lib" \
+    "$WORK/compiler" --emit-qbe --strict-r7rs --stdlib-root "$ROOT/lib" \
         "$TESTS/imports/$name.scm" > "$WORK/import-$name.out" 2>&1
     rc=$?
     set -e
@@ -437,7 +437,7 @@ DIRECT="$TESTS/direct-calls"
 NPL_DIRECT_REPORT=1 "$WORK/compiler" --emit-qbe --stdlib-root "$ROOT/lib" \
     "$DIRECT/probe.scm" > "$WORK/direct-report.ssa" \
     2> "$WORK/direct-report.txt"
-grep -v '_npl_lib_\|total' "$WORK/direct-report.txt" |
+grep -v 'npl__M\|total' "$WORK/direct-report.txt" |
     cmp - "$DIRECT/expected.txt"
 emit "$WORK/compiler" "$DIRECT/probe.scm" "$WORK/direct-plain.ssa"
 cmp "$WORK/direct-report.ssa" "$WORK/direct-plain.ssa"

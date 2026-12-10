@@ -37,7 +37,7 @@
 ; variable's global slot before emitting any form; otherwise such a call,
 ; whose callee is still unknown, is rejected as an unknown builtin. The slot
 ; and its initializer are still emitted with the definition itself.
-(define (global-slot nm) (string-append "$gv_" (sanitize nm 0 "")))
+(define (global-slot nm) (string-append "$gv_" (mangle-backend-ident nm)))
 
 (define (variable-name e) (cdr (car (cdr e))))
 
@@ -401,15 +401,32 @@
   (cell-set! LAMBDA-BUF ())
   (cell-set! FUNC-BUF ()))
 
+(define (print-global-roots-items slots first)
+  (if (null? slots)
+      0
+      (begin
+        (if first 0 (display ", "))
+        (display "l ")
+        (display (car slots))
+        (print-global-roots-items (cdr slots) #f))))
+
+(define (print-global-roots-table slots)
+  (if (null? slots)
+      0
+      (begin
+        (display "data $npl_global_roots_table = { ")
+        (print-global-roots-items slots #t)
+        (display " }")
+        (newline))))
+
 (define (print-global-roots slots)
   (if (null? slots)
       0
       (begin
-        (display "call $npl_gc_root(l ")
-        (display (car slots))
+        (display "call $npl_gc_register_roots_slice(l $npl_global_roots_table, l ")
+        (display (count-up slots 0))
         (display ")")
-        (newline)
-        (print-global-roots (cdr slots)))))
+        (newline))))
 
 ; Static symbol boxes join the runtime intern table before any code runs, so
 ; quoted symbols are eq? to symbols made by read and string->symbol.
@@ -444,20 +461,22 @@
   ; can be emitted.
   (emit-primitive-wrappers (rev (cell-get PRIMITIVE-VALUES)))
   (flush-code-buffers)
-  (display "function l $npl_global_inits() {")
-  (newline)
-  (display "@start")
-  (newline)
-  (print-static-symbols (rev (cell-get SYMS)))
-  (print-static-keywords (rev (cell-get KEYWORDS)))
-  (print-global-roots (rev (cell-get GLOBAL-ROOTS)))
+  (let ((roots (rev (cell-get GLOBAL-ROOTS))))
+    (print-global-roots-table roots)
+    (display "function l $npl_global_inits() {")
+    (newline)
+    (display "@start")
+    (newline)
+    (print-static-symbols (rev (cell-get SYMS)))
+    (print-static-keywords (rev (cell-get KEYWORDS)))
+    (print-global-roots roots)
   (if (= (cell-get HAS-INIT) 7)
       (print-lines (rev (cell-get INIT-BUF)))
       0)
-  (display "ret 2")
-  (newline)
-  (display "}")
-  (newline))
+    (display "ret 2")
+    (newline)
+    (display "}")
+    (newline)))
 
 (define (print-lines xs)
   (if (null? xs)

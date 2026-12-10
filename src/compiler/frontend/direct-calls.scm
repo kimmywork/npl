@@ -268,7 +268,7 @@
     (if callee callee (direct-first-unsafe (direct-tails entry)))))
 
 (define (direct-callee-reason callee)
-  (if (direct-prefix? "_npl_lib_" (direct-name callee))
+  (if (mangle-library-symbol? (direct-name callee))
       "library-call"
       "calls-unsafe"))
 

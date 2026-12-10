@@ -31,6 +31,7 @@ Options:
   -L DIR, -LDIR     search DIR for -l libraries
   --native=MODE     native packages: static (default) or shared
                     (env NPL_NATIVE_LINK)
+  --strict-r7rs     reject cross-library import/define shadowing
   -h, --help        show this help
   --version         show the NPL release version
 ")
@@ -53,11 +54,12 @@ Options:
 ; Internal (--native-packages-file PATH): the SSA child run records the
 ; native-package declarations of the expanded program.
 (define DRIVER-PACKAGES 11)
+(define DRIVER-STRICT-R7RS 12)
 
 ; DRIVER-NATIVE is #f until --native is seen or the environment supplies the
 ; mode; a literal default would hide NPL_NATIVE_LINK.
 (define (driver-config)
-  (vector "exe" #f #f #f #f #f #f #f () #f #f #f))
+  (vector "exe" #f #f #f #f #f #f #f () #f #f #f #f))
 (define (driver-get config slot) (vector-ref config slot))
 (define (driver-set! config slot value) (vector-set! config slot value))
 
@@ -189,6 +191,9 @@ Options:
           ((string=? argument "--native")
            (driver-set-native-mode! config (driver-value argument rest))
            (driver-parse! config (cdr rest)))
+          ((string=? argument "--strict-r7rs")
+           (driver-set! config DRIVER-STRICT-R7RS #t)
+           (driver-parse! config rest))
           ((driver-link-option? argument)
            (driver-parse! config (driver-add-link! config argument rest)))
           ((if (driver-prefix? "-" argument)
@@ -305,6 +310,10 @@ Options:
 ; SSA. A failed child therefore needs no output relay, and a large partial
 ; SSA file can never bury the diagnostic.
 (define (driver-emit-ssa config ssa stubs packages)
+  (let ((tail (if (driver-get config DRIVER-STRICT-R7RS)
+                  (cons "--strict-r7rs"
+                        (cons (driver-get config DRIVER-SOURCE) ()))
+                  (cons (driver-get config DRIVER-SOURCE) ()))))
   (let ((status
           (run-process
             (cons (driver-self)
@@ -316,13 +325,11 @@ Options:
                         (cons "--c-stubs-file"
                           (cons stubs
                             (cons "--native-packages-file"
-                              (cons packages
-                                (cons (driver-get config DRIVER-SOURCE)
-                                      ())))))))))))
+                              (cons packages tail))))))))))
             ssa)))
     (if (= status 0)
         0
-        (driver-stage-failure "compile" status))))
+        (driver-stage-failure "compile" status)))))
 
 (define (driver-compile-stubs config stubs object)
   (let ((status
@@ -752,6 +759,7 @@ Options:
 (define (driver-emit-ssa-in-process config)
   (library-set-standard-root! (driver-stdlib config))
   (native-package-set-link-mode! (driver-native-mode config))
+  (library-set-strict-r7rs! (driver-get config DRIVER-STRICT-R7RS))
   (emit-program (driver-get config DRIVER-SOURCE))
   (driver-write-requested-stubs config)
   (driver-write-requested-native-packages config))

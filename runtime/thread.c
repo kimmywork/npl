@@ -384,6 +384,26 @@ void npl_gc_root(NplVal *root)
     context->roots[context->root_count++] = root;
 }
 
+void npl_gc_register_roots_slice(NplVal *const *roots, int64_t count)
+{
+    if (!roots || count <= 0) return;
+    NplThreadContext *context = CTX;
+    int64_t needed = (int64_t)context->root_count + count;
+    if (needed > (int64_t)context->root_capacity) {
+        int64_t capacity = context->root_capacity ? (int64_t)context->root_capacity
+                                                  : NPL_ROOTS_INITIAL;
+        while (capacity < needed) capacity *= 2;
+        NplVal **grown = (NplVal **)realloc(
+            context->roots, (size_t)capacity * sizeof(NplVal *));
+        if (!grown) npl_runtime_oom_internal();
+        context->roots = grown;
+        context->root_capacity = (int)capacity;
+    }
+    for (int64_t i = 0; i < count; i++) {
+        context->roots[context->root_count++] = roots[i];
+    }
+}
+
 /* Primitive-error unwinding (trampoline.c) drops roots registered by the C
  * frames it discards; roots are registered and released in LIFO order. */
 int npl_gc_root_count_internal(void) { return CTX->root_count; }

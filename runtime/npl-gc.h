@@ -83,6 +83,9 @@ int npl_thread_cancel_pending(void);
 /* Register a GC root (global variable, stack slot, etc.) */
 void npl_gc_root(NplVal *root);
 
+/* Register a static slice of global GC root pointers in one call. */
+void npl_gc_register_roots_slice(NplVal *const *roots, int64_t count);
+
 /* Unregister a GC root */
 void npl_gc_unroot(NplVal *root);
 

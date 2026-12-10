@@ -97,10 +97,10 @@
 ; QBE symbol of a top-level procedure. The prefix keeps program names off C
 ; symbols (main, which nplc generates, and libc's free, read, ...); sanitize
 ; escapes every _, so no sanitized name starts with _npl_.
-(define (function-symbol nm) (string-append "_npl_fn_" (sanitize nm 0 "")))
+(define (function-symbol nm) (string-append "_npl_fn_" (mangle-backend-ident nm)))
 ; Its direct entry (frontend/direct-calls.scm), when it is direct-safe.
 (define (direct-function-symbol nm)
-  (string-append "_npl_dfn_" (sanitize nm 0 "")))
+  (string-append "_npl_dfn_" (mangle-backend-ident nm)))
 
 ; registry stores the BARE symbol; callers prepend '$' themselves
 (define (register-func nm arity)
