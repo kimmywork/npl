@@ -1,0 +1,260 @@
+/* Read-only Debug Descriptor registry and logical Scheme stack trace
+ * (P2.3 Debugger M1).
+ *
+ * Each compiled program or module emits a static read-only table of
+ * NplDebugDesc entries (mapping $_npl_fn_* and $_npl_dfn_* addresses to
+ * human-readable Scheme names) and registers the slice once during module
+ * initialization. Normal calls pay zero runtime overhead.
+ *
+ * On uncaught exceptions (or explicit npl_debug_backtrace calls), we unwind:
+ *   1. Native direct-style frames via the frame-pointer chain (bounded by
+ *      the thread's stack_bottom, since both QBE and the runtime preserve
+ *      frame pointers).
+ *   2. Trampoline / CPS frames via CTX->tail_context. */
+
+#include "npl.h"
+#include "thread.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct NplDebugDesc {
+    uintptr_t cps_addr;
+    uintptr_t direct_addr;
+    const char *display_name;
+    const char *module_name;
+} NplDebugDesc;
+
+typedef struct NplDebugSlice {
+    const NplDebugDesc *descs;
+    size_t count;
+} NplDebugSlice;
+
+enum {
+    NPL_DEBUG_MAX_SLICES = 512,
+    NPL_DEBUG_MAX_FRAMES = 64,
+    NPL_DEBUG_PC_WINDOW  = 65536
+};
+
+static NplDebugSlice g_slices[NPL_DEBUG_MAX_SLICES];
+static size_t g_slice_count = 0;
+
+typedef struct NplResolvedFrame {
+    const char *name;
+    int is_direct;
+} NplResolvedFrame;
+
+static NPL_TLS NplResolvedFrame g_captured_frames[NPL_DEBUG_MAX_FRAMES];
+static NPL_TLS size_t g_captured_count = 0;
+
+void npl_debug_register_descriptors(const void *descs_ptr, int64_t count)
+{
+    if (!descs_ptr || count <= 0) return;
+    const NplDebugDesc *descs = (const NplDebugDesc *)descs_ptr;
+    for (size_t i = 0; i < g_slice_count; i++) {
+        if (g_slices[i].descs == descs) return;
+    }
+    if (g_slice_count < NPL_DEBUG_MAX_SLICES) {
+        g_slices[g_slice_count].descs = descs;
+        g_slices[g_slice_count].count = (size_t)count;
+        g_slice_count++;
+    }
+}
+
+/* Lower bound of libnpl_runtime code addresses in the current image so that
+ * runtime C frames linked immediately after the last compiled Scheme function
+ * cannot falsely fall within NPL_DEBUG_PC_WINDOW of that Scheme function. */
+static uintptr_t fn_addr_bits(const void *slot)
+{
+    uintptr_t bits = 0;
+    memcpy(&bits, slot, sizeof(bits));
+    return bits;
+}
+
+static uintptr_t runtime_code_floor(void)
+{
+    void (*f0)(const void *, int64_t) = &npl_debug_register_descriptors;
+    void (*f1)(NplVal) = &npl_report_error_object;
+    void (*f2)(NplVal, NplVal, int64_t) = &npl_raise;
+    NplVal (*f3)(NplGenericFunction, NplVal, int64_t, NplVal *) = &npl_trampoline;
+    NplVal (*f4)(NplVal) = &npl_car;
+    NplVal (*f5)(NplVal, int64_t, NplVal *) = &npl_apply;
+    void (*f6)(void) = &npl_safepoint_poll;
+    uintptr_t addrs[] = {
+        fn_addr_bits(&f0),
+        fn_addr_bits(&f1),
+        fn_addr_bits(&f2),
+        fn_addr_bits(&f3),
+        fn_addr_bits(&f4),
+        fn_addr_bits(&f5),
+        fn_addr_bits(&f6)
+    };
+    uintptr_t lo = addrs[0];
+    for (size_t i = 1; i < sizeof(addrs) / sizeof(addrs[0]); i++) {
+        if (addrs[i] && addrs[i] < lo) lo = addrs[i];
+    }
+    return lo;
+}
+
+static const NplDebugDesc *lookup_pc(uintptr_t pc, int *is_direct_out)
+{
+    const NplDebugDesc *best = NULL;
+    uintptr_t best_dist = NPL_DEBUG_PC_WINDOW;
+    int best_direct = 0;
+    uintptr_t rt_floor = runtime_code_floor();
+
+    for (size_t s = 0; s < g_slice_count; s++) {
+        const NplDebugDesc *arr = g_slices[s].descs;
+        size_t n = g_slices[s].count;
+        for (size_t i = 0; i < n; i++) {
+            uintptr_t daddr = arr[i].direct_addr;
+            if (daddr && pc >= daddr) {
+                if (!(daddr < rt_floor && pc >= rt_floor)) {
+                    uintptr_t dist = pc - daddr;
+                    if (dist < best_dist) {
+                        best_dist = dist;
+                        best = &arr[i];
+                        best_direct = 1;
+                    }
+                }
+            }
+            uintptr_t caddr = arr[i].cps_addr;
+            if (caddr && pc >= caddr) {
+                if (!(caddr < rt_floor && pc >= rt_floor)) {
+                    uintptr_t dist = pc - caddr;
+                    if (dist < best_dist) {
+                        best_dist = dist;
+                        best = &arr[i];
+                        best_direct = 0;
+                    }
+                }
+            }
+        }
+    }
+    if (is_direct_out) *is_direct_out = best_direct;
+    return best;
+}
+
+static const NplDebugDesc *lookup_exact_cps(uintptr_t fn_addr)
+{
+    if (!fn_addr) return NULL;
+    for (size_t s = 0; s < g_slice_count; s++) {
+        const NplDebugDesc *arr = g_slices[s].descs;
+        size_t n = g_slices[s].count;
+        for (size_t i = 0; i < n; i++) {
+            if (arr[i].cps_addr == fn_addr) return &arr[i];
+        }
+    }
+    return NULL;
+}
+
+static size_t collect_frames(NplResolvedFrame *out, size_t max_frames)
+{
+    size_t count = 0;
+    if (g_slice_count == 0 || max_frames == 0) return 0;
+
+    /* 1. Walk native frame-pointer chain up to stack_bottom. */
+    uintptr_t stack_bottom = npl_gc_stack_bottom_internal();
+    void **fp = (void **)__builtin_frame_address(0);
+    for (int step = 0; step < 256 && fp && count < max_frames; step++) {
+        uintptr_t fp_addr = (uintptr_t)fp;
+        if ((fp_addr & (sizeof(void *) - 1)) != 0) break;
+        if (stack_bottom && fp_addr >= stack_bottom) break;
+        void **next_fp = (void **)fp[0];
+        uintptr_t ret_pc = (uintptr_t)fp[1];
+        if (ret_pc) {
+            int is_direct = 0;
+            const NplDebugDesc *desc = lookup_pc(ret_pc, &is_direct);
+            if (desc && desc->display_name) {
+                if (count == 0 || out[count - 1].name != desc->display_name) {
+                    out[count].name = desc->display_name;
+                    out[count].is_direct = is_direct;
+                    count++;
+                }
+            }
+        }
+        uintptr_t next_addr = (uintptr_t)next_fp;
+        if (!next_fp || next_addr <= fp_addr || (next_addr - fp_addr) > (1u << 20))
+            break;
+        fp = next_fp;
+    }
+
+    /* 2. Append trampoline CPS frames if not already captured. */
+    NplThreadContext *ctx = npl_current_context();
+    NplTailContext *tc = ctx ? ctx->tail_context : NULL;
+    for (; tc && count < max_frames; tc = tc->previous) {
+        uintptr_t fn_addr = (uintptr_t)tc->function;
+        const NplDebugDesc *desc = lookup_exact_cps(fn_addr);
+        if (desc && desc->display_name) {
+            int seen = 0;
+            for (size_t j = 0; j < count; j++) {
+                if (out[j].name == desc->display_name) {
+                    seen = 1;
+                    break;
+                }
+            }
+            if (!seen) {
+                out[count].name = desc->display_name;
+                out[count].is_direct = 0;
+                count++;
+            }
+        }
+    }
+    return count;
+}
+
+void npl_debug_capture_backtrace(void)
+{
+    if (g_slice_count == 0) {
+        g_captured_count = 0;
+        return;
+    }
+    g_captured_count = collect_frames(g_captured_frames, NPL_DEBUG_MAX_FRAMES);
+}
+
+void npl_debug_print_backtrace(FILE *out)
+{
+    if (!out) out = stderr;
+    const char *env = getenv("NPL_BACKTRACE");
+    if (env && strcmp(env, "0") == 0) {
+        g_captured_count = 0;
+        return;
+    }
+
+    NplResolvedFrame frames[NPL_DEBUG_MAX_FRAMES];
+    size_t n = 0;
+    if (g_captured_count > 0) {
+        n = g_captured_count;
+        memcpy(frames, g_captured_frames, n * sizeof(NplResolvedFrame));
+        g_captured_count = 0;
+    } else {
+        n = collect_frames(frames, NPL_DEBUG_MAX_FRAMES);
+    }
+    if (n == 0) return;
+
+    fprintf(out, "Stack trace:\n");
+    for (size_t i = 0; i < n; i++) {
+        fprintf(out, "  at %s%s\n",
+                frames[i].name,
+                frames[i].is_direct ? " (direct)" : "");
+    }
+    fflush(out);
+}
+
+NplVal npl_debug_backtrace(void)
+{
+    NplResolvedFrame frames[NPL_DEBUG_MAX_FRAMES];
+    size_t n = collect_frames(frames, NPL_DEBUG_MAX_FRAMES);
+    NplVal result = npl_nil();
+    npl_gc_root(&result);
+    for (size_t i = n; i > 0; i--) {
+        const char *name = frames[i - 1].name;
+        NplVal s = npl_string(name, (uint32_t)strlen(name));
+        npl_gc_root(&s);
+        result = npl_cons(s, result);
+        npl_gc_unroot(&s);
+    }
+    npl_gc_unroot(&result);
+    return result;
+}

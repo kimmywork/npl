@@ -25,10 +25,11 @@ endif()
 
 add_custom_command(
   OUTPUT ${NPLC_BIN}
-  DEPENDS ${NPL_SEED} qbe_build npl_runtime
+  DEPENDS ${NPL_SEED} qbe_build npl_qbe npl_qbe_embed npl_runtime
   COMMAND ${CMAKE_COMMAND} -E make_directory ${NPL_BIN_DIR}
   COMMAND ${QBE_BIN} -o ${CMAKE_BINARY_DIR}/nplc.s ${NPL_SEED}
   COMMAND ${CMAKE_C_COMPILER} -o ${NPLC_BIN} ${CMAKE_BINARY_DIR}/nplc.s
+          $<TARGET_OBJECTS:npl_qbe_embed> ${NPL_QBE_ARCHIVE}
           ${NPL_RUNTIME_ARCHIVE} ${NPLC_LINK_LIBS}
   COMMENT "nplc: canonical SSA -> executable"
   VERBATIM)

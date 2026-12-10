@@ -10,6 +10,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/control.c
   ${RUNTIME_SRC_DIR}/dynamic-context.c
   ${RUNTIME_SRC_DIR}/coordinator.c
+  ${RUNTIME_SRC_DIR}/debug.c
   ${RUNTIME_SRC_DIR}/diag.c
   ${RUNTIME_SRC_DIR}/error.c
   ${RUNTIME_SRC_DIR}/ffi.c
@@ -32,6 +33,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/port.c
   ${RUNTIME_SRC_DIR}/port-ready.c
   ${RUNTIME_SRC_DIR}/prompt.c
+  ${RUNTIME_SRC_DIR}/qbe-stub.c
   ${RUNTIME_SRC_DIR}/read.c
   ${RUNTIME_SRC_DIR}/read-buffer.c
   ${RUNTIME_SRC_DIR}/read-directive.c

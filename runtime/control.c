@@ -335,6 +335,7 @@ static NplVal raise_handler_returned(NplVal environment, int64_t argc,
 
 void npl_raise(NplVal value, NplVal continuation, int64_t continuable)
 {
+    npl_debug_capture_backtrace();
     if (npl_is_nil(CTX->current_handler)) {
         /* A continuation captured on the primordial thread has an empty
  * handler chain. Invoked on a worker, its uncaught raise must reach

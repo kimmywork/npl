@@ -118,13 +118,22 @@ Float 内联 + 选择性 export +      (return_call / Wasm SIMD /      + ThinLTO
   * `quotient` / `remainder`：62 位 fixnum 内联 `div`/`rem`，带除零与 `-2^61 / -1` 溢出回退。
   * `BOX_FLOAT (5)` 算术与比较：在 `+`/`-`/`*`/`/` 与 `<`/`<=`/`>`/`>=`/`=` 慢路径上内联双精度 `loadd` + IEEE-754 硬件浮点指令（`add`/`sub`/`mul`/`div` 与 `cltd`/`cled`/`cgtd`/`cged`/`ceqd`）。
 
-## 5. 后续阶段演进计划（P2.3 & P3）
+### 4.4 进程内 QBE 1.3 库化与只读 Debug Descriptor M1（P2.3 实现）
 
-### 5.1 P2 剩余里程碑（Runtime/GC + 进程内 QBE + Debug M1）
+* **进程内 QBE 1.3 静态库**：
+  * 新增 `external/qbe-1.3/qbe_embed.c`（暴露强符号 `npl_qbe_compile_ssa_file`）与 CMake 静态库 `libnpl_qbe.a` / 对象库 `npl_qbe_embed`，仅链接进 `nplc`（普通用户可执行文件通过 `runtime/qbe-stub.c` 的弱符号桩保持精简体积）。
+  * `driver-shared.scm` 默认通过原语 `npl_qbe_compile_ssa` 在进程内完成 SSA → 汇编编译（与外部 `qbe` 二进制逐字节一致）；显式传入 `--qbe`、`NPL_QBE` 或 `NPL_QBE_EXTERNAL=1` 时自动回退外部 `qbe` 子进程。
+* **只读 Debug Descriptor 与逻辑 Scheme 栈回溯**：
+  * 编译器后端 `backend/debug.scm` 为每个顶层编译函数发射 32 字节只读 `NplDebugDesc`（`cps_addr`、`direct_addr`、反修饰后的 `module:proc` 名称），并在程序/模块初始化时幂等注册切片（常态执行零开销）。
+  * 运行时 `runtime/debug.c` 在 `npl_raise` 触发栈展开前捕获原生直接调用帧指针链（通过 `runtime_code_floor` 过滤运行时 C 帧，避免误匹配）与 `tail_context` CPS 帧，未捕获异常默认输出可读 `Stack trace:`（可通过 `NPL_BACKTRACE=0` 关闭），并暴露 `npl_debug_backtrace` 原语。
+  * 验证脚本 `tools/check_p23_debug_and_qbe.sh` 覆盖强符号链接、进程内 vs 外部 QBE 逐字节一致、直调异常栈、`NPL_BACKTRACE=0` 抑制以及跨模块（`.sld` 分离编译）反修饰栈回溯。
 
-1. **P2.3 — 进程内 QBE 1.3 库化与 Debug Descriptor M1**：
-   * 将 `external/qbe-1.3` 封装为进程内静态库并补齐 `tail call`，消除 `nplc` 外部子进程与 `.ssa` 临时文件 I/O。
-   * 发射只读 Debug Descriptor（映射函数与调用点到 `module:proc (file:line:col)`），使未捕获异常默认输出可读 Scheme 逻辑栈回溯（常态零开销）。
+## 5. 后续阶段演进计划（P2.4 & P3）
+
+### 5.1 P2 剩余里程碑（Runtime/GC 升级）
+
+1. **P2.3 后续增强（与 P2.4/P3 衔接）**：
+   * 源码位置表（`file:line:col`）精细化与 QBE `tail call` 补齐（配合后续直调尾调用消除）。
 2. **P2.4 — 运行时与 GC 升级（GUI 60fps 底座）**：
    * 引入 `NplHandleScope` 与对象 Pin 机制保障阻塞 FFI / `io-poller` 虚拟线程安全。
    * 推进 BIBOP 16B 无头 Pair + 3-bit 低位标签、精确分代 Copying Nursery，以及隐式 `ctx*` 寄存器 + 内联 TLAB / 写屏障 / 安全点。

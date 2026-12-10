@@ -681,6 +681,12 @@ NplVal npl_ffi_values(int64_t count, NplVal *values);
 void npl_primitive_error(const char *who, const char *message,
                          NplVal irritant);
 void npl_report_error_object(NplVal object);
+void npl_debug_register_descriptors(const void *descs_ptr, int64_t count);
+void npl_debug_capture_backtrace(void);
+void npl_debug_print_backtrace(FILE *out);
+NplVal npl_debug_backtrace(void);
+int npl_qbe_compile_ssa_file(const char *ssa_path, const char *asm_path);
+NplVal npl_qbe_compile_ssa(NplVal ssa_val, NplVal asm_val);
 void npl_primitive_file_error(const char *who, const char *message,
                               NplVal irritant);
 /* kind "posix" with the symbolic errno name as the first irritant. */

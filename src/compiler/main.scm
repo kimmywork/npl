@@ -53,6 +53,7 @@
   "frontend/direct-calls.scm"
   "backend/state.scm"
   "backend/data.scm"
+  "backend/debug.scm"
   "backend/numeric.scm"
   "backend/environment.scm"
   "backend/expression.scm"

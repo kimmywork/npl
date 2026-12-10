@@ -353,14 +353,6 @@ Options:
           (if (= compiled 0) (cons object ()) compiled))
         ())))
 
-(define (driver-assemble config ssa assembly)
-  (let ((status
-          (run-process
-            (cons (driver-qbe config)
-              (cons "-o" (cons assembly (cons ssa ()))))
-            #f)))
-    (if (= status 0) 0 (driver-stage-failure "qbe" status))))
-
 (define (driver-object config assembly object)
   (let ((status
           (run-process

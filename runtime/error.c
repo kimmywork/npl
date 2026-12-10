@@ -68,10 +68,12 @@ void npl_report_error_object(NplVal object)
             }
             npl_newline_port(error_port);
             npl_flush_output_port(error_port);
+            npl_debug_print_backtrace(stderr);
             return;
         }
     }
     fprintf(stderr, "uncaught exception\n");
+    npl_debug_print_backtrace(stderr);
 }
 
 static void raise_error_object(NplVal object)
