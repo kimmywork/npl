@@ -162,6 +162,38 @@
               n))))
   (check "CJK text rasterizes visible glyphs" (> lit 100)))
 
+;; 8. C scene only re-measures the changed text node and springs converge.
+(create-root
+  (lambda (dispose)
+    (let* ((a (mount-vnode '(text (font-size 12.0) "aaa")))
+           (b (mount-vnode '(text (font-size 12.0) "bbb")))
+           (c (mount-vnode '(text (font-size 12.0) "ccc")))
+           (root (mount-vnode '(box (width 300 height 100))))
+           (sr #f))
+      (node-append-child! root a)
+      (node-append-child! root b)
+      (node-append-child! root c)
+      (set! sr (make-scene-root root))
+      (scene-layout! sr 300.0 100.0)
+      (let ((before (ui-scene-text-measure-count)))
+        (node-prop-set! b 'text "bbb-updated")
+        (scene-layout! sr 300.0 100.0)
+        (check "only changed text node re-measured"
+               (= (- (ui-scene-text-measure-count) before) 1)))
+      (node-animate-spring! a ANIM-TX 50.0 380.0 28.0)
+      (check "spring starts active" (> (ui-scene-active-anims) 0))
+      (let loop ((i 0))
+        (if (< i 120)
+            (begin
+              (ui-scene-tick (/ 1.0 120.0))
+              (scene-layout! sr 300.0 100.0)
+              (loop (+ i 1)))))
+      (scene-sync-transforms! sr)
+      (check "spring reaches target"
+             (< (abs (- (node-translate-x a) 50.0)) 1.0))
+      (check "spring stops when converged" (= (ui-scene-active-anims) 0))
+      (dispose))))
+
 (if (> failures 0)
     (error "ui_regression_test failed" failures))
 (display "ALL UI REGRESSION TESTS PASSED")

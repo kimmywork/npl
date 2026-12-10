@@ -252,9 +252,106 @@ void npl_ui_slot_release(NplUiWindowSlot *slot);
 int npl_ui_slot_close(int64_t handle);
 
 /* Layout engine (Phase 2). */
+typedef struct {
+    int32_t parent_idx;
+    uint32_t flags;
+    int32_t grid_cols;
+    float width;
+    float height;
+    float min_w;
+    float min_h;
+    float max_w;
+    float max_h;
+    float flex_grow;
+    float flex_shrink;
+    float flex_basis;
+    float gap;
+    float pad_l;
+    float pad_t;
+    float pad_r;
+    float pad_b;
+    float mar_l;
+    float mar_t;
+    float mar_r;
+    float mar_b;
+    float content_w;
+    float content_h;
+    float pos_x;
+    float pos_y;
+} NplUiLayoutNode;
+
+typedef struct {
+    float x, y, w, h;
+} NplUiLayoutRect;
+
 int npl_ui_layout_solve(const uint8_t *in_nodes, size_t in_len,
                         float root_w, float root_h,
                         uint8_t *out_rects, size_t out_len);
+
+/* C-owned retained scene: node pool, layout cache, hit-test and animation.
+ * Nodes are keyed by the Scheme scene-node id; the pool never stores NPL
+ * heap pointers. */
+typedef struct {
+    float radius;
+    float border_w;
+    float shadow_blur;
+    uint32_t bg, bg2, border, shadow;
+    float font_size;
+    int32_t weight;
+    uint32_t color;
+    int32_t wrap;
+} NplUiNodeStyle;
+
+typedef struct {
+    int used;
+    int32_t kind;          /* 0=box, 1=text, 2=portal, 3=scroll, 4=other */
+    int32_t clip;
+    int32_t parent;
+    int32_t *children;
+    int32_t child_count;
+    int32_t child_cap;
+    NplUiLayoutNode spec;
+    NplUiLayoutRect rect;
+    NplUiNodeStyle style;
+    char *text;
+    int32_t text_len;
+    int32_t text_cap;
+    float scroll_x, scroll_y;
+    float tx, ty, sx, sy, rot, opacity;
+    /* Four spring channels: tx, ty, scale, opacity. */
+    struct {
+        int active;
+        float pos;
+        float vel;
+        float target;
+        float stiffness;
+        float damping;
+    } anim[4];
+} NplUiSceneNode;
+
+int npl_ui_scene_node_create(int32_t id, int32_t kind);
+int npl_ui_scene_node_set_layout(int32_t id, const uint8_t *spec, size_t len);
+int npl_ui_scene_node_set_meta(int32_t id, int32_t kind, int32_t clip,
+                               float scroll_x, float scroll_y);
+int npl_ui_scene_node_set_style(int32_t id, const uint8_t *style, size_t len);
+int npl_ui_scene_node_set_text(int32_t id, const char *text, size_t len);
+int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
+                       uint8_t *out, size_t cap);
+int npl_ui_scene_node_add_child(int32_t parent, int32_t child);
+int npl_ui_scene_node_remove_child(int32_t parent, int32_t child);
+int npl_ui_scene_node_set_children(int32_t parent, const int32_t *children,
+                                   int32_t count);
+void npl_ui_scene_node_destroy(int32_t id);
+int npl_ui_scene_layout(int32_t root, float width, float height,
+                        const int32_t *handles, int32_t count,
+                        uint8_t *out_rects, size_t rects_len,
+                        uint8_t *out_transforms, size_t transforms_len);
+int npl_ui_scene_hit_test(int32_t root, float x, float y);
+int npl_ui_scene_animate_spring(int32_t id, int32_t channel, float target,
+                                float stiffness, float damping);
+int npl_ui_scene_tick(float dt);
+int npl_ui_scene_active_anims(void);
+int npl_ui_text_measure_count(void);
 
 /* Text shaping & glyph atlas (Phase 2). */
 typedef struct {
@@ -264,9 +361,13 @@ typedef struct {
     float descent;
 } NplUiTextMetrics;
 
+int npl_ui_text_measure_uncached(const char *utf8, size_t len, float font_size,
+                                 int weight, float max_width, float scale,
+                                 NplUiTextMetrics *out_metrics);
 int npl_ui_text_measure_utf8(const char *utf8, size_t len, float font_size,
                              int weight, float max_width, float scale,
                              NplUiTextMetrics *out_metrics);
+int npl_ui_text_measure_count(void);
 int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
                            int weight, float max_width, float scale,
                            int wrap_mode, uint8_t *out_glyphs, size_t out_cap,

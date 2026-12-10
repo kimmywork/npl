@@ -4,7 +4,7 @@
 ; near-zero Scheme heap objects.
 (define-library (npl ui draw)
   (export make-draw-list draw-list? draw-list-reset!
-          draw-list-bytes draw-list-length
+          draw-list-bytes draw-list-length draw-list-replace!
           draw-clear! draw-quad! draw-glyph! draw-text! draw-text-line!
           draw-push-clip! draw-pop-clip!)
   (import (scheme base)
@@ -32,6 +32,9 @@
 
     (define (draw-list-bytes dl) (dl-buf dl))
     (define (draw-list-length dl) (dl-len dl))
+    (define (draw-list-replace! dl buf len)
+      (dl-buf-set! dl buf)
+      (dl-len-set! dl len))
 
     (define (dl-ensure! dl extra)
       (let* ((buf (dl-buf dl))

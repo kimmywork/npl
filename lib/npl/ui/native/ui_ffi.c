@@ -369,6 +369,159 @@ NplVal npl_ui_layout_compute(NplVal nodes_v, NplVal count_v,
         nodes->data, (size_t)count * 100, rw, rh, out->data, out->length));
 }
 
+/* (ui-scene-node-create id kind) -> 0 or -1 */
+NplVal npl_ui_scene_node_create_ffi(NplVal id_v, NplVal kind_v)
+{
+    if (!npl_is_fixnum(id_v) || !npl_is_fixnum(kind_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_node_create(
+        (int32_t)npl_fixnum_value(id_v), (int32_t)npl_fixnum_value(kind_v)));
+}
+
+/* (ui-scene-node-set-layout id spec-bv) -> 0 or -1 */
+NplVal npl_ui_scene_node_set_layout_ffi(NplVal id_v, NplVal spec_v)
+{
+    const NplBytevector *spec = bv_const(spec_v);
+    if (!npl_is_fixnum(id_v) || !spec) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_node_set_layout(
+        (int32_t)npl_fixnum_value(id_v), spec->data, spec->length));
+}
+
+/* (ui-scene-node-set-meta id kind clip scroll-x scroll-y) -> 0 or -1 */
+NplVal npl_ui_scene_node_set_meta_ffi(NplVal id_v, NplVal kind_v, NplVal clip_v,
+                                  NplVal sx_v, NplVal sy_v)
+{
+    if (!npl_is_fixnum(id_v) || !npl_is_fixnum(kind_v) ||
+        !npl_is_fixnum(clip_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_node_set_meta(
+        (int32_t)npl_fixnum_value(id_v), (int32_t)npl_fixnum_value(kind_v),
+        (int32_t)npl_fixnum_value(clip_v),
+        (float)npl_real_double(sx_v), (float)npl_real_double(sy_v)));
+}
+
+/* (ui-scene-node-set-style id style-bv) -> 0 or -1 */
+NplVal npl_ui_scene_node_set_style_ffi(NplVal id_v, NplVal style_v)
+{
+    const NplBytevector *style = bv_const(style_v);
+    if (!npl_is_fixnum(id_v) || !style) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_node_set_style(
+        (int32_t)npl_fixnum_value(id_v), style->data, style->length));
+}
+
+/* (ui-scene-node-set-text id text-bv) -> 0 or -1 */
+NplVal npl_ui_scene_node_set_text_ffi(NplVal id_v, NplVal text_v)
+{
+    const NplBytevector *text = bv_const(text_v);
+    if (!npl_is_fixnum(id_v) || !text) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_node_set_text(
+        (int32_t)npl_fixnum_value(id_v), (const char *)text->data,
+        text->length));
+}
+
+/* (ui-scene-paint root r g b scale out-bv) -> bytes written or -1 */
+NplVal npl_ui_scene_paint_ffi(NplVal root_v, NplVal r_v, NplVal g_v, NplVal b_v,
+                          NplVal scale_v, NplVal out_v)
+{
+    NplBytevector *out = bv_mut(out_v);
+    if (!npl_is_fixnum(root_v) || !out) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_paint(
+        (int32_t)npl_fixnum_value(root_v),
+        (float)npl_real_double(r_v), (float)npl_real_double(g_v),
+        (float)npl_real_double(b_v), (float)npl_real_double(scale_v),
+        out->data, out->length));
+}
+
+/* (ui-scene-node-add-child parent child) -> 0 or -1 */
+NplVal npl_ui_scene_node_add_child_ffi(NplVal p_v, NplVal c_v)
+{
+    if (!npl_is_fixnum(p_v) || !npl_is_fixnum(c_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_node_add_child(
+        (int32_t)npl_fixnum_value(p_v), (int32_t)npl_fixnum_value(c_v)));
+}
+
+/* (ui-scene-node-remove-child parent child) -> 0 or -1 */
+NplVal npl_ui_scene_node_remove_child_ffi(NplVal p_v, NplVal c_v)
+{
+    if (!npl_is_fixnum(p_v) || !npl_is_fixnum(c_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_node_remove_child(
+        (int32_t)npl_fixnum_value(p_v), (int32_t)npl_fixnum_value(c_v)));
+}
+
+/* (ui-scene-node-set-children parent children-i32-bv) -> 0 or -1 */
+NplVal npl_ui_scene_node_set_children_ffi(NplVal p_v, NplVal children_v)
+{
+    const NplBytevector *children = bv_const(children_v);
+    if (!npl_is_fixnum(p_v) || !children ||
+        children->length % 4 != 0) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_node_set_children(
+        (int32_t)npl_fixnum_value(p_v),
+        (const int32_t *)children->data, (int32_t)(children->length / 4)));
+}
+
+/* (ui-scene-node-destroy id) -> 0 */
+NplVal npl_ui_scene_node_destroy_ffi(NplVal id_v)
+{
+    if (npl_is_fixnum(id_v)) {
+        npl_ui_scene_node_destroy((int32_t)npl_fixnum_value(id_v));
+    }
+    return npl_fixnum(0);
+}
+
+/* (ui-scene-layout root w h handles-i32-bv rects-bv transforms-bv) -> count or -1 */
+NplVal npl_ui_scene_layout_ffi(NplVal root_v, NplVal w_v, NplVal h_v,
+                           NplVal handles_v, NplVal rects_v, NplVal xf_v)
+{
+    const NplBytevector *handles = bv_const(handles_v);
+    NplBytevector *rects = bv_mut(rects_v);
+    NplBytevector *xf = bv_mut(xf_v);
+    if (!npl_is_fixnum(root_v) || !handles || !rects || !xf ||
+        handles->length % 4 != 0) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_layout(
+        (int32_t)npl_fixnum_value(root_v),
+        (float)npl_real_double(w_v), (float)npl_real_double(h_v),
+        (const int32_t *)handles->data, (int32_t)(handles->length / 4),
+        rects->data, rects->length, xf->data, xf->length));
+}
+
+/* (ui-scene-hit-test root x y) -> node id or 0 */
+NplVal npl_ui_scene_hit_test_ffi(NplVal root_v, NplVal x_v, NplVal y_v)
+{
+    if (!npl_is_fixnum(root_v)) return npl_fixnum(0);
+    return npl_fixnum(npl_ui_scene_hit_test(
+        (int32_t)npl_fixnum_value(root_v),
+        (float)npl_real_double(x_v), (float)npl_real_double(y_v)));
+}
+
+/* (ui-scene-animate-spring id channel target stiffness damping) -> 0 or -1 */
+NplVal npl_ui_scene_animate_spring_ffi(NplVal id_v, NplVal ch_v, NplVal target_v,
+                                   NplVal k_v, NplVal d_v)
+{
+    if (!npl_is_fixnum(id_v) || !npl_is_fixnum(ch_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_animate_spring(
+        (int32_t)npl_fixnum_value(id_v), (int32_t)npl_fixnum_value(ch_v),
+        (float)npl_real_double(target_v), (float)npl_real_double(k_v),
+        (float)npl_real_double(d_v)));
+}
+
+/* (ui-scene-tick dt) -> active animation count */
+NplVal npl_ui_scene_tick_ffi(NplVal dt_v)
+{
+    return npl_fixnum(npl_ui_scene_tick((float)npl_real_double(dt_v)));
+}
+
+/* (ui-scene-active-anims) -> count */
+NplVal npl_ui_scene_active_anims_ffi(NplVal unused)
+{
+    (void)unused;
+    return npl_fixnum(npl_ui_scene_active_anims());
+}
+
+/* (ui-scene-text-measure-count) -> count */
+NplVal npl_ui_scene_text_measure_count(NplVal unused)
+{
+    (void)unused;
+    return npl_fixnum(npl_ui_text_measure_count());
+}
+
 /* (ui-text-measure utf8-bv font-size weight max-width scale out-16-bv) -> 0 or -1 */
 NplVal npl_ui_text_measure(NplVal utf8_v, NplVal size_v, NplVal weight_v,
                            NplVal maxw_v, NplVal scale_v, NplVal out_v)

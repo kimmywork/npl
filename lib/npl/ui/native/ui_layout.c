@@ -11,38 +11,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-    int32_t parent_idx;
-    uint32_t flags;
-    int32_t grid_cols;
-    float width;
-    float height;
-    float min_w;
-    float min_h;
-    float max_w;
-    float max_h;
-    float flex_grow;
-    float flex_shrink;
-    float flex_basis;
-    float gap;
-    float pad_l;
-    float pad_t;
-    float pad_r;
-    float pad_b;
-    float mar_l;
-    float mar_t;
-    float mar_r;
-    float mar_b;
-    float content_w;
-    float content_h;
-    float pos_x;
-    float pos_y;
-} NplUiLayoutNode;
-
-typedef struct {
-    float x, y, w, h;
-} NplUiLayoutRect;
-
 #define LAYOUT_DIR_COL(f)     (((f) & 1u) != 0)
 #define LAYOUT_JUSTIFY(f)     (((f) >> 1) & 7u)
 #define LAYOUT_ALIGN_ITEMS(f) (((f) >> 4) & 7u)

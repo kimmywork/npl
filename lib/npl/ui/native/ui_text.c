@@ -52,6 +52,7 @@ typedef struct {
     float descent;
 } FontMetricsEntry;
 
+
 typedef struct {
     uint8_t *pixels; /* ATLAS_SIZE * ATLAS_SIZE * 4 (RGBA8) */
     uint32_t shelf_x;
@@ -622,9 +623,9 @@ static void text_line_metrics(float font_size, int weight, float scale,
     *out_descent = descent;
 }
 
-int npl_ui_text_measure_utf8(const char *utf8, size_t len, float font_size,
-                             int weight, float max_width, float scale,
-                             NplUiTextMetrics *out_metrics)
+int npl_ui_text_measure_uncached(const char *utf8, size_t len, float font_size,
+                            int weight, float max_width, float scale,
+                            NplUiTextMetrics *out_metrics)
 {
     float line_h, ascent, descent, cur_x = 0.0f, max_x = 0.0f;
     int lines = 1;

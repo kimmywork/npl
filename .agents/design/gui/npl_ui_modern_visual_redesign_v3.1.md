@@ -48,6 +48,17 @@
 
 已知留待后续阶段：Mono 字体族、逐字符光标定位（B1）、Linux X11 IME、Wayland、Windows 真机二次验证。
 
+### 0.4 Stage A 落地记录（2026-12-10）
+
+按“兼容外壳 A”完成 C-Owned Scene 的第一阶段：
+
+1. **`ui_scene.c`**：新增按 Scheme node id 索引的 C 节点池，保存 layout spec、rect、scroll、transform、opacity、visual style、UTF-8 文本和四个 Spring 通道；不驻留任何 NPL 堆指针。
+2. **增量同步**：`scene.sld` 只在节点 `DIRTY_LAYOUT` 时上传 100 字节 layout spec；文本/样式只在 `DIRTY_PAINT` 时上传 44 字节 style + UTF-8 文本；滚动/裁剪即时同步 meta。文本测量增加 128 项 LRU，回归测试可证明只改一个文本节点时只多测量 1 次。
+3. **C 端 Layout / Hit-Test / Paint**：C 端复用 `ui_layout.c` 做完整布局；Hit-Test 在 C 端按倒序、clip、portal 顶层优先返回 node id；Paint 在 C 端直接生成 quad/glyph draw list（保序、clip、transform/opacity），不再由 Scheme 逐节点/逐字形编码。`on-paint` 自定义绘制暂未在 C Paint 中回放，文本光标/选区待 B1/E2.
+4. **C 端动画**：新增 `ui-scene-animate-spring` / `ui-scene-tick` 与 tx/ty/scale/opacity 四通道；`ui-run` 每帧步进，有活跃动画时以 8ms 轮询，收敛后回到 500ms 休眠。SXML 的 `initial/animate/exit/while-hover/layout-id/ui-timeline` 留到 Prompt E2。
+5. **性能基线**（macOS，`tests/unit/ui_scene_bench_test.scm`，1000 节点 + 20 Spring，tick+layout+paint，不含 GPU submit）：`nplc` 约 0.014ms/帧，`npli` 约 0.048ms/帧；Linux lavapipe 下 `npli` 约 0.13ms/帧。
+6. **兼容性**：`scene.sld` 的公开 API、SXML、组件和既有测试保持可用；`ui-scene-bind-window`/live-resize、virtual-list key/lazy、log_viewer 秒开、code_editor 精确光标属于补充单 E1，紧随本阶段。
+
 ---
 
 ## 一、macOS 真机实测截图与源码交叉诊断（根因总表）

@@ -87,8 +87,12 @@
     ;; Returns -1 when the window closed, 1 when a frame was submitted, and 0
     ;; when the frame was idle (no dirty state).
     (define (ui-tick! h sr dl ev-bv tx-bv info-bv mx-box my-box last-appearance)
-      (let* ((dirty (scene-dirty?))
-             (timeout (if dirty 0 500))
+      (let* ((active-anims (ui-scene-tick (/ 1.0 120.0)))
+             (_ (if (> active-anims 0) (scene-dirty-set! #t)))
+             (dirty (scene-dirty?))
+             (timeout (cond (dirty 0)
+                            ((> active-anims 0) 8)
+                            (else 500)))
              (cnt (ui-window-poll h timeout ev-bv tx-bv)))
         (ui-drain-main-queue!)
         (sync-window-appearance! h last-appearance)
