@@ -25,6 +25,7 @@
           scene-dispatch-key! scene-dispatch-char! scene-dispatch-ime!
           scene-focus-next! scene-node-count)
   (import (scheme base)
+          (npl list)
           (npl ui native)
           (npl ui draw))
   (begin
@@ -128,15 +129,9 @@
       (node-children-set! parent (append (node-children parent) (list child)))
       (node-mark-dirty! parent DIRTY-LAYOUT))
 
-    (define (list-remove-eq lst x)
-      (cond
-        ((null? lst) '())
-        ((eq? (car lst) x) (list-remove-eq (cdr lst) x))
-        (else (cons (car lst) (list-remove-eq (cdr lst) x)))))
-
     (define (node-remove-child! parent child)
       (node-parent-set! child #f)
-      (node-children-set! parent (list-remove-eq (node-children parent) child))
+      (node-children-set! parent (delete child (node-children parent) eq?))
       (node-mark-dirty! parent DIRTY-LAYOUT))
 
     (define (node-replace-children! parent new-children)

@@ -235,7 +235,12 @@ if(NPL_ENABLE_UI)
       list(APPEND _npl_ui_libs "${_npl_wgpu_link}"
         "-framework Cocoa" "-framework QuartzCore" "-framework CoreText"
         "-framework CoreGraphics" "-framework CoreFoundation")
-      list(APPEND _npl_ui_meta_libs wgpu_native)
+      # nplc links the static archive without CMake, so native.meta must
+      # carry the frameworks and the bundled wgpu library as linker flags.
+      list(APPEND _npl_ui_meta_libs wgpu_native
+        "-Wl,-framework,Cocoa" "-Wl,-framework,QuartzCore"
+        "-Wl,-framework,CoreText" "-Wl,-framework,CoreGraphics"
+        "-Wl,-framework,CoreFoundation")
     else()
       list(APPEND _npl_ui_sources ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_platform_linux.c)
       set(_npl_wgpu_link "${NPL_WGPU_NATIVE_DIR}/lib/libwgpu_native.so")
@@ -258,6 +263,9 @@ if(NPL_ENABLE_UI)
       endif()
       list(APPEND _npl_ui_libs "${_npl_wgpu_link}" m pthread)
       list(APPEND _npl_ui_meta_libs wgpu_native X11)
+      if(NPL_UI_FT_FOUND)
+        list(APPEND _npl_ui_meta_libs freetype fontconfig)
+      endif()
     endif()
 
     add_library(npl_ui_objects OBJECT ${_npl_ui_sources})
@@ -322,6 +330,9 @@ if(NPL_ENABLE_UI)
       RUNTIME DESTINATION bin
       ARCHIVE DESTINATION lib/npl/native
       LIBRARY DESTINATION lib/npl/native)
+    # nplc's default static link mode needs the archive; keep both artifacts
+    # produced by a single `npl_ui` build.
+    add_dependencies(npl_ui npl_ui_static)
     npl_native_meta(npl_ui external ${_npl_ui_meta_libs})
     message(STATUS "NPL UI native package enabled (wgpu-native: ${NPL_WGPU_NATIVE_DIR})")
   else()

@@ -278,6 +278,9 @@ add_dependencies(npli npl_time npl_unix npl_net npl_fs
 if(TARGET npl_demo_zlib)
   add_dependencies(npli npl_demo_zlib npl_demo_zlib_static)
 endif()
+if(TARGET npl_ui)
+  add_dependencies(npli npl_ui npl_ui_static)
+endif()
 
 install(PROGRAMS ${NPLC_BIN} ${NPLI_BIN} DESTINATION bin)
 install(PROGRAMS ${QBE_BIN} DESTINATION libexec/npl)

@@ -12,7 +12,6 @@
           make-computed computed?
           create-effect batch untrack
           create-root create-owner dispose-owner! on-cleanup current-owner
-          capture-context with-captured-context
           suspense-prompt-tag error-boundary-prompt-tag
           with-suspense with-error-boundary
           make-resource resource? resource-state resource-value resource-error
@@ -21,7 +20,8 @@
           (npl control marks)
           (npl control parameters)
           (npl control prompts)
-          (npl control thread-locals))
+          (npl control thread-locals)
+          (npl list))
   (begin
     ;; Continuation mark keys (no global mutable current-observer hacks).
     (define observer-mark-key (make-continuation-mark-key 'npl-ui-observer))
@@ -101,12 +101,6 @@
     (define (current-owner)
       (continuation-mark-set-first #f owner-mark-key #f))
 
-    (define (list-remove-eq lst item)
-      (cond
-        ((null? lst) '())
-        ((eq? (car lst) item) (list-remove-eq (cdr lst) item))
-        (else (cons (car lst) (list-remove-eq (cdr lst) item)))))
-
     (define (memq? item lst)
       (and (memq item lst) #t))
 
@@ -138,7 +132,7 @@
       (for-each
         (lambda (pair)
           (let ((src (car pair)))
-            (node-subs-set! src (list-remove-eq (node-subs src) obs))))
+            (node-subs-set! src (delete obs (node-subs src) eq?))))
         deps))
 
     ;; Push phase: mark direct downstream dirty, transitive downstream check,
@@ -339,7 +333,7 @@
             (owner-cleanups-set! own '())
             (let ((p (owner-parent own)))
               (if p
-                  (owner-children-set! p (list-remove-eq (owner-children p) own)))))))
+                  (owner-children-set! p (delete own (owner-children p) eq?)))))))
 
     (define (on-cleanup thunk)
       (let ((own (current-owner)))
@@ -352,12 +346,8 @@
         (with-continuation-mark owner-mark-key own
           (fn dispose))))
 
-    ;; Context snapshot across async / event boundaries
-    (define (capture-context)
-      (current-parameterization))
-
-    (define (with-captured-context ctx thunk)
-      (call-with-parameterization ctx thunk))
+    ;; Context snapshot across async / event boundaries uses the canonical
+    ;; (npl control parameters) operations directly; callers import them.
 
     ;; Suspense & ErrorBoundary via SRFI 226 prompts
     (define suspense-prompt-tag (make-continuation-prompt-tag 'npl-ui-suspense))

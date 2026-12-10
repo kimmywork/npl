@@ -84,10 +84,10 @@
 (let ((theme-param (make-parameter 'light))
       (captured #f))
   (parameterize ((theme-param 'dark))
-    (set! captured (capture-context)))
+    (set! captured (current-parameterization)))
   (check "outer theme is light" (eq? (theme-param) 'light))
   (check "captured context restores dark"
-         (eq? (with-captured-context captured (lambda () (theme-param))) 'dark)))
+         (eq? (call-with-parameterization captured (lambda () (theme-param))) 'dark)))
 
 ;; 7. SXML Fine-Grained Patching (DIRTY_PAINT without DIRTY_LAYOUT)
 (let ((bg-sig (make-signal #x111111FF))

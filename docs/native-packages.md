@@ -114,7 +114,11 @@ The provisional manifest is a Scheme datum:
 - `tier=core` packages are linked by the toolchain; `external` packages are
   loaded at run time.
 - `sources` may carry per-source platform conditions; `system-libraries` may
-  differ by platform.
+  differ by platform. A bare entry is linked as `-lNAME`; an entry beginning
+  with `-` is passed to the linker verbatim, which covers framework and other
+  non-`-l` inputs (for example `-Wl,-framework,Cocoa`). Native package
+  directories are also on the link search path and in the executable's run
+  path, so a package can ship a bundled library such as `wgpu_native`.
 - `bindings` maps the NPL name, C symbol, and arity for both modes.
 - Unknown keys are ignored; `abi-version` versions the format.
 

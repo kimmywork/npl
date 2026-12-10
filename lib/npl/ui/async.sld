@@ -40,12 +40,12 @@
     ;; Spawn a virtual thread preserving the caller's SRFI 226 parameterization,
     ;; delivering its return value back to the UI main loop via on-done.
     (define (ui-spawn-async work-thunk on-done . opt-on-err)
-      (let ((ctx (capture-context))
+      (let ((ctx (current-parameterization))
             (win (ui-current-window-handle))
             (on-err (if (null? opt-on-err) #f (car opt-on-err))))
         (make-virtual-thread
           (lambda ()
-            (with-captured-context ctx
+            (call-with-parameterization ctx
               (lambda ()
                 (guard (err
                         (else

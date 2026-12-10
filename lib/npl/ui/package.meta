@@ -13,7 +13,12 @@
               "native/ui_ffi.c"))
     (headers "native")
     (include-dirs)
-    (system-libraries ((darwin "wgpu_native")
+    (system-libraries ((darwin "wgpu_native"
+                               "-Wl,-framework,Cocoa"
+                               "-Wl,-framework,QuartzCore"
+                               "-Wl,-framework,CoreText"
+                               "-Wl,-framework,CoreGraphics"
+                               "-Wl,-framework,CoreFoundation")
                        (linux "wgpu_native" "X11")
                        (windows "wgpu_native" "user32" "gdi32" "imm32")))
     (shared-name "npl_ui")
