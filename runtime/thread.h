@@ -47,6 +47,7 @@ typedef struct NplTailContext {
     /* Primitive-error unwind target (error.c): state restored on longjmp. */
     jmp_buf unwind;
     int root_count;
+    int handle_count;
     uintptr_t stack_bottom;
     int escape_depth;
     /* npl_stack_limit (stack.c) when the trampoline started. */
@@ -83,6 +84,7 @@ typedef struct NplSyncFrame {
     NplTailBuffer *saved_tail_buffers;
     int saved_escape_depth;
     int saved_root_count;
+    int saved_handle_count;
     uintptr_t saved_stack_bottom;
     NplVal saved_segment;
 } NplSyncFrame;
@@ -116,6 +118,9 @@ typedef struct NplThreadContext {
     NplVal **roots;
     int root_count;
     int root_capacity;
+    int handle_count;
+    void *handle_blocks;
+    NplHandleScope *handle_scope;
 
     /* This thread's remembered set: old objects it stored a young pointer
      * into. A store already holds the heap lock, so the common barrier is a
@@ -299,4 +304,5 @@ static inline void npl_safepoint_poll_inline(void)
         return;
     npl_safepoint_poll();
 }
+void npl_handle_free_thread_blocks_internal(NplThreadContext *ctx);
 #endif /* NPL_THREAD_H */

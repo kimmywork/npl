@@ -25,6 +25,7 @@ int npl_raise_from_primitive(NplVal object)
     NplTailContext *context = CTX->tail_context;
     if (!context || npl_is_nil(npl_current_handler())) return 0;
     npl_gc_restore_root_count_internal(context->root_count);
+    npl_handle_restore_count_internal(context->handle_count);
     (void)npl_gc_swap_stack_bottom(context->stack_bottom);
     CTX->escape_depth = context->escape_depth;
     CTX->tail_context = context;
@@ -273,6 +274,7 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
     CTX->tail_buffers = buffer;
     CTX->tail_context = &context;
     context.root_count = npl_gc_root_count_internal();
+    context.handle_count = npl_handle_count_internal();
     context.stack_bottom = stack_bottom;
     context.escape_depth = CTX->escape_depth;
     context.stack_limit = NPL_STACK_LIMIT_GET();
@@ -289,6 +291,7 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
         npl_gc_restore_root_count_internal(context.root_count);
+        npl_handle_restore_count_internal(context.handle_count);
         NPL_STACK_LIMIT_SET(context.stack_limit);
         CTX->current_segment = context.saved_segment;
         function = context.function;
@@ -438,6 +441,7 @@ NplVal npl_call_cc(NplVal procedure)
     int saved_shared = npl_shared_depth();
     int saved_cleanup = npl_cleanup_depth();
     size_t saved_roots = npl_gc_root_count_internal();
+    int saved_handles = npl_handle_count_internal();
 
     NplVal result;
     if (setjmp(frame->jump) == 0) {
@@ -450,6 +454,7 @@ NplVal npl_call_cc(NplVal procedure)
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
         npl_gc_restore_root_count_internal(saved_roots);
+        npl_handle_restore_count_internal(saved_handles);
         result = frame->value;
         NPL_STACK_LIMIT_SET(frame->saved_stack_limit);
     }
@@ -534,6 +539,7 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     frame.saved_tail_buffers = CTX->tail_buffers;
     frame.saved_escape_depth = CTX->escape_depth;
     frame.saved_root_count = npl_gc_root_count_internal();
+    frame.saved_handle_count = npl_handle_count_internal();
     frame.saved_stack_bottom = npl_gc_stack_bottom_internal();
     frame.saved_segment = CTX->current_segment;
 
@@ -571,6 +577,7 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     CTX->escape_depth = frame.saved_escape_depth;
     CTX->current_segment = frame.saved_segment;
     npl_gc_restore_root_count_internal(frame.saved_root_count);
+    npl_handle_restore_count_internal(frame.saved_handle_count);
     (void)npl_gc_swap_stack_bottom(frame.saved_stack_bottom);
     NplVal raised = frame.raised;
     if (!npl_raise_from_primitive(raised)) {

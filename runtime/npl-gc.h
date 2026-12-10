@@ -105,4 +105,39 @@ void npl_gc_take_remembered_internal(NplHeader **entries, size_t count);
 size_t npl_gc_verify_barriers(int report);
 
 
+
+/* ---- P2.4 Scoped Handle Arena (NplHandleScope) & Object Pinning ---- */
+typedef struct NplHandle {
+    NplVal value;
+} NplHandle;
+
+typedef struct NplHandleScope {
+    int saved_handle_count;
+    struct NplHandleScope *previous;
+} NplHandleScope;
+
+void npl_handle_scope_enter(NplHandleScope *scope);
+void npl_handle_scope_leave(NplHandleScope *scope);
+NplHandle *npl_handle_new(NplVal value);
+static inline NplVal npl_handle_get(const NplHandle *h)
+{
+    return h ? h->value : npl_nil();
+}
+static inline void npl_handle_set(NplHandle *h, NplVal v)
+{
+    if (h) h->value = v;
+}
+static inline void npl_handle_scope_cleanup(NplHandleScope *scope)
+{
+    npl_handle_scope_leave(scope);
+}
+#define NPL_HANDLE_SCOPE(name)                                                    __attribute__((cleanup(npl_handle_scope_cleanup))) NplHandleScope name;       npl_handle_scope_enter(&(name))
+
+int npl_gc_pin(NplVal value);
+void npl_gc_unpin(NplVal value);
+int npl_gc_is_pinned(NplVal value);
+int npl_handle_count_internal(void);
+void npl_handle_restore_count_internal(int count);
+void npl_gc_mark_handles_and_pins_internal(void);
+
 #endif /* NPL_GC_H */

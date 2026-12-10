@@ -651,6 +651,7 @@ NplVal npl_program_run(NplVal body, NplVal halt)
     NplVal previous_prompts = CTX->current_prompts;
     NplVal previous_default = CTX->default_prompt;
     int saved_root_count = npl_gc_root_count_internal();
+    int saved_handle_count = npl_handle_count_internal();
     uintptr_t saved_stack_bottom = npl_gc_stack_bottom_internal();
     NplVal result;
 
@@ -664,6 +665,7 @@ NplVal npl_program_run(NplVal body, NplVal halt)
         npl_shared_release_all();
         npl_trampoline_release_abandoned();
         npl_gc_restore_root_count_internal(saved_root_count);
+        npl_handle_restore_count_internal(saved_handle_count);
         (void)npl_gc_swap_stack_bottom(saved_stack_bottom);
         result = CTX->program_result;
     }

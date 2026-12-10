@@ -96,6 +96,7 @@ static void mark_remembered_context(NplThreadContext *context, void *data)
 void npl_gc_mark_roots_internal(void)
 {
     npl_thread_foreach(mark_thread_roots, NULL);
+    npl_gc_mark_handles_and_pins_internal();
     npl_control_mark_roots();
     npl_virtual_thread_mark_roots();
     npl_pending_thread_mark_roots();

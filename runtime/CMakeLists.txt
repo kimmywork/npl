@@ -17,6 +17,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/ffi-memory.c
   ${RUNTIME_SRC_DIR}/gc.c
   ${RUNTIME_SRC_DIR}/gc-sweep.c
+  ${RUNTIME_SRC_DIR}/gc-handles.c
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
   ${RUNTIME_SRC_DIR}/io.c
@@ -211,6 +212,7 @@ npl_add_runtime_test(atomic_bench            atomic_bench.c)
 npl_add_runtime_test(io_poller_test          io_poller_test.c)
 npl_add_runtime_test(hardening_test          hardening_test.c)
 npl_add_runtime_test(pbt_runtime_test        pbt_runtime_test.c)
+npl_add_runtime_test(handle_pin_test         handle_pin_test.c)
 
 # P0 acceptance: late-loaded native package shares one registry, heap, and TLS
 # context across executable, runtime, and dlopen'd plugin (shared & static).

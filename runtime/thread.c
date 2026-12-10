@@ -249,6 +249,7 @@ void npl_thread_detach(void)
     context->tail_context = NULL;
     context->sync_frame = NULL;
     context->read_recovery = NULL;
+    npl_handle_free_thread_blocks_internal(context);
     free(context->roots);
     context->roots = NULL;
     context->root_count = 0;
