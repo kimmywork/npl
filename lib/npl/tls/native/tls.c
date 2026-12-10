@@ -4,8 +4,8 @@
  * Pure crypto/state-machine boundary: no socket syscalls, no blocking I/O,
  * and no dependency on libnpl_net or the NPL runtime allocator. The Scheme
  * wrapper in lib/npl/tls.sld drives all network I/O over (npl net)'s
- * nonblocking <tcp-socket> (with io-poller virtual-thread parking and socket
- * timeouts) and pumps ciphertext through npl_tls_feed / npl_tls_drain.
+ * nonblocking <tcp-socket> (parking virtual threads on io-poller and honoring
+ * socket-timeout) and pumps ciphertext through npl_tls_feed / npl_tls_drain.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -249,7 +249,7 @@ static void session_destroy(NplTlsSession *s)
     mbedtls_ssl_config_free(&s->conf);
     mbedtls_ctr_drbg_free(&s->ctr_drbg);
     mbedtls_entropy_free(&s->entropy);
-    if (s->has_ca) mbedtls_x509_crt_free(&s->ca_copy);
+    mbedtls_x509_crt_free(&s->ca_copy);
     bio_queue_free(&s->in_q);
     bio_queue_free(&s->out_q);
     free(s);
@@ -583,17 +583,44 @@ fail:
     return npl_fixnum(rc);
 }
 
-NplVal npl_tls_session_free(NplVal sess_val)
+static int session_free_by_handle(int64_t handle)
 {
-    if (!npl_is_fixnum(sess_val)) return npl_fixnum(NPL_TLS_BAD_ARG);
-    int64_t handle = npl_fixnum_value(sess_val);
     NplTlsSession *s = NULL;
     pthread_mutex_lock(&g_tls_lock);
     s = session_lookup_locked(handle);
     if (s) g_sessions[TLS_HANDLE_IDX(handle)] = NULL;
     pthread_mutex_unlock(&g_tls_lock);
-    if (!s) return npl_fixnum(NPL_TLS_BAD_ARG);
+    if (!s) return 0;
     session_destroy(s);
+    return 1;
+}
+
+static void tls_session_cleanup(void *arg)
+{
+    (void)session_free_by_handle((int64_t)(intptr_t)arg);
+}
+
+NplVal npl_tls_session_free(NplVal sess_val)
+{
+    if (!npl_is_fixnum(sess_val)) return npl_fixnum(NPL_TLS_BAD_ARG);
+    if (!session_free_by_handle(npl_fixnum_value(sess_val)))
+        return npl_fixnum(NPL_TLS_BAD_ARG);
+    return npl_fixnum(0);
+}
+
+NplVal npl_tls_session_guard_push(NplVal sess_val)
+{
+    if (!npl_is_fixnum(sess_val)) return npl_fixnum(NPL_TLS_BAD_ARG);
+    int64_t handle = npl_fixnum_value(sess_val);
+    if (handle <= 0) return npl_fixnum(NPL_TLS_BAD_ARG);
+    npl_cleanup_push(tls_session_cleanup, (void *)(intptr_t)handle);
+    return npl_fixnum(0);
+}
+
+NplVal npl_tls_session_guard_pop(NplVal ignored)
+{
+    (void)ignored;
+    npl_cleanup_pop();
     return npl_fixnum(0);
 }
 

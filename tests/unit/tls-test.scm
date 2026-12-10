@@ -114,6 +114,22 @@
               (write-string
                 "            self.end_headers()\n" p)
               (write-string
+                "        elif self.path == '/truncate':\n" p)
+              (write-string
+                "            self.send_response(200)\n" p)
+              (write-string
+                "            self.send_header('Connection', 'close')\n" p)
+              (write-string
+                "            self.end_headers()\n" p)
+              (write-string
+                "            self.wfile.write(b'partial')\n" p)
+              (write-string
+                "            self.wfile.flush()\n" p)
+              (write-string
+                "            os.close(self.connection.fileno())\n" p)
+              (write-string
+                "            return\n" p)
+              (write-string
                 "        elif self.path == '/__shutdown':\n" p)
               (write-string
                 "            b = b'bye'\n" p)
@@ -146,6 +162,20 @@
               (write-string
                 "    def do_POST(self):\n" p)
               (write-string
+                "        if self.path == '/early-response':\n" p)
+              (write-string
+                "            self.send_response(200)\n" p)
+              (write-string
+                "            self.send_header('Content-Length', '0')\n" p)
+              (write-string
+                "            self.end_headers()\n" p)
+              (write-string
+                "            self.wfile.flush()\n" p)
+              (write-string
+                "            import time; time.sleep(0.5)\n" p)
+              (write-string
+                "            return\n" p)
+              (write-string
                 "        n = int(self.headers.get('Content-Length', '0'))\n" p)
               (write-string
                 "        body = self.rfile.read(n)\n" p)
@@ -167,6 +197,12 @@
                 "    allow_reuse_address = True\n" p)
               (write-string
                 "    daemon_threads = True\n" p)
+              (write-string
+                "    def close_request(self, request):\n" p)
+              (write-string
+                "        try: super().close_request(request)\n" p)
+              (write-string
+                "        except OSError: pass\n" p)
               (write-string
                 "srv = S(('127.0.0.1', 0), H)\n" p)
               (write-string
@@ -221,15 +257,19 @@
               (dynamic-wind
                 (lambda () (values))
                 (lambda ()
-                  ;; 2. Config API & default-tls-config (system CAs)
+                  ;; 2. Config API & default-tls-config (system CAs + recreate after free)
                   (test-equal "tls-config-api"
-                    '(#t #t #t)
-                    (let ((sys-cfg (make-tls-config)))
+                    '(#t #t #t #t)
+                    (let ((sys-cfg (make-tls-config))
+                          (def1 (default-tls-config)))
                       (tls-config-load-system-ca! sys-cfg)
                       (tls-config-free! sys-cfg)
-                      (list (tls-config? cfg-file)
-                            (tls-config? (default-tls-config))
-                            #t)))
+                      (tls-config-free! def1)
+                      (let ((def2 (default-tls-config)))
+                        (list (tls-config? cfg-file)
+                              (tls-config? def2)
+                              (not (eq? def1 def2))
+                              #t))))
 
                   ;; 3. Low-level tls-connect, tls-wrap-client, read/write/line/exact, timeout, metadata
                   (test-equal "tls-lowlevel-stream"
@@ -276,10 +316,15 @@
                                  #f)))
                            (wrong-sni-rejected
                              (guard (exn (else #t))
-                               (let* ((tcp (tcp-connect "127.0.0.1" https-port))
-                                      (s (tls-wrap-client tcp "wrong.example.invalid" cfg-file)))
-                                 (tls-close s)
-                                 #f)))
+                               (let ((tcp (tcp-connect "127.0.0.1" https-port)))
+                                 (dynamic-wind
+                                   (lambda () (values))
+                                   (lambda ()
+                                     (let ((s (tls-wrap-client tcp "wrong.example.invalid" cfg-file)))
+                                       (tls-close s)
+                                       #f))
+                                   (lambda ()
+                                     (guard (e (else #f)) (socket-close tcp)))))))
                            (noverify-res
                              (let ((s (tls-connect "127.0.0.1" https-port cfg-noverify)))
                                (dynamic-wind
@@ -328,7 +373,42 @@
                               (utf8->string (http-response-body r-chunk))
                               (http-response-status r-down)
                               (utf8->string (http-response-body r-down))
-                              results)))))
+                              results))))
+
+                  ;; 5b. CodeRabbit regressions: TCP truncation without close_notify,
+                  ;;     early-response POST cleanup, and thread-terminate! during handshake
+                  (test-equal "tls-coderabbit-regressions"
+                    '(#t 200 #t)
+                    (let* ((trunc-rejected
+                             (parameterize ((current-http-tls-config cfg-file))
+                               (guard (exn (else #t))
+                                 (http-get (string-append https-base "/truncate"))
+                                 #f)))
+                           (early-status
+                             (parameterize ((current-http-tls-config cfg-file))
+                               (let ((r (http-post (string-append https-base "/early-response")
+                                                   (make-string 16384 #\x))))
+                                 (http-response-status r))))
+                           (cancel-ok
+                             (let* ((silent-srv (tcp-listen "127.0.0.1" 0))
+                                    (silent-port (tcp-local-port silent-srv)))
+                               (dynamic-wind
+                                 (lambda () (values))
+                                 (lambda ()
+                                   (let ((t (thread-start!
+                                              (make-thread
+                                                (lambda ()
+                                                  (let ((s (tls-connect "127.0.0.1" silent-port cfg-file)))
+                                                    (tls-close s)))))))
+                                     (let ((peer (tcp-accept silent-srv)))
+                                       (thread-sleep! 0.05)
+                                       (thread-terminate! t)
+                                       (guard (exn (else #f)) (thread-join! t))
+                                       (guard (exn (else #f)) (socket-close peer))
+                                       #t)))
+                                 (lambda ()
+                                   (guard (exn (else #f)) (tcp-close silent-srv)))))))
+                      (list trunc-rejected early-status cancel-ok))))
                 (lambda ()
                   ;; Shut down local HTTPS server cleanly and free configs.
                   (guard (exn (else #f))

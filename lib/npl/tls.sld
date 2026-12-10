@@ -21,7 +21,8 @@
           (npl ffi)
           (npl fs)
           (npl native)
-          (npl net))
+          (npl net)
+          (npl thread virtual))
   (begin
     (native-package "npl_tls"))
   (cond-expand
@@ -47,6 +48,10 @@
          "npl_tls_session_new")
        (define-c-primitive (%tls-session-free (s fixnum)) fixnum
          "npl_tls_session_free")
+       (define-c-primitive (%tls-session-guard-push (s fixnum)) fixnum
+         "npl_tls_session_guard_push")
+       (define-c-primitive (%tls-session-guard-pop (ignored any)) fixnum
+         "npl_tls_session_guard_pop")
        (define-c-primitive (%tls-feed (s fixnum) (bv bytevector)
                                       (start fixnum) (len fixnum)) fixnum
          "npl_tls_feed")
@@ -90,6 +95,8 @@
        (define %tls-config-load-system-ca #f)
        (define %tls-session-new #f)
        (define %tls-session-free #f)
+       (define %tls-session-guard-push #f)
+       (define %tls-session-guard-pop #f)
        (define %tls-feed #f)
        (define %tls-out-pending #f)
        (define %tls-drain #f)
@@ -130,6 +137,10 @@
                                  (ffi-procedure "npl_tls_session_new" 2))
                            (set! %tls-session-free
                                  (ffi-procedure "npl_tls_session_free" 1))
+                           (set! %tls-session-guard-push
+                                 (ffi-procedure "npl_tls_session_guard_push" 1))
+                           (set! %tls-session-guard-pop
+                                 (ffi-procedure "npl_tls_session_guard_pop" 1))
                            (set! %tls-feed
                                  (ffi-procedure "npl_tls_feed" 4))
                            (set! %tls-out-pending
@@ -164,6 +175,7 @@
     (define TLS-WANT-WRITE -2)
     (define TLS-IO-CHUNK 8192)
     (define TLS-RBUF-SIZE 8192)
+    (define TLS-CLOSE-TIMEOUT-MS 2000)
 
     (define (tls-available?)
       (ensure-loaded!))
@@ -215,9 +227,13 @@
         (when (<= id 0) (raise-tls-error "make-tls-config" id))
         (%make-tls-config id #f)))
 
+    (define cached-default-config #f)
+
     (define (tls-config-free! cfg)
       (unless (tls-config? cfg)
         (error "tls-config-free!: expected a tls-config" cfg))
+      (when (eq? cfg cached-default-config)
+        (set! cached-default-config #f))
       (unless (tls-config-closed? cfg)
         (tls-config-closed-set! cfg #t)
         (%tls-config-free (tls-config-id cfg)))
@@ -252,11 +268,11 @@
         (when (< rc 0) (raise-tls-error "tls-config-load-system-ca!" rc)))
       (values))
 
-    (define cached-default-config #f)
-
     (define (default-tls-config)
       (require-tls "default-tls-config")
-      (or cached-default-config
+      (if (and cached-default-config
+               (not (tls-config-closed? cached-default-config)))
+          cached-default-config
           (let ((cfg (make-tls-config)))
             (guard (exn
                      (else
@@ -285,6 +301,14 @@
       (when (tls-sock-closed? sock)
         (error (string-append who ": TLS socket is closed"))))
 
+    (define (invalidate-tls-socket! sock)
+      (unless (tls-sock-closed? sock)
+        (let ((sid (tls-sock-session sock))
+              (tcp (tls-sock-tcp sock)))
+          (tls-sock-closed-set! sock #t)
+          (%tls-session-free sid)
+          (guard (exn (else #f)) (socket-close tcp)))))
+
     (define (flush-outgoing! sock)
       (let ((sid (tls-sock-session sock))
             (tcp (tls-sock-tcp sock))
@@ -295,7 +319,11 @@
               (let* ((want (min pending (bytevector-length buf)))
                      (n (%tls-drain sid buf want)))
                 (when (> n 0)
-                  (socket-write-all tcp (bytevector-copy buf 0 n))
+                  (guard (exn
+                           (else
+                            (invalidate-tls-socket! sock)
+                            (raise exn)))
+                    (socket-write-all tcp (bytevector-copy buf 0 n)))
                   (loop))))))))
 
     (define (fill-incoming! sock)
@@ -338,14 +366,18 @@
                                       (string->utf8 hostname))))
            (when (<= sid 0) (raise-tls-error "tls-wrap-client" sid))
            (let ((sock (%make-tls-socket tcp sid #f 0 0
-                                         (make-bytevector TLS-IO-CHUNK) #f)))
+                                         (make-bytevector TLS-IO-CHUNK) #f))
+                 (guarded? (not (current-virtual-thread))))
+             (when guarded? (%tls-session-guard-push sid))
              (guard (exn
                       (else
+                       (when guarded? (%tls-session-guard-pop 0))
                        (unless (tls-sock-closed? sock)
                          (tls-sock-closed-set! sock #t)
                          (%tls-session-free sid))
                        (raise exn)))
-               (run-handshake! sock))
+               (run-handshake! sock)
+               (when guarded? (%tls-session-guard-pop 0)))
              sock)))))
 
     (define tls-connect
@@ -376,9 +408,9 @@
               ((>= rc 0) rc)
               ((= rc TLS-WANT-WRITE) (loop))
               ((= rc TLS-WANT-READ)
-               (if (fill-incoming! sock)
-                   (loop)
-                   0))
+               (unless (fill-incoming! sock)
+                 (error "tls-read: peer closed connection without TLS close_notify"))
+               (loop))
               (else (raise-tls-error "tls-read" rc)))))))
 
     (define (tls-fill-buf! sock)
@@ -528,11 +560,12 @@
         (let ((sid (tls-sock-session sock))
               (tcp (tls-sock-tcp sock)))
           (guard (exn (else #f))
+            (let ((cur (socket-timeout tcp)))
+              (when (or (not cur) (> cur TLS-CLOSE-TIMEOUT-MS))
+                (socket-timeout-set! tcp TLS-CLOSE-TIMEOUT-MS)))
             (%tls-close-notify sid)
             (flush-outgoing! sock))
-          (tls-sock-closed-set! sock #t)
-          (%tls-session-free sid)
-          (guard (exn (else #f)) (socket-close tcp))))
+          (invalidate-tls-socket! sock)))
       (values))
 
     (define (tls-peer-verified? sock)

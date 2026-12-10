@@ -186,11 +186,15 @@ if(NPL_ENABLE_TLS)
     set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
     set(_saved_pic ${CMAKE_POSITION_INDEPENDENT_CODE})
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    set(_mbedtls_fetch_extra)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")
+      list(APPEND _mbedtls_fetch_extra DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    endif()
     FetchContent_Declare(
       mbedtls
       URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.3/mbedtls-3.6.3.tar.bz2
       URL_HASH SHA256=64cd73842cdc05e101172f7b437c65e7312e476206e1dbfd644433d11bc56327
-      DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+      ${_mbedtls_fetch_extra}
     )
     FetchContent_MakeAvailable(mbedtls)
     set(CMAKE_POSITION_INDEPENDENT_CODE ${_saved_pic})

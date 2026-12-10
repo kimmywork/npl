@@ -66,6 +66,18 @@ NplVal npl_tls_session_free(NplVal sess_val)
     return npl_fixnum(NPL_TLS_UNSUPPORTED);
 }
 
+NplVal npl_tls_session_guard_push(NplVal sess_val)
+{
+    (void)sess_val;
+    return npl_fixnum(NPL_TLS_UNSUPPORTED);
+}
+
+NplVal npl_tls_session_guard_pop(NplVal ignored)
+{
+    (void)ignored;
+    return npl_fixnum(NPL_TLS_UNSUPPORTED);
+}
+
 NplVal npl_tls_feed(NplVal sess_val, NplVal bv_val, NplVal start_val,
                     NplVal len_val)
 {
