@@ -484,7 +484,7 @@ DLAMBDAS="$ROOT/tests/fixtures/direct-lambdas"
 emit "$WORK/compiler" "$DLAMBDAS/native.scm" "$WORK/direct-lambdas.ssa"
 grep -q '^function l \$_lambda_[0-9]*_d(l %npl_env, l %npl_p0)' \
     "$WORK/direct-lambdas.ssa"
-awk -v f='function l $_npl_fn__5fnpl_5flib_5f1_5fmap_5f2done(' \
+awk -v f='function l $_npl_fn_npl__M6_scheme4_base__map_2done(' \
     'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
     "$WORK/direct-lambdas.ssa" | grep -qF 'call $npl_closure_direct('
 # Lambdas are flat closures: one npl_make_flat_closure per creation and

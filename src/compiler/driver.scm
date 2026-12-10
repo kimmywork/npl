@@ -11,6 +11,7 @@
 
 Output kinds (default exe):
   --emit=ssa        QBE SSA (standard output unless -o is given)
+  --emit=mir        NPL-MIR (ANF + Join Points, standard output unless -o)
   --emit=asm, -S    assembly
   --emit=obj, -c    object file
   --emit=exe        executable
@@ -77,7 +78,7 @@ Options:
       #f
       (string=? prefix (substring text 0 (string-length prefix)))))
 
-(define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "c-stubs" "c-structs"))
+(define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "mir" "c-stubs" "c-structs"))
 (define DRIVER-RESERVED-KINDS '("staticlib" "dylib"))
 
 ; Single predicate tests: control conversion copies an if's continuation
@@ -764,11 +765,25 @@ Options:
   (driver-write-requested-stubs config)
   (driver-write-requested-native-packages config))
 
+(define (driver-emit-mir config)
+  (library-set-standard-root! (driver-stdlib config))
+  (native-package-set-link-mode! (driver-native-mode config))
+  (library-set-strict-r7rs! (driver-get config DRIVER-STRICT-R7RS))
+  (let ((output (driver-get config DRIVER-OUTPUT)))
+    (if output
+        (let ((port (open-output-file output)))
+          (emit-mir (driver-get config DRIVER-SOURCE) port)
+          (close-port port))
+        (emit-mir (driver-get config DRIVER-SOURCE) (current-output-port))))
+  0)
+
 (define (driver-run config)
   (cond
     ((not (driver-get config DRIVER-SOURCE))
      (display DRIVER-USAGE (current-error-port))
      2)
+    ((string=? (driver-get config DRIVER-KIND) "mir")
+     (driver-emit-mir config))
     ((string=? (driver-get config DRIVER-KIND) "c-stubs")
      (driver-c-stubs config))
     ((string=? (driver-get config DRIVER-KIND) "c-structs")

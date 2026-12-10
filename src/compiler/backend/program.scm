@@ -483,15 +483,24 @@
       0
       (begin (display (car xs)) (newline) (print-lines (cdr xs)))))
 
-(define (emit-program path)
+(define (compile-to-mir path)
   (let ((raw-forms
           (expand-includes (parse-source-file path)
                            (path-dir path)
                            (cons path ()))))
-    (let ((lowered
+    (let ((core
             (arity-specialize-program
               (lower-program
                 (expand-source-program raw-forms (path-dir path))))))
+      (mir-verify-module!
+        (mir-cp0-module
+          (mir-lower-program "main" core))))))
+
+(define (emit-mir path port)
+  (mir-print-module (compile-to-mir path) port))
+
+(define (emit-program path)
+  (let ((lowered (mir-module-to-core (compile-to-mir path))))
       (direct-calls-analyze! lowered)
       (let ((forms (control-program lowered)))
         (pass-register-globals forms)
@@ -511,7 +520,7 @@
         ; one instruction (QBE does not hoist it out of a loop).
         (data-line "export data $npl_gc_stop_requested = { l 0 }")
         (emit-all-forms forms)
-        (dump-and-print)))))
+        (dump-and-print))))
 
 (define (emit-all-forms forms)
   (if (null? forms)
