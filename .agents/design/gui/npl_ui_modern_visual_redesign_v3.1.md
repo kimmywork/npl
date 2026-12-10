@@ -59,6 +59,14 @@
 5. **性能基线**（macOS，`tests/unit/ui_scene_bench_test.scm`，1000 节点 + 20 Spring，tick+layout+paint，不含 GPU submit）：`nplc` 约 0.014ms/帧，`npli` 约 0.048ms/帧；Linux lavapipe 下 `npli` 约 0.13ms/帧。
 6. **兼容性**：`scene.sld` 的公开 API、SXML、组件和既有测试保持可用；`ui-scene-bind-window`/live-resize、virtual-list key/lazy、log_viewer 秒开、code_editor 精确光标属于补充单 E1，紧随本阶段。
 
+### 0.5 补充单 E1 落地记录（2026-12-10）
+
+1. **Live Resize**：`ui_platform_*` 增加 live-resize 回调；macOS 设置 `contentsGravity = kCAGravityTopLeft`、`layerContentsPlacement`、`presentsWithTransaction`，`windowDidResize` 同步 `drawableSize` 并调用回调；Windows `WM_SIZE` 与 X11 `ConfigureNotify` 同样调用。`ui_scene.c` 在回调内直接 layout + paint + submit，不重入 Scheme；`ui-window-bind-scene` 在 `ui-run` 中绑定当前 scene root。
+2. **virtual-list**：新增 `virtual-list-lazy`；行 key 可由 `key-fn` 指定，筛选后 key 变化会重新挂载行，修复“筛选后行不刷新”；数据源变短自动 clamp `scroll-y`，`reset-sig` 变化时回到顶部；亚行偏移保留。
+3. **log_viewer**：删除首帧前 `make-initial-logs 100000`，改为 100k 按需 `make-log-entry`；筛选在 virtual thread 中分块扫描（每 5000 行 yield），结果回到主线程；初始视图 0 分配 100k 条目。
+4. **code_editor / text-edit**：新增 `text-x-for-col` / `text-col-for-x` / `text-buffer-line-start`；文本区点击按字体实测宽度定位光标，caret 使用同一测量；on-paint 自定义绘制改由 C scene 缓存并在节点处回放，不再每帧执行 Scheme 回调。Mono 字体族、行号槽、当前行高亮仍归入 B1 文本引擎。
+5. **验收**：新增 `tests/unit/ui_live_resize_vlist_test.scm`（10 次 resize 回调 + readback 尺寸、筛选即时更新、lazy 只物化可见行）。macOS/Linux，nplc/npli 双绿；Linux Xvfb 下用 `xdotool windowsize` 实拍确认窗口放大后内容同步重排无拉伸。
+
 ---
 
 ## 一、macOS 真机实测截图与源码交叉诊断（根因总表）

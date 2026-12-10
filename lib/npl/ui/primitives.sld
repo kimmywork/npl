@@ -6,7 +6,7 @@
 ;   - virtual-list (O(visible) viewport windowing for 100k+ row datasets at 120Hz)
 ;   - focus-trap, roving-tabindex, portal
 (define-library (npl ui primitives)
-  (export pressable draggable scroll-view virtual-list
+  (export pressable draggable scroll-view virtual-list virtual-list-lazy
           focus-trap roving-tabindex portal)
   (import (scheme base)
           (npl ui native)
@@ -59,19 +59,66 @@
               'stop)))
         node))
 
-    ;; VirtualList: renders ONLY visible rows [first..last] out of N items!
-    ;; items-src: Signal/thunk returning a vector or list of items.
-    ;; row-height: fixed row height in logical px.
-    ;; viewport-height: visible viewport height in logical px.
-    ;; render-row: (lambda (index item) -> vnode)
-    (define (virtual-list items-src row-height viewport-height render-row)
-      (let* ((scroll-y-sig (make-signal 0.0))
+    ;; Shared viewport: lazy slice + sub-row offset + clamp/reset.
+    (define (make-virtual-viewport slice row-height viewport-height render-row
+                                   key-fn scroll-y-sig total-fn reset-sig)
+      (let ((container
+             (mount-vnode
+               `(scroll-view (flex 1 height ,viewport-height clip #t
+                               direction column)
+                  ,(ui-for slice
+                     (lambda (pair) (key-fn (cdr pair)))
+                     (lambda (pair-sig)
+                       (let ((p (untrack (lambda () (signal-get pair-sig)))))
+                         `(box (height ,row-height direction row)
+                            ,(render-row (car p) (cdr p))))))))))
+        ;; Clamp when a filter shrinks the data set.
+        (create-effect
+          (lambda ()
+            (let ((max-sy (max 0.0
+                               (- (* (total-fn) row-height)
+                                  viewport-height)))
+                  (sy (signal-get scroll-y-sig)))
+              (if (> sy max-sy) (signal-set! scroll-y-sig max-sy)))))
+        (if reset-sig
+            (create-effect
+              (lambda ()
+                (signal-get reset-sig)
+                (signal-set! scroll-y-sig 0.0))))
+        ;; Sub-row remainder keeps wheel scrolling smooth instead of snapping.
+        (create-effect
+          (lambda ()
+            (node-scroll-set! container 0.0
+                              (modulo (signal-get scroll-y-sig) row-height))))
+        (node-prop-set! container 'on-wheel
+          (lambda (ev)
+            (let* ((dy (cadr ev))
+                   (max-sy (max 0.0
+                                (- (* (total-fn) row-height) viewport-height)))
+                   (cur (untrack (lambda () (signal-get scroll-y-sig))))
+                   (nxt (max 0.0 (min max-sy (- cur dy)))))
+              (signal-set! scroll-y-sig nxt)
+              'stop)))
+        container))
+
+    (define (item-source-total src)
+      (let ((raw (read-reactive src)))
+        (if (vector? raw) (vector-length raw) (length raw))))
+
+    ;; VirtualList over a vector/list/signal/thunk.  key-fn maps an item to a
+    ;; stable key; the default item value also remounts rows whose content
+    ;; changed.  reset-sig (optional) forces scroll to the top on change.
+    (define (virtual-list items-src row-height viewport-height render-row
+                          . opt)
+      (let* ((key-fn (if (pair? opt) (car opt) (lambda (item) item)))
+             (reset-sig (if (and (pair? opt) (pair? (cdr opt)))
+                            (cadr opt) #f))
+             (scroll-y-sig (make-signal 0.0))
+             (total-fn (lambda () (item-source-total items-src)))
              (visible-slice
               (make-computed
                 (lambda ()
-                  (let* ((raw (if (or (signal? items-src) (computed? items-src))
-                                  (signal-get items-src)
-                                  (if (procedure? items-src) (items-src) items-src)))
+                  (let* ((raw (read-reactive items-src))
                          (vec? (vector? raw))
                          (total (if vec? (vector-length raw) (length raw)))
                          (sy (signal-get scroll-y-sig))
@@ -82,35 +129,37 @@
                       (if (>= i end-idx)
                           (reverse acc)
                           (let ((item (if vec? (vector-ref raw i) (list-ref raw i))))
-                            (loop (+ i 1) (cons (cons i item) acc)))))))))
-             (container
-              (mount-vnode
-                `(scroll-view (flex 1 height ,viewport-height clip #t direction column)
-                   ,(ui-for visible-slice car
-                      (lambda (pair-sig)
-                        (let ((p (untrack (lambda () (signal-get pair-sig)))))
-                          `(box (height ,row-height direction row)
-                             ,(render-row (car p) (cdr p))))))))))
-        ;; Keep the scroll offset's sub-row remainder so a wheel notch moves
-        ;; content by pixels instead of snapping whole rows.
-        (create-effect
-          (lambda ()
-            (node-scroll-set! container 0.0
-                              (modulo (signal-get scroll-y-sig) row-height))))
-        (node-prop-set! container 'on-wheel
-          (lambda (ev)
-            (let* ((dy (cadr ev))
-                   (raw (untrack (lambda ()
-                                   (if (or (signal? items-src) (computed? items-src))
-                                       (signal-get items-src)
-                                       (if (procedure? items-src) (items-src) items-src)))))
-                   (total (if (vector? raw) (vector-length raw) (length raw)))
-                   (max-sy (max 0.0 (- (* total row-height) viewport-height)))
-                   (cur (untrack (lambda () (signal-get scroll-y-sig))))
-                   (nxt (max 0.0 (min max-sy (- cur dy)))))
-              (signal-set! scroll-y-sig nxt)
-              'stop)))
-        container))
+                            (loop (+ i 1) (cons (cons i item) acc))))))))))
+        (make-virtual-viewport visible-slice row-height viewport-height
+                               render-row key-fn scroll-y-sig total-fn reset-sig)))
+
+    ;; Lazy 100k+ variant: item-at-fn is called only for visible indices.
+    (define (virtual-list-lazy count-src item-at-fn row-height viewport-height
+                               render-row . opt)
+      (let* ((key-fn (if (pair? opt) (car opt) (lambda (item) item)))
+             (reset-sig (if (and (pair? opt) (pair? (cdr opt)))
+                            (cadr opt) #f))
+             (scroll-y-sig (make-signal 0.0))
+             (total-fn
+              (lambda ()
+                (if (or (signal? count-src) (computed? count-src))
+                    (signal-get count-src)
+                    count-src)))
+             (visible-slice
+              (make-computed
+                (lambda ()
+                  (let* ((total (total-fn))
+                         (sy (signal-get scroll-y-sig))
+                         (first-idx (max 0 (exact (floor (/ sy row-height)))))
+                         (vis-count (+ 2 (exact (ceiling (/ viewport-height row-height)))))
+                         (end-idx (min total (+ first-idx vis-count))))
+                    (let loop ((i first-idx) (acc '()))
+                      (if (>= i end-idx)
+                          (reverse acc)
+                          (loop (+ i 1)
+                                (cons (cons i (item-at-fn i)) acc)))))))))
+        (make-virtual-viewport visible-slice row-height viewport-height
+                               render-row key-fn scroll-y-sig total-fn reset-sig)))
 
     ;; Focus trap wrapper (intercepts Tab to stay within subtree)
     (define (focus-trap child)

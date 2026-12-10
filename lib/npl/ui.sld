@@ -10,7 +10,8 @@
           make-scene-root scene-layout! scene-paint!
           dark-theme light-theme theme-token with-theme toggle-theme!
           make-text-buffer text-buffer-text text-buffer-set!
-          pressable draggable scroll-view virtual-list portal
+          text-x-for-col text-col-for-x
+          pressable draggable scroll-view virtual-list virtual-list-lazy portal
           ui-button ui-text-input ui-text-area ui-checkbox ui-switch ui-slider
           ui-select ui-tabs ui-split-pane ui-tree-view ui-data-table
           ui-menu ui-dialog ui-toast
@@ -172,13 +173,16 @@
                            (mx-box (list 0.0))
                            (my-box (list 0.0))
                            (last-appearance (list #f)))
+                      (ui-window-bind-scene h (node-id root))
                       (let loop ()
                         (if (not (= (ui-tick! h sr dl ev-bv tx-bv info-bv
                                              mx-box my-box last-appearance)
                                     -1))
                             (loop)))
                       (dispose)))))))
-          (lambda () (ui-window-destroy h)))))
+          (lambda ()
+            (ui-window-unbind-scene h)
+            (ui-window-destroy h)))))
 
     ;; Headless tick loop for idle/dirty regression tests.  Returns the number
     ;; of frames actually submitted (the initial dirty frame is included).

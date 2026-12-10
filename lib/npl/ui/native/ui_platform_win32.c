@@ -28,6 +28,8 @@ struct NplUiPlatformWindow {
     int height;
     float scale;
     uint16_t high_surrogate;
+    NplUiLiveResizeFn live_cb;
+    void *live_userdata;
 };
 
 static uint32_t win32_mods(void)
@@ -152,6 +154,10 @@ static LRESULT CALLBACK win32_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             ev.b = win->height;
             ev.f0 = win->scale;
             npl_ui_eq_push(win->eq, &ev, NULL, 0);
+            if (win->live_cb) {
+                win->live_cb(win->live_userdata, win->width, win->height,
+                             win->scale);
+            }
             return 0;
 
         case WM_MOUSEMOVE:
@@ -389,6 +395,14 @@ void npl_ui_platform_wake(NplUiPlatformWindow *win)
     if (win && win->hwnd) {
         PostMessageW(win->hwnd, NPL_UI_WM_WAKE, 0, 0);
     }
+}
+
+void npl_ui_platform_set_live_resize_cb(NplUiPlatformWindow *win,
+                                        NplUiLiveResizeFn cb, void *userdata)
+{
+    if (!win) return;
+    win->live_cb = cb;
+    win->live_userdata = userdata;
 }
 
 void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode)

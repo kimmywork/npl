@@ -8,7 +8,7 @@
 ;   - ui-for  (keyed list reconciliation reusing item Owners & Scene Nodes)
 ;   - define-component macro with optional keyword defaults
 (define-library (npl ui sxml)
-  (export define-component mount-vnode
+  (export define-component mount-vnode read-reactive
           ui-show ui-for
           vnode-tag vnode-props vnode-children)
   (import (scheme base)

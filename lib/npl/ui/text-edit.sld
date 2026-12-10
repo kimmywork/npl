@@ -15,6 +15,7 @@
           text-buffer-ime-preedit! text-buffer-ime-commit! text-buffer-ime-clear!
           text-buffer-undo! text-buffer-redo!
           text-buffer-lines text-buffer-cursor-line-col
+          text-x-for-col text-col-for-x text-buffer-line-start
           text-buffer-handle-key! text-buffer-handle-char! text-buffer-handle-ime!)
   (import (scheme base)
           (npl ui native)
@@ -216,6 +217,39 @@
             ((= i c) (values line col))
             ((char=? (string-ref s i) #\newline) (loop (+ i 1) (+ line 1) 0))
             (else (loop (+ i 1) line (+ col 1)))))))
+
+    ; Width of the first col characters on one line, using the same text
+    ; engine as paint (logical pixels).
+    (define (text-x-for-col text col fs . opt-weight)
+      (let* ((weight (if (null? opt-weight) 400 (car opt-weight)))
+             (n (string-length text))
+             (c (max 0 (min col n))))
+        (if (= c 0)
+            0.0
+            (let-values (((w h a d)
+                          (ui-text-measure (substring text 0 c) fs weight 0.0)))
+              w))))
+
+    (define (text-col-for-x text fs weight x)
+      (let ((n (string-length text)))
+        (let loop ((i 0) (last 0.0))
+          (if (>= i n)
+              n
+              (let ((w (text-x-for-col text (+ i 1) fs weight)))
+                (if (> w x)
+                    (if (< (- x last) (- w x)) i (+ i 1))
+                    (loop (+ i 1) w)))))))
+
+    ; Character index of the start of a line, clamped to the text length.
+    (define (text-buffer-line-start tb line)
+      (let* ((s (text-buffer-text tb))
+             (len (string-length s)))
+        (let loop ((i 0) (ln 0))
+          (cond
+            ((>= ln line) (min i len))
+            ((>= i len) len)
+            ((char=? (string-ref s i) #\newline) (loop (+ i 1) (+ ln 1)))
+            (else (loop (+ i 1) ln))))))
 
     (define (has-mod? mods mask)
       (= (modulo (quotient mods mask) 2) 1))

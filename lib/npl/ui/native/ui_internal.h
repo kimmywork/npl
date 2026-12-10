@@ -220,6 +220,10 @@ void npl_ui_platform_wait_events(NplUiPlatformWindow *win, int timeout_ms);
 void npl_ui_platform_wake(NplUiPlatformWindow *win);
 /* mode: 0 = system, 1 = dark, 2 = light */
 void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode);
+typedef void (*NplUiLiveResizeFn)(void *userdata, int phys_w, int phys_h,
+                                  float scale);
+void npl_ui_platform_set_live_resize_cb(NplUiPlatformWindow *win,
+                                        NplUiLiveResizeFn cb, void *userdata);
 void npl_ui_platform_set_ime_rect(NplUiPlatformWindow *win, int x, int y,
                                   int w, int h);
 /* Copy the native window title as UTF-8; returns bytes written or -1. */
@@ -316,6 +320,9 @@ typedef struct {
     char *text;
     int32_t text_len;
     int32_t text_cap;
+    uint8_t *custom;
+    int32_t custom_len;
+    int32_t custom_cap;
     float scroll_x, scroll_y;
     float tx, ty, sx, sy, rot, opacity;
     /* Four spring channels: tx, ty, scale, opacity. */
@@ -335,8 +342,13 @@ int npl_ui_scene_node_set_meta(int32_t id, int32_t kind, int32_t clip,
                                float scroll_x, float scroll_y);
 int npl_ui_scene_node_set_style(int32_t id, const uint8_t *style, size_t len);
 int npl_ui_scene_node_set_text(int32_t id, const char *text, size_t len);
+int npl_ui_scene_node_set_custom_draw(int32_t id, const uint8_t *draw,
+                                      size_t len);
 int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
                        uint8_t *out, size_t cap);
+void npl_ui_scene_bind_window(int64_t window, int32_t root);
+void npl_ui_scene_live_resize_cb(void *userdata, int phys_w, int phys_h,
+                                 float scale);
 int npl_ui_scene_node_add_child(int32_t parent, int32_t child);
 int npl_ui_scene_node_remove_child(int32_t parent, int32_t child);
 int npl_ui_scene_node_set_children(int32_t parent, const int32_t *children,

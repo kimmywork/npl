@@ -21,12 +21,15 @@
 }
 @end
 
+struct NplUiPlatformWindow;
+
 @interface NplUiWindowDelegate : NSObject <NSWindowDelegate> {
 @public
     NplUiEventQueue *eq;
     int *widthPtr;
     int *heightPtr;
     float *scalePtr;
+    struct NplUiPlatformWindow *owner;
 }
 @end
 
@@ -39,6 +42,8 @@ struct NplUiPlatformWindow {
     int width;
     int height;
     float scale;
+    NplUiLiveResizeFn live_cb;
+    void *live_userdata;
 };
 
 static uint32_t macos_mods(NSEventModifierFlags flags)
@@ -115,15 +120,40 @@ static int32_t macos_event_keycode(NSEvent *event, NSUInteger mods)
     return NO;
 }
 
+- (void)windowWillStartLiveResize:(NSNotification *)notification
+{
+    (void)notification;
+    if (owner && owner->metalLayer) {
+        owner->metalLayer.presentsWithTransaction = YES;
+    }
+}
+
+- (void)windowDidEndLiveResize:(NSNotification *)notification
+{
+    (void)notification;
+    if (owner && owner->metalLayer) {
+        owner->metalLayer.presentsWithTransaction = NO;
+    }
+}
+
 - (void)windowDidResize:(NSNotification *)notification
 {
     NSWindow *w = (NSWindow *)notification.object;
     NSRect content = [w contentRectForFrameRect:[w frame]];
     CGFloat sc = [w backingScaleFactor];
+    int pw, ph;
     if (sc <= 0.0) sc = 1.0;
-    if (widthPtr) *widthPtr = (int)(content.size.width * sc);
-    if (heightPtr) *heightPtr = (int)(content.size.height * sc);
+    pw = (int)(content.size.width * sc);
+    ph = (int)(content.size.height * sc);
+    if (widthPtr) *widthPtr = pw;
+    if (heightPtr) *heightPtr = ph;
     if (scalePtr) *scalePtr = (float)sc;
+    if (owner && owner->metalLayer) {
+        owner->metalLayer.drawableSize = CGSizeMake((CGFloat)pw, (CGFloat)ph);
+        if (owner->live_cb) {
+            owner->live_cb(owner->live_userdata, pw, ph, (float)sc);
+        }
+    }
     if (eq) {
         NplUiEvent ev;
         memset(&ev, 0, sizeof(ev));
@@ -370,6 +400,8 @@ NplUiPlatformWindow *npl_ui_platform_create_window(
         sc = [win->window backingScaleFactor];
         if (sc <= 0.0) sc = 1.0;
         win->metalLayer.contentsScale = sc;
+        win->metalLayer.contentsGravity = kCAGravityTopLeft;
+        win->view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
         [win->view setLayer:win->metalLayer];
         [win->window setContentView:win->view];
 
@@ -378,6 +410,7 @@ NplUiPlatformWindow *npl_ui_platform_create_window(
         win->delegate->widthPtr = &win->width;
         win->delegate->heightPtr = &win->height;
         win->delegate->scalePtr = &win->scale;
+        win->delegate->owner = win;
         [win->window setDelegate:win->delegate];
 
         win->scale = (float)sc;
@@ -474,6 +507,14 @@ void npl_ui_platform_wake(NplUiPlatformWindow *win)
                                             data2:0];
         [NSApp postEvent:ev atStart:NO];
     });
+}
+
+void npl_ui_platform_set_live_resize_cb(NplUiPlatformWindow *win,
+                                        NplUiLiveResizeFn cb, void *userdata)
+{
+    if (!win) return;
+    win->live_cb = cb;
+    win->live_userdata = userdata;
 }
 
 void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode)

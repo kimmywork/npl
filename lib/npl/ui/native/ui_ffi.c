@@ -242,6 +242,50 @@ NplVal npl_ui_window_title(NplVal h_v, NplVal out_v)
     return npl_fixnum(rc);
 }
 
+/* (ui-window-bind-scene handle root-id) -> 0 or -1 */
+NplVal npl_ui_window_bind_scene(NplVal h_v, NplVal root_v)
+{
+    NplUiWindowSlot *slot;
+    if (!npl_is_fixnum(h_v) || !npl_is_fixnum(root_v)) return npl_fixnum(-1);
+    slot = npl_ui_slot_acquire(npl_fixnum_value(h_v));
+    if (!slot) return npl_fixnum(-1);
+    npl_ui_scene_bind_window(npl_fixnum_value(h_v),
+                             (int32_t)npl_fixnum_value(root_v));
+    if (slot->platform) {
+        npl_ui_platform_set_live_resize_cb(
+            slot->platform, npl_ui_scene_live_resize_cb, NULL);
+    }
+    npl_ui_slot_release(slot);
+    return npl_fixnum(0);
+}
+
+/* (ui-window-unbind-scene handle) -> 0 or -1 */
+NplVal npl_ui_window_unbind_scene(NplVal h_v)
+{
+    NplUiWindowSlot *slot;
+    if (!npl_is_fixnum(h_v)) return npl_fixnum(-1);
+    slot = npl_ui_slot_acquire(npl_fixnum_value(h_v));
+    if (!slot) return npl_fixnum(-1);
+    if (slot->platform) {
+        npl_ui_platform_set_live_resize_cb(slot->platform, NULL, NULL);
+    }
+    npl_ui_scene_bind_window(0, 0);
+    npl_ui_slot_release(slot);
+    return npl_fixnum(0);
+}
+
+/* (ui-scene-simulate-resize phys-w phys-h scale) -> 0
+ * Acceptance hook: drives the same callback the platform live-resize path
+ * uses, so a headless test can assert resize + repaint synchronously. */
+NplVal npl_ui_scene_simulate_resize(NplVal w_v, NplVal h_v, NplVal scale_v)
+{
+    if (!npl_is_fixnum(w_v) || !npl_is_fixnum(h_v)) return npl_fixnum(-1);
+    npl_ui_scene_live_resize_cb(NULL, (int)npl_fixnum_value(w_v),
+                                (int)npl_fixnum_value(h_v),
+                                (float)npl_real_double(scale_v));
+    return npl_fixnum(0);
+}
+
 /* (ui-window-set-appearance handle mode) -> 0 or -1
  * mode: 0 = system, 1 = dark, 2 = light */
 NplVal npl_ui_window_set_appearance(NplVal h_v, NplVal mode_v)
@@ -415,6 +459,15 @@ NplVal npl_ui_scene_node_set_text_ffi(NplVal id_v, NplVal text_v)
     return npl_fixnum(npl_ui_scene_node_set_text(
         (int32_t)npl_fixnum_value(id_v), (const char *)text->data,
         text->length));
+}
+
+/* (ui-scene-node-set-custom-draw id draw-bv) -> 0 or -1 */
+NplVal npl_ui_scene_node_set_custom_draw_ffi(NplVal id_v, NplVal draw_v)
+{
+    const NplBytevector *draw = bv_const(draw_v);
+    if (!npl_is_fixnum(id_v) || !draw) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_node_set_custom_draw(
+        (int32_t)npl_fixnum_value(id_v), draw->data, draw->length));
 }
 
 /* (ui-scene-paint root r g b scale out-bv) -> bytes written or -1 */

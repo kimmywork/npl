@@ -38,6 +38,8 @@ struct NplUiPlatformWindow {
     float scale;
     char *clip_owned;
     size_t clip_owned_len;
+    NplUiLiveResizeFn live_cb;
+    void *live_userdata;
 };
 
 static uint32_t x11_mods(unsigned int state)
@@ -156,6 +158,10 @@ static void x11_dispatch_event(NplUiPlatformWindow *win, XEvent *xe)
                 ev.b = win->height;
                 ev.f0 = win->scale;
                 npl_ui_eq_push(win->eq, &ev, NULL, 0);
+                if (win->live_cb) {
+                    win->live_cb(win->live_userdata, win->width,
+                                 win->height, win->scale);
+                }
             }
             break;
 
@@ -399,6 +405,14 @@ void npl_ui_platform_wake(NplUiPlatformWindow *win)
         ssize_t r = write(win->wake_fd, &one, sizeof(one));
         (void)r;
     }
+}
+
+void npl_ui_platform_set_live_resize_cb(NplUiPlatformWindow *win,
+                                        NplUiLiveResizeFn cb, void *userdata)
+{
+    if (!win) return;
+    win->live_cb = cb;
+    win->live_userdata = userdata;
 }
 
 void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode)

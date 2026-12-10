@@ -20,7 +20,8 @@
         (npl ui)
         (npl ui text-edit)
         (npl ui inspector)
-        (npl ui async))
+        (npl ui async)
+        (npl thread virtual))
 
 (define (string-contains-ci? hay needle)
   (let ((hlen (string-length hay))
@@ -72,35 +73,64 @@
     (else (theme-token 'success))))
 
 (define (log-viewer-app)
-  (let* ((base-logs (make-initial-logs 100000))
+  (let* ((base-count 100000)
          (live-extra (make-signal '()))
          (severity-sig (make-signal "ALL"))
          (filter-buf (make-text-buffer ""))
-         (selected-entry (make-signal (vector-ref base-logs 0)))
+         (selected-entry (make-signal (make-log-entry 0)))
          (streaming? (make-signal #f))
          (inspector-open (make-signal #t))
          (stats (make-inspector-stats))
-         (visible-logs
+         (matched-sig (make-signal #f))
+         (filter-gen (make-signal 0))
+         (visible-count
           (make-computed
             (lambda ()
-              (let ((sev (signal-get severity-sig))
-                    (q (text-buffer-text filter-buf))
-                    (extra (signal-get live-extra)))
-                (if (and (string=? sev "ALL") (= (string-length q) 0) (null? extra))
-                    base-logs
-                    ;; Filter live stream + first 2000 rows for snappy search
-                    (let loop ((i 0) (acc extra))
-                      (if (>= i 2000)
-                          (list->vector (reverse acc))
-                          (let* ((e (vector-ref base-logs i))
-                                 (lvl (cadr e))
-                                 (json (list-ref e 3)))
-                            (if (and (or (string=? sev "ALL")
-                                         (string-contains-ci? lvl sev))
-                                     (string-contains-ci? json q))
-                                (loop (+ i 1) (cons e acc))
-                                (loop (+ i 1) acc))))))))))
-         (seq-counter 100000))
+              (let ((m (signal-get matched-sig)))
+                (if m (vector-length m)
+                    (+ base-count (length (signal-get live-extra))))))))
+         (seq-counter 100000)
+         (gen-counter 0))
+
+    (define (bump-generation!)
+      (set! gen-counter (+ gen-counter 1))
+      (signal-set! filter-gen gen-counter)
+      gen-counter)
+
+    (define (show-all!)
+      (bump-generation!)
+      (signal-set! matched-sig #f))
+
+    ;; Background index scan; the UI keeps rendering the lazy view while this
+    ;; runs.  Chunks yield so the main loop stays responsive.
+    (define (start-filter! sev q)
+      (let ((gen (bump-generation!)))
+        (signal-set! matched-sig (vector))
+        (ui-spawn-async
+          (lambda ()
+            (let loop ((i 0) (acc '()))
+              (if (>= i base-count)
+                  (reverse acc)
+                  (let* ((e (make-log-entry i))
+                         (ok (and (or (string=? sev "ALL")
+                                      (string-contains-ci? (cadr e) sev))
+                                  (string-contains-ci? (list-ref e 3) q))))
+                    (if (= (modulo i 5000) 0) (virtual-thread-yield!))
+                    (loop (+ i 1) (if ok (cons i acc) acc))))))
+          (lambda (indices)
+            (if (= gen (signal-get filter-gen))
+                (signal-set! matched-sig (list->vector indices)))))))
+
+    (define (item-at i)
+      (let ((m (signal-get matched-sig))
+            (extra (signal-get live-extra)))
+        (if m
+            (if (< i (vector-length m))
+                (make-log-entry (vector-ref m i))
+                '())
+            (if (< i (length extra))
+                (list-ref extra i)
+                (make-log-entry (- i (length extra)))))))
 
     (define (spawn-stream-tick!)
       (if (untrack (lambda () (signal-get streaming?)))
@@ -112,6 +142,14 @@
             (lambda (entry)
               (signal-update! live-extra (lambda (xs) (cons entry xs)))
               (signal-set! selected-entry entry)))))
+
+    (create-effect
+      (lambda ()
+        (let ((sev (signal-get severity-sig))
+              (q (text-buffer-text filter-buf)))
+          (if (and (string=? sev "ALL") (= (string-length q) 0))
+              (show-all!)
+              (start-filter! sev q)))))
 
     `(box (direction column flex 1 padding 16 gap 10
            bg ,(lambda () (theme-token 'bg)))
@@ -125,8 +163,8 @@
                  "NPL UI — 100k Real-Time Log / JSON Viewer")
            (text (font-size 12.0 color ,(lambda () (theme-token 'text-muted)))
                  ,(lambda ()
-                    (let ((v (signal-get visible-logs)))
-                      (string-append "Showing " (number->string (vector-length v))
+                    (let ((v (signal-get visible-count)))
+                      (string-append "Showing " (number->string v)
                                      " rows (VirtualList O(visible) GPU batch)")))))
          (box (direction row gap 8)
            ,(ui-button (lambda () (if (signal-get streaming?) "Stream: ON" "Push Async Log"))
@@ -147,7 +185,7 @@
 
        ;; Main split pane: VirtualList (left) + JSON Detail Inspector (right)
        ,(ui-split-pane
-          (virtual-list visible-logs 28.0 460.0
+          (virtual-list-lazy visible-count item-at 28.0 460.0
             (lambda (idx entry)
               (let ((seq (car entry))
                     (lvl (cadr entry))
@@ -174,7 +212,8 @@
                    (box (flex 1)
                      (text (font-size 12.0 flex 1 wrap none
                             color ,(lambda () (theme-token 'text)))
-                           ,json))))))
+                           ,json)))))
+            (lambda (entry) (car entry)) filter-gen)
           `(box (direction column gap 10 padding 14 radius 8.0 flex 1
                  bg ,(lambda () (theme-token 'surface))
                  border-width 1.0 border-color ,(lambda () (theme-token 'border)))

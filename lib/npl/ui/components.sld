@@ -99,7 +99,11 @@
                        (sel-col (untrack (lambda () (theme-token 'selection #x3B82F666))))
                        (caret-col (untrack (lambda () (theme-token 'accent #x3B82F6FF)))))
                   (let-values (((ln col) (text-buffer-cursor-line-col text-buf)))
-                    (let* ((cx (+ x 12.0 (* col fs 0.56)))
+                    (let* ((lines (text-buffer-lines text-buf))
+                           (line-text (if (< ln (length lines))
+                                          (list-ref lines ln)
+                                          ""))
+                           (cx (+ x 12.0 (text-x-for-col line-text col fs 400)))
                            (cy (+ y 8.0 (* ln lh))))
                       (if (not (= cur anc))
                           (draw-quad! dl (+ x 12.0) cy (max 4.0 (- w 24.0)) lh sel-col 2.0))
@@ -120,6 +124,33 @@
           (lambda (ev) (text-buffer-handle-char! text-buf (car ev) (cadr ev))))
         (node-prop-set! node 'on-ime
           (lambda (ev) (text-buffer-handle-ime! text-buf (car ev) (cadr ev) (list-ref ev 2))))
+        (node-prop-set! node 'on-mouse-down
+          (lambda (ev)
+            (let* ((mx (cadr ev))
+                   (my (list-ref ev 2))
+                   (fs (untrack (lambda () (theme-token 'font-md 14.0))))
+                   (lh (* fs 1.35)))
+              (let-values (((ax ay) (node-absolute-xy node)))
+                (let* ((local-y (- my ay 8.0))
+                       (lines (text-buffer-lines text-buf))
+                       (line (max 0 (min (exact (floor (/ local-y lh)))
+                                         (- (length lines) 1))))
+                       (line-text (list-ref lines line))
+                       (local-x (- mx ax 12.0))
+                       (col (text-col-for-x line-text fs 400 local-x)))
+                  (text-buffer-move!
+                    text-buf
+                    (+ (text-buffer-line-start text-buf line) col) #f)))
+              'stop)))
+        ;; Caret/selection are custom draw; repaint when cursor/selection or
+        ;; focus changes, not on every frame.
+        (create-effect
+          (lambda ()
+            (text-buffer-cursor text-buf)
+            (text-buffer-anchor text-buf)
+            (text-buffer-preedit text-buf)
+            (signal-get focused)
+            (node-mark-dirty! node DIRTY-PAINT)))
         node))
 
     (define (ui-text-input text-buf . opt-placeholder)

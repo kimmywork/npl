@@ -16,6 +16,13 @@
 static NplUiSceneNode *g_nodes;
 static int32_t g_cap;
 static int g_active_anims;
+static int64_t g_live_window;
+static int32_t g_live_root;
+static float g_last_clear_r = 0.04f;
+static float g_last_clear_g = 0.04f;
+static float g_last_clear_b = 0.06f;
+static uint8_t *g_live_draw;
+static size_t g_live_draw_cap;
 
 static NplUiSceneNode *scene_node(int32_t id)
 {
@@ -111,6 +118,24 @@ int npl_ui_scene_node_set_text(int32_t id, const char *text, size_t len)
     return 0;
 }
 
+int npl_ui_scene_node_set_custom_draw(int32_t id, const uint8_t *draw,
+                                      size_t len)
+{
+    NplUiSceneNode *n = scene_node(id);
+    uint8_t *copy;
+    if (!n || (!draw && len > 0)) return -1;
+    if ((int32_t)len >= n->custom_cap) {
+        int32_t ncap = (int32_t)len + 256;
+        copy = (uint8_t *)realloc(n->custom, (size_t)ncap);
+        if (!copy) return -1;
+        n->custom = copy;
+        n->custom_cap = ncap;
+    }
+    if (len) memcpy(n->custom, draw, len);
+    n->custom_len = (int32_t)len;
+    return 0;
+}
+
 int npl_ui_scene_node_add_child(int32_t parent, int32_t child)
 {
     NplUiSceneNode *p = scene_node(parent);
@@ -178,6 +203,7 @@ void npl_ui_scene_node_destroy(int32_t id)
     }
     free(n->children);
     free(n->text);
+    free(n->custom);
     memset(n, 0, sizeof(*n));
 }
 
@@ -517,6 +543,9 @@ static void paint_node(int32_t id, float ox, float oy, float inherited,
             }
         }
     }
+    if (n->custom_len > 0 && n->custom) {
+        writer_bytes(w, n->custom, (size_t)n->custom_len);
+    }
     cx = ox - n->scroll_x + n->tx;
     cy = oy - n->scroll_y + n->ty;
     for (i = 0; i < n->child_count; i++) {
@@ -535,6 +564,9 @@ int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
     int i;
     if (!scene_node(root) || !out) return -1;
     if (!(scale > 0.0f)) scale = 1.0f;
+    g_last_clear_r = r;
+    g_last_clear_g = g;
+    g_last_clear_b = b;
     w.buf = out; w.len = 0; w.cap = cap; w.failed = 0;
     glyph_scratch = (uint8_t *)malloc(32u * 2048u);
     if (!glyph_scratch) return -1;
@@ -550,6 +582,106 @@ int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
     }
     free(glyph_scratch);
     return w.failed ? -1 : (int)w.len;
+}
+
+static void count_nodes(int32_t id, int32_t *count)
+{
+    NplUiSceneNode *n = scene_node(id);
+    int32_t i;
+    if (!n) return;
+    (*count)++;
+    for (i = 0; i < n->child_count; i++) count_nodes(n->children[i], count);
+}
+
+static void collect_nodes(int32_t id, int32_t *handles, int32_t *at)
+{
+    NplUiSceneNode *n = scene_node(id);
+    int32_t i;
+    if (!n) return;
+    handles[(*at)++] = id;
+    for (i = 0; i < n->child_count; i++) collect_nodes(n->children[i], handles, at);
+}
+
+static int layout_all(int32_t root, float w, float h)
+{
+    int32_t count = 0, at = 0;
+    int32_t *handles;
+    uint8_t *rects, *xf;
+    int rc;
+    count_nodes(root, &count);
+    if (count <= 0) return -1;
+    handles = (int32_t *)malloc((size_t)count * sizeof(int32_t));
+    rects = (uint8_t *)malloc((size_t)count * 16);
+    xf = (uint8_t *)malloc((size_t)count * 32);
+    if (!handles || !rects || !xf) {
+        free(handles); free(rects); free(xf);
+        return -1;
+    }
+    collect_nodes(root, handles, &at);
+    rc = npl_ui_scene_layout(root, w, h, handles, count,
+                             rects, (size_t)count * 16,
+                             xf, (size_t)count * 32);
+    free(handles); free(rects); free(xf);
+    return rc;
+}
+
+void npl_ui_scene_bind_window(int64_t window, int32_t root)
+{
+    g_live_window = window;
+    g_live_root = root;
+}
+
+void npl_ui_scene_live_resize_cb(void *userdata, int phys_w, int phys_h,
+                                 float scale)
+{
+    NplUiWindowSlot *slot;
+    float lw, lh;
+    int n;
+    (void)userdata;
+    if (g_live_window <= 0 || g_live_root <= 0 || phys_w <= 0 || phys_h <= 0) {
+        return;
+    }
+    if (!(scale > 0.0f)) scale = 1.0f;
+    lw = (float)phys_w / scale;
+    lh = (float)phys_h / scale;
+    slot = npl_ui_slot_acquire(g_live_window);
+    if (!slot) return;
+    slot->width = phys_w;
+    slot->height = phys_h;
+    slot->scale = scale;
+    if (slot->backend && slot->gpu) {
+        slot->backend->resize(slot->gpu, (uint32_t)phys_w, (uint32_t)phys_h);
+    }
+    layout_all(g_live_root, lw, lh);
+    if (!g_live_draw) {
+        g_live_draw_cap = 4u * 1024u * 1024u;
+        g_live_draw = (uint8_t *)malloc(g_live_draw_cap);
+    }
+    npl_ui_text_frame_begin();
+    n = -1;
+    if (g_live_draw) {
+        n = npl_ui_scene_paint(g_live_root, g_last_clear_r, g_last_clear_g,
+                               g_last_clear_b, scale, g_live_draw,
+                               g_live_draw_cap);
+        if (n < 0 && g_live_draw_cap < (64u * 1024u * 1024u)) {
+            size_t ncap = g_live_draw_cap * 2;
+            uint8_t *nb = (uint8_t *)realloc(g_live_draw, ncap);
+            if (nb) {
+                g_live_draw = nb;
+                g_live_draw_cap = ncap;
+                n = npl_ui_scene_paint(g_live_root, g_last_clear_r,
+                                       g_last_clear_g, g_last_clear_b, scale,
+                                       g_live_draw, g_live_draw_cap);
+            }
+        }
+    }
+    if (n >= 0 && slot->backend && slot->gpu) {
+        npl_ui_text_sync_atlas(slot->gpu, slot->backend);
+        slot->backend->submit_frame(slot->gpu, g_live_draw, (size_t)n,
+                                    lw, lh, scale);
+    }
+    npl_ui_text_frame_end();
+    npl_ui_slot_release(slot);
 }
 
 

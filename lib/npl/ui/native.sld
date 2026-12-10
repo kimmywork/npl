@@ -6,18 +6,20 @@
   (export ui-native-available?
           ui-window-create ui-headless-create ui-window-destroy
           ui-window-info ui-window-poll ui-window-wake ui-window-set-ime-rect
-          ui-window-set-appearance ui-window-title
+          ui-window-set-appearance ui-window-title ui-window-bind-scene
+          ui-window-unbind-scene
           ui-frame-submit ui-headless-readback
           ui-clipboard-get ui-clipboard-set
           ui-layout-compute ui-text-measure ui-text-shape ui-text-begin-frame
           ui-scale-factor
           ui-scene-node-create ui-scene-node-set-layout
           ui-scene-node-set-meta ui-scene-node-set-style
-          ui-scene-node-set-text ui-scene-paint ui-scene-node-add-child
+          ui-scene-node-set-text ui-scene-node-set-custom-draw
+          ui-scene-paint ui-scene-node-add-child
           ui-scene-node-remove-child ui-scene-node-set-children
           ui-scene-node-destroy ui-scene-layout ui-scene-hit-test
           ui-scene-animate-spring ui-scene-tick ui-scene-active-anims
-          ui-scene-text-measure-count
+          ui-scene-text-measure-count ui-scene-simulate-resize
           ;; Binary little-endian helpers shared by draw/layout/event layers
           bv-set-u32-le! bv-ref-u32-le
           bv-set-i32-le! bv-ref-i32-le
@@ -165,6 +167,10 @@
          fixnum "npl_ui_window_set_appearance")
        (define-c-primitive (win-title-raw (h fixnum) (out bytevector))
          fixnum "npl_ui_window_title")
+       (define-c-primitive (win-bind-scene-raw (h fixnum) (root fixnum))
+         fixnum "npl_ui_window_bind_scene")
+       (define-c-primitive (win-unbind-scene-raw (h fixnum))
+         fixnum "npl_ui_window_unbind_scene")
        (define-c-primitive (frame-submit-raw (h fixnum) (cmd bytevector) (len fixnum))
          fixnum "npl_ui_frame_submit")
        (define-c-primitive (readback-raw (h fixnum) (out bytevector))
@@ -187,6 +193,8 @@
          fixnum "npl_ui_scene_node_set_style_ffi")
        (define-c-primitive (scene-node-set-text-raw (id fixnum) (text bytevector))
          fixnum "npl_ui_scene_node_set_text_ffi")
+       (define-c-primitive (scene-node-set-custom-raw (id fixnum) (draw bytevector))
+         fixnum "npl_ui_scene_node_set_custom_draw_ffi")
        (define-c-primitive (scene-paint-raw (root fixnum) (r real) (g real)
                                             (b real) (scale real) (out bytevector))
          fixnum "npl_ui_scene_paint_ffi")
@@ -213,6 +221,9 @@
          fixnum "npl_ui_scene_active_anims_ffi")
        (define-c-primitive (scene-measure-count-raw (dummy fixnum))
          fixnum "npl_ui_scene_text_measure_count")
+       (define-c-primitive (scene-simulate-resize-raw (w fixnum) (h fixnum)
+                                                      (scale real))
+         fixnum "npl_ui_scene_simulate_resize")
        (define-c-primitive (text-measure-raw (utf8 bytevector) (sz real)
                                              (wt fixnum) (mw real)
                                              (scale real) (out bytevector))
@@ -241,6 +252,8 @@
        (define win-ime-raw #f)
        (define win-appearance-raw #f)
        (define win-title-raw #f)
+       (define win-bind-scene-raw #f)
+       (define win-unbind-scene-raw #f)
        (define frame-submit-raw #f)
        (define readback-raw #f)
        (define clip-get-raw #f)
@@ -251,6 +264,7 @@
        (define scene-node-set-meta-raw #f)
        (define scene-node-set-style-raw #f)
        (define scene-node-set-text-raw #f)
+       (define scene-node-set-custom-raw #f)
        (define scene-paint-raw #f)
        (define scene-node-add-child-raw #f)
        (define scene-node-remove-child-raw #f)
@@ -262,6 +276,7 @@
        (define scene-tick-raw #f)
        (define scene-active-anims-raw #f)
        (define scene-measure-count-raw #f)
+       (define scene-simulate-resize-raw #f)
        (define text-measure-raw #f)
        (define text-shape-raw #f)
        (define text-begin-raw #f)
@@ -287,6 +302,8 @@
                            (set! win-ime-raw (ffi-procedure "npl_ui_window_set_ime_rect" 5))
                            (set! win-appearance-raw (ffi-procedure "npl_ui_window_set_appearance" 2))
                            (set! win-title-raw (ffi-procedure "npl_ui_window_title" 2))
+                           (set! win-bind-scene-raw (ffi-procedure "npl_ui_window_bind_scene" 2))
+                           (set! win-unbind-scene-raw (ffi-procedure "npl_ui_window_unbind_scene" 1))
                            (set! frame-submit-raw (ffi-procedure "npl_ui_frame_submit" 3))
                            (set! readback-raw (ffi-procedure "npl_ui_headless_readback" 2))
                            (set! clip-get-raw (ffi-procedure "npl_ui_clipboard_get" 2))
@@ -297,6 +314,7 @@
                            (set! scene-node-set-meta-raw (ffi-procedure "npl_ui_scene_node_set_meta_ffi" 5))
                            (set! scene-node-set-style-raw (ffi-procedure "npl_ui_scene_node_set_style_ffi" 2))
                            (set! scene-node-set-text-raw (ffi-procedure "npl_ui_scene_node_set_text_ffi" 2))
+                           (set! scene-node-set-custom-raw (ffi-procedure "npl_ui_scene_node_set_custom_draw_ffi" 2))
                            (set! scene-paint-raw (ffi-procedure "npl_ui_scene_paint_ffi" 6))
                            (set! scene-node-add-child-raw (ffi-procedure "npl_ui_scene_node_add_child_ffi" 2))
                            (set! scene-node-remove-child-raw (ffi-procedure "npl_ui_scene_node_remove_child_ffi" 2))
@@ -308,6 +326,7 @@
                            (set! scene-tick-raw (ffi-procedure "npl_ui_scene_tick_ffi" 1))
                            (set! scene-active-anims-raw (ffi-procedure "npl_ui_scene_active_anims_ffi" 1))
                            (set! scene-measure-count-raw (ffi-procedure "npl_ui_scene_text_measure_count" 1))
+                           (set! scene-simulate-resize-raw (ffi-procedure "npl_ui_scene_simulate_resize" 3))
                            (set! text-measure-raw (ffi-procedure "npl_ui_text_measure" 6))
                            (set! text-shape-raw (ffi-procedure "npl_ui_text_shape" 7))
                            (set! text-begin-raw (ffi-procedure "npl_ui_text_begin_frame" 1))
@@ -315,11 +334,14 @@
                            (set! bits-f32-raw (ffi-procedure "npl_ui_bits_f32" 1))
                            (set! loaded? (and win-create-raw headless-create-raw
                                               frame-submit-raw layout-raw
-                                              win-appearance-raw win-title-raw text-begin-raw
+                                              win-appearance-raw win-title-raw
+                                              win-bind-scene-raw win-unbind-scene-raw
+                                              text-begin-raw
                                               f32-bits-raw bits-f32-raw
                                               scene-node-create-raw scene-node-set-style-raw
-                                              scene-node-set-text-raw scene-paint-raw
-                                              scene-layout-raw
+                                              scene-node-set-text-raw scene-node-set-custom-raw
+                                              scene-paint-raw
+                                              scene-layout-raw scene-simulate-resize-raw
                                               scene-hit-test-raw scene-tick-raw
                                               text-measure-raw text-shape-raw #t))
                            loaded?))))))))))
@@ -379,6 +401,13 @@
       (require-ui-native!)
       (win-appearance-raw handle mode))
 
+    (define (ui-window-bind-scene handle root)
+      (require-ui-native!)
+      (win-bind-scene-raw handle root))
+    (define (ui-window-unbind-scene handle)
+      (require-ui-native!)
+      (win-unbind-scene-raw handle))
+
     (define (ui-window-title handle)
       (require-ui-native!)
       (let ((buf (make-bytevector 1024)))
@@ -404,6 +433,9 @@
     (define (ui-scene-node-set-text id text)
       (require-ui-native!)
       (scene-node-set-text-raw id text))
+    (define (ui-scene-node-set-custom-draw id draw)
+      (require-ui-native!)
+      (scene-node-set-custom-raw id draw))
     (define (ui-scene-paint root r g b scale out)
       (require-ui-native!)
       (scene-paint-raw root r g b scale out))
@@ -437,6 +469,9 @@
     (define (ui-scene-text-measure-count)
       (require-ui-native!)
       (scene-measure-count-raw 0))
+    (define (ui-scene-simulate-resize w h scale)
+      (require-ui-native!)
+      (scene-simulate-resize-raw w h scale))
 
     (define (ui-frame-submit handle cmd-bv cmd-len)
       (require-ui-native!)

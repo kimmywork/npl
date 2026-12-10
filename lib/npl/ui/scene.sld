@@ -25,7 +25,7 @@
           scene-dispatch-key! scene-dispatch-char! scene-dispatch-ime!
           scene-focus-next! scene-node-count
           scene-dirty? scene-dirty-set! scene-sync-transforms!
-          node-animate-spring!
+          node-animate-spring! node-absolute-xy
           node-translate-x node-translate-y node-scale-x node-scale-y
           node-rotate node-opacity
           ANIM-TX ANIM-TY ANIM-SCALE ANIM-OPACITY)
@@ -114,6 +114,17 @@
     (define scene-style-buf (make-bytevector 44 0))
     (define scene-paint-buf (make-bytevector (* 1024 1024) 0))
     (define scene-paint-dirty #t)
+    (define scene-custom-dl (make-draw-list 65536))
+
+    (define (node-absolute-xy node)
+      (let loop ((n node) (x 0.0) (y 0.0))
+        (if n
+            (loop (node-parent n)
+                  (+ (- x (node-scroll-x n))
+                     (node-rect-x n) (node-translate-x n))
+                  (+ (- y (node-scroll-y n))
+                     (node-rect-y n) (node-translate-y n)))
+            (values x y))))
 
     (define (make-scene-node kind)
       (let* ((id (alloc-node-id))
@@ -590,6 +601,19 @@
                       (if (> (bit-and (node-dirty node) DIRTY-PAINT) 0)
                           (begin
                             (sync-style! node)
+                            (let ((custom (node-prop-ref node 'on-paint #f)))
+                              (if custom
+                                  (let-values (((ax ay) (node-absolute-xy node)))
+                                    (draw-list-reset! scene-custom-dl)
+                                    (custom scene-custom-dl ax ay
+                                            (node-rect-w node) (node-rect-h node))
+                                    (ui-scene-node-set-custom-draw
+                                      (node-id node)
+                                      (bytevector-copy
+                                        (draw-list-bytes scene-custom-dl)
+                                        0 (draw-list-length scene-custom-dl))))
+                                  (ui-scene-node-set-custom-draw
+                                    (node-id node) (make-bytevector 0 0))))
                             (node-dirty-set! node
                                              (bit-and (node-dirty node)
                                                       DIRTY-LAYOUT))))
