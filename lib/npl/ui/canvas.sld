@@ -31,13 +31,6 @@
           (npl ui sxml))
 
   (begin
-    (define (alpha-color color alpha)
-      (if (>= alpha 0.999)
-          color
-          (let* ((a (modulo color 256))
-                 (na (exact (round (* a alpha)))))
-            (+ (- color a) na))))
-
     (define-record-type <painter>
       (%make-painter dl ox oy scale alpha dry stack pb)
       painter?
@@ -56,7 +49,13 @@
     (define (paint-x p x) (+ (p-ox p) (* (p-scale p) x)))
     (define (paint-y p y) (+ (p-oy p) (* (p-scale p) y)))
     (define (paint-l p n) (* (p-scale p) n))
-    (define (paint-color p color) (alpha-color color (p-alpha p)))
+    (define (paint-color p color)
+      (let ((alpha (p-alpha p)))
+        (if (>= alpha 0.999)
+            color
+            (let* ((a (modulo color 256))
+                   (na (exact (round (* a alpha)))))
+              (+ (- color a) na)))))
 
     (define (painter-quad! p x y w h color . opt-radius)
       (if (not (p-dry? p))
