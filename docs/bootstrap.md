@@ -124,3 +124,6 @@ changed interface invalidates their compilation. Publish complete cache entries
 by atomic rename. Fixed-point jobs use independent empty caches for each stage.
 The compiler's own module split and the cache implementation belong to the
 subsequent build migration.
+
+The design covers cache invalidation, function reachability, linker behavior
+and native executable size measurements. [Standard library precompilation and function pruning](../.agents/design/stdlib-precompilation-and-function-pruning.md)
