@@ -14,7 +14,7 @@
 
 (let ((h (ui-headless-create 1280 720)))
   (if (<= h 0) (error "Failed to create headless GPU context"))
-  (let ((dl (make-draw-list (* (+ QUAD-COUNT 4) 68))))
+  (let ((dl (make-draw-list (* (+ QUAD-COUNT 4) 72))))
     (draw-clear! dl 0.07 0.07 0.11 1.0)
     (let loop ((i 0))
       (if (< i QUAD-COUNT)

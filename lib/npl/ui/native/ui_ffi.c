@@ -86,6 +86,20 @@ NplVal npl_ui_window_create(NplVal title_v, NplVal w_v, NplVal h_v)
 }
 
 /* (ui-headless-create width height) -> handle (> 0) or -1 */
+/* (ui-headless-set-scale handle scale) -> 0 or -1 */
+NplVal npl_ui_headless_set_scale(NplVal h_v, NplVal scale_v)
+{
+    NplUiWindowSlot *slot;
+    if (!npl_is_fixnum(h_v)) return npl_fixnum(-1);
+    slot = npl_ui_slot_acquire(
+        npl_ffi_to_int64(h_v, INT64_MIN, INT64_MAX, "int64_t",
+                         "npl_ui_headless_set_scale"));
+    if (!slot) return npl_fixnum(-1);
+    slot->scale = (float)npl_real_double(scale_v);
+    npl_ui_slot_release(slot);
+    return npl_fixnum(0);
+}
+
 NplVal npl_ui_headless_create(NplVal w_v, NplVal h_v)
 {
     int width, height;

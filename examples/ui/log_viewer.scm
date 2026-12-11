@@ -151,97 +151,140 @@
               (show-all!)
               (start-filter! sev q)))))
 
-    `(box (direction column flex 1 padding 16 gap 10
-           bg ,(lambda () (theme-token 'bg)))
-       ;; Header bar
-       (box (direction row justify space-between align center gap 8
-             padding (10 14) radius 8.0
-             bg ,(lambda () (theme-token 'surface))
-             border-width 1.0 border-color ,(lambda () (theme-token 'border)))
-         (box (direction column gap 2)
-           (text (font-size 18.0 weight 700 color ,(lambda () (theme-token 'text)))
-                 "NPL UI — 100k Real-Time Log / JSON Viewer")
-           (text (font-size 12.0 color ,(lambda () (theme-token 'text-muted)))
+    `(box (direction column flex 1 bg ,(lambda () (theme-token 'bg)))
+
+       ;; Immersive title bar.
+       (box (height 54 direction row align center gap 12 padding (0 14)
+              bg ,(lambda () (theme-token 'surface-alt))
+              border-width 1.0
+              border-color ,(lambda () (theme-token 'border)))
+         (box (width 28 height 28 radius 8 align center justify center
+                bg ,(lambda () (theme-token 'accent)))
+           (text (font-size 14.0 weight 800 color #xFFFFFFFF) "L"))
+         (box (direction column gap 1)
+           (text (font-size 15.0 weight 700 wrap none
+                  color ,(lambda () (theme-token 'text)))
+                 "Log / JSON Viewer")
+           (text (font-size 11.0 wrap none
+                  color ,(lambda () (theme-token 'text-muted)))
                  ,(lambda ()
                     (let ((v (signal-get visible-count)))
-                      (string-append "Showing " (number->string v)
-                                     " rows (VirtualList O(visible) GPU batch)")))))
-         (box (direction row gap 8)
-           ,(ui-button (lambda () (if (signal-get streaming?) "Stream: ON" "Push Async Log"))
-                       (lambda (_)
-                         (signal-set! streaming? #t)
-                         (spawn-stream-tick!))
-                       'primary)
-           ,(ui-button "Inspector" (lambda (_) (signal-update! inspector-open not)) 'secondary)
-           ,(ui-button "Theme" (lambda (_) (toggle-theme!)) 'secondary)))
+                      (string-append "100k rows · showing " (number->string v)
+                                     " · virtualized")))))
+         (box (flex 1))
+         ,(ui-button (lambda () (if (signal-get streaming?) "Stream: ON" "Async log"))
+                     (lambda (_)
+                       (signal-set! streaming? #t)
+                       (spawn-stream-tick!))
+                     'primary 'sm)
+         ,(ui-button "Inspector"
+                     (lambda (_) (signal-update! inspector-open not))
+                     'secondary 'sm)
+         ,(ui-button "Theme" (lambda (_) (toggle-theme!)) 'secondary 'sm))
 
-       ;; Filter toolbar
-       (box (direction row gap 8 align center)
-         (box (flex 1) ,(ui-text-input filter-buf "Search JSON payload or service..."))
-         ,(ui-button "ALL" (lambda (_) (signal-set! severity-sig "ALL")) 'secondary)
-         ,(ui-button "INFO" (lambda (_) (signal-set! severity-sig "INFO")) 'secondary)
-         ,(ui-button "WARN" (lambda (_) (signal-set! severity-sig "WARN")) 'secondary)
-         ,(ui-button "ERROR" (lambda (_) (signal-set! severity-sig "ERROR")) 'secondary))
+       ;; Filter bar, full-bleed under the title bar.
+       (box (height 44 direction row gap 8 align center padding (0 14)
+              bg ,(lambda () (theme-token 'surface))
+              border-width 1.0
+              border-color ,(lambda () (theme-token 'border)))
+         (box (flex 1) ,(ui-text-input filter-buf "Search service or JSON payload…"))
+         ,(ui-button "ALL" (lambda (_) (signal-set! severity-sig "ALL")) 'secondary 'sm)
+         ,(ui-button "INFO" (lambda (_) (signal-set! severity-sig "INFO")) 'secondary 'sm)
+         ,(ui-button "WARN" (lambda (_) (signal-set! severity-sig "WARN")) 'secondary 'sm)
+         ,(ui-button "ERROR" (lambda (_) (signal-set! severity-sig "ERROR")) 'ghost 'sm))
 
-       ;; Main split pane: VirtualList (left) + JSON Detail Inspector (right)
-       ,(ui-split-pane
-          (virtual-list-lazy visible-count item-at 28.0 460.0
-            (lambda (idx entry)
-              (let ((seq (car entry))
-                    (lvl (cadr entry))
-                    (svc (list-ref entry 2))
-                    (json (list-ref entry 3)))
-                `(box (direction row padding (5 10) gap 10 flex 1 align center
-                       bg ,(lambda ()
-                             (if (= (modulo idx 2) 0)
-                                 (theme-token 'surface)
-                                 (theme-token 'surface-alt)))
-                       on-click ,(lambda (_) (signal-set! selected-entry entry) 'stop))
-                   (box (width 64)
-                     (text (font-size 12.0 wrap none
-                            color ,(lambda () (theme-token 'text-muted)))
-                           ,(string-append "#" (number->string seq))))
-                   (box (width 64)
-                     (text (font-size 12.0 weight 700 wrap none
-                            color ,(lambda () (level-color lvl)))
-                           ,lvl))
-                   (box (width 96)
-                     (text (font-size 12.0 wrap none
-                            color ,(lambda () (theme-token 'accent)))
-                           ,svc))
-                   (box (flex 1)
-                     (text (font-size 12.0 flex 1 wrap none
-                            color ,(lambda () (theme-token 'text)))
-                           ,json)))))
-            (lambda (entry) (car entry)) filter-gen)
-          `(box (direction column gap 10 padding 14 radius 8.0 flex 1
-                 bg ,(lambda () (theme-token 'surface))
-                 border-width 1.0 border-color ,(lambda () (theme-token 'border)))
-             (text (font-size 15.0 weight 700 color ,(lambda () (theme-token 'text)))
-                   "Selected Event Inspector")
-             (text (font-size 13.0 color ,(lambda () (theme-token 'accent)))
-                   ,(lambda ()
-                      (let ((e (signal-get selected-entry)))
-                        (string-append "Service: " (list-ref e 2) "  |  Level: " (cadr e)))))
-             (box (padding 10 radius 6.0 flex 1
-                   bg ,(lambda () (theme-token 'surface-alt)))
-               (text (font-size 13.0 color ,(lambda () (theme-token 'text)))
-                     ,(lambda () (list-ref (signal-get selected-entry) 3)))))
-          0.68)
+       ;; Seamless split: virtual list + event inspector.
+       (box (flex 1 direction row clip #t)
+         ,(ui-split-pane
+            `(box (flex 1 direction column clip #t)
+              ,(virtual-list-lazy visible-count item-at 28.0 460.0
+                (lambda (idx entry)
+                  (let ((seq (car entry))
+                        (lvl (cadr entry))
+                        (svc (list-ref entry 2))
+                        (json (list-ref entry 3)))
+                    `(box (direction row padding (5 14) gap 12 flex 1 align center
+                           bg ,(lambda ()
+                                 (if (= (modulo idx 2) 0)
+                                     (theme-token 'surface)
+                                     (theme-token 'surface-alt)))
+                           on-click ,(lambda (_)
+                                       (signal-set! selected-entry entry)
+                                       'stop))
+                       (box (width 64)
+                         (text (font-size 12.0 wrap none
+                                color ,(lambda () (theme-token 'text-muted)))
+                               ,(string-append "#" (number->string seq))))
+                       (box (width 60)
+                         (text (font-size 12.0 weight 700 wrap none
+                                color ,(lambda () (level-color lvl)))
+                               ,lvl))
+                       (box (width 92)
+                         (text (font-size 12.0 wrap none
+                                color ,(lambda () (theme-token 'accent)))
+                               ,svc))
+                       (box (flex 1)
+                         (text (font-size 12.0 flex 1 wrap none
+                                color ,(lambda () (theme-token 'text)))
+                               ,json)))))
+                (lambda (entry) (car entry)) filter-gen))
+            `(box (direction column gap 10 padding 14 flex 1
+                   bg ,(lambda () (theme-token 'surface)))
+              (box (direction row align center justify between)
+                (text (font-size 14.0 weight 700
+                       color ,(lambda () (theme-token 'text)))
+                      "Event Inspector")
+                ,(ui-icon 3 14 (lambda () (theme-token 'text-muted))))
+              (text (font-size 12.0 wrap none
+                     color ,(lambda () (theme-token 'accent)))
+                    ,(lambda ()
+                       (let ((e (signal-get selected-entry)))
+                         (string-append "Service: " (list-ref e 2)
+                                        "  |  Level: " (cadr e)))))
+              (box (padding 10 radius 6.0 flex 1
+                     bg ,(lambda () (theme-token 'surface-alt)))
+                (text (font-size 12.0 color ,(lambda () (theme-token 'text)))
+                      ,(lambda () (list-ref (signal-get selected-entry) 3))))
+              (box (height 1 bg ,(lambda () (theme-token 'border))))
+              (text (font-size 11.0 color ,(lambda () (theme-token 'text-muted)))
+                    "Click a row to inspect · Lazy index keeps the loop at 120Hz"))
+            0.72))
+
+       ;; Status bar.
+       (box (height 26 direction row align center gap 10 padding (0 14)
+              bg ,(lambda () (theme-token 'surface-alt))
+              border-width 1.0
+              border-color ,(lambda () (theme-token 'border)))
+         (box (width 6 height 6 radius 3
+                bg ,(lambda () (theme-token (if (signal-get streaming?) 'success 'border)))))
+         (text (font-size 11.0 wrap none
+                color ,(lambda () (theme-token 'text-muted)))
+               ,(lambda () (if (signal-get streaming?)
+                               "Streaming async log entries"
+                               "Idle · press Async log to stream")))
+         (box (flex 1))
+         (text (font-size 11.0 wrap none
+                color ,(lambda () (theme-token 'text-muted)))
+               "NPL · virtual-list · 120Hz"))
 
        ,(ui-inspector-overlay inspector-open stats))))
 
 (let ((args (command-line)))
-  (if (and (pair? (cdr args)) (string=? (cadr args) "--headless-ppm"))
-      (let* ((out-path (if (pair? (cddr args)) (list-ref args 2) "log_viewer.ppm"))
-             (w 960) (h 640)
-             (rgba (ui-run-headless-frame w h log-viewer-app)))
+  (if (and (pair? (cdr args))
+           (or (string=? (cadr args) "--headless-ppm")
+               (string=? (cadr args) "--headless-ppm-2x")))
+      (let* ((scale (if (string=? (cadr args) "--headless-ppm-2x") 2 1))
+             (out-path (if (pair? (cddr args)) (list-ref args 2) "log_viewer.ppm"))
+             (pw (* 960 scale))
+             (ph (* 640 scale))
+             (rgba (ui-run-headless-frame 960 640 log-viewer-app (inexact scale))))
         (let ((port (open-binary-output-file out-path)))
-          (write-bytevector (string->utf8 (string-append "P6\n" (number->string w) " "
-                                                         (number->string h) "\n255\n")) port)
-          (let ((rgb (make-bytevector (* w h 3) 0)))
+          (write-bytevector
+            (string->utf8 (string-append "P6\n" (number->string pw) " "
+                                         (number->string ph) "\n255\n")) port)
+          (let ((rgb (make-bytevector (* pw ph 3) 0)))
             (let loop ((i 0) (j 0))
-              (if (< i (* w h 4))
+              (if (< i (* pw ph 4))
                   (begin
                     (bytevector-u8-set! rgb j (bytevector-u8-ref rgba i))
                     (bytevector-u8-set! rgb (+ j 1) (bytevector-u8-ref rgba (+ i 1)))

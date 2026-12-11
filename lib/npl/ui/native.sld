@@ -4,7 +4,7 @@
 ; (npli) via (npl native), matching the external native package convention.
 (define-library (npl ui native)
   (export ui-native-available?
-          ui-window-create ui-headless-create ui-window-destroy
+          ui-window-create ui-headless-create ui-headless-set-scale ui-window-destroy
           ui-window-info ui-window-poll ui-window-wake ui-window-set-ime-rect
           ui-window-set-appearance ui-window-set-cursor ui-window-title
           ui-window-bind-scene
@@ -156,6 +156,8 @@
          fixnum "npl_ui_window_create")
        (define-c-primitive (headless-create-raw (w fixnum) (h fixnum))
          fixnum "npl_ui_headless_create")
+       (define-c-primitive (headless-set-scale-raw (h fixnum) (scale real))
+         fixnum "npl_ui_headless_set_scale")
        (define-c-primitive (win-destroy-raw (h fixnum))
          fixnum "npl_ui_window_destroy")
        (define-c-primitive (win-info-raw (h fixnum) (out bytevector))
@@ -278,6 +280,7 @@
        (define loaded? #f)
        (define win-create-raw #f)
        (define headless-create-raw #f)
+       (define headless-set-scale-raw #f)
        (define win-destroy-raw #f)
        (define win-info-raw #f)
        (define win-poll-raw #f)
@@ -338,6 +341,7 @@
                          (begin
                            (set! win-create-raw (ffi-procedure "npl_ui_window_create" 3))
                            (set! headless-create-raw (ffi-procedure "npl_ui_headless_create" 2))
+                           (set! headless-set-scale-raw (ffi-procedure "npl_ui_headless_set_scale" 2))
                            (set! win-destroy-raw (ffi-procedure "npl_ui_window_destroy" 1))
                            (set! win-info-raw (ffi-procedure "npl_ui_window_info" 2))
                            (set! win-poll-raw (ffi-procedure "npl_ui_window_poll" 4))
@@ -433,6 +437,9 @@
     (define (ui-headless-create width height)
       (require-ui-native!)
       (headless-create-raw width height))
+    (define (ui-headless-set-scale handle scale)
+      (require-ui-native!)
+      (headless-set-scale-raw handle scale))
 
     (define (ui-window-destroy handle)
       (require-ui-native!)

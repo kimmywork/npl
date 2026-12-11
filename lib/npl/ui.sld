@@ -169,13 +169,19 @@
                             0)))))))))
 
     ;; Run a single headless offscreen frame and return the RGBA8 bytevector.
-    (define (ui-run-headless-frame width height app-thunk)
-      (let ((h (ui-headless-create width height)))
+    ;; Optional scale renders `width x height` logical units into a
+    ;; `width*scale x height*scale` physical readback (HiDPI screenshots).
+    (define (ui-run-headless-frame width height app-thunk . opt-scale)
+      (let* ((scale (if (null? opt-scale) 1.0 (inexact (car opt-scale))))
+             (pw (exact (round (* width scale))))
+             (ph (exact (round (* height scale))))
+             (h (ui-headless-create pw ph)))
+        (if (not (= scale 1.0)) (ui-headless-set-scale h scale))
         (if (<= h 0) (error "ui-run-headless-frame: failed to create headless GPU context"))
         (dynamic-wind
           (lambda () #f)
           (lambda ()
-            (let ((rgba (make-bytevector (* width height 4) 0))
+            (let ((rgba (make-bytevector (* pw ph 4) 0))
                   (dl (make-draw-list 65536)))
               (create-root
                 (lambda (dispose)
@@ -186,7 +192,7 @@
                     ;; text are present in the readback.
                     (ui-drain-main-queue!)
                     (ui-text-begin-frame)
-                    (parameterize ((ui-scale-factor 1.0))
+                    (parameterize ((ui-scale-factor scale))
                       (scene-layout! sr (inexact width) (inexact height))
                       (let-values (((r g b) (decode-bg-rgb)))
                         (scene-paint! sr dl r g b)))

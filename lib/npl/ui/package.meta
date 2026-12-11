@@ -33,6 +33,7 @@
     (bindings
       (ui-window-create "npl_ui_window_create" 3)
       (ui-headless-create "npl_ui_headless_create" 2)
+      (ui-headless-set-scale "npl_ui_headless_set_scale" 2)
       (ui-window-destroy "npl_ui_window_destroy" 1)
       (ui-window-info "npl_ui_window_info" 2)
       (ui-window-poll "npl_ui_window_poll" 4)
