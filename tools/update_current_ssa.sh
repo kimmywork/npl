@@ -72,6 +72,7 @@ else
     printf 'previous=%s\ncurrent=%s\n' "$base" "$digest" > "$lock_tmp"
 fi
 [ "$(cat "$lock")" = "$original" ] || { echo 'Seed pins changed during relay' >&2; exit 1; }
+chmod 0644 "$lock_tmp"
 mv "$seed_tmp" build/bootstrap/current.ssa
 mv "$lock_tmp" "$lock"
 printf 'Verified current seed: %s\n' "$digest"

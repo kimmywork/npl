@@ -26,7 +26,13 @@
                    (loop '()))
                   (else (loop (cons ch chars))))))))))
     (delete-directory* destination) (make-directory* destination)
-    (checked (list "rsync" "-a" "--from0" (string-append "--files-from=" selected) "./" destination) #f #f)))
+    (checked (list "rsync" "-a" "--from0" (string-append "--files-from=" selected) "./" destination) #f #f)
+    ;; The host may be testing a verified pin that has no release yet.
+    (when (file-exists? "build/bootstrap/current.ssa")
+      (checked (list "cmake" "-DOUTPUT=build/bootstrap/current.ssa" "-P" "cmake/BootstrapSeed.cmake") #f #f)
+      (checked (list "cmake" "-DINPUT=build/bootstrap/current.ssa"
+                     (string-append "-DOUTPUT=" (path-join destination "build/bootstrap/current.ssa"))
+                     "-P" "cmake/BootstrapSeed.cmake") #f #f))))
 (let ((work (make-temporary-directory)))
   (dynamic-wind (lambda () #f) (lambda () (stage work)) (lambda () (delete-directory* work))))
 (unless (zero? (run-process* (docker "image" "inspect" image) #f "/dev/null" #f))

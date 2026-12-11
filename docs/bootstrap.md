@@ -85,7 +85,13 @@ runtime; ABI transitions may need a compatibility bridge.
 
 CI checks the pin transition against the PR base or the pre-push master
 commit, rebuilds changed seeds from `previous`, and verifies the candidate
-hash. The strict fixed-point job rebuilds from `current` and compares its
+hash. If an earlier master run is still publishing that pinned digest, CI
+retries HTTP 404 with a one-hour wait budget. Other download failures follow
+curl's bounded transport retries. An incorrect digest fails verification.
+The local Linux container gate passes the checkout's cached SSA through the
+same digest verifier before building the container toolchain.
+
+The strict fixed-point job rebuilds from `current` and compares its
 canonical output byte-for-byte. On master, it passes that exact file to the
 release job. After the Linux gate passes the publisher verifies the digest,
 uploads to `bootstrap-<sha256>`, downloads and compares the bytes, and promotes

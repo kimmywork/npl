@@ -17,7 +17,7 @@ jobs:
   build-toolchain:
     name: Build toolchain (nplc & npli)
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 120
     env:
       CC: clang
       NPL_TEST_LC_ALL: C.UTF-8
@@ -46,8 +46,12 @@ jobs:
 
       - name: Prepare verified bootstrap seed
         env:
+          NPL_SEED_PUBLICATION_WAIT: "3600"
           BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
         run: |
+          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=$(git rev-parse --verify HEAD^ 2>/dev/null || git rev-parse HEAD)
+          fi
           if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE"
           fi
@@ -514,6 +518,7 @@ jobs:
       contents: read
     concurrency:
       group: bootstrap-release
+      queue: max
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4

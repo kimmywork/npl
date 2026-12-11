@@ -79,6 +79,7 @@ grep -Fx canonical "$WORK/build/bootstrap/current.ssa" >/dev/null || fail 'passi
 grep -F 'current compiler fixed point: PASS' "$WORK/pass.log" >/dev/null ||
     fail 'passing relay did not report the fixed point'
 
+[ -n "$(find bootstrap/seed.lock -perm 0644 -print)" ] || fail 'lock is not readable by other build users'
 pins=$(cat bootstrap/seed.lock)
 expected=$(cmake -E sha256sum build/bootstrap/current.ssa | cut -d' ' -f1)
 grep -Fxq "previous=$base" bootstrap/seed.lock || fail 'lost base pin'
@@ -96,6 +97,43 @@ printf 'previous=%s\ncurrent=%s\n' "$expected" "$expected" > bootstrap/seed.lock
 if bash tools/prepare_bootstrap.sh HEAD > "$WORK/stale.log" 2>&1; then fail 'accepted stale predecessor'; fi
 printf '%s\n' "$pins" > bootstrap/seed.lock
 
+# A later push may see unchanged pins before the previous push publishes them.
+# The first curl attempt gets a real curl-style HTTP failure, then the asset
+# appears. No external network or system curl configuration is consulted.
+git add bootstrap/seed.lock
+git -c user.email=test@example.invalid -c user.name=test commit -qm rotated
+cp build/bootstrap/current.ssa "$WORK/asset"
+cat > "$WORK/bin/curl" <<'STUB'
+#!/bin/bash
+set -eu
+while [[ $1 != --output ]]; do shift; done
+out=$2
+if [[ $MOCK_HTTP == late && ! -f $MOCK_COUNT ]]; then
+    touch "$MOCK_COUNT"
+    printf 404
+    exit 22
+fi
+case $MOCK_HTTP in
+    late) cp "$MOCK_ASSET" "$out"; printf 200 ;;
+    wrong) echo corrupt > "$out"; printf 200 ;;
+    *) printf '%s' "$MOCK_HTTP"; exit 22 ;;
+esac
+STUB
+chmod +x "$WORK/bin/curl"
+export MOCK_COUNT="$WORK/attempt" MOCK_ASSET="$WORK/asset"
+printf 'stale cache\n' > build/bootstrap/current.ssa
+for code in 403 wrong; do
+    if MOCK_HTTP=$code NPL_SEED_PUBLICATION_WAIT=1 bash tools/prepare_bootstrap.sh HEAD > "$WORK/http.log" 2>&1; then
+        fail "accepted release response $code"
+    fi
+    if grep -q 'Waiting for publication' "$WORK/http.log"; then fail "retried $code"; fi
+    grep -Fxq 'stale cache' build/bootstrap/current.ssa || fail 'overwrote cache with invalid asset'
+done
+MOCK_HTTP=late NPL_SEED_PUBLICATION_WAIT=2 bash tools/prepare_bootstrap.sh HEAD > "$WORK/http.log" 2>&1 || { cat "$WORK/http.log" >&2; fail 'did not wait for pending release'; }
+grep -q 'Waiting for publication' "$WORK/http.log" || fail 'missing release retry'
+cmp "$MOCK_ASSET" build/bootstrap/current.ssa || fail 'installed wrong release'
+export NPL_BOOTSTRAP_BASE=HEAD^
+
 for mode in fail empty drift; do
     export RELAY_TEST_MODE=$mode
     status=0
@@ -109,32 +147,37 @@ for mode in fail empty drift; do
     rm -rf "$artifacts"
 done
 
-export RELAY_TEST_MODE=stall
-bash "$WORK/tools/update_current_ssa.sh" > "$WORK/cancel.log" 2>&1 &
-ACTIVE_PID=$!
-for ((i=0; i<100; i++)); do
-    [ ! -s "$RELAY_TEST_CHILD" ] || break
-    sleep 0.05
-done
-[ -s "$RELAY_TEST_CHILD" ] || fail 'stalled emission published no child pid'
-child=$(< "$RELAY_TEST_CHILD")
-kill -TERM "$ACTIVE_PID" || fail 'relay exited before cancellation'
-status=0
-wait "$ACTIVE_PID" || status=$?
-ACTIVE_PID=""
-[ "$status" -eq 143 ] || fail "cancellation exited with $status, expected 143"
-for ((i=0; i<100; i++)); do
-    if ! kill -0 "$child" 2>/dev/null; then break; fi
-    sleep 0.05
-done
-if kill -0 "$child" 2>/dev/null; then
-    kill -TERM "$child"
-    fail 'relay cancellation left a child alive'
-fi
-grep -Fx canonical "$WORK/build/bootstrap/current.ssa" >/dev/null ||
-    fail 'cancellation overwrote the seed'
-artifacts=$(awk '/incomplete SSA update; artifacts:/ {print $NF}' "$WORK/cancel.log")
-[ -n "$artifacts" ] || fail 'cancellation reported no artifacts'
-[ -s "$artifacts/current-compiler" ] || fail 'cancellation lost its compiler'
-rm -rf "$artifacts"
+check_cancellation() {
+    rm -f "$RELAY_TEST_CHILD"
+    export RELAY_TEST_MODE=stall
+    "$@" > "$WORK/cancel.log" 2>&1 &
+    ACTIVE_PID=$!
+    for ((i=0; i<100; i++)); do
+        [ ! -s "$RELAY_TEST_CHILD" ] || break
+        sleep 0.05
+    done
+    [ -s "$RELAY_TEST_CHILD" ] || fail 'stalled emission published no child pid'
+    child=$(< "$RELAY_TEST_CHILD")
+    kill -TERM "$ACTIVE_PID" || fail 'relay exited before cancellation'
+    status=0
+    wait "$ACTIVE_PID" || status=$?
+    ACTIVE_PID=""
+    [ "$status" -eq 143 ] || fail "cancellation exited with $status, expected 143"
+    for ((i=0; i<100; i++)); do
+        if ! kill -0 "$child" 2>/dev/null; then break; fi
+        sleep 0.05
+    done
+    if kill -0 "$child" 2>/dev/null; then
+        kill -TERM "$child"
+        fail 'relay cancellation left a child alive'
+    fi
+    grep -Fx canonical "$WORK/build/bootstrap/current.ssa" >/dev/null ||
+        fail 'cancellation overwrote the seed'
+    artifacts=$(awk '/^incomplete .*; artifacts:/ {print $NF}' "$WORK/cancel.log")
+    [ -n "$artifacts" ] || fail 'cancellation reported no artifacts'
+    [ -s "$artifacts/current-compiler" ] || fail 'cancellation lost its compiler'
+    rm -rf "$artifacts"
+}
+check_cancellation bash tools/update_current_ssa.sh
+check_cancellation bash tools/prepare_bootstrap.sh HEAD^
 echo 'relay scripts: PASS (success, pin rotation, unpublished recovery, stale base, digest rejection, cancellation)'
