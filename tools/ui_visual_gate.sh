@@ -27,6 +27,9 @@ render hello_window examples/ui/hello_window.scm
 render log_viewer examples/ui/log_viewer.scm
 render code_editor examples/ui/code_editor.scm
 
+echo "Font coverage:"
+"$BIN" --stdlib-root "$ROOT/lib" "$ROOT/tests/unit/ui_font_coverage_test.scm"
+
 python3 - "$OUT" <<'PY'
 import sys
 from pathlib import Path
