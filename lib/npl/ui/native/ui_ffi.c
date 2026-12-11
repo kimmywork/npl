@@ -474,6 +474,16 @@ NplVal npl_ui_scene_node_set_meta_ffi(NplVal id_v, NplVal kind_v, NplVal clip_v,
         (float)npl_real_double(sx_v), (float)npl_real_double(sy_v)));
 }
 
+/* (ui-text-missing-glyphs text-bv family) -> count */
+NplVal npl_ui_text_missing_glyphs_ffi(NplVal text_v, NplVal family_v)
+{
+    const NplBytevector *text = bv_const(text_v);
+    if (!text || !npl_is_fixnum(family_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_text_missing_glyphs(
+        (const char *)text->data, text->length,
+        (int)npl_fixnum_value(family_v)));
+}
+
 /* (ui-scene-node-set-transform id tx ty sx sy opacity) -> 0 or -1 */
 NplVal npl_ui_scene_node_set_transform_ffi(NplVal id_v, NplVal tx_v,
                                            NplVal ty_v, NplVal sx_v,

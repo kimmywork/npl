@@ -11,7 +11,8 @@
           ui-window-unbind-scene
           ui-frame-submit ui-headless-readback
           ui-clipboard-get ui-clipboard-set
-          ui-layout-compute ui-text-measure ui-text-shape ui-text-begin-frame
+          ui-layout-compute ui-text-measure ui-text-shape ui-text-missing-glyphs
+          ui-text-begin-frame
           ui-path-tessellate ui-icon-emit
           ui-shader-compile ui-shader-reload! ui-shader-destroy!
           ui-scale-factor
@@ -254,6 +255,9 @@
                                            (scale real) (wrap fixnum)
                                            (family fixnum) (out bytevector))
          fixnum "npl_ui_text_shape")
+       (define-c-primitive (text-missing-glyphs-raw (text bytevector)
+                                                     (family fixnum))
+         fixnum "npl_ui_text_missing_glyphs_ffi")
        (define-c-primitive (text-begin-raw (dummy fixnum))
          fixnum "npl_ui_text_begin_frame")
        (define-c-primitive (path-tess-raw (cmds bytevector) (color fixnum)
@@ -320,6 +324,7 @@
        (define scene-simulate-resize-raw #f)
        (define text-measure-raw #f)
        (define text-shape-raw #f)
+       (define text-missing-glyphs-raw #f)
        (define text-begin-raw #f)
        (define path-tess-raw #f)
        (define icon-emit-raw #f)
@@ -381,6 +386,7 @@
                            (set! scene-simulate-resize-raw (ffi-procedure "npl_ui_scene_simulate_resize" 3))
                            (set! text-measure-raw (ffi-procedure "npl_ui_text_measure" 7))
                            (set! text-shape-raw (ffi-procedure "npl_ui_text_shape" 8))
+                           (set! text-missing-glyphs-raw (ffi-procedure "npl_ui_text_missing_glyphs_ffi" 2))
                            (set! text-begin-raw (ffi-procedure "npl_ui_text_begin_frame" 1))
                            (set! path-tess-raw (ffi-procedure "npl_ui_path_tessellate" 5))
                            (set! icon-emit-raw (ffi-procedure "npl_ui_icon_emit" 8))
@@ -627,6 +633,11 @@
                     (bv-ref-f32-le out 4)
                     (bv-ref-f32-le out 8)
                     (bv-ref-f32-le out 12)))))
+
+    (define (ui-text-missing-glyphs text family)
+      (require-ui-native!)
+      (text-missing-glyphs-raw
+        (if (bytevector? text) text (string->utf8 text)) family))
 
     (define (ui-text-shape text font-size weight max-width out-glyphs-bv
                            . opt-wrap-mode)

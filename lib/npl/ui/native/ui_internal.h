@@ -478,6 +478,7 @@ int npl_ui_text_measure_utf8(const char *utf8, size_t len, float font_size,
                              int weight, float max_width, float scale,
                              int family, NplUiTextMetrics *out_metrics);
 int npl_ui_text_measure_count(void);
+int npl_ui_text_missing_glyphs(const char *utf8, size_t len, int family);
 int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
                            int weight, float max_width, float scale,
                            int wrap_mode, int family, uint8_t *out_glyphs,

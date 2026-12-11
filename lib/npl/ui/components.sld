@@ -7,7 +7,7 @@
 (define-library (npl ui components)
   (export ui-icon ui-button ui-text-input ui-text-area ui-checkbox ui-switch ui-slider
           ui-select ui-tabs ui-split-pane ui-tree-view ui-data-table
-          ui-menu ui-dialog ui-toast)
+          ui-menu ui-dialog ui-toast glass-panel surface-panel)
   (import (scheme base)
           (npl ui native)
           (npl ui draw)
@@ -31,6 +31,31 @@
             (painter-icon! p 0 0 size size
                            (if (procedure? color) (color) color)
                            id 2.0)))))
+
+    ;; Convenience surfaces: explicit glass and a theme-aware panel that turns
+    ;; into LiquidGlass when the active theme requests it.
+    (define (glass-panel . children)
+      `(box (direction column gap 10 padding 18
+             radius ,(lambda () (theme-token 'radius-xl 20.0))
+             glass #t glass-strength 1.0 glass-edge 26.0
+             glass-dispersion 0.55
+             glass-tint #xFFFFFF1C glass-rim #xCCFFFFFF
+             border-width 1.0 border-color ,(lambda () (theme-token 'border))
+             shadow-color #x00000055 shadow-blur 20.0)
+         ,@children))
+
+    (define (surface-panel . children)
+      `(box (direction column gap 10 padding 16
+             radius ,(lambda () (theme-token 'radius-lg 14.0))
+             bg ,(lambda () (theme-token 'surface))
+             glass ,(lambda ()
+                      (eq? (theme-token 'surface-material 'solid) 'liquid-glass))
+             glass-strength ,(lambda () (theme-token 'glass-strength 0.0))
+             glass-edge 24.0 glass-dispersion 0.5
+             glass-tint #xFFFFFF1C glass-rim #xCCFFFFFF
+             border-width 1.0 border-color ,(lambda () (theme-token 'border))
+             shadow-color #x00000044 shadow-blur 14.0)
+         ,@children))
 
     (define (ui-button label on-click . opts)
       (let* ((variant (if (null? opts) 'primary (car opts)))

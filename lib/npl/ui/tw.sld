@@ -144,6 +144,14 @@
                (list (q 'border-color) (theme-prop 'focus-ring) (q 'border-width) 2.0))
               ((string=? name "border-0") (list (q 'border-width) 0.0))
               (border (list (q 'border-width) (inexact border)))
+              ((string=? name "glass")
+               (list (q 'glass) #t (q 'glass-strength) 1.0
+                     (q 'glass-edge) 24.0 (q 'glass-dispersion) 0.5
+                     (q 'glass-tint) #xFFFFFF1C (q 'glass-rim) #xCCFFFFFF))
+              ((string=? name "glass-strong")
+               (list (q 'glass) #t (q 'glass-strength) 1.4
+                     (q 'glass-edge) 30.0 (q 'glass-dispersion) 0.65
+                     (q 'glass-tint) #xFFFFFF2E (q 'glass-rim) #xEEFFFFFF))
               ((string=? name "shadow-none") (list (q 'shadow-blur) 0.0))
               ((string=? name "shadow-sm")
                (list (q 'shadow-color) #x00000055 (q 'shadow-blur) 8.0))

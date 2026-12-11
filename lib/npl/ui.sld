@@ -13,6 +13,7 @@
           tw tw-token
           canvas
           ui-shader-compile ui-shader-reload! ui-shader-destroy!
+          ui-text-missing-glyphs
           painter? painter-quad! painter-circle! painter-line!
           painter-icon! painter-path! painter-text! painter-shader!
           painter-clip! painter-pop-clip!
@@ -24,7 +25,7 @@
           pressable draggable scroll-view virtual-list virtual-list-lazy portal
           ui-icon ui-button ui-text-input ui-text-area ui-checkbox ui-switch ui-slider
           ui-select ui-tabs ui-split-pane ui-tree-view ui-data-table
-          ui-menu ui-dialog ui-toast
+          ui-menu ui-dialog ui-toast glass-panel surface-panel
           ui-spawn-async ui-create-async-resource
           make-inspector-stats ui-inspector-overlay)
   (import (scheme base)

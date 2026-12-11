@@ -98,7 +98,8 @@
 18. **滚动中的 custom draw**：`node-scroll-set!` 在滚动偏移变化时递归把带 `on-paint` 的子树标记为 DIRTY-PAINT，使 canvas/图标/滚动条按新的绝对坐标重建，修复滚动后 checkbox 勾选图标、材质卡片停留在旧位置的问题。`ui-icon` 使用声明的 `size` 绘制，避免动态重挂载在 layout 前以 0×0 绘制。
 19. **组件库 D 阶段第二批**：`ui-tabs` 支持 `underline`（默认）/`segmented` 双风格；文本域多行模式增加等宽行号槽、当前行底色，并按行绘制多行选区；Toast 改为常驻 portal + C spring 淡入，新增 `node-transform-set!`（把初始 tx/ty/opacity 写入 C retained scene）；修复 portal 覆盖层从未绘制的问题（portal pass 现在绘制其子树），并在显示时强制重建子树 custom draw。新增 `examples/ui/studio_showcase.scm` 综合 Studio（侧栏树、分段 Tabs、split 编辑器/预览、Inspector、DataTable、状态栏、Dialog/Toast）。
 20. **Prompt D 收尾**：`hello_window.scm` / `log_viewer.scm` / `code_editor.scm` 改为无缝面板 + 沉浸式标题栏 + 单行截断；`studio_showcase.scm` 增加 `(tw ...)` 头部/侧栏、实时 `(canvas ...)` 波形、LiquidGlass 浮动词条（C oscillator，resize 中继续漂浮）与 WGSL material 热重载。新增 `tests/unit/ui_e2e_click_test.scm`（真实 hit-test + mouse down/up 驱动文本更新）、`tests/unit/ui_visual_lint_test.scm`（无 ASCII 图标、无 1280/800 硬编码）。新增 `tools/ui_visual_gate.sh` + `tools/ui_visual_gate.py`：`hello_window` / `log_viewer` / `code_editor` 三个示例 2x headless 渲染，校验尺寸、黑屏、空帧、纯黑边框、内容占比与 hello 按钮文字居中（ink box ≤2 逻辑 px）；`studio_showcase` 因 lavapipe/无窗口 glass+material 限制改用 Xvfb 交互截图核对。
-21. **未完成**：`(canvas ...)` image 纹理、glass/tw 组件便捷类、豆腐块（缺字）自动检测（当前截图人工核对）。
+21. **组件便捷层与字体覆盖**：新增 `glass-panel` / `surface-panel`（`surface-panel` 随主题 `surface-material` 自动切换 LiquidGlass）与 `(tw 'glass)` / `(tw 'glass-strong)`；新增 `ui-text-missing-glyphs`（macOS CoreText / Linux FreeType / Win32 GDI）与 `tests/unit/ui_font_coverage_test.scm`，把豆腐块检测从人工核对变成可测试能力。
+22. **未完成**：`(canvas ...)` image 纹理支持。
 
 ---
 

@@ -693,6 +693,8 @@ int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
                            int weight, float max_width, float scale,
                            int wrap_mode, int family, uint8_t *out_glyphs,
                            size_t out_cap, uint32_t *out_count)
+
+
 {
     float line_h, ascent, descent, half_leading;
     float cur_x = 0.0f;
@@ -788,6 +790,75 @@ int npl_ui_text_shape_utf8(const char *utf8, size_t len, float font_size,
     if (out_count) *out_count = count;
     return (int)count;
 }
+static int text_has_glyph(uint32_t cp, int family)
+{
+#ifdef _WIN32
+    if (g_atlas.hdc) {
+        const wchar_t *face = (cp >= 0x2E80) ? L"Microsoft YaHei UI"
+                                              : (family == 1 ? L"Consolas" : L"Segoe UI");
+        HFONT hfont;
+        HGDIOBJ old;
+        WORD gi = 0xFFFF;
+        wchar_t wch;
+        if (cp > 0xFFFF) return 1; /* surrogate pairs are out of GDI's scope */
+        hfont = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+                            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
+        old = SelectObject(g_atlas.hdc, hfont);
+        wch = (wchar_t)cp;
+        GetGlyphIndicesW(g_atlas.hdc, &wch, 1, &gi, GGI_MARK_NONEXISTING_GLYPHS);
+        SelectObject(g_atlas.hdc, old);
+        DeleteObject(hfont);
+        return gi != 0xFFFF;
+    }
+    return 1;
+#elif defined(__APPLE__)
+    CGGlyph glyph = 0;
+    CTFontRef font = mac_glyph_font(cp, 14, 400, family, &glyph);
+    if (!font) return 0;
+    CFRelease(font);
+    return glyph != 0;
+#elif defined(__linux__) && defined(NPL_UI_HAS_FREETYPE)
+    {
+        FT_Face faces[2];
+        uint32_t count = 0;
+        uint32_t i;
+        if (family == 1 && g_atlas.ft_mono_face) {
+            faces[count++] = g_atlas.ft_mono_face;
+        } else {
+            faces[count++] = g_atlas.ft_face;
+        }
+        if (g_atlas.ft_cjk_face && g_atlas.ft_cjk_face != faces[0]) {
+            faces[count++] = g_atlas.ft_cjk_face;
+        }
+        for (i = 0; i < count; i++) {
+            if (faces[i] && FT_Get_Char_Index(faces[i], cp) != 0) return 1;
+        }
+        return 0;
+    }
+#else
+    (void)cp;
+    (void)family;
+    return 1;
+#endif
+}
+
+int npl_ui_text_missing_glyphs(const char *utf8, size_t len, int family)
+{
+    size_t pos = 0;
+    int missing = 0;
+    if (!utf8) return 0;
+    if (atlas_ensure_init() != 0) return -1;
+    while (pos < len) {
+        uint32_t cp = 0;
+        pos = next_utf8_cp(utf8, len, pos, &cp);
+        if (cp == 0) break;
+        if (cp <= 0x20 || cp == 0x7F) continue;
+        if (!text_has_glyph(cp, family)) missing++;
+    }
+    return missing;
+}
+
 
 int npl_ui_text_sync_atlas(NplUiGpuContext *gpu,
                            const NplUiGpuBackend *backend)
