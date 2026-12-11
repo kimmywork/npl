@@ -119,6 +119,19 @@ int npl_ui_scene_node_set_meta(int32_t id, int32_t kind, int32_t clip,
     return 0;
 }
 
+int npl_ui_scene_node_set_transform(int32_t id, float tx, float ty,
+                                    float sx, float sy, float opacity)
+{
+    NplUiSceneNode *n = scene_node(id);
+    if (!n) return -1;
+    n->tx = tx;
+    n->ty = ty;
+    n->sx = sx;
+    n->sy = sy;
+    n->opacity = opacity;
+    return 0;
+}
+
 int npl_ui_scene_node_set_style(int32_t id, const uint8_t *style, size_t len)
 {
     NplUiSceneNode *n = scene_node(id);
@@ -698,8 +711,15 @@ int npl_ui_scene_paint(int32_t root, float r, float g, float b, float scale,
                32u * 2048u, &w);
     collect_portals(root, &portal_count);
     for (i = portal_count - 1; i >= 0; i--) {
-        paint_node(g_portal_ids[i], 0.0f, 0.0f, 1.0f, scale,
-                   glyph_scratch, 32u * 2048u, &w);
+        /* paint_node skips portal nodes in the normal traversal; the overlay
+         * pass must paint their children explicitly. */
+        NplUiSceneNode *p = scene_node(g_portal_ids[i]);
+        int k;
+        if (!p || (p->spec.flags & (1u << 12))) continue;
+        for (k = 0; k < p->child_count; k++) {
+            paint_node(p->children[k], p->tx, p->ty, p->opacity, scale,
+                       glyph_scratch, 32u * 2048u, &w);
+        }
     }
     free(glyph_scratch);
     return w.failed ? -1 : (int)w.len;

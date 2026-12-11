@@ -460,6 +460,19 @@ NplVal npl_ui_scene_node_set_meta_ffi(NplVal id_v, NplVal kind_v, NplVal clip_v,
         (float)npl_real_double(sx_v), (float)npl_real_double(sy_v)));
 }
 
+/* (ui-scene-node-set-transform id tx ty sx sy opacity) -> 0 or -1 */
+NplVal npl_ui_scene_node_set_transform_ffi(NplVal id_v, NplVal tx_v,
+                                           NplVal ty_v, NplVal sx_v,
+                                           NplVal sy_v, NplVal op_v)
+{
+    if (!npl_is_fixnum(id_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_scene_node_set_transform(
+        (int32_t)npl_fixnum_value(id_v),
+        (float)npl_real_double(tx_v), (float)npl_real_double(ty_v),
+        (float)npl_real_double(sx_v), (float)npl_real_double(sy_v),
+        (float)npl_real_double(op_v)));
+}
+
 /* (ui-scene-node-set-style id style-bv) -> 0 or -1 */
 NplVal npl_ui_scene_node_set_style_ffi(NplVal id_v, NplVal style_v)
 {

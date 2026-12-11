@@ -127,6 +127,7 @@
          (volume (make-signal 0.4))
          (choice (make-signal "Option A"))
          (tab-idx (make-signal 0))
+         (tab2-idx (make-signal 1))
          (dialog-open (make-signal #f))
          (toast-msg (make-signal ""))
          (name (make-text-buffer "NPL"))
@@ -241,6 +242,28 @@
                                         "Second tab.")
                                   ,(ui-checkbox "Enable" checked)))))
                  tab-idx))
+           ,(card "Tabs · segmented"
+              (ui-tabs
+                 (list (cons "Day"
+                             (lambda ()
+                               `(box (direction column gap 6)
+                                  (text (font-size 13.0
+                                         color ,(lambda () (theme-token 'text)))
+                                        "Segmented control style."))))
+                       (cons "Week"
+                             (lambda ()
+                               `(box (direction column gap 6)
+                                  (text (font-size 13.0
+                                         color ,(lambda () (theme-token 'text)))
+                                        "Raised selected chip."))))
+                       (cons "Month"
+                             (lambda ()
+                               `(box (direction column gap 6)
+                                  (text (font-size 13.0
+                                         color ,(lambda () (theme-token 'text)))
+                                        "Keyboard roving inherited.")))))
+                 tab2-idx
+                 'segmented))
            ,(card "Tree"
               (ui-tree-view
                  '(("src" (("ui" (("components.sld" ())

@@ -30,6 +30,8 @@
           window-size-signal
           node-absolute-xy
           node-translate-x node-translate-y node-scale-x node-scale-y
+          node-translate-y-set! node-opacity-set! node-transform-set!
+          invalidate-paint-subtree!
           node-rotate node-opacity
           ANIM-TX ANIM-TY ANIM-SCALE ANIM-OPACITY)
   (import (scheme base)
@@ -166,6 +168,24 @@
     (define (node-oscillate-stop! node channel)
       (if (ui-native-available?)
           (ui-scene-oscillate-stop (node-id node) channel)))
+
+    ;; Force cached custom draws in a subtree to rebuild at current absolute
+    ;; coordinates (used when a portal is repositioned or shown).
+    (define (invalidate-paint-subtree! node)
+      (node-mark-dirty! node DIRTY-PAINT)
+      (for-each invalidate-paint-subtree! (node-children node)))
+
+    ;; Push a transform/opacity directly into the C retained scene (needed
+    ;; before starting a spring from a non-default start value).
+    (define (node-transform-set! node tx ty sx sy op)
+      (node-translate-x-set! node tx)
+      (node-translate-y-set! node ty)
+      (node-scale-x-set! node sx)
+      (node-scale-y-set! node sy)
+      (node-opacity-set! node op)
+      (if (ui-native-available?)
+          (ui-scene-node-set-transform (node-id node) tx ty sx sy op))
+      (node-mark-dirty! node DIRTY-TRANSFORM))
 
     ;; Scene-global corner shape default: 'circular or 'continuous (squircle).
     ;; Per-node `corner-style` props override this.
@@ -547,7 +567,10 @@
                             (node-rect-w-set! node (bv-ref-f32-le rbuf (+ ro 8)))
                             (node-rect-h-set! node (bv-ref-f32-le rbuf (+ ro 12)))
                             ;; Rect/size changes invalidate cached custom
-                            ;; draws (canvas, scrollbars, carets).
+                            ;; draws (canvas, scrollbars, carets).  Set the
+                            ;; global paint flag too: node-dirty-set! alone
+                            ;; does not make native-paint! rebuild them.
+                            (set! scene-paint-dirty #t)
                             (node-dirty-set! node
                               (bit-or DIRTY-PAINT
                                       (bit-and (node-dirty node)

@@ -96,7 +96,8 @@
 16. **Components Playground**：新增 `examples/ui/components_playground.scm`，顶部实时切换 accent/mode/radius/density，以及 Circular / Continuous（Apple squircle）圆角风格；两个内容列覆盖全部标准组件（按钮矩阵、表单、文本域、Tabs、Tree、DataTable、Menu、SplitPane、Dialog、Toast），并新增 Surfaces 卡片：场景级 Liquid Glass（Kawase 背景 + refraction/rim）与运行时编译的 WGSL material。整页可滚动。
 17. **连续圆角（squircle）**：quad/glass SDF 增加 `corner` 通道，场景样式新增 `corner-style`（`continuous` / `circular`，默认继承场景级 `scene-corner-style!`）。`NplUiNodeStyle` 72→76 bytes，`NplUiQuadWire` 64→68 bytes，`draw-quad!` 记录同步为 72 bytes，避免 custom draw 解析错位。新增像素级 `tests/unit/ui_corner_style_test.scm`。
 18. **滚动中的 custom draw**：`node-scroll-set!` 在滚动偏移变化时递归把带 `on-paint` 的子树标记为 DIRTY-PAINT，使 canvas/图标/滚动条按新的绝对坐标重建，修复滚动后 checkbox 勾选图标、材质卡片停留在旧位置的问题。`ui-icon` 使用声明的 `size` 绘制，避免动态重挂载在 layout 前以 0×0 绘制。
-19. **未完成**：组件库剩余细节（tabs segmented/underline 双风格、input 逐行选区/行号槽、toast 动效）、`(canvas ...)` image 纹理、glass/tw 组件便捷类、Prompt D 综合 studio showcase 与端到端截图门槛。
+19. **组件库 D 阶段第二批**：`ui-tabs` 支持 `underline`（默认）/`segmented` 双风格；文本域多行模式增加等宽行号槽、当前行底色，并按行绘制多行选区；Toast 改为常驻 portal + C spring 淡入，新增 `node-transform-set!`（把初始 tx/ty/opacity 写入 C retained scene）；修复 portal 覆盖层从未绘制的问题（portal pass 现在绘制其子树），并在显示时强制重建子树 custom draw。新增 `examples/ui/studio_showcase.scm` 综合 Studio（侧栏树、分段 Tabs、split 编辑器/预览、Inspector、DataTable、状态栏、Dialog/Toast）。
+20. **未完成**：`(canvas ...)` image 纹理、glass/tw 组件便捷类、端到端截图自动化门槛（当前以 Xvfb 截图人工核对）。
 
 ---
 

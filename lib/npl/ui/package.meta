@@ -51,6 +51,7 @@
       (ui-scene-node-create "npl_ui_scene_node_create_ffi" 2)
       (ui-scene-node-set-layout "npl_ui_scene_node_set_layout_ffi" 2)
       (ui-scene-node-set-meta "npl_ui_scene_node_set_meta_ffi" 5)
+      (ui-scene-node-set-transform "npl_ui_scene_node_set_transform_ffi" 6)
       (ui-scene-node-set-style "npl_ui_scene_node_set_style_ffi" 2)
       (ui-scene-node-set-text "npl_ui_scene_node_set_text_ffi" 2)
       (ui-scene-node-set-custom-draw "npl_ui_scene_node_set_custom_draw_ffi" 2)

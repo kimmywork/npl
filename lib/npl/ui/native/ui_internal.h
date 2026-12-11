@@ -432,6 +432,8 @@ int npl_ui_scene_node_create(int32_t id, int32_t kind);
 int npl_ui_scene_node_set_layout(int32_t id, const uint8_t *spec, size_t len);
 int npl_ui_scene_node_set_meta(int32_t id, int32_t kind, int32_t clip,
                                float scroll_x, float scroll_y);
+int npl_ui_scene_node_set_transform(int32_t id, float tx, float ty,
+                                    float sx, float sy, float opacity);
 int npl_ui_scene_node_set_style(int32_t id, const uint8_t *style, size_t len);
 int npl_ui_scene_node_set_text(int32_t id, const char *text, size_t len);
 int npl_ui_scene_node_set_custom_draw(int32_t id, const uint8_t *draw,

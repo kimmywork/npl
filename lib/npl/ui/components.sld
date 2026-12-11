@@ -127,28 +127,68 @@
                          ,display-str)))))
         (node-prop-set! node 'on-paint
           (lambda (dl x y w h)
-            (if (untrack (lambda () (signal-get focused)))
-                (let* ((txt (untrack (lambda () (text-buffer-text text-buf))))
-                       (cur (untrack (lambda () (text-buffer-cursor text-buf))))
-                       (anc (untrack (lambda () (text-buffer-anchor text-buf))))
-                       (fs (untrack (lambda () (theme-token 'font-md 14.0))))
-                       (lh (* fs 1.35))
-                       (sel-col (untrack (lambda () (theme-token 'selection #x3B82F666))))
-                       (caret-col (untrack (lambda () (theme-token 'accent #x3B82F6FF)))))
-                  (let-values (((ln col) (text-buffer-cursor-line-col text-buf)))
-                    (let* ((lines (text-buffer-lines text-buf))
-                           (line-text (if (< ln (length lines))
-                                          (list-ref lines ln)
-                                          ""))
-                           (cx (+ x 12.0 (text-x-for-col line-text col fs 400)))
-                           (cy (+ y 8.0 (* ln lh))))
+            (let* ((txt (untrack (lambda () (text-buffer-text text-buf))))
+                   (cur (untrack (lambda () (text-buffer-cursor text-buf))))
+                   (anc (untrack (lambda () (text-buffer-anchor text-buf))))
+                   (focused? (untrack (lambda () (signal-get focused))))
+                   (fs (untrack (lambda () (theme-token 'font-md 14.0))))
+                   (lh (* fs 1.35))
+                   (pad-l (if multiline? 40.0 12.0))
+                   (sel-col (untrack (lambda () (theme-token 'selection #x3B82F666))))
+                   (caret-col (untrack (lambda () (theme-token 'accent #x3B82F6FF))))
+                   (text-col (untrack (lambda () (theme-token 'text))))
+                   (muted-col (untrack (lambda () (theme-token 'text-muted))))
+                   (lines (text-buffer-lines text-buf)))
+              (let-values (((ln col) (text-buffer-cursor-line-col text-buf)))
+                ;; Mono line-number gutter, always visible in a text area.
+                (if multiline?
+                    (let loop ((i 0))
+                      (if (< i (length lines))
+                          (let* ((num (number->string (+ i 1)))
+                                 (gx (max 6.0 (- pad-l 10.0
+                                                 (* 6.6 (string-length num))))))
+                            (draw-text! dl num (+ x gx) (+ y 8.0 (* i lh))
+                                        11.0 400
+                                        (if (and focused? (= i ln)) text-col muted-col)
+                                        (- pad-l 8.0) 0 1)
+                            (loop (+ i 1))))))
+                (if focused?
+                    (begin
+                      ;; Current-line wash.
+                      (if multiline?
+                          (draw-quad! dl (+ x pad-l) (+ y 8.0 (* ln lh))
+                                      (max 4.0 (- w pad-l 12.0)) lh
+                                      #xFFFFFF0A 2.0))
+                      ;; Multi-line selection is painted per line so wrapped
+                      ;; rows and reversed anchors both highlight the exact
+                      ;; columns.
                       (if (not (= cur anc))
-                          (draw-quad! dl (+ x 12.0) cy (max 4.0 (- w 24.0)) lh sel-col 2.0))
-                      (draw-quad! dl cx cy 2.0 lh caret-col 1.0)
-                      (let ((wh (ui-current-window-handle)))
-                        (if (and wh (> wh 0) (ui-native-available?))
-                            (ui-window-set-ime-rect wh (exact (floor cx))
-                                                    (exact (floor cy)) 2 (exact (floor lh)))))))))))
+                          (let ((sel-start (min cur anc))
+                                (sel-end (max cur anc)))
+                            (let loop ((i 0))
+                              (if (< i (length lines))
+                                  (let* ((line (list-ref lines i))
+                                         (ls (text-buffer-line-start text-buf i))
+                                         (le (+ ls (string-length line)))
+                                         (a (max ls sel-start))
+                                         (b (min le sel-end)))
+                                    (if (< a b)
+                                        (let* ((x1 (+ x pad-l (text-x-for-col line (- a ls) fs 400)))
+                                               (x2 (+ x pad-l (text-x-for-col line (- b ls) fs 400))))
+                                          (draw-quad! dl x1 (+ y 8.0 (* i lh))
+                                                      (max 2.0 (- x2 x1)) lh sel-col 2.0)))
+                                    (loop (+ i 1)))))))
+                      (let* ((line-text (if (< ln (length lines))
+                                            (list-ref lines ln)
+                                            ""))
+                             (cx (+ x pad-l (text-x-for-col line-text col fs 400)))
+                             (cy (+ y 8.0 (* ln lh))))
+                        (draw-quad! dl cx cy 2.0 lh caret-col 1.0)
+                        (let ((wh (ui-current-window-handle)))
+                          (if (and wh (> wh 0) (ui-native-available?))
+                              (ui-window-set-ime-rect wh (exact (floor cx))
+                                                      (exact (floor cy)) 2
+                                                      (exact (floor lh))))))))))))
         (node-prop-set! node 'cursor 'text)
         (node-prop-set! node 'on-focus (lambda (_) (signal-set! focused #t)))
         (node-prop-set! node 'on-blur (lambda (_) (signal-set! focused #f)))
@@ -184,8 +224,14 @@
         ;; font-family property used by layout and C paint.
         (if (and (pair? (node-children node))
                  (eq? (node-kind (car (node-children node))) 'text))
-            (node-prop-set! (car (node-children node)) 'font-family
-                            (if multiline? 'mono 'sans)))
+            (begin
+              (node-prop-set! (car (node-children node)) 'font-family
+                              (if multiline? 'mono 'sans))
+              ;; Reserve a line-number gutter without restructuring the
+              ;; parent's props list: a left margin on the text child.
+              (if multiline?
+                  (node-prop-set! (car (node-children node)) 'margin
+                                  (list 0.0 0.0 0.0 28.0)))))
         ;; Caret/selection are custom draw; repaint when cursor/selection or
         ;; focus changes, not on every frame.
         (create-effect
@@ -328,30 +374,65 @@
                                            'primary 'ghost)))
                           options)))))))
 
-    ;; tabs: list of (label . content-thunk)
-    (define (ui-tabs tabs active-idx-sig)
-      (let ((nav-handler (roving-tabindex (length tabs) active-idx-sig #f)))
+    ;; tabs: list of (label . content-thunk).  Optional style:
+    ;;   'underline (default) — ghost labels with an accent underline
+    ;;   'segmented — raised chip inside a surface-alt track
+    (define (ui-tabs tabs active-idx-sig . opt-style)
+      (let* ((style (if (null? opt-style) 'underline (car opt-style)))
+             (nav-handler (roving-tabindex (length tabs) active-idx-sig #f))
+             (tab-items
+              (let loop ((ts tabs) (i 0) (acc '()))
+                (if (null? ts)
+                    (reverse acc)
+                    (let ((idx i) (lbl (caar ts)))
+                      (loop (cdr ts) (+ i 1)
+                            (cons
+                              (if (eq? style 'segmented)
+                                  (pressable
+                                    (lambda (_)
+                                      (signal-set! active-idx-sig idx)
+                                      'stop)
+                                    (lambda (hovered _active _focused)
+                                      `(box (padding (6 12)
+                                              radius ,(lambda () (theme-token 'radius-sm 6.0))
+                                              bg ,(lambda ()
+                                                    (cond
+                                                      ((= (signal-get active-idx-sig) idx)
+                                                       (theme-token 'surface))
+                                                      ((signal-get hovered)
+                                                       (theme-token 'surface-hover))
+                                                      (else 0)))
+                                              border-width ,(lambda ()
+                                                              (if (= (signal-get active-idx-sig) idx)
+                                                                  1.0 0.0))
+                                              border-color ,(lambda () (theme-token 'border))
+                                              shadow-color ,(lambda ()
+                                                              (if (= (signal-get active-idx-sig) idx)
+                                                                  #x00000044 0))
+                                              shadow-blur 6.0
+                                              cursor pointer)
+                                         (text (font-size 13.0 weight 700
+                                                color ,(lambda ()
+                                                        (theme-token
+                                                          (if (= (signal-get active-idx-sig) idx)
+                                                              'text 'text-muted))))
+                                               ,lbl))))
+                                  `(box (direction column gap 2)
+                                     ,(ui-button lbl
+                                                 (lambda (_) (signal-set! active-idx-sig idx))
+                                                 'ghost)
+                                     (box (height 2
+                                           bg ,(lambda ()
+                                                 (if (= (signal-get active-idx-sig) idx)
+                                                     (theme-token 'accent)
+                                                     0))))))
+                              acc)))))))
         `(box (direction column gap 8 flex 1)
            (box (direction row gap 4 padding 4 radius 6.0
                  bg ,(lambda () (theme-token 'surface-alt))
                  border-width 1.0 border-color ,(lambda () (theme-token 'border))
                  on-key-down ,nav-handler)
-             ,@(let loop ((ts tabs) (i 0) (acc '()))
-                 (if (null? ts)
-                     (reverse acc)
-                     (let ((idx i) (lbl (caar ts)))
-                       (loop (cdr ts) (+ i 1)
-                             (cons
-                               `(box (direction column gap 2)
-                                  ,(ui-button lbl
-                                              (lambda (_) (signal-set! active-idx-sig idx))
-                                              'ghost)
-                                  (box (height 2
-                                        bg ,(lambda ()
-                                              (if (= (signal-get active-idx-sig) idx)
-                                                  (theme-token 'accent)
-                                                  0)))))
-                               acc))))))
+             ,@tab-items)
            (box (flex 1 padding 4 direction column)
              ,(ui-show (make-computed (lambda () (< (signal-get active-idx-sig) (length tabs))))
                 (lambda ()
@@ -570,35 +651,54 @@
                          ((eq? variant 'warning) 'warning)
                          ((eq? variant 'error) 'danger)
                          (else 'accent))))
-        (ui-show (make-computed (lambda () (> (string-length (signal-get message-sig)) 0)))
-          (lambda ()
-            (let* ((sz (signal-get window-size-signal))
-                   (w (max 360.0 (vector-ref sz 0)))
-                   (h (max 120.0 (vector-ref sz 1))))
-              (portal (- w 360.0) (- h 70.0) 340 46
-                `(box (direction row align center gap 10
-                       padding (10 14) radius 8.0
-                       bg ,(lambda () (theme-token 'surface))
-                       border-width 1.0
-                       border-color ,(lambda () (theme-token 'border))
-                       shadow-color #x00000066
-                       shadow-blur 12.0)
-                   (box (width 3 height 26 radius 2.0
-                          bg ,(lambda () (theme-token tone))))
-                   ,(ui-icon icon-id 16 (lambda () (theme-token tone)))
-                   (text (font-size 14.0 flex 1 color ,(lambda () (theme-token 'text)))
-                         ,message-sig)
-                   ,(pressable
-                      (lambda (_) (signal-set! message-sig ""))
-                      (lambda (hovered _a _focused)
-                        `(box (width 24 height 24 radius 5.0
-                               align center justify center
-                               bg ,(lambda ()
-                                      (if (signal-get hovered)
-                                          (theme-token 'surface-hover)
-                                          0)))
-                           ,(ui-icon 8 14
-                                     (lambda () (theme-token 'text-muted)))))))))))))
+        (let* ((sz (signal-get window-size-signal))
+               (w (max 360.0 (vector-ref sz 0)))
+               (h (max 120.0 (vector-ref sz 1)))
+               (toast
+                (mount-vnode
+                  (portal (- w 360.0) (- h 70.0) 340 46
+                    `(box (direction row align center gap 10
+                           padding (10 14) radius 8.0
+                           bg ,(lambda () (theme-token 'surface))
+                           border-width 1.0
+                           border-color ,(lambda () (theme-token 'border))
+                           shadow-color #x00000066
+                           shadow-blur 12.0)
+                       (box (width 3 height 26 radius 2.0
+                              bg ,(lambda () (theme-token tone))))
+                       ,(ui-icon icon-id 16 (lambda () (theme-token tone)))
+                       (text (font-size 14.0 flex 1
+                              color ,(lambda () (theme-token 'text)))
+                             ,message-sig)
+                       ,(pressable
+                          (lambda (_) (signal-set! message-sig ""))
+                          (lambda (hovered _a _focused)
+                            `(box (width 24 height 24 radius 5.0
+                                   align center justify center
+                                   bg ,(lambda ()
+                                          (if (signal-get hovered)
+                                              (theme-token 'surface-hover)
+                                              0)))
+                               ,(ui-icon 8 14
+                                         (lambda () (theme-token 'text-muted)))))))))))
+          ;; The portal is always mounted so the spring animation owns a
+          ;; stable C node id.  Show/hide flips the layout `hidden` flag.
+          (node-transform-set! toast 0.0 18.0 1.0 1.0 0.0)
+          (create-effect
+            (lambda ()
+              (let ((sz (signal-get window-size-signal)))
+                (node-prop-set! toast 'x (max 0.0 (- (vector-ref sz 0) 360.0)))
+                (node-prop-set! toast 'y (max 0.0 (- (vector-ref sz 1) 70.0))))))
+          (create-effect
+            (lambda ()
+              (let ((msg (signal-get message-sig)))
+                (if (> (string-length msg) 0)
+                    (begin
+                      (node-transform-set! toast 0.0 0.0 1.0 1.0 0.0)
+                      (invalidate-paint-subtree! toast)
+                      (node-animate-spring! toast ANIM-OPACITY 1.0 320.0 26.0))
+                    (node-transform-set! toast 0.0 18.0 1.0 1.0 0.0)))))
+          toast)))
 
 )
 
