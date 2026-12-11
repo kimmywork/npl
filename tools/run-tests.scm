@@ -1,7 +1,4 @@
-; NPL test-suite orchestrator.  Replaces the append-only shell lists with a
-; fixture manifest, NPL expect runner, and property-suite discovery.  Legacy
-; compiler/runtime checks are still shell adapters; they are listed here as
-; explicit migration debt, not hidden in a growing shell loop.
+; NPL gate for compiler acceptance, toolchain, fixtures, libraries and properties.
 (import (scheme base)
         (scheme file)
         (scheme process-context)
@@ -13,7 +10,8 @@
         (npl platform)
         (npl unix)
         (npl test expect)
-        (tools libraries)
+        (tools test-environment)
+        (tools compiler-acceptance)
         (tools link-modes)
         (tools repl-suites)
         (tools toolchain))
@@ -25,15 +23,7 @@
 ; arms nothing at its own init and only exports this to children.
 (child-process-deadline! 120)
 
-; Guile encodes non-ASCII output according to the locale; keep the gate
-; independent of the caller's environment unless NPL_TEST_LC_ALL overrides it.
-(if (get-environment-variable "NPL_TEST_LC_ALL")
-    (set-environment-variable! "LC_ALL"
-                               (get-environment-variable "NPL_TEST_LC_ALL"))
-    (set-environment-variable! "LC_ALL"
-                               (if (platform-feature? 'darwin)
-                                   "en_US.UTF-8"
-                                   "C.UTF-8")))
+(configure-test-environment!)
 (define NPLC (if (get-environment-variable "NPLC")
                  (get-environment-variable "NPLC")
                  "build/bin/nplc"))
@@ -206,13 +196,14 @@
               (check-current-fixed-point ROOT))))
 
 (define (run-libraries-suite)
-  (report "library metadata" (check-libraries ROOT))
-  (report "duplicate definitions" (check-duplicate-definitions ROOT))
-  (report "export origins" (check-export-origins ROOT))
-  (report "library test coverage" (check-library-test-coverage ROOT))
-  ; The checker's own tests import (tools libraries) from the checkout
-  ; root, which npli resolves from the working directory.
-  (run-program "library checker tests" (list NPLI "tools/libraries-tests.scm")))
+  (cond
+    ((platform-feature? 'windows)
+     (run-program "library checks" (list NPLI "tools/libraries-tests.scm" "--suite")))
+    ((or (get-environment-variable "NPL_LIBRARY_CHECKS")
+         (= 0 (run-process* '("cmake" "--build" "build" "--target" "library_checks") #f #f #f)))
+     (run-program "library checks" (list (or (get-environment-variable "NPL_LIBRARY_CHECKS")
+                                             "build/tools/library-checks") "--suite")))
+    (else (report "build library checks" #f))))
 
 (define (run-runtime-suite)
   (report "runtime threads" (check-runtime-threads ROOT))
@@ -232,8 +223,7 @@
   (report "core semantic consistency" (check-core-consistency ROOT)))
 
 (define (run-compiler-suite)
-  (run-script "full compiler language"
-              "tools/check_full_compiler.sh" "--skip-runtime-tests"))
+  (report "full compiler language" (check-full-compiler #f)))
 
 (define (suite-selected? name)
   (if (null? SELECTED-SUITES)

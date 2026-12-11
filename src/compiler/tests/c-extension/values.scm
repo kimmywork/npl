@@ -1,5 +1,5 @@
 ; The values result type: a C function returning several values. Run by
-; nplc (check_full_compiler.sh) and npli -l (check_repl.sh); expected
+; nplc (check-full-compiler.scm) and npli -l (check_repl.sh); expected
 ; output in values.out.
 (import (scheme base) (scheme write))
 

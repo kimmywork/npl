@@ -54,7 +54,7 @@ tag on a commit that passed the gate on macOS and Linux
 cmake --install build --prefix PREFIX    # install
 ```
 
-CMake builds `nplc` from `build/bootstrap/current.ssa` and then `npli` with that `nplc`; Ninja rebuilds each only when the seed, runtime, or NPL sources change. `tools/build_nplc.sh` and `tools/build_npli.sh` remain for building to a custom output path. Builds without an explicit configuration default to `RelWithDebInfo`.
+CMake builds `nplc` from `build/bootstrap/current.ssa` and then `npli` with that `nplc`; Ninja rebuilds each only when the seed, runtime, or NPL sources change. `cmake --build build --target npli` builds the interpreter and its native dependencies. Builds without an explicit configuration default to `RelWithDebInfo`.
 
 Install layout, which the build tree mirrors with links so `build/bin/nplc` behaves exactly like an installed one:
 
@@ -117,7 +117,7 @@ npli -l ./libclamp.so program.scm     # load C functions first (docs/ffi.md)
 npli --version                        # print the release version
 ```
 
-`npli` links the whole runtime archive (`-Wl,-force_load` on macOS; `--whole-archive` and `-rdynamic` on Linux, `tools/build_npli.sh`) so a library loaded with `-l` can call every runtime function through it. A library that cannot be loaded exits 66.
+`npli` and its native packages link the same shared runtime. Libraries loaded with `-l` resolve runtime functions from that instance. A library that cannot be loaded exits 66.
 
 A program's `(exit n)` sets the process status (`#t` is 0, `#f` is 1, as R7RS 6.14 and Guile). An evaluation error prints `error: ...` and exits 70; a missing program exits 66; a usage error exits 2. The standard library root is `--stdlib-root`, then `NPL_STDLIB_ROOT`, then the install layout, then the build-time checkout path. `npli` is not a bootstrap artifact.
 
@@ -126,11 +126,11 @@ A program's `(exit n)` sets the process status (`#t` is 0, `#f` is 1, as R7RS 6.
 ## Linux
 
 ```bash
-tools/check_linux.sh                         # full gate in a Debian container
-tools/check_linux.sh --skip-current-fixed-point
+build/bin/npli tools/check-linux.scm                         # full gate in a Debian container
+build/bin/npli tools/check-linux.scm --skip-current-fixed-point
 ```
 
-The script copies tracked and non-ignored files into `build/linux/src` and runs `tools/run_tests.sh` in the local colima VM (`DOCKER_CONTEXT`, default `colima`) using `tools/linux/Dockerfile` (Debian bookworm, clang, Guile 3). It passes `NPL_GC_THRESHOLD_BYTES=134217728`, now equal to the runtime default; the default 2 GiB VM could not hold self-compilation at the former 1 GiB default (the kernel killed it with status 137). Executables link `-lm` explicitly; on macOS it is part of libSystem.
+The script copies tracked and non-ignored files into `build/linux/src` and runs `build/bin/npli tools/run-tests.scm` in the local colima VM (`DOCKER_CONTEXT`, default `colima`) using `tools/linux/Dockerfile` (Debian bookworm, clang, Guile 3). It passes `NPL_GC_THRESHOLD_BYTES=134217728`, now equal to the runtime default; the default 2 GiB VM could not hold self-compilation at the former 1 GiB default (the kernel killed it with status 137). Executables link `-lm` explicitly; on macOS it is part of libSystem.
 
 ## Standard Libraries
 
@@ -150,7 +150,7 @@ Measured on macOS arm64; single samples on a loaded host.
 |---|---:|
 | Self-compilation instructions retired (2026-11-11) | 11.1 G (was 338 G on 2026-09-29) |
 | Strict relay | ~4-5 min (was 902 s on 2026-09-07) |
-| `tools/run_tests.sh`, with relay | 11 min |
+| `build/bin/npli tools/run-tests.scm`, with relay | 11 min |
 
 Cell allocation is limited to `set!` targets (`collect-assigned`), and closures capture only referenced free variables (`lambda-captures`). Both analyses skip literal data and ignore shadowing, so they over-approximate safely. Data-segment globals are registered as GC roots by `$npl_global_inits`; `src/compiler/tests/gc-roots.scm` guards this.
 
@@ -172,7 +172,7 @@ Not implemented by decision (2026-09-29): `staticlib`/`dylib` output with an exp
 Run the full repository gate with:
 
 ```bash
-./tools/run_tests.sh
+./build/bin/npli tools/run-tests.scm
 ```
 
-The gate builds the toolchain once, then runs the current fixed point (NPL), compiler language and contract suites, the driver, install layout, `npli`, shared fixtures (native/`npli`/Guile), runtime GC and numeric checks, unit tests, and property tests. The former frozen bootstrap checks were removed with their artifacts; see `docs/bootstrap.md`. After the relay has passed for the exact same tree, `./tools/run_tests.sh --skip-current-fixed-point` runs the rest. `tools/check_linux.sh` runs the same gate on Linux.
+The gate builds the toolchain once, then runs the current fixed point (NPL), compiler language and contract suites, the driver, install layout, `npli`, shared fixtures (native/`npli`/Guile), runtime GC and numeric checks, unit tests, and property tests. The former frozen bootstrap checks were removed with their artifacts; see `docs/bootstrap.md`. After the relay has passed for the exact same tree, `./build/bin/npli tools/run-tests.scm --skip-current-fixed-point` runs the rest. `build/bin/npli tools/check-linux.scm` runs the same gate on Linux.

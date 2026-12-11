@@ -6,7 +6,7 @@
 ; an export is valid when it is defined once locally or resolves through an
 ; import (including C/primitive roots).
 (define-library (tools libraries)
-  (export check-libraries check-library-test-coverage
+  (export with-library-index check-libraries check-library-test-coverage
           check-export-origins check-duplicate-definitions
           write-coverage-baseline
           identity-definition-form identity-forward-target)
@@ -16,6 +16,7 @@
           (scheme write)
           (only (npl string) string-prefix? string-suffix?)
           (only (npl util) path-directory path-join path-normalize)
+          (only (npl list) count)
           (npl hashtable)
           (npl unix))
   (include "libraries/origins.scm")
@@ -45,11 +46,16 @@
                   (loop (cdr names) (append (walk-files path) files))
                   (begin
                     (set! FILE-COUNT (+ FILE-COUNT 1))
-                    (if (if (extension path ".scm") #t (extension path ".scm"))
+                    (if (extension path ".scm")
                         (set! SCM-COUNT (+ SCM-COUNT 1)))
                     (loop (cdr names) (cons path files))))))))
 
     (define (read-forms path)
+      (if (source-forms)
+          (hash-table-intern! (source-forms) path (lambda () (read-file-forms path)))
+          (read-file-forms path)))
+
+    (define (read-file-forms path)
       (call-with-input-file path
         (lambda (port)
           (let loop ((forms '()))
@@ -594,7 +600,32 @@
                      (error (string-append "unresolved export in " key ": "
                                            internal)))))))))
 
+    ; A suite reads one checkout snapshot. Standalone checks and later calls
+    ; always start fresh, including after an exception or a fixture edit.
+    (define indexed-root (make-parameter #f))
+    (define source-forms (make-parameter #f))
+    (define restore-library-index (make-parameter #f))
+
+    (define (with-library-index root thunk)
+      (parameterize ((source-forms (make-hash-table string=?)))
+        (set! LIBRARY-FAILURES '())
+        (build-library-index root)
+        (let ((files LIBRARY-FILES) (cache LIBRARY-CACHE) (failures LIBRARY-FAILURES)
+              (file-count FILE-COUNT) (scm-count SCM-COUNT))
+          (parameterize ((indexed-root root)
+                         (restore-library-index
+                           (lambda ()
+                             (set! LIBRARY-FILES files) (set! LIBRARY-CACHE cache)
+                             (set! LIBRARY-FAILURES failures)
+                             (set! FILE-COUNT file-count) (set! SCM-COUNT scm-count))))
+            (thunk)))))
+
     (define (resolve-all root)
+      (if (equal? root (indexed-root))
+          ((restore-library-index))
+          (build-library-index root)))
+
+    (define (build-library-index root)
       (set! LIBRARY-CACHE '())
       (set! LIBRARY-VISITING '())
       (scan-libraries root)

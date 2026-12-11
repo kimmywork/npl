@@ -1,5 +1,5 @@
 ; define-c-function over plain C functions (typed.c) and libc. nplc builds
-; and links the stubs itself (check_full_compiler.sh, check_driver.sh);
+; and links the stubs itself (check-full-compiler.scm, check_driver.sh);
 ; npli loads them from nplc --emit=c-stubs (check_repl.sh). Expected
 ; output in typed.out.
 (import (scheme base) (scheme write) (npl ffi))

@@ -142,10 +142,10 @@ the [conformance statement](docs/r7rs-conformance.md#deliberately-outside-the-la
 ## Testing
 
 ```bash
-tools/run_tests.sh --skip-current-fixed-point  # gate without the seed relay
-tools/run_tests.sh                             # gate with the seed relay
-tools/check_linux.sh                           # the same gate in a Debian container
-tools/run_chibi_suite.sh --native              # external conformance suite
+build/bin/npli tools/run-tests.scm --skip-current-fixed-point  # gate without the seed relay
+build/bin/npli tools/run-tests.scm                             # gate with the seed relay
+build/bin/npli tools/check-linux.scm                           # the same gate in a Debian container
+build/bin/npli tools/run-chibi.scm --native              # external conformance suite
 ```
 
 The gate builds the toolchain, runs the compiler suites and contracts,

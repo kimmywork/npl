@@ -1,0 +1,2 @@
+(package (schema-version 2) (native (runtime-files
+  (darwin ("assets/example.txt")) (linux ("assets/example.txt")))))

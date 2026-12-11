@@ -5,30 +5,6 @@
     ; names is unnecessary; the set keeps membership and memory linear.
     ; Datum labels can make a test literal cyclic (reader-datum.scm), so the
     ; walkers carry a seen set and stop at a revisited pair/vector.
-    (define (coverage-add-symbols value table seen)
-      (cond
-        ((symbol? value)
-         (hash-table-set! table (symbol->string value) #t)
-         seen)
-        ((pair? value)
-         (if (memq value seen)
-             seen
-             (let ((seen (cons value seen)))
-               (coverage-add-symbols
-                 (cdr value) table
-                 (coverage-add-symbols (car value) table seen)))))
-        ((vector? value)
-         (if (memq value seen)
-             seen
-             (let ((seen (cons value seen)))
-               (let loop ((index 0) (seen seen))
-                 (if (= index (vector-length value))
-                     seen
-                     (loop (+ index 1)
-                           (coverage-add-symbols
-                             (vector-ref value index) table seen)))))))
-        (else seen)))
-
     ; Coverage means a checked occurrence, not merely a mention: symbols
     ; gathered from assertion bodies such as test-equal/test-identity/
     ; test-assert, and from fixture report values.
@@ -42,42 +18,32 @@
     (define (coverage-assertion-head? name)
       (member name COVERAGE-ASSERTION-HEADS))
 
-    (define (coverage-assertion-symbols value table seen)
-      (cond
-        ((pair? value)
-         (if (memq value seen)
-             seen
-             (if (if (symbol? (car value))
-                     (coverage-assertion-head?
-                       (symbol->string (car value)))
-                     #f)
-                 (coverage-add-symbols value table seen)
-                 (let ((seen (cons value seen)))
-                   (coverage-assertion-symbols
-                     (cdr value) table
-                     (coverage-assertion-symbols
-                       (car value) table seen))))))
-        ((vector? value)
-         (if (memq value seen)
-             seen
-             (let ((seen (cons value seen)))
-               (let loop ((index 0) (seen seen))
-                 (if (= index (vector-length value))
-                     seen
-                     (loop (+ index 1)
-                           (coverage-assertion-symbols
-                             (vector-ref value index) table seen)))))))
-        (else seen)))
-
     (define (coverage-test-symbols paths)
-      (let ((table (make-hash-table string=?)))
-        (let loop ((rest paths))
-          (if (null? rest)
-              table
-              (begin
-                (coverage-assertion-symbols
-                  (read-forms (car rest)) table '())
-                (loop (cdr rest)))))))
+      (let ((symbols (make-hash-table string=?)))
+        (for-each
+          (lambda (path)
+            ; A shared datum can first occur outside an assertion and later
+            ; inside one. Track those visits independently, including cycles.
+            (let ((searched (make-hash-table eq?)) (checked (make-hash-table eq?)))
+              (define (visit value asserted?)
+                (cond
+                  ((symbol? value)
+                   (when asserted? (hash-table-set! symbols (symbol->string value) #t)))
+                  ((or (pair? value) (vector? value))
+                   (let ((seen (if asserted? checked searched)))
+                     (unless (hash-table-contains? seen value)
+                       (hash-table-set! seen value #t)
+                       (if (pair? value)
+                           (let ((inside? (or asserted?
+                                              (and (symbol? (car value))
+                                                   (coverage-assertion-head?
+                                                     (symbol->string (car value)))))))
+                             (visit (car value) inside?)
+                             (visit (cdr value) inside?))
+                           (vector-for-each (lambda (item) (visit item asserted?)) value)))))))
+              (visit (read-file-forms path) #f)))
+          paths)
+        symbols))
 
     (define (coverage-missing names symbols)
       (let loop ((rest names) (out '()))
@@ -89,7 +55,7 @@
                       (cons (car rest) out))))))
 
     (define (coverage-source? path)
-      (if (extension path ".scm") #t (extension path ".scm")))
+      (extension path ".scm"))
 
     (define (coverage-source-files directory)
       (let loop ((names (directory-files directory #t)) (files '()))
@@ -360,43 +326,6 @@
               entries)))
         #t))
 
-    (define (coverage-present? names symbols)
-      (if (null? names)
-          #f
-          (if (hash-table-contains? symbols (car names))
-              #t
-              (coverage-present? (cdr names) symbols))))
-
-    (define (coverage-status names symbols)
-      (if (null? (coverage-missing names symbols))
-          "full"
-          (if (coverage-present? names symbols) "partial" "uncovered")))
-
-    ; Library coverage is derived from the same scanned local exports:
-    ; re-export-only libraries have nothing of their own to check and are
-    ; skipped.  "full" means every local export is asserted, "partial" some,
-    ; "uncovered" none.  The uncovered ratio must stay below 30%.
-    (define (coverage-library-report paths symbols)
-      (let loop ((rest paths) (total 0) (covered 0) (full 0)
-                 (uncovered '()) (details '()) (skipped 0))
-        (if (null? rest)
-            (list total covered full (reverse uncovered)
-                  (reverse details) skipped)
-            (let* ((path (car rest))
-                   (local (coverage-local-exports path)))
-              (if (null? local)
-                  (loop (cdr rest) total covered full uncovered details
-                        (+ skipped 1))
-                  (let ((status (coverage-status local symbols)))
-                    (loop (cdr rest) (+ total 1)
-                          (if (string=? status "uncovered")
-                              covered (+ covered 1))
-                          (if (string=? status "full") (+ full 1) full)
-                          (if (string=? status "uncovered")
-                              (cons path uncovered) uncovered)
-                          (cons (cons path status) details)
-                          skipped)))))))
-
     (define (coverage-library-paths root)
       (append
         (coverage-sld-files (path-join root "lib/npl"))
@@ -406,15 +335,13 @@
     (define (check-library-test-coverage root)
       (let* ((paths (coverage-library-paths root))
              (symbols (coverage-test-symbols (coverage-all-test-files root)))
-             (report (coverage-library-report paths symbols))
-             (total (car report))
-             (covered (car (cdr report)))
-             (full (car (cdr (cdr report))))
-             (uncovered (car (cdr (cdr (cdr report)))))
-             (skipped (car (cdr (cdr (cdr (cdr (cdr report)))))))
-             (uncovered-count (length uncovered))
-             (symbol-ok (coverage-check-symbols
-                          (coverage-symbol-entries paths symbols)
+             (entries (coverage-symbol-entries paths symbols))
+             (total (length entries))
+             (full (count (lambda (entry) (= (cadr entry) (car (cddr entry)))) entries))
+             (uncovered-count (count (lambda (entry) (zero? (cadr entry))) entries))
+             (covered (- total uncovered-count))
+             (skipped (- (length paths) total))
+             (symbol-ok (coverage-check-symbols entries
                           (coverage-read-baseline root))))
         (display "libraries with local exports: ")
         (display total)

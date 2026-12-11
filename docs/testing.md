@@ -1,13 +1,12 @@
 # Verification
 
-The gate is driven by `tools/run-tests.scm`; `tools/run_tests.sh` is a
-compatibility wrapper that builds `nplc`/`npli`, sets the UTF-8 locale and
-native-package path, then runs the NPL runner.
+Build the toolchain once and run the NPL test runner from the checkout root.
 
 ```bash
-tools/run_tests.sh --skip-current-fixed-point   # no seed relay
-tools/run_tests.sh                              # includes the seed relay
-tools/run-tests.scm --skip-current-fixed-point  # direct npli invocation
+cmake -S . -B build -G Ninja
+cmake --build build --target npli
+build/bin/npli tools/run-tests.scm --skip-current-fixed-point
+build/bin/npli tools/run-tests.scm
 ```
 
 Runner options:
@@ -36,17 +35,17 @@ chain and stage0 were removed, and their freeze commits are recorded in
 
 | Layer | Location | Purpose | Driver |
 |---|---|---|---|
-| Unit/acceptance | `src/compiler/tests/` | compiler and runtime behavior, negative contracts, C extensions | `check_full_compiler.sh` (legacy adapter), `(npl test)` |
+| Unit/acceptance | `src/compiler/tests/` | compiler and runtime behavior, negative contracts, C extensions | `(tools compiler-acceptance)`, `(npl test)` |
 | Framework self-tests | `tests/unit/` | `(npl test)` behavior | `(npl test)` |
 | Expect fixtures | `tests/fixtures/` | identical observable result on native, npli, and Guile | `(npl test expect)` |
 | Property tests | `tests/property/` | deterministic generated inputs | `(npl test property)` |
 | Numeric oracle | `tests/numeric/` | exact numeric substrate against Guile | `(tools toolchain)` |
-| Upstream suite | `tests/chibi/` | independent chibi R7RS suite | `run_chibi_suite.sh` |
+| Upstream suite | `tests/chibi/` | independent chibi R7RS suite | `tools/run-chibi.scm` |
 | Library metadata | `(tools libraries)` | exports, imports, cycles, layering, alias re-exports, final export origins | `tools/run-tests.scm` |
 | Native link modes | `(tools link-modes)` | static/shared artifacts, dependencies, size and import footprint | `tools/run-tests.scm` |
 | Toolchain checks (NPL) | `(tools toolchain)` | current fixed point, GC, numeric oracle, driver, install, core consistency | `tools/run-tests.scm` |
 | Library test coverage | `(tools libraries)` | every exported name of the data libraries appears in a test | `tools/run-tests.scm` |
-| Toolchain checks (legacy) | `tools/check_*.sh` | full compiler, relay | shell adapters (remaining migration debt) |
+| Toolchain checks (legacy) | `tools/check_*.sh` | relay cancellation | shell adapters (remaining migration debt) |
 
 `tests/fixtures/` now contains both R7RS cases and NPL extension cases
 (`native-packages`, `native-zlib`, `unix`, `time`, `match-extensions`,
@@ -134,7 +133,7 @@ expect)` compiles and runs the native source, feeds the REPL transcript, runs
 the Guile oracle when requested, and compares all three surfaces.
 
 The implementation is `lib/npl/test/expect.sld`; the CLI is
-`tools/expect-runner.scm`. `tools/run_r7rs_fixture.sh` is a thin wrapper.
+`tools/expect-runner.scm`.
 
 ### `fixture.meta`
 
@@ -159,7 +158,7 @@ The implementation is `lib/npl/test/expect.sld`; the CLI is
    `expected.err`, and `fixture.meta`.
 2. Add `<name>` to `tests/fixtures/manifest.scm`. This is the only list to
    update; the runner discovers fixture directories through the manifest.
-3. Run `tools/run_r7rs_fixture.sh tests/fixtures/<name>`.
+3. Run `build/bin/npli tools/expect-runner.scm tests/fixtures/<name>`.
 
 Fixtures outside the gate (`core-bindings`, `smoke`, `integer-io`,
 `port-wrappers`) are still runnable directly with the same command.
@@ -221,9 +220,13 @@ table was removed.
    gap becomes covered (remove it), or when the overall ratio falls below
    the recorded one. The uncovered-library ratio must stay below 30%.
 
-`tools/libraries-tests.scm` (run by npli in the gate) builds small library
-trees and shows each rule above firing, including the stale-exception and
-re-export cases.
+`build/bin/npli tools/run-tests.scm --suite libraries` builds the native `library_checks` target
+with Ninja on Linux and macOS. CI builds it before packing the toolchain and
+runs `build/tools/library-checks --suite` in the library job. The checker shares
+one source index across metadata, duplicate and origin checks. Each run reads
+current library bodies, includes and test assertions. The executable also runs
+`tools/libraries-tests.scm` against small trees, including the stale-exception,
+source-edit and re-export cases. Windows runs the same suite with npli.
 
 Shared tooling helpers live in `(npl util)` (paths, `exact-natural?`) and
 `(npl test util)` (files, processes, environment); string searches come from
@@ -236,20 +239,24 @@ oracle, driver, install-layout, and core-consistency checks through
 `run-process*` and file assertions. They are normal NPL functions, not shell
 subprocesses.
 
-`(tools repl-suites)` is the NPL REPL/script acceptance layer. The remaining
-shell adapters are `check_full_compiler.sh` (SSA text assertions and C
-extension probes) and `check_relay_scripts.sh` (process-group cancellation
-over the bootstrap relay); each is a candidate for the same NPL helper API.
+`(tools repl-suites)` is the NPL REPL/script acceptance layer. `check_relay_scripts.sh` exercises process-group cancellation during bootstrap relay.
 
 ## Compiler suites and contracts
 
-`check_full_compiler.sh` remains the compiler acceptance adapter. It builds a
-compiler from `build/bootstrap/current.ssa` and runs `src/compiler/tests/*.scm`
-through `(npl test)`, plus negative programs under `contracts/`,
-`reader-errors/`, and `macro-errors/`, SSA probes, and C-extension checks.
+Run `build/bin/npli tools/run-tests.scm --suite compiler` from the checkout root.
+`(tools compiler-acceptance)` builds a compiler from `build/bootstrap/current.ssa`,
+compiles, links and runs the fixtures, and checks SSA and C extension output.
+`tools/compiler-checks/{suites,runtime-errors,diagnostics}.dat` record expected
+output and errors. `build/bin/npli tools/check-full-compiler.scm` also runs the
+standalone runtime thread harnesses.
 
-The suite list and expected counts are still in that shell script; migrating
-it to a compiler-suite manifest is the next test-infrastructure increment.
+Run `build/bin/npli tools/bench.scm --runs 3 closures` for a four-implementation
+comparison. On Darwin and Linux (pidfd-capable kernels), `(npl process)` provides
+`(run-process/measured argv input output stderr timeout-ms)`. The pair returned
+contains exit status and CPU microseconds from waiting for that child. Timeout
+kills its process group, reaps the child and returns status 124. File redirections
+follow `run-process*`. SRFI 170 supplies the POSIX environment and directory
+operations and explicitly leaves subprocess management outside its scope.
 
 ## The seed and relay
 
@@ -269,12 +276,12 @@ tracked in git history.
 
 | Change | Required |
 |---|---|
-| `lib/**` only | `tools/run_tests.sh --skip-current-fixed-point`; add/extend a unit, property, or expect test |
+| `lib/**` only | `build/bin/npli tools/run-tests.scm --skip-current-fixed-point`; add/extend a unit, property, or expect test |
 | `src/compiler/**` | as above plus `tools/update_current_ssa.sh` (two-step if codegen changed) |
 | `runtime/**` | as above plus the `runtime GC` suite in `(tools toolchain)`; ABI changes need a relay |
 | `tools/**` | the affected check plus `tools/check_relay_scripts.sh` |
 | documentation only | every `](…)` target under `docs/` and `.agents/design/` exists |
 
 Before a milestone, run the gate on macOS and Linux
-(`tools/check_linux.sh --skip-current-fixed-point`), plus
-`tools/run_chibi_suite.sh --native`.
+(`build/bin/npli tools/check-linux.scm --skip-current-fixed-point`), plus
+`build/bin/npli tools/run-chibi.scm --native`.

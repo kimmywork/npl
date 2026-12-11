@@ -1,5 +1,5 @@
 ; Primitive error objects: who, message, and irritants agree between native
-; and npli (tools/check_full_compiler.sh runs both); Guile's wording differs.
+; and npli (tools/check-full-compiler.scm runs both); Guile's wording differs.
 (import (scheme base) (scheme write) (scheme file) (scheme read)
         (scheme process-context))
 

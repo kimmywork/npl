@@ -289,3 +289,15 @@ Key takeaways:
 - **TCP (`tcp-echo` / `tcp-timeserver`)**: With `TCP_NODELAY` on the `io-poller` wakeup channel, zero-allocation 2-arg `char=?`, and virtual-thread per-connection handling, NPL reaches **10,608 ops/s** on `tcp-echo` (ahead of Racket CS and Python) and **118.4 conn/s** on `tcp-timeserver` (ahead of Python, Guile, and Racket).
 - **HTTP/1.1 (`http-static` / `http-dynamic`)**: With the 8 KB buffered socket reader in `(npl net)`, single-write header+body coalescing in `(npl http)`, and full request-smuggling/header-injection hardening, pure-NPL HTTP/1.1 reaches **1,299 req/s** on static 4 KB responses (matching Guile and **2.3× faster than Python**) and **663 req/s** on dynamic URI+JSON responses (**1.18× faster than Python**).
 - **Known concurrency bottleneck on `http-dynamic`**: Single-threaded `string->uri` + `uri-query->alist` + `json->string` takes only ~56 µs/op, and at `concurrency=1` `http-dynamic` matches `http-static`. Under 8 concurrent workers, `npl_alloc_object` currently acquires a single global `npl_heap_lock()` on every allocation and triggers more frequent STW minor GCs; introducing per-thread TLABs (Thread-Local Allocation Buffers) in `runtime/alloc.c` is the main future lever to close the remaining gap to Racket CS and Node.js.
+
+### Client proxies
+
+`http-request`, `http-get` and `http-post` consult `http_proxy` for HTTP and
+`https_proxy` (also `HTTPS_PROXY`) for HTTPS on each redirect hop. Use a URL
+such as `http://proxy.example:3128`. HTTP uses absolute request targets. HTTPS
+uses CONNECT and verifies the destination hostname with `current-http-tls-config`.
+`no_proxy` (also `NO_PROXY`) accepts comma-separated host or domain names,
+optional ports, and `*`. Lowercase variables take precedence. Uppercase
+`HTTP_PROXY` is ignored because CGI can populate it from a request header.
+Set `current-http-proxy` to `#f` for direct access or to an HTTP proxy URL
+to override the environment. Proxy credentials and TLS-to-proxy are unsupported.

@@ -39,13 +39,18 @@ add_custom_command(
   VERBATIM)
 add_custom_target(nplc ALL DEPENDS ${NPLC_BIN})
 
-if(WIN32)
-  file(GLOB_RECURSE NPLI_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_SOURCE_DIR}/src/repl/*.scm
-    ${CMAKE_SOURCE_DIR}/src/compiler/*.scm
-    ${CMAKE_SOURCE_DIR}/lib/*.sld
-    ${CMAKE_SOURCE_DIR}/lib/*.scm)
+set(NPLI_WRAPPER ${CMAKE_BINARY_DIR}/repl-main.scm)
+# Escape the two paths embedded in Scheme string literals.
+string(REPLACE "\\" "\\\\" NPL_SOURCE_LITERAL "${CMAKE_SOURCE_DIR}")
+string(REPLACE "\"" "\\\"" NPL_SOURCE_LITERAL "${NPL_SOURCE_LITERAL}")
+configure_file(${CMAKE_SOURCE_DIR}/cmake/repl-main.scm.in ${NPLI_WRAPPER} @ONLY)
+file(GLOB_RECURSE NPLI_SOURCES CONFIGURE_DEPENDS
+  ${CMAKE_SOURCE_DIR}/src/repl/*.scm
+  ${CMAKE_SOURCE_DIR}/src/compiler/*.scm
+  ${CMAKE_SOURCE_DIR}/lib/*.sld
+  ${CMAKE_SOURCE_DIR}/lib/*.scm)
 
+if(WIN32)
   # Mirror the install layout by copy on Windows (symlinks need elevation or
   # Developer Mode).  Runtime and core package DLLs are also placed in bin/
   # because Windows searches the executable directory for DLL dependencies.
@@ -108,31 +113,15 @@ if(WIN32)
   # Build npli.exe (REPL and script runner) on Windows against the shared
   # runtime DLL and core native package DLL so npli -l <ext>.dll and
   # (npl native) share one runtime instance (GC, roots, threads, symbols).
-  set(NPLI_WIN_WRAPPER ${CMAKE_BINARY_DIR}/repl-win.scm)
-  file(WRITE ${NPLI_WIN_WRAPPER}
-    "(import (scheme base)\n"
-    "        (scheme read)\n"
-    "        (scheme write)\n"
-    "        (scheme process-context)\n"
-    "        (scheme file)\n"
-    "        (npl process)\n"
-    "        (only (npl util) path-directory)\n"
-    "        (scheme repl)\n"
-    "        (scheme internal evaluator)\n"
-    "        (only (npl internal frontend) package-meta-shared-files)\n"
-    "        (npl internal repl-io)\n"
-    "        (only (npl internal primitive) read-file))\n"
-    "(define REPL-STDLIB \"${CMAKE_SOURCE_DIR}/lib\")\n"
-    "(include \"${CMAKE_SOURCE_DIR}/src/repl/main.scm\")\n")
   add_custom_command(
     OUTPUT ${NPLI_BIN}
            ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll
            ${CMAKE_BINARY_DIR}/bin/libnpl_net.dll
            ${CMAKE_BINARY_DIR}/bin/libnpl_fs.dll
-    DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES}
+    DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES} ${NPLI_WRAPPER}
             npl_runtime_shared npl_runtime_win_slots
             npl_time_shared npl_net_shared npl_fs_shared
-    COMMAND ${NPLC_BIN} --native=shared -c ${NPLI_WIN_WRAPPER}
+    COMMAND ${NPLC_BIN} --native=shared -c ${NPLI_WRAPPER}
             -o ${CMAKE_BINARY_DIR}/repl-win.o
     COMMAND ${CMAKE_C_COMPILER} -o ${NPLI_BIN} ${CMAKE_BINARY_DIR}/repl-win.o
             ${NPL_RUNTIME_SLOTS}
@@ -265,18 +254,22 @@ add_custom_command(
 add_custom_target(npl_tree_layout ALL DEPENDS ${NPL_TREE_LINKS})
 add_dependencies(nplc npl_tree_layout)
 
-# npli is compiled from NPL sources by nplc; rebuild when any of them change.
-file(GLOB_RECURSE NPLI_SOURCES CONFIGURE_DEPENDS
-  ${CMAKE_SOURCE_DIR}/src/repl/*.scm
-  ${CMAKE_SOURCE_DIR}/src/compiler/*.scm
-  ${CMAKE_SOURCE_DIR}/lib/*.sld
-  ${CMAKE_SOURCE_DIR}/lib/*.scm)
+if(APPLE)
+  set(npli_core_libs -lnpl_time -lnpl_unix -lnpl_net -lnpl_fs)
+  set(npli_loader_path "@loader_path")
+else()
+  set(npli_core_libs -Wl,--no-as-needed -lnpl_time -lnpl_unix -lnpl_net -lnpl_fs -Wl,--as-needed -ldl -rdynamic)
+  set(npli_loader_path "$ORIGIN")
+endif()
 add_custom_command(
   OUTPUT ${NPLI_BIN}
-  DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES} ${CMAKE_SOURCE_DIR}/tools/build_npli.sh
-          npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared
-  COMMAND ${CMAKE_COMMAND} -E env NPL_SKIP_NPLC_BUILD=1 NPL_BUILD_DIR=${CMAKE_BINARY_DIR}
-          bash ${CMAKE_SOURCE_DIR}/tools/build_npli.sh ${NPLI_BIN}
+  DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES} ${NPLI_WRAPPER}
+          npl_runtime_shared npl_c_struct_layouts npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared
+  COMMAND ${NPLC_BIN} --native=shared -c ${NPLI_WRAPPER} -o ${CMAKE_BINARY_DIR}/repl.o
+  COMMAND ${CMAKE_C_COMPILER} -o ${NPLI_BIN} ${CMAKE_BINARY_DIR}/repl.o
+          -L${CMAKE_BINARY_DIR}/lib/npl -lnpl_runtime -L${CMAKE_BINARY_DIR}/lib/npl/native
+          ${npli_core_libs} -Wl,-rpath,${npli_loader_path}/../lib/npl
+          -Wl,-rpath,${npli_loader_path}/../lib/npl/native -lm
   COMMENT "npli: nplc src/repl/main.scm"
   VERBATIM)
 add_custom_target(npli ALL DEPENDS ${NPLI_BIN})

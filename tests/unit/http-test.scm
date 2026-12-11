@@ -1,5 +1,6 @@
 ;; Unit tests for (npl http) — HTTP/1.1 client + virtual-thread concurrent server.
 (import (scheme base)
+        (only (npl test util) with-environment)
         (npl test)
         (npl http)
         (npl thread virtual))
@@ -26,7 +27,8 @@
 (test-equal "http-server-client-concurrent"
   '(#t 200 "hello-get" 200 "echo:hello-post" 200 "chunked-ok" 200 "final-dest"
     ("0" "1" "2" "3" "4" "5"))
-  (let* ((handler
+  (parameterize ((current-http-proxy #f))
+    (let* ((handler
            (lambda (req)
              (let ((uri (http-request-uri req))
                    (method (http-request-method req)))
@@ -75,7 +77,34 @@
                 (http-response-status r-redir)
                 (utf8->string (http-response-body r-redir))
                 conc)))
-      (lambda () (http-server-stop srv)))))
+      (lambda () (http-server-stop srv))))))
+
+(let* ((proxy (http-server-start "127.0.0.1" 0
+                (lambda (req)
+                  (if (equal? (http-request-method req) "CONNECT")
+                      (make-http-response 403 "refused")
+                      (make-http-response 200 (http-request-uri req))))))
+       (url (string-append "http://127.0.0.1:" (number->string (http-server-port proxy)))))
+  (dynamic-wind
+    (lambda () #f)
+    (lambda ()
+      (test-equal "forced proxy receives absolute URI without fragment"
+        "http://example.invalid:8080/hello?q=yes"
+        (parameterize ((current-http-proxy url))
+          (utf8->string (http-response-body (http-get "http://example.invalid:8080/hello?q=yes#frag")))))
+      (with-environment "http_proxy" url
+        (lambda ()
+          (with-environment "no_proxy" "127.0.0.1,.internal.invalid"
+            (lambda ()
+              (test-equal "environment proxy" "http://example.invalid/"
+                (utf8->string (http-response-body (http-get "http://example.invalid"))))
+              (test-equal "no_proxy bypasses proxy" "/direct"
+                (utf8->string (http-response-body (http-get (string-append url "/direct")))))))))
+      (test-equal "CONNECT refusal before TLS" "http: CONNECT refused"
+        (parameterize ((current-http-proxy url))
+          (guard (exn (else (error-object-message exn)))
+            (http-get "https://example.invalid/")))))
+    (lambda () (http-server-stop proxy))))
 
 (test-end "npl-http")
 (finish-tests "npl-http")

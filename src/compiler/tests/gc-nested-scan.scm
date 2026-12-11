@@ -3,7 +3,7 @@
 ; position operations, so each step keeps its fresh strings as temporaries
 ; of one C frame while the bignum (+ big i) runs the library procedure
 ; through npl_call_sync and its nested trampoline. Run with small
-; NPL_GC_NURSERY_BYTES (tools/check_full_compiler.sh).
+; NPL_GC_NURSERY_BYTES (tools/check-full-compiler.scm).
 (import (scheme base) (scheme write) (scheme process-context))
 
 (include "framework.scm")

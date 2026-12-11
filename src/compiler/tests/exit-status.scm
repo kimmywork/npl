@@ -1,5 +1,5 @@
 ; Exit status mapping (R7RS 6.14), selected by the first argument.
-; tools/check_full_compiler.sh checks each status.
+; tools/check-full-compiler.scm checks each status.
 (import (scheme base) (scheme write) (scheme process-context))
 
 (define (wound thunk)

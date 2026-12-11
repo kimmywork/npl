@@ -211,10 +211,14 @@
                 "ctx.load_cert_chain(certfile=cert, keyfile=key)\n" p)
               (write-string
                 "srv.socket = ctx.wrap_socket(srv.socket, server_side=True)\n" p)
+              ;; Terminate the tunnel at the local TLS handler. The client must
+              ;; still use the authority in CONNECT as its TLS peer name.
+              (write-string
+                "class Tunnel(http.server.BaseHTTPRequestHandler):\n    def log_message(self, *args): pass\n    def do_CONNECT(self):\n        if self.path not in ('localhost:443', 'wrong.invalid:443'):\n            self.send_error(403)\n            return\n        self.send_response(200)\n        self.end_headers()\n        self.wfile.flush()\n        try:\n            with ctx.wrap_socket(self.connection, server_side=True) as tls:\n                H(tls, self.client_address, self.server)\n        except ssl.SSLError: pass\nproxy = S(('127.0.0.1', 0), Tunnel)\nthreading.Thread(target=proxy.serve_forever, daemon=True).start()\n" p)
               (write-string
                 "tmp_p = port_file + '.tmp'\n" p)
               (write-string
-                "open(tmp_p, 'w').write(str(srv.server_address[1]))\n" p)
+                "open(tmp_p, 'w').write(str(srv.server_address[1]) + '\\n' + str(proxy.server_address[1]))\n" p)
               (write-string
                 "os.replace(tmp_p, port_file)\n" p)
               (write-string
@@ -242,6 +246,9 @@
             (let* ((https-port
                      (string->number
                        (call-with-input-file port-path read-line)))
+                   (proxy-url
+                     (string-append "http://127.0.0.1:"
+                       (call-with-input-file port-path (lambda (p) (read-line p) (read-line p)))))
                    (https-base
                      (string-append "https://127.0.0.1:"
                                     (number->string https-port)))
@@ -270,6 +277,12 @@
                               (tls-config? def2)
                               (not (eq? def1 def2))
                               #t))))
+
+                  (parameterize ((current-http-proxy proxy-url) (current-http-tls-config cfg-file))
+                    (test-equal "CONNECT uses origin-form after TLS handshake" "hello-https"
+                      (utf8->string (http-response-body (http-get "https://localhost/hello"))))
+                    (test-error "CONNECT verifies the target hostname"
+                      (http-get "https://wrong.invalid/hello")))
 
                   ;; 3. Low-level tls-connect, tls-wrap-client, read/write/line/exact, timeout, metadata
                   (test-equal "tls-lowlevel-stream"
@@ -343,7 +356,7 @@
                       200 "chunked-https"
                       200 "auth=none;cookie=none"
                       ("0" "1" "2" "3" "4" "5"))
-                    (parameterize ((current-http-tls-config cfg-file))
+                    (parameterize ((current-http-tls-config cfg-file) (current-http-proxy #f))
                       (let* ((r-get (http-get (string-append https-base "/hello")))
                              (r-post (http-post (string-append https-base "/echo")
                                                 "payload-123"))
@@ -380,12 +393,12 @@
                   (test-equal "tls-coderabbit-regressions"
                     '(#t 200 #t)
                     (let* ((trunc-rejected
-                             (parameterize ((current-http-tls-config cfg-file))
+                             (parameterize ((current-http-tls-config cfg-file) (current-http-proxy #f))
                                (guard (exn (else #t))
                                  (http-get (string-append https-base "/truncate"))
                                  #f)))
                            (early-status
-                             (parameterize ((current-http-tls-config cfg-file))
+                             (parameterize ((current-http-tls-config cfg-file) (current-http-proxy #f))
                                (let ((r (http-post (string-append https-base "/early-response")
                                                    (make-string 16384 #\x))))
                                  (http-response-status r))))
@@ -412,7 +425,7 @@
                 (lambda ()
                   ;; Shut down local HTTPS server cleanly and free configs.
                   (guard (exn (else #f))
-                    (parameterize ((current-http-tls-config cfg-file))
+                    (parameterize ((current-http-tls-config cfg-file) (current-http-proxy #f))
                       (http-get (string-append https-base "/__shutdown"))))
                   (guard (exn (else #f)) (thread-join! srv-thread))
                   (tls-config-free! cfg-file)

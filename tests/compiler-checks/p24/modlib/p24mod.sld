@@ -1,0 +1,11 @@
+(define-library (p24mod)
+  (export make-pair-box make-float-pair)
+  (import (scheme base))
+  (begin
+    (define (make-pair-box x)
+      (let ((c x))
+        (lambda (y)
+          (set! c (cons y c))
+          c)))
+    (define (make-float-pair a b)
+      (cons (+ a 1.25) (+ b 2.5)))))

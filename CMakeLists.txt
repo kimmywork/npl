@@ -197,7 +197,7 @@ message(STATUS "  Target:     ${NPL_TARGET}")
 message(STATUS "  QBE:        ${QBE_BIN}")
 message(STATUS "  TLS:        ${NPL_ENABLE_TLS}")
 
-# Tests are driven by tools/run_tests.sh, not CTest (docs/testing.md).
+# Tests are driven by build/bin/npli tools/run-tests.scm, not CTest (docs/testing.md).
 add_subdirectory(tools)
 add_subdirectory(runtime)
 add_subdirectory(lib)

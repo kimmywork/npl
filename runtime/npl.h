@@ -485,6 +485,8 @@ void npl_test_arm_deadline(void);
 NplVal npl_process_set_deadline_prim(NplVal seconds);
 NplVal npl_process_run_full(NplVal arguments, NplVal input_path,
                            NplVal output_path, NplVal error_path);
+NplVal npl_process_run_measured(NplVal arguments, NplVal input, NplVal output,
+                                NplVal error, NplVal timeout);
 NplVal npl_get_environment_variable(NplVal name);
 NplVal npl_get_environment_variables(void);
 NplVal npl_file_exists(NplVal path);
