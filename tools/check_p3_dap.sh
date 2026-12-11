@@ -32,9 +32,11 @@ cat > "$WORK/dap_target.scm" << 'EOF'
         42)
       "worker-vt")))
 
+(define (finish value) (display value))
+
 (display (outer 5))
 (display ":")
-(display (virtual-thread-join! vt))
+(finish (virtual-thread-join! vt))
 (newline)
 EOF
 
@@ -168,15 +170,20 @@ assert wait_for("response", "stepOut")["success"]
 stepped = wait_for("event", "stopped")
 assert stepped["body"]["reason"] == "step", stepped
 
-# Clear breakpoints and continue to completion.
+# Stop once more after continue so the target is alive for disconnect.
 send_req("setBreakpoints", {
     "source": {"path": src, "name": "dap_target.scm"},
     "breakpoints": [],
 })
 assert wait_for("response", "setBreakpoints")["success"]
+send_req("setFunctionBreakpoints", {"breakpoints": [{"name": "finish"}]})
+bp = wait_for("response", "setFunctionBreakpoints")
+assert bp["success"] and bp["body"]["breakpoints"][0]["verified"], bp
 
 send_req("continue", {"threadId": tid})
 assert wait_for("response", "continue")["success"]
+stop = wait_for("event", "stopped")
+assert stop["body"]["reason"] == "breakpoint", stop
 
 send_req("disconnect")
 assert wait_for("response", "disconnect")["success"]

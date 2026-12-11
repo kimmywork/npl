@@ -482,11 +482,11 @@ static void dispatch_message(const DapJson *msg)
         npl_coordinator_refresh_stop_flag_internal();
         npl_dap_send_response(seq, cmd, 1, NULL, NULL);
     } else if (strcmp(cmd, "configurationDone") == 0) {
+        npl_dap_send_response(seq, cmd, 1, NULL, NULL);
         pthread_mutex_lock(&g_dap_lock);
         g_dap_configured = 1;
         pthread_cond_broadcast(&g_dap_config_cond);
         pthread_mutex_unlock(&g_dap_lock);
-        npl_dap_send_response(seq, cmd, 1, NULL, NULL);
     } else if (strcmp(cmd, "setBreakpoints") == 0) {
         handle_set_breakpoints(seq, args);
     } else if (strcmp(cmd, "setFunctionBreakpoints") == 0) {
@@ -524,20 +524,14 @@ static void dispatch_message(const DapJson *msg)
         npl_dap_send_response(seq, cmd, 1, NULL, NULL);
     } else if (strcmp(cmd, "continue") == 0) {
         uint64_t tid = (uint64_t)dap_json_i64(dap_json_get(args, "threadId"), 0);
-        resume_world_with_step(tid, 0);
         npl_dap_send_response(seq, cmd, 1, "{\"allThreadsContinued\":true}", NULL);
-    } else if (strcmp(cmd, "next") == 0) {
+        resume_world_with_step(tid, 0);
+    } else if (strcmp(cmd, "next") == 0 || strcmp(cmd, "stepIn") == 0 ||
+               strcmp(cmd, "stepOut") == 0) {
         uint64_t tid = (uint64_t)dap_json_i64(dap_json_get(args, "threadId"), 0);
-        resume_world_with_step(tid, 2);
+        int mode = strcmp(cmd, "next") == 0 ? 2 : strcmp(cmd, "stepIn") == 0 ? 1 : 3;
         npl_dap_send_response(seq, cmd, 1, NULL, NULL);
-    } else if (strcmp(cmd, "stepIn") == 0) {
-        uint64_t tid = (uint64_t)dap_json_i64(dap_json_get(args, "threadId"), 0);
-        resume_world_with_step(tid, 1);
-        npl_dap_send_response(seq, cmd, 1, NULL, NULL);
-    } else if (strcmp(cmd, "stepOut") == 0) {
-        uint64_t tid = (uint64_t)dap_json_i64(dap_json_get(args, "threadId"), 0);
-        resume_world_with_step(tid, 3);
-        npl_dap_send_response(seq, cmd, 1, NULL, NULL);
+        resume_world_with_step(tid, mode);
     } else if (strcmp(cmd, "disconnect") == 0 || strcmp(cmd, "terminate") == 0) {
         npl_dap_send_response(seq, cmd, 1, NULL, NULL);
         pthread_mutex_lock(&g_dap_lock);
