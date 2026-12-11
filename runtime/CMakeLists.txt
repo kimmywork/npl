@@ -37,10 +37,12 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/parameter.c
   ${RUNTIME_SRC_DIR}/parameter-localize.c
   ${RUNTIME_SRC_DIR}/platform.c
+  ${RUNTIME_SRC_DIR}/port-predicates.c
   ${RUNTIME_SRC_DIR}/port.c
   ${RUNTIME_SRC_DIR}/port-ready.c
   ${RUNTIME_SRC_DIR}/prompt.c
   ${RUNTIME_SRC_DIR}/qbe-stub.c
+  ${RUNTIME_SRC_DIR}/read-array.c
   ${RUNTIME_SRC_DIR}/read.c
   ${RUNTIME_SRC_DIR}/read-buffer.c
   ${RUNTIME_SRC_DIR}/read-directive.c
@@ -58,6 +60,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/thread-start-root.c
   ${RUNTIME_SRC_DIR}/trampoline.c
   ${RUNTIME_SRC_DIR}/unicode.c
+  ${RUNTIME_SRC_DIR}/bytevector.c
   ${RUNTIME_SRC_DIR}/value.c
   ${RUNTIME_SRC_DIR}/virtual-thread.c
   ${RUNTIME_SRC_DIR}/virtual-thread-helper.c

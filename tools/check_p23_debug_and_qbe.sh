@@ -7,7 +7,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 # 1. Verify nplc has strong in-process QBE symbol linked.
-if ! nm "$NPLC" | grep -E ' T npl_qbe_compile_ssa_file$' >/dev/null; then
+if ! nm "$NPLC" | grep -E ' T _?npl_qbe_compile_ssa_file$' >/dev/null; then
   echo "FAIL: nplc does not contain strong in-process npl_qbe_compile_ssa_file" >&2
   exit 1
 fi

@@ -238,7 +238,9 @@ void npl_dap_handle_evaluate(int64_t seq, const DapJson *args)
         snprintf(result, sizeof(result), "os_threads=%d vthreads=%zu",
                  npl_thread_count(), vc);
     } else {
-        snprintf(result, sizeof(result), "<eval '%s' unsupported in C-only DAP>", expr);
+        npl_dap_send_response(seq, "evaluate", 0, NULL,
+                              "Unknown inspection expression. Available: gc, threads");
+        return;
     }
     DapStrBuf sb;
     dap_sb_init(&sb);

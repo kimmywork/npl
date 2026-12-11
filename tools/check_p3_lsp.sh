@@ -206,6 +206,25 @@ fmt_resp, _ = wait_for_id(10)
 assert len(fmt_resp["result"]) == 1
 assert "  (let ((t (string-trim s)))" in fmt_resp["result"][0]["newText"]
 
+# A rename follows the resolved binding even when the spelling differs.
+scoped = "(define (f x) (list 'x |x| (let ((x 2)) x) (let ((y 3)) (+ x y))))\n(define (g x) x)\n"
+send({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+    "textDocument": {"uri": doc_uri, "version": 3}, "contentChanges": [{"text": scoped}]}})
+assert recv()["params"]["diagnostics"] == []
+
+def scoped_rename(request, name):
+    send({"jsonrpc": "2.0", "id": request, "method": "textDocument/rename", "params": {
+        "textDocument": {"uri": doc_uri}, "position": {"line": 0, "character": 11}, "newName": name}})
+    return wait_for_id(request)[0]["result"]
+
+expected = [(11, 12), (scoped.index("|x|"), scoped.index("|x|") + 3),
+            (scoped.index("(+ x") + 3, scoped.index("(+ x") + 4)]
+scoped_edits = scoped_rename(12, "arg")["changes"][doc_uri]
+assert scoped_edits == [{"range": {"start": {"line": 0, "character": a},
+                                  "end": {"line": 0, "character": b}}, "newText": "arg"}
+                        for a, b in expected], scoped_edits
+assert scoped_rename(13, "y") is None
+
 # 12. shutdown + exit
 send({"jsonrpc": "2.0", "id": 11, "method": "shutdown", "params": None})
 shut_resp, _ = wait_for_id(11)

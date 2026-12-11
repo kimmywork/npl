@@ -78,6 +78,13 @@
           (token 23 (substring nm 0 (- length 1)))
           (token 4 nm)))))
 
+; Optional editor index. Keys are lexer tokens from this input only.
+(define LEX-SOURCE-SPANS (cell #f))
+(define (record-token-span tok start end)
+  (let ((table (cell-get LEX-SOURCE-SPANS)))
+    (if table (npl_hash_table_set table tok (cons start end)))
+    tok))
+
 (define (push-symbol s i acc)
   (let ((j (sym-run-end s i)))
     (let ((nm (substring s i j)))
@@ -86,14 +93,14 @@
           (let ((folded (if (cell-get LEX-FOLD-CASE)
                             (npl_string_full_case nm 2)
                             nm)))
-            (lex-bar-symbol s (+ j 1) (cons folded ()) acc 19))
+            (lex-bar-symbol s (+ j 1) (cons folded ()) acc 19 i))
           (let ((value (npl_number_from_string nm)))
             (if (eq? value #f)
                 (if (if (if (= (string-byte-ref s i) 43) #t (= (string-byte-ref s i) 45))
                         (if (< (+ i 1) j) (lex-cls? (string-byte-ref s (+ i 1)) 6) #f)
                         #f)
                     (fatal "invalid exact number")
-                    (lex-loop s j (cons (symbol-token nm) acc)))
+                    (lex-loop s j (cons (record-token-span (symbol-token nm) i j) acc)))
                 (lex-loop s j (cons (token 5 value) acc))))))))
 
 (define (step-token s i acc)
@@ -125,7 +132,7 @@
          (lex-loop s (+ i 2) (cons (token 12 ()) acc))
          (lex-loop s (+ i 1) (cons (token 11 ()) acc))))
     ((lex-cls? (string-byte-ref s i) 6) (push-number s i acc))
-    ((= (string-byte-ref s i) 124) (lex-bar-symbol s (+ i 1) () acc 19))
+    ((= (string-byte-ref s i) 124) (lex-bar-symbol s (+ i 1) () acc 19 i))
     ((sym-or-neg s i)
      (if (lex-cls? (string-byte-ref s i) 7)
          (push-symbol s i acc)
@@ -277,7 +284,7 @@
      (if (if (< (+ j 1) (string-length s))
              (= (string-byte-ref s (+ j 1)) 124)
              #f)
-         (lex-bar-symbol s (+ j 2) () acc 23)
+         (lex-bar-symbol s (+ j 2) () acc 23 (- j 1))
          (let ((end (sym-run-end s (+ j 1))))
            (if (= end (+ j 1)) (fatal "keyword name is empty"))
            (let ((name (substring s (+ j 1) end)))
@@ -477,32 +484,32 @@
   ; instead of repeatedly appending to a growing string (quadratic).
   (if (null? pieces) "" (apply string-append (rev pieces))))
 
-(define (lex-bar-symbol-tail s j out acc kind)
+(define (lex-bar-symbol-tail s j out acc kind start)
   (if (not (< j (string-length s)))
-      (lex-loop s j (cons (token kind (concat-pieces out)) acc))
+      (lex-loop s j (cons (record-token-span (token kind (concat-pieces out)) start j) acc))
       (let ((code (string-byte-ref s j)))
         (cond
           ((= code 124)
-           (lex-bar-symbol s (+ j 1) out acc kind))
+           (lex-bar-symbol s (+ j 1) out acc kind start))
           ((or (lex-cls? code 7) (lex-cls? code 6))
            (let ((end (sym-run-end s j)))
              (let ((piece (substring s j end)))
                (let ((folded (if (cell-get LEX-FOLD-CASE)
                                  (npl_string_full_case piece 2)
                                  piece)))
-                 (lex-bar-symbol-tail s end (cons folded out) acc kind)))))
+                 (lex-bar-symbol-tail s end (cons folded out) acc kind start)))))
           (else
-           (lex-loop s j (cons (token kind (concat-pieces out)) acc)))))))
+           (lex-loop s j (cons (record-token-span (token kind (concat-pieces out)) start j) acc)))))))
 
 ;; |...| symbols (R7RS 2.1): characters up to the closing bar, with the
 ;; string escapes \x..; \| \\ \n \t \r \a \b.
-(define (lex-bar-symbol s j out acc kind)
+(define (lex-bar-symbol s j out acc kind start)
   (if (not (< j (string-length s))) (fatal "unterminated |symbol|"))
   (let ((code (string-byte-ref s j)))
     (cond
       ; token 19: a |...| symbol, which is never the dot of a pair
       ((= code 124)
-       (lex-bar-symbol-tail s (+ j 1) out acc kind))
+       (lex-bar-symbol-tail s (+ j 1) out acc kind start))
       ((= code 92)
        (if (not (< (+ j 1) (string-length s))) (fatal "unterminated |symbol|"))
        (let ((escaped (string-byte-ref s (+ j 1))))
@@ -512,7 +519,7 @@
                (lex-bar-symbol s (+ end 1)
                  (cons (int->string (scalar-value (hex-value s (+ j 2) end 0)))
                        out)
-                 acc kind))
+                 acc kind start))
              (lex-bar-symbol s (+ j 2)
                (cons
                  (int->string
@@ -521,9 +528,9 @@
                      ((124 92 34) escaped)
                      (else (fatal "unknown escape in |symbol|"))))
                  out)
-               acc kind))))
+               acc kind start))))
       (else
-       (lex-bar-symbol s (+ j 1) (cons (int->string code) out) acc kind)))))
+       (lex-bar-symbol s (+ j 1) (cons (int->string code) out) acc kind start)))))
 
 (define (lex-string s j out acc)
   (if (not (< j (string-length s))) (fatal "unterminated string literal"))

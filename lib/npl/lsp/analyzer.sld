@@ -17,7 +17,10 @@
           (scheme write)
           (scheme process-context)
           (only (npl string) string-contains string-trim)
+          (npl internal source-bindings)
+          (only (npl sort) list-sort)
           (npl list))
+  (include "rename.scm")
   (begin
     ;; ---- URI & path helpers ----
 
@@ -582,28 +585,6 @@
                                             acc))
                                 (loop (cdr ds) acc)))))))
                 docs-alist)))))
-
-    (define (lsp-rename uri text line col new-name)
-      (let* ((scan (scan-tokens text))
-             (toks (car scan))
-             (target (find-token-at toks line col)))
-        (if (not target)
-            'null
-            (let* ((old-name (tok-text target))
-                   (edits
-                    (let collect ((ts toks) (acc '()))
-                      (if (null? ts)
-                          (reverse acc)
-                          (let ((t (car ts)))
-                            (if (and (eq? (tok-kind t) 'ident)
-                                     (string=? (tok-text t) old-name))
-                                (collect (cdr ts)
-                                         (cons `((range . ,(make-range (tok-sl t) (tok-sc t)
-                                                                       (tok-el t) (tok-ec t)))
-                                                 (newText . ,new-name))
-                                               acc))
-                                (collect (cdr ts) acc)))))))
-              `((changes . ((,(string->symbol uri) . ,(list->vector edits)))))))))
 
     (define (split-lines text)
       (let ((n (string-length text)))

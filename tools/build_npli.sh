@@ -35,6 +35,7 @@ npl_escape() {
         '        (only (npl util) path-directory)' \
         '        (scheme repl)' \
         '        (scheme internal evaluator)' \
+        '        (only (npl internal frontend) package-meta-shared-files)' \
         '        (npl internal repl-io)' \
         '        (only (npl internal primitive) read-file))'
     printf '(define REPL-STDLIB "%s")\n' "$(npl_escape "$ROOT/lib")"

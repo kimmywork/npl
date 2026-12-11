@@ -60,6 +60,18 @@ void npl_gc_mark_words_internal(uintptr_t begin, uintptr_t end)
 
 typedef void (*NplSlotVisitor)(NplVal *slot);
 
+/* The I/O poller may publish an immediate value while mutators are parked.
+ * Visit a snapshot and only forward if that snapshot is still current. */
+static void visit_atomic_slot(NplVal *slot, NplSlotVisitor visit)
+{
+    NplVal original = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    NplVal value = original;
+    visit(&value);
+    if (value != original)
+        __atomic_compare_exchange_n(slot, &original, value, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+
 /* Every mutable NplVal slot of a boxed object, for forwarding and marking. */
 void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot)
 {
@@ -191,7 +203,7 @@ void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot)
             visit_slot(&(vt->root));
             visit_slot(&(vt->continuation));
             visit_slot(&(vt->work));
-            visit_slot(&vt->resume_value);
+            visit_atomic_slot(&vt->resume_value, visit_slot);
             visit_slot(&(vt->wind));
             visit_slot(&(vt->handler));
             visit_slot(&(vt->parameters));

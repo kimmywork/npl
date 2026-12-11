@@ -14,7 +14,10 @@
 
 (define (mir-fresh-lifted-name)
   (cell-set! MIR-LIFT-N (+ 1 (cell-get MIR-LIFT-N)))
-  (string-append "_mir_loop_" (number->string (cell-get MIR-LIFT-N))))
+  (let ((name (string-append "_mir_loop_" (number->string (cell-get MIR-LIFT-N)))))
+    (if (npl_hash_table_ref (cell-get MIR-DEFINED) name #f)
+        (mir-fresh-lifted-name)
+        name)))
 
 ; Extract (params . body) from a letrec RHS of shape:
 ;   (mir-let tmp (mir-lambda params lbody) (mir-return (100 . tmp)))

@@ -3,6 +3,14 @@
  * and stack-copy restore for zero-trampoline call/cc.
  */
 
+#if defined(__APPLE__)
+#define npl_fiber_save_regs_ret _npl_fiber_save_regs_ret
+#define npl_fiber_swap _npl_fiber_swap
+#define npl_fiber_restore_stack_and_jump _npl_fiber_restore_stack_and_jump
+#define npl_fiber_trampoline_entry _npl_fiber_trampoline_entry
+#define npl_fiber_entry_c _npl_fiber_entry_c
+#endif
+
 #if defined(__x86_64__) && !defined(_WIN32)
 .text
 

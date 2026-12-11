@@ -160,6 +160,9 @@ send_req("evaluate", {"expression": "gc"})
 ev_resp = wait_for("response", "evaluate")
 assert ev_resp["success"] and "allocated=" in ev_resp["body"]["result"], ev_resp
 
+send_req("evaluate", {"expression": "unknown-inspection"})
+assert not wait_for("response", "evaluate")["success"]
+
 send_req("stepOut", {"threadId": tid})
 assert wait_for("response", "stepOut")["success"]
 stepped = wait_for("event", "stopped")

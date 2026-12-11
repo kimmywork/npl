@@ -31,9 +31,25 @@
            (mir-collect-defined-names (append-list (cdr form) (cdr forms)) acc))
           (else (mir-collect-defined-names (cdr forms) acc))))))
 
+; Names assigned anywhere in the unit can change during operand evaluation.
+(define MIR-DEFINED (cell #f))
+(define MIR-ASSIGNED (cell #f))
+
+(define (mir-assigned? name)
+  (npl_hash_table_ref (cell-get MIR-ASSIGNED) name #f))
+
+(define (mir-record-names! table names)
+  (if (pair? names)
+      (begin
+        (npl_hash_table_set table (car names) #t)
+        (mir-record-names! table (cdr names)))))
+
 (define (mir-fresh-var prefix)
   (cell-set! MIR-NEXT-TMP (+ 1 (cell-get MIR-NEXT-TMP)))
-  (string-append prefix (number->string (cell-get MIR-NEXT-TMP))))
+  (let ((name (string-append prefix (number->string (cell-get MIR-NEXT-TMP)))))
+    (if (npl_hash_table_ref (cell-get MIR-DEFINED) name #f)
+        (mir-fresh-var prefix)
+        name)))
 
 (define (mir-fresh-join)
   (cell-set! MIR-NEXT-JOIN (+ 1 (cell-get MIR-NEXT-JOIN)))
@@ -50,7 +66,7 @@
       (let ((name (cdr head)))
         (if (if (string=? name "apply")
                 #t
-                (mir-string-member? name (cell-get MIR-SHADOWED-PRIMS)))
+                (npl_hash_table_ref (cell-get MIR-DEFINED) name #f))
             #f
             (if (primitive-row name)
                 #t
@@ -214,7 +230,12 @@
 (define (mir-lower-expr expr cont)
   (cond
     ((mir-atom? expr)
-     (if cont (cont expr) (mir-return expr)))
+     (cond
+       ((not cont) (mir-return expr))
+       ((if (sym-atom? expr) (mir-assigned? (cdr expr)) #f)
+        (let ((name (mir-fresh-var "_mir_read_")))
+          (mir-let name expr (cont (cons 100 name)))))
+       (else (cont expr))))
     ((not (pair-shape? expr))
      (fatal "mir-lower: unexpected expression"))
     ((number? (car expr))
@@ -274,6 +295,10 @@
 (define (mir-lower-program module-id forms)
   (mir-reset-counters!)
   (cell-set! MIR-SHADOWED-PRIMS (mir-collect-defined-names forms ()))
+  (cell-set! MIR-DEFINED (npl_make_hash_table 3 #f #f 0))
+  (mir-record-names! (cell-get MIR-DEFINED) (cell-get MIR-SHADOWED-PRIMS))
+  (cell-set! MIR-ASSIGNED (npl_make_hash_table 3 #f #f 0))
+  (mir-record-names! (cell-get MIR-ASSIGNED) (core-names-list forms #f ()))
   (let ((parts (mir-lower-forms forms () () ())))
     (make-mir-module module-id "program"
       (car parts)

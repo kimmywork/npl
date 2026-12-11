@@ -76,6 +76,16 @@ cat > "$TMP/p22_test.scm" << 'EOF'
         (newline)
         (exit 1))))
 
+(define (_mir_loop_1 n) (+ n 42))
+(define global-pair (cons 1 2))
+(define (change-global!) (set! global-pair 0))
+(define (check-global)
+  (if (pair? global-pair) (begin (change-global!) (pair? global-pair)) #f))
+(define (parallel-let x)
+  (let ((a (begin (set! x 1) x)) (b (begin (set! x 2) x))) (list a b)))
+(assert-eq "lifted-name" (_mir_loop_1 (sum-to 0)) 42)
+(assert-eq "global-predicate" (check-global) #f)
+(assert-eq "parallel-let" (parallel-let 0) '(1 2))
 (assert-eq "dom-pair-yes" (dom-pair '(42 . 1)) 42)
 (assert-eq "dom-pair-null" (dom-pair '()) 1)
 (assert-eq "dom-pair-other" (dom-pair 7) 0)
@@ -115,7 +125,7 @@ done
 # 3. Compile and run under NPL_GC_VERIFY=100, and check parity with npli.
 "$NPLC" "$TMP/p22_test.scm" -o "$TMP/p22_test"
 OUT_C="$(NPL_GC_VERIFY=100 "$TMP/p22_test")"
-OUT_I="$("$NPLI" "$TMP/p22_test.scm")"
+OUT_I="$(NPL_GC_VERIFY=100 "$NPLI" "$TMP/p22_test.scm")"
 if [ "$OUT_C" != "P2.2-OK" ] || [ "$OUT_I" != "P2.2-OK" ]; then
   echo "FAIL: nplc='$OUT_C' npli='$OUT_I'" >&2
   exit 1

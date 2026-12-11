@@ -15,6 +15,7 @@
        npli [--stdlib-root DIR] FILE [ARG ...]
        npli [--stdlib-root DIR] -e EXPR [-e EXPR ...] [FILE [ARG ...]]
 Options:
+  --package-meta FILE  load shared prebuilt libraries for this platform
   -l LIBRARY        load a shared library of C functions (docs/ffi.md)
   --version         show the NPL release version
 ")
@@ -192,6 +193,10 @@ Options:
          (npli-usage-error "--stdlib-root needs a directory"))
      (set-eval-standard-root! (car (cdr arguments)))
      (npli-main (cdr (cdr arguments)) expressions prompt?))
+    ((string=? (car arguments) "--package-meta")
+     (if (null? (cdr arguments)) (npli-usage-error "--package-meta needs a file"))
+     (for-each npli-load! (package-meta-shared-files (cadr arguments)))
+     (npli-main (cddr arguments) expressions prompt?))
     ((string=? (car arguments) "-l")
      (if (null? (cdr arguments)) (npli-usage-error "-l needs a library"))
      (npli-load! (car (cdr arguments)))

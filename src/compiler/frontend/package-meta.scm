@@ -11,15 +11,6 @@
     ((npl_platform_feature "windows") "windows")
     (else "linux")))
 
-(define (pkg-current-arch)
-  (cond
-    ((npl_platform_feature "arm64") "arm64")
-    ((npl_platform_feature "aarch64") "arm64")
-    (else "x86_64")))
-
-(define (pkg-current-platform)
-  (string-append (pkg-current-os) "-" (pkg-current-arch)))
-
 (define (pkg-eval-feature-expr expr)
   (cond
     ((raw-form? expr "feature?")
@@ -62,11 +53,6 @@
           (cdr (car clauses))
           (pkg-find-clause name (cdr clauses)))))
 
-(define (pkg-resolve-path base rel)
-  (if (if (> (string-length rel) 0) (= (string-byte-ref rel 0) 47) #f)
-      rel
-      (string-append base rel)))
-
 (define (pkg-system-lib-flags items)
   (if (null? items)
       ()
@@ -85,15 +71,21 @@
   (if (null? items)
       ()
       (if (datum-string? (car items))
-          (cons (pkg-resolve-path base (datum-string-text (car items)))
+          (cons (resolve-include-path base (datum-string-text (car items)))
                 (pkg-resolve-string-list base (cdr items)))
-          (pkg-resolve-string-list base (cdr items)))))
+          (fatal "package.meta: expected file path string"))))
 
 (define (pkg-prebuilt-args native-clauses base mode)
   (let ((prebuilt (pkg-find-clause "prebuilt" native-clauses)))
     (if (not prebuilt)
         ()
-        (let ((plat-clause (pkg-find-clause (pkg-current-platform) prebuilt)))
+        (let* ((triple (npl_platform_triple))
+               (arch (cond ((npl_platform_feature "arm64") "arm64")
+                           ((npl_platform_feature "x86_64") "x86_64")
+                           (else #f)))
+               (plat-clause (or (pkg-find-clause triple prebuilt)
+                                (and arch (pkg-find-clause
+                                  (string-append (pkg-current-os) "-" arch) prebuilt)))))
           (if (not plat-clause)
               ()
               (let ((mode-clause (pkg-find-clause mode plat-clause)))
@@ -110,50 +102,38 @@
               (pkg-system-lib-flags (car os-clause))
               ())))))
 
-(define (pkg-runtime-files path)
+(define (pkg-active-native path)
   (let ((forms (parse-source-file path)))
-    (if (if (null? forms) #t (not (raw-form? (car forms) "package")))
-        ()
-        (let* ((base (path-dir path))
-               (clauses (cdr (car forms)))
-               (native (pkg-find-clause "native" clauses)))
-          (if (if native (pkg-section-active? native) #f)
-              (let ((rt (pkg-find-clause "runtime-files" native)))
-                (if rt
-                    (let ((os-clause (pkg-find-clause (pkg-current-os) rt)))
-                      (if (if os-clause (pair? (car os-clause)) #f)
-                          (let loop ((xs (car os-clause)) (acc ()))
-                            (if (null? xs)
-                                (rev acc)
-                                (loop (cdr xs)
-                                  (if (datum-string? (car xs))
-                                      (cons (pkg-resolve-path base
-                                              (datum-string-text (car xs)))
-                                            acc)
-                                      acc))))
-                          ()))
-                    ()))
-              ())))))
+    (if (or (null? forms) (pair? (cdr forms)) (not (raw-form? (car forms) "package")))
+        (fatal (string-append "malformed package.meta: " path)))
+    (let* ((clauses (cdr (car forms)))
+           (version (pkg-find-clause "schema-version" clauses))
+           (native (pkg-find-clause "native" clauses)))
+      (if (and version
+               (not (and (pair? version) (null? (cdr version))
+                         (number? (car version))
+                         (or (= (car version) 1) (= (car version) 2)))))
+          (fatal (string-append "unsupported package.meta schema-version: " path)))
+      (and native (pkg-section-active? native) native))))
 
-(define (package-meta-schema-version path)
-  (let ((forms (parse-source-file path)))
-    (if (if (null? forms) #t (not (raw-form? (car forms) "package")))
-        0
-        (let ((ver (pkg-find-clause "schema-version" (cdr (car forms)))))
-          (if (if ver (number? (car ver)) #f) (car ver) 1)))))
+(define (pkg-runtime-files path)
+  (let* ((native (pkg-active-native path))
+         (files (and native (pkg-find-clause "runtime-files" native)))
+         (platform (and files (pkg-find-clause (pkg-current-os) files))))
+    (if platform
+        (pkg-resolve-string-list (path-dir path) (car platform))
+        ())))
+
+(define (package-meta-shared-files path)
+  (let ((native (pkg-active-native path)))
+    (if native (pkg-prebuilt-args native (path-dir path) "shared") ())))
 
 (define (package-meta-link-args path mode)
-  (let ((forms (parse-source-file path)))
-    (if (if (null? forms) #t (not (raw-form? (car forms) "package")))
-        (fatal (string-append "malformed package.meta: " path))
-        (let* ((base (path-dir path))
-               (clauses (cdr (car forms)))
-               (native (pkg-find-clause "native" clauses)))
-          (if (if native (pkg-section-active? native) #f)
-              (append
-                (pkg-prebuilt-args native base mode)
+  (let ((native (pkg-active-native path)))
+    (if native
+        (append (pkg-prebuilt-args native (path-dir path) mode)
                 (pkg-system-libs-args native))
-              ())))))
+        ())))
 
 (define (package-meta-all-link-args paths mode)
   (if (null? paths)

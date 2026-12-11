@@ -586,6 +586,10 @@ Options:
                                                  (car rest))
                                   out))))))))))
 
+(define (driver-shared-runtime-args config)
+  (append (driver-runtime-slots config)
+    (cons (driver-runtime-shared config) (driver-native-rpath-args config))))
+
 (define (driver-native-link-args config directory)
   (let ((mode (driver-native-mode config)))
     (let ((native (driver-native-directory config)))
@@ -594,10 +598,7 @@ Options:
         (if (string=? mode "shared")
             (append
               (driver-native-shared-args config names entries)
-              (append
-                (driver-runtime-slots config)
-                (cons (driver-runtime-shared config)
-                      (driver-native-rpath-args config))))
+              (driver-shared-runtime-args config))
             (driver-native-static-args config directory names entries))))))
 
 (define (driver-link-extra)
@@ -634,6 +635,7 @@ Options:
       (if (= status 0)
           (begin
             (driver-stage-windows-dlls config directory executable)
+            (driver-stage-runtime-files! executable)
             0)
           (driver-stage-failure "link" status)))))
 

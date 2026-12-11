@@ -1,0 +1,8 @@
+id: c-no-plain-gc-resume-slot
+language: c
+severity: error
+message: The poller writes resume_value during GC. Visit an atomic snapshot and conditionally forward it.
+files: [runtime/gc.c]
+rule:
+  pattern: visit_slot(&$VT->resume_value)
+fix: visit_atomic_slot(&$VT->resume_value, visit_slot)

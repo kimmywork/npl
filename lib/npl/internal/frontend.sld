@@ -1,5 +1,7 @@
 (define-library (npl internal frontend)
   (export make-frontend-session
+          frontend-source-bindings
+          package-meta-shared-files
           frontend-expand-datum
           frontend-register-runtime-library!
           frontend-reset-interaction-bindings!
@@ -47,6 +49,7 @@
   (include "../../../src/compiler/frontend/c-primitives.scm")
   (include "../../../src/compiler/frontend/c-functions.scm")
   (include "../../../src/compiler/frontend/native-packages.scm")
+  (include "../../../src/compiler/frontend/package-meta.scm")
   (include "../../../src/compiler/frontend/numeric-aliases.scm")
   (include "../../../src/compiler/frontend/mangle.scm")
   (include "../../../src/compiler/frontend/library.scm")
@@ -480,6 +483,47 @@
 
     (define (frontend-runtime->datum value)
       (frontend-runtime->datum-seen value (frontend-memo-make)))
+
+    ; Resolve the identifiers of one editor buffer using the regular expander.
+    ; Restrict observations to the input tokens, excluding library dependencies.
+    (define (frontend-source-bindings text directory)
+      (let ((spans (new-mark-table)) (rows (npl_make_hash_table 1 #f #f 0))
+            (result (cell ())) (previous (frontend-current-state))
+            (session (make-frontend-session))
+            (c-hook (cell-get C-PRIMITIVE-HOOK))
+            (native-hook (cell-get LIBRARY-NATIVE-HOOK))
+            (packages (cell-get NATIVE-PACKAGES))
+            (old-spans (cell-get LEX-SOURCE-SPANS))
+            (old-hook (cell-get SOURCE-BINDING-HOOK)))
+        (dynamic-wind
+          (lambda ()
+            (frontend-activate-state! session)
+            (cell-set! C-PRIMITIVE-HOOK #f)
+            (cell-set! LIBRARY-NATIVE-HOOK #f)
+            (cell-set! LEX-SOURCE-SPANS spans))
+          (lambda ()
+            (with-frontend-errors
+              (lambda ()
+                (let ((forms (parse-source-text text)))
+                  (cell-set! LEX-SOURCE-SPANS #f)
+                  (cell-set! SOURCE-BINDING-HOOK
+                    (lambda (id emitted)
+                      (let ((span (npl_hash_table_ref spans id #f)))
+                        (if span
+                            (let ((row (npl_hash_table_ref rows (car span) #f)))
+                              (if row (set-cdr! row emitted)
+                                  (let ((entry (cons span emitted)))
+                                    (npl_hash_table_set rows (car span) entry)
+                                    (cell-set! result (cons entry (cell-get result))))))))))
+                  (expand-source-program forms directory)
+                  (cell-get result)))))
+          (lambda ()
+            (cell-set! LEX-SOURCE-SPANS old-spans)
+            (cell-set! SOURCE-BINDING-HOOK old-hook)
+            (cell-set! NATIVE-PACKAGES packages)
+            (cell-set! C-PRIMITIVE-HOOK c-hook)
+            (cell-set! LIBRARY-NATIVE-HOOK native-hook)
+            (frontend-activate-state! previous)))))
 
     (define (frontend-expand-datum session datum)
       (let ((previous (frontend-current-state))

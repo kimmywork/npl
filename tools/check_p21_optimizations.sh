@@ -153,7 +153,7 @@ done
 # 3. Compile and run under NPL_GC_VERIFY=100, and compare with npli.
 "$NPLC" "$TMP/p21_test.scm" -o "$TMP/p21_test"
 OUT_C="$(NPL_GC_VERIFY=100 "$TMP/p21_test")"
-OUT_I="$("$NPLI" "$TMP/p21_test.scm")"
+OUT_I="$(NPL_GC_VERIFY=100 "$NPLI" "$TMP/p21_test.scm")"
 if [ "$OUT_C" != "P2.1-OK" ] || [ "$OUT_I" != "P2.1-OK" ]; then
   echo "FAIL: nplc='$OUT_C' npli='$OUT_I'" >&2
   exit 1

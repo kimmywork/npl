@@ -60,3 +60,46 @@ git -C "$REPO" archive 63912b8 bootstrap/stage0 bootstrap/tools/check_bootstrap.
   files are byte-identical at `fec54fb`. Only the `tools/` scripts were
   path-adjusted during the move, so `fec54fb` is the last content freeze,
   while `63912b8` is where the complete tree (including `tools/`) lives.
+
+## Publishing the current seed
+
+On a push to `master`, CI compares the canonical self-hosted fixed point with
+`bootstrap/current.ssa`. After the Linux gate passes, the release job uploads
+`current.ssa` to `npl-lang/npl-ssa-releases` under `bootstrap-<sha256>` and verifies the downloaded bytes before
+publishing. The release records the producing commit. `latest` follows the
+current master publication. Consumers pin the full hash and verify the asset.
+The tracked seed remains the input to clean source builds during this migration.
+
+Before the first publication, initialize the release repository's default
+branch (a README commit is sufficient). In the compiler repository, set the
+Actions secret `SSA_RELEASE_TOKEN` to a fine-grained token whose resource
+owner is `npl-lang`, with access to `npl-ssa-releases` and **Contents: read
+and write**. The token's owner needs write access, and organization approval
+may be required. Renew it before expiration. The workflow supplies the source
+commit and SHA-256 automatically. The tag points into the release repository's
+default branch, and the release notes link back to the compiler commit.
+
+Pinned asset URL: `https://github.com/npl-lang/npl-ssa-releases/releases/download/bootstrap-<sha256>/current.ssa`.
+The moving `https://github.com/npl-lang/npl-ssa-releases/releases/latest/download/current.ssa`
+is for discovery. A rebuild of an older checkout uses its pinned digest.
+
+## Standard library precompilation plan
+
+Build a target's standard library after its native runtime, compiler, generated
+C struct layouts and native packages are ready. For an installed toolchain,
+prebuild the dependency closure of the libraries shipped for that target at
+packaging time. In a checkout, build the imported closure on demand. Select
+libraries through the normal feature, import and include resolver. `lib/`
+contains include fragments, implementation-only files and optional packages;
+compiling each file independently would change their bindings and initializers.
+
+Cache a module's `.o` and `.nplm` together, keyed by the compiler build digest,
+target triple, native mode, ABI and codegen options, resolved source and include
+contents, feature selection, relevant native layouts and the interface digests
+of its dependencies (including hidden macro helpers). Hash canonical interface
+bytes with SHA-256 for cache keys. Record object digests separately for the link
+step. A private body edit rebuilds that module and relinks dependents; only a
+changed interface invalidates their compilation. Publish complete cache entries
+by atomic rename. Fixed-point jobs use independent empty caches for each stage.
+The compiler's own module split and the cache implementation belong to the
+subsequent build migration.

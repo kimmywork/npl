@@ -438,97 +438,11 @@
             0)
         (nplm-write-hidden-exports (cdr refs) forms port))))
 
-(define (nplm-hash-rules rules hash)
-  (if (null? rules)
-      hash
-      (let ((r (car rules)))
-        (nplm-hash-rules (cdr rules)
-          (library-hash-datum (car (cdr r))
-            (library-hash-datum (car r) hash))))))
-
-(define (nplm-hash-val-closure vals hash)
-  (if (null? vals)
-      hash
-      (nplm-hash-val-closure (cdr vals)
-        (library-hash-text (cdr (car vals)) 0
-          (library-hash-text (car (car vals)) 0 hash)))))
-
-(define (nplm-hash-macro-closure macros hash)
-  (if (null? macros)
-      hash
-      (let ((entry (car macros)))
-        (let ((h1 (library-hash-text (car entry) 0 hash))
-              (spec (cdr entry)))
-          (let ((h2 (if (= (car spec) 1)
-                        (library-hash-text (cdr spec) 0
-                          (library-hash-step h1 1))
-                        (let ((ps (cdr spec)))
-                          (nplm-hash-macro-closure
-                            (car (cdr (cdr (cdr (cdr ps)))))
-                            (nplm-hash-val-closure
-                              (car (cdr (cdr (cdr ps))))
-                              (nplm-hash-rules (car (cdr (cdr ps)))
-                                (library-hash-datum (car (cdr ps))
-                                  (library-hash-text (car ps) 0
-                                    (library-hash-step h1 2))))))))))
-            (nplm-hash-macro-closure (cdr macros) h2))))))
-
-(define (nplm-hash-macro-binding ext mval hash)
-  (cond
-    ((core-syntax-value? mval)
-     (library-hash-text (core-syntax-value-name mval) 0
-       (library-hash-step hash 1)))
-    ((syntax-transformer? mval)
-     (let ((names
-             (nplm-collect-literal-syms
-               (transformer-literals mval)
-               (nplm-collect-rule-syms (transformer-rules mval) ()))))
-       (let ((closures
-               (nplm-build-closures
-                 names
-                 (transformer-definition-env mval)
-                 (transformer-definition-macro-env mval)
-                 "" () () (cons ext ()))))
-         (nplm-hash-macro-closure (cdr closures)
-           (nplm-hash-val-closure (car closures)
-             (nplm-hash-rules (transformer-rules mval)
-               (library-hash-datum (transformer-literals mval)
-                 (library-hash-text (transformer-ellipsis mval) 0
-                   (library-hash-step hash 2)))))))))
-    (else (library-hash-step hash 0))))
-
-(define (nplm-hash-exports bindings forms hash)
-  (if (null? bindings)
-      hash
-      (let ((b (car bindings)))
-        (let ((h1 (library-hash-text (library-binding-name b) 0
-                    (library-hash-step hash (library-binding-kind b)))))
-          (nplm-hash-exports (cdr bindings) forms
-            (if (= (library-binding-kind b) 1)
-                (let ((sig (nplm-export-sig (library-binding-payload b) forms)))
-                  (library-hash-step
-                    (library-hash-step
-                      (library-hash-step
-                        (library-hash-text (car sig) 0
-                          (library-hash-text (library-binding-payload b) 0 h1))
-                        (car (cdr sig)))
-                      (if (car (cdr (cdr sig))) 1 0))
-                    (if (car (cdr (cdr (cdr sig)))) 1 0)))
-                (nplm-hash-macro-binding
-                  (library-binding-name b)
-                  (cell-get (library-binding-payload b))
-                  h1)))))))
-
-(define (nplm-write-interface key prefix deps native-pkgs exports forms port)
-  (let ((ihash (nplm-hash-exports exports forms (library-hash-text key 0 17))))
-    (display "(npl-module-interface" port) (newline port)
-    (display "  (format 1)" port) (newline port)
+(define (nplm-write-summary key prefix deps native-pkgs exports forms port)
     (display "  (id " port) (nplm-write-escaped-string key port)
     (display ")" port) (newline port)
     (display "  (prefix " port) (nplm-write-escaped-string prefix port)
     (display ")" port) (newline port)
-    (display "  (iface-hash \"" port) (display ihash port)
-    (display "\")" port) (newline port)
     (display "  (deps " port) (nplm-write-string-list deps port)
     (display ")" port) (newline port)
     (display "  (native-packages " port)
@@ -539,7 +453,21 @@
     (display "  )" port) (newline port)
     (display "  (hidden-exports" port) (newline port)
     (nplm-write-hidden-exports (rev (cell-get NPLM-MACRO-REFS)) forms port)
-    (display "  ))" port) (newline port)))
+    (display "  ))" port) (newline port))
+
+; Hash exactly the serialized ABI, including hidden helpers discovered while
+; writing syntax-rules. Private implementation bodies never enter the port.
+(define (nplm-write-interface key prefix deps native-pkgs exports forms port)
+  (let ((buffer (open-output-string)))
+    (nplm-write-summary key prefix deps native-pkgs exports forms buffer)
+    (let ((summary (get-output-string buffer)))
+      (close-port buffer)
+      (display "(npl-module-interface" port) (newline port)
+      (display "  (format 1)" port) (newline port)
+      (display "  (iface-hash \"" port)
+      (display (library-hash-text summary 0 17) port)
+      (display "\")" port) (newline port)
+      (display summary port))))
 
 ; ---------------- interface reader ----------------
 

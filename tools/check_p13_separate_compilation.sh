@@ -196,6 +196,16 @@ if [ "$OUT_H" != "43" ]; then
   exit 1
 fi
 
+# Changing only the hidden helper's calling convention must invalidate the client.
+sed 's/(define (secret-add x) (+ x 10))/(define (secret-add x) (call\/cc (lambda (k) (k (+ x 10)))))/' \
+  "$TMPD/macro_helper/helper.sld" > "$TMPD/macro_helper/changed.sld"
+"$NPLC" -c --nplm-out "$TMPD/macro_helper/demo/helper.nplm" -o "$TMPD/macro_helper/changed.o" "$TMPD/macro_helper/changed.sld"
+HASH3=$(grep '(iface-hash' "$TMPD/macro_helper/demo/helper.nplm")
+[[ "$HASH2" != "$HASH3" ]]
+"$NPLC" --native=shared -I "$TMPD/macro_helper" -c "$TMPD/macro_helper/use.scm" -o "$TMPD/macro_helper/shared.o"
+"$NPLC" --native=shared "$TMPD/macro_helper/shared.o" "$TMPD/macro_helper/changed.o" -o "$TMPD/macro_helper/shared"
+[[ $("$TMPD/macro_helper/shared") == 43 ]]
+
 # 8. Plain .scm -c symbol isolation and reproducible stem-based ID
 mkdir -p "$TMPD/scm_mod/dir1" "$TMPD/scm_mod/dir2"
 cat > "$TMPD/scm_mod/dir1/mod_a.scm" << 'EOF'
@@ -220,5 +230,39 @@ if [ "$OUT_M" != "SCM-MOD-OK" ]; then
   echo "FAIL: plain .scm -c isolation failed: '$OUT_M'" >&2
   exit 1
 fi
+
+mkdir -p "$TMPD/assets" "$TMPD/staged"
+printf 'deployment data' > "$TMPD/assets/example.txt"
+cat > "$TMPD/runtime.meta" <<'EOF'
+(package (schema-version 2) (native (runtime-files
+  (darwin ("assets/example.txt")) (linux ("assets/example.txt")))))
+EOF
+"$NPLC" --package-meta "$TMPD/runtime.meta" "$TMPD/scm_mod/main.o" -o "$TMPD/staged/app"
+cmp "$TMPD/assets/example.txt" "$TMPD/staged/example.txt"
+printf '(package (schema-version 3))' > "$TMPD/unsupported.meta"
+if "$NPLC" --package-meta "$TMPD/unsupported.meta" "$TMPD/scm_mod/main.o" -o "$TMPD/bad" 2>"$TMPD/error"; then
+  echo 'accepted unsupported manifest schema' >&2; exit 1
+fi
+grep -q 'unsupported package.meta schema-version' "$TMPD/error"
+# A symbol available only in the prebuilt library exercises actual FFI loading.
+cat > "$TMPD/native.c" <<'EOF'
+#include "npl.h"
+NplVal pr25_manifest_probe(void) { return npl_fixnum(73); }
+EOF
+case $(uname -s) in
+  Darwin) shared_ext=dylib ;;
+  *) shared_ext=so ;;
+esac
+cc -shared -fPIC -I"$ROOT/runtime" "$TMPD/native.c" -o "$TMPD/probe.$shared_ext"
+cat > "$TMPD/native.meta" <<EOF
+(package (schema-version 2) (native (prebuilt
+  (darwin-arm64 (shared "probe.$shared_ext")) (darwin-x86_64 (shared "probe.$shared_ext"))
+  (linux-arm64 (shared "probe.$shared_ext")) (linux-x86_64 (shared "probe.$shared_ext")))))
+EOF
+cat > "$TMPD/eval.scm" <<'EOF'
+(import (scheme base) (scheme write) (npl ffi))
+(write ((ffi-procedure "pr25_manifest_probe" 0))) (newline)
+EOF
+[[ $("$ROOT/build/bin/npli" --package-meta "$TMPD/native.meta" "$TMPD/eval.scm") == 73 ]]
 
 echo "PASS: P1.3 separate compilation (.nplm + hygienic macros + diamond init + incremental relink + package.meta v2)"

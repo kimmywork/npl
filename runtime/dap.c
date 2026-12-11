@@ -25,6 +25,9 @@ void npl_dap_send_response(int64_t req_seq, const char *cmd, int success,
                            const char *body_json, const char *err_msg)
 { (void)req_seq; (void)cmd; (void)success; (void)body_json; (void)err_msg; }
 #else
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include "dap.h"
 #include "dap-json.h"

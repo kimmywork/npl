@@ -72,9 +72,9 @@ NPL_DIRECT_REPORT=1 "$NPLC" "$WORK/fiber_test.scm" -o "$WORK/fiber_test" > "$WOR
 }
 
 # Verify sum-tree-cc is compiled as direct-safe (zero trampoline)
-if ! grep -q "sum-tree-cc.*direct" "$WORK/direct_report.txt"; then
-  echo "warn: direct report check:"
-  cat "$WORK/direct_report.txt"
+if ! grep -Fxq 'direct-calls: safe sum-tree-cc' "$WORK/direct_report.txt"; then
+  echo "error: sum-tree-cc lost its direct entry" >&2
+  exit 1
 fi
 
 OUT="$(NPL_GC_VERIFY=1 "$WORK/fiber_test")"
