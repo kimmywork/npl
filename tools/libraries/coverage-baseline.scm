@@ -4,7 +4,7 @@
 ; unit/expect/property assertion yet.  The gate fails when a library
 ; gains a gap not listed here, when a listed gap is covered (remove
 ; it), or when the overall ratio falls below (overall covered total).
-(overall 1630 2311)
+(overall 1631 2312)
 (library npl/control/fluids define-fluid define-thread-fluid define-fluidified)
 (library npl/data/generator circular-generator make-for-each-generator gcombine gtake-while gstate-filter generator->vector generator->vector! generator->string generator-for-each make-accumulator count-accumulator reverse-list-accumulator vector-accumulator reverse-vector-accumulator vector-accumulator! string-accumulator bytevector-accumulator bytevector-accumulator! product-accumulator)
 (library npl/data/range subrange range-segment range-take-right range-drop-right range-map->list range-for-each range-filter->list range-remove->list range-map->vector range-filter-map range-filter-map->list range-index-right range-drop-while range-take-while-right range-drop-while-right vector->range range->generator)

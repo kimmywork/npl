@@ -90,7 +90,8 @@
 10. **`(canvas ...)` Painter（C3）**：`lib/npl/ui/canvas.sld` 提供 quad/circle/line/icon/path/text/shader + clip/transform/opacity/save/restore；绘制命令进入 C retained custom display list，paint 函数在 dry 模式跟踪 signal 依赖并自动标脏；局部坐标 pointer/wheel/key 回调。image 与原生光标协议仍待补。
 11. **示例**：`examples/ui/theme_lab.scm`（种子切换/对比度）、`tw_gallery.scm`（宏生成的卡片）、`canvas_paint.scm`（可交互画板）、`vector_playground.scm`（Lucide 图标 + Path 填充/描边动画）、`liquid_glass.scm`（拖拽玻璃）。
 12. **Live-resize 动画修复**：原生窗口进入 resize 模态循环时（macOS AppKit / Win32 DefWindowProc），Scheme 主循环被阻塞，只有 C live-resize 回调在画帧，导致动画冻结后跳跃。现在 `npl_ui_scene_live_resize_cb` 先以墙钟 dt 调用 `npl_ui_scene_tick`，并新增 C-owned 正弦振荡通道 `node-oscillate!` / `node-oscillate-stop!`（优先于 spring，随 tick 持续更新）；liquid glass 示例的色块/卡片/球改为振荡通道，无 Scheme 定时器，缩放期间持续运动。`ui-scene-active-anims` 合并 spring 与振荡计数，节点销毁时回收计数。
-13. **未完成**：原生光标协议（default/pointer/text/resize/crosshair 的 macOS/Win32/Linux 实现与 hover 自动同步）、`(canvas ...)` 的 image 纹理、组件库 glass/tw 便捷类、材质参数场景声明式 API。
+13. **原生光标协议（完成）**：`ui-window-set-cursor` 支持 default/pointer/text/ew-resize/ns-resize/crosshair；macOS NSCursor、Win32 IDC + WM_SETCURSOR、Linux XCreateFontCursor/XDefineCursor；运行循环在 hover 变化时沿祖先链解析 `'cursor` 属性并只在变化时同步。`pressable` 默认 pointer，文本输入/区域默认 text，canvas 可显式指定 crosshair 等。
+14. **未完成**：`(canvas ...)` 的 image 纹理、组件库 glass/tw 便捷类、材质参数场景声明式 API、Prompt D 组件全量重构。
 
 ---
 

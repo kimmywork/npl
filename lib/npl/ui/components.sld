@@ -112,6 +112,7 @@
                         (if (and wh (> wh 0) (ui-native-available?))
                             (ui-window-set-ime-rect wh (exact (floor cx))
                                                     (exact (floor cy)) 2 (exact (floor lh)))))))))))
+        (node-prop-set! node 'cursor 'text)
         (node-prop-set! node 'on-focus (lambda (_) (signal-set! focused #t)))
         (node-prop-set! node 'on-blur (lambda (_) (signal-set! focused #f)))
         (node-prop-set! node 'on-key-down

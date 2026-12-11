@@ -286,6 +286,24 @@ NplVal npl_ui_scene_simulate_resize(NplVal w_v, NplVal h_v, NplVal scale_v)
     return npl_fixnum(0);
 }
 
+/* (ui-window-set-cursor handle cursor-id) -> 0 or -1 */
+NplVal npl_ui_window_set_cursor_ffi(NplVal h_v, NplVal cursor_v)
+{
+    NplUiWindowSlot *slot;
+    int cursor;
+    if (!npl_is_fixnum(h_v) || !npl_is_fixnum(cursor_v)) return npl_fixnum(-1);
+    cursor = (int)npl_fixnum_value(cursor_v);
+    slot = npl_ui_slot_acquire(npl_fixnum_value(h_v));
+    if (!slot) return npl_fixnum(-1);
+    if (!slot->platform) {
+        npl_ui_slot_release(slot);
+        return npl_fixnum(-1);
+    }
+    npl_ui_platform_set_cursor(slot->platform, cursor);
+    npl_ui_slot_release(slot);
+    return npl_fixnum(0);
+}
+
 /* (ui-window-set-appearance handle mode) -> 0 or -1
  * mode: 0 = system, 1 = dark, 2 = light */
 NplVal npl_ui_window_set_appearance(NplVal h_v, NplVal mode_v)

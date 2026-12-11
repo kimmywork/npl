@@ -28,6 +28,7 @@ struct NplUiPlatformWindow {
     int height;
     float scale;
     uint16_t high_surrogate;
+    HCURSOR cursor;
     NplUiLiveResizeFn live_cb;
     void *live_userdata;
 };
@@ -278,6 +279,14 @@ static LRESULT CALLBACK win32_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             npl_ui_eq_push(win->eq, &ev, NULL, 0);
             return 0;
 
+        case WM_SETCURSOR:
+            if (LOWORD(lp) == HTCLIENT) {
+                SetCursor(win->cursor ? win->cursor
+                                      : LoadCursorW(NULL, IDC_ARROW));
+                return TRUE;
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+
         case NPL_UI_WM_WAKE:
             ev.type = NPL_UI_EVT_WAKE;
             npl_ui_eq_push(win->eq, &ev, NULL, 0);
@@ -403,6 +412,22 @@ void npl_ui_platform_set_live_resize_cb(NplUiPlatformWindow *win,
     if (!win) return;
     win->live_cb = cb;
     win->live_userdata = userdata;
+}
+
+void npl_ui_platform_set_cursor(NplUiPlatformWindow *win, int cursor)
+{
+    LPCWSTR name;
+    if (!win || !win->hwnd) return;
+    switch (cursor) {
+        case NPL_UI_CURSOR_POINTER: name = IDC_HAND; break;
+        case NPL_UI_CURSOR_TEXT: name = IDC_IBEAM; break;
+        case NPL_UI_CURSOR_EW_RESIZE: name = IDC_SIZEWE; break;
+        case NPL_UI_CURSOR_NS_RESIZE: name = IDC_SIZENS; break;
+        case NPL_UI_CURSOR_CROSSHAIR: name = IDC_CROSS; break;
+        default: name = IDC_ARROW; break;
+    }
+    win->cursor = LoadCursorW(NULL, name);
+    if (win->cursor && GetCapture() != win->hwnd) SetCursor(win->cursor);
 }
 
 void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode)

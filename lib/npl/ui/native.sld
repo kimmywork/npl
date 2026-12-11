@@ -6,7 +6,8 @@
   (export ui-native-available?
           ui-window-create ui-headless-create ui-window-destroy
           ui-window-info ui-window-poll ui-window-wake ui-window-set-ime-rect
-          ui-window-set-appearance ui-window-title ui-window-bind-scene
+          ui-window-set-appearance ui-window-set-cursor ui-window-title
+          ui-window-bind-scene
           ui-window-unbind-scene
           ui-frame-submit ui-headless-readback
           ui-clipboard-get ui-clipboard-set
@@ -168,6 +169,8 @@
          fixnum "npl_ui_window_set_ime_rect")
        (define-c-primitive (win-appearance-raw (h fixnum) (mode fixnum))
          fixnum "npl_ui_window_set_appearance")
+       (define-c-primitive (win-cursor-raw (h fixnum) (cursor fixnum))
+         fixnum "npl_ui_window_set_cursor_ffi")
        (define-c-primitive (win-title-raw (h fixnum) (out bytevector))
          fixnum "npl_ui_window_title")
        (define-c-primitive (win-bind-scene-raw (h fixnum) (root fixnum))
@@ -274,6 +277,7 @@
        (define win-wake-raw #f)
        (define win-ime-raw #f)
        (define win-appearance-raw #f)
+       (define win-cursor-raw #f)
        (define win-title-raw #f)
        (define win-bind-scene-raw #f)
        (define win-unbind-scene-raw #f)
@@ -331,6 +335,7 @@
                            (set! win-wake-raw (ffi-procedure "npl_ui_window_wake" 1))
                            (set! win-ime-raw (ffi-procedure "npl_ui_window_set_ime_rect" 5))
                            (set! win-appearance-raw (ffi-procedure "npl_ui_window_set_appearance" 2))
+                           (set! win-cursor-raw (ffi-procedure "npl_ui_window_set_cursor_ffi" 2))
                            (set! win-title-raw (ffi-procedure "npl_ui_window_title" 2))
                            (set! win-bind-scene-raw (ffi-procedure "npl_ui_window_bind_scene" 2))
                            (set! win-unbind-scene-raw (ffi-procedure "npl_ui_window_unbind_scene" 1))
@@ -371,7 +376,7 @@
                            (set! bits-f32-raw (ffi-procedure "npl_ui_bits_f32" 1))
                            (set! loaded? (and win-create-raw headless-create-raw
                                               frame-submit-raw layout-raw
-                                              win-appearance-raw win-title-raw
+                                              win-appearance-raw win-cursor-raw win-title-raw
                                               win-bind-scene-raw win-unbind-scene-raw
                                               text-begin-raw
                                               f32-bits-raw bits-f32-raw
@@ -440,6 +445,21 @@
     (define (ui-window-set-appearance handle mode)
       (require-ui-native!)
       (win-appearance-raw handle mode))
+
+    ;; Cursor protocol: default / pointer / text / ew-resize / ns-resize /
+    ;; crosshair.  Symbols are mapped here so callers never pass raw ids.
+    (define (cursor-id cursor)
+      (cond ((eq? cursor 'default) 0)
+            ((eq? cursor 'pointer) 1)
+            ((eq? cursor 'text) 2)
+            ((eq? cursor 'ew-resize) 3)
+            ((eq? cursor 'ns-resize) 4)
+            ((eq? cursor 'crosshair) 5)
+            (else (error "ui-window-set-cursor: unknown cursor" cursor))))
+
+    (define (ui-window-set-cursor handle cursor)
+      (require-ui-native!)
+      (win-cursor-raw handle (cursor-id cursor)))
 
     (define (ui-window-bind-scene handle root)
       (require-ui-native!)

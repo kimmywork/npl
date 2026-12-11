@@ -51,7 +51,20 @@
                 (/ (modulo (quotient c 65536) 256) 255.0)
                 (/ (modulo (quotient c 256) 256) 255.0))))
 
-    (define (dispatch-events! sr ev-bv tx-bv count mx-box my-box)
+    (define (cursor-for-node node)
+      (if node
+          (node-prop-ref node 'cursor (cursor-for-node (node-parent node)))
+          'default))
+
+    (define (sync-cursor! sr handle last-cursor)
+      (let ((cursor (cursor-for-node (scene-root-hovered sr))))
+        (if (not (eq? cursor (car last-cursor)))
+            (begin
+              (set-car! last-cursor cursor)
+              (ui-window-set-cursor handle cursor)))))
+
+    (define (dispatch-events! sr ev-bv tx-bv count mx-box my-box handle
+                              last-cursor)
       (let ((closed? #f))
         (let loop ((i 0))
           (if (< i count)
@@ -89,6 +102,7 @@
                                   "")))
                      (scene-dispatch-ime! sr type txt b))))
                 (loop (+ i 1)))))
+        (sync-cursor! sr handle last-cursor)
         closed?))
 
     (define (sync-window-appearance! handle last-box)
@@ -102,7 +116,8 @@
     ;; One frame tick shared by the interactive and headless loops.
     ;; Returns -1 when the window closed, 1 when a frame was submitted, and 0
     ;; when the frame was idle (no dirty state).
-    (define (ui-tick! h sr dl ev-bv tx-bv info-bv mx-box my-box last-appearance)
+    (define (ui-tick! h sr dl ev-bv tx-bv info-bv mx-box my-box last-appearance
+                      last-cursor)
       (let* ((active-anims (ui-scene-tick (/ 1.0 120.0)))
              (_ (if (> active-anims 0) (scene-dirty-set! #t)))
              (dirty (scene-dirty?))
@@ -113,7 +128,8 @@
         (ui-drain-main-queue!)
         (sync-window-appearance! h last-appearance)
         (let ((closed? (if (> cnt 0)
-                           (dispatch-events! sr ev-bv tx-bv cnt mx-box my-box)
+                           (dispatch-events! sr ev-bv tx-bv cnt mx-box my-box
+                                             h last-cursor)
                            #f)))
           (if closed?
               -1
@@ -191,11 +207,13 @@
                            (info-bv (make-bytevector 16 0))
                            (mx-box (list 0.0))
                            (my-box (list 0.0))
-                           (last-appearance (list #f)))
+                           (last-appearance (list #f))
+                           (last-cursor (list 'default)))
                       (ui-window-bind-scene h (node-id root))
                       (let loop ()
                         (if (not (= (ui-tick! h sr dl ev-bv tx-bv info-bv
-                                             mx-box my-box last-appearance)
+                                             mx-box my-box last-appearance
+                                             last-cursor)
                                     -1))
                             (loop)))
                       (dispose)))))))
@@ -224,11 +242,13 @@
                            (mx-box (list 0.0))
                            (my-box (list 0.0))
                            (last-appearance (list #f))
+                           (last-cursor (list 'default))
                            (submits 0))
                       (let loop ((i 0))
                         (if (< i tick-count)
                             (let ((status (ui-tick! h sr dl ev-bv tx-bv info-bv
-                                                   mx-box my-box last-appearance)))
+                                                   mx-box my-box last-appearance
+                                                   last-cursor)))
                               (if (= status 1)
                                   (set! submits (+ submits 1)))
                               (loop (+ i 1)))))

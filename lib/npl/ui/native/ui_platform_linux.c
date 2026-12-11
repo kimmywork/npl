@@ -12,6 +12,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/cursorfont.h>
 #include <X11/keysym.h>
 
 #include <errno.h>
@@ -40,6 +41,8 @@ struct NplUiPlatformWindow {
     size_t clip_owned_len;
     NplUiLiveResizeFn live_cb;
     void *live_userdata;
+    Cursor cursors[6];
+    int cursor_id;
 };
 
 static uint32_t x11_mods(unsigned int state)
@@ -337,6 +340,12 @@ void npl_ui_platform_destroy_window(NplUiPlatformWindow *win)
 {
     if (!win) return;
     free(win->clip_owned);
+    if (win->dpy) {
+        int ci;
+        for (ci = 0; ci < 6; ci++) {
+            if (win->cursors[ci]) XFreeCursor(win->dpy, win->cursors[ci]);
+        }
+    }
     if (win->xic) XDestroyIC(win->xic);
     if (win->xim) XCloseIM(win->xim);
     if (win->dpy) {
@@ -413,6 +422,33 @@ void npl_ui_platform_set_live_resize_cb(NplUiPlatformWindow *win,
     if (!win) return;
     win->live_cb = cb;
     win->live_userdata = userdata;
+}
+
+void npl_ui_platform_set_cursor(NplUiPlatformWindow *win, int cursor)
+{
+    unsigned int shape;
+    Cursor c;
+    if (!win || !win->dpy || !win->xwin) return;
+    if (cursor < 0 || cursor > 5) cursor = NPL_UI_CURSOR_DEFAULT;
+    if (cursor == win->cursor_id) return;
+    switch (cursor) {
+        case NPL_UI_CURSOR_POINTER: shape = XC_hand2; break;
+        case NPL_UI_CURSOR_TEXT: shape = XC_xterm; break;
+        case NPL_UI_CURSOR_EW_RESIZE: shape = XC_sb_h_double_arrow; break;
+        case NPL_UI_CURSOR_NS_RESIZE: shape = XC_sb_v_double_arrow; break;
+        case NPL_UI_CURSOR_CROSSHAIR: shape = XC_crosshair; break;
+        default: shape = XC_left_ptr; break;
+    }
+    c = win->cursors[cursor];
+    if (!c) {
+        c = XCreateFontCursor(win->dpy, shape);
+        win->cursors[cursor] = c;
+    }
+    if (c) {
+        XDefineCursor(win->dpy, win->xwin, c);
+        XFlush(win->dpy);
+        win->cursor_id = cursor;
+    }
 }
 
 void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode)

@@ -269,6 +269,16 @@ uint32_t npl_ui_eq_drain(NplUiEventQueue *q, NplUiEvent *out_events,
 /* Platform window object (implemented per-OS). */
 typedef struct NplUiPlatformWindow NplUiPlatformWindow;
 
+/* Native cursor ids shared by the platform backends. */
+enum {
+    NPL_UI_CURSOR_DEFAULT = 0,
+    NPL_UI_CURSOR_POINTER = 1,
+    NPL_UI_CURSOR_TEXT = 2,
+    NPL_UI_CURSOR_EW_RESIZE = 3,
+    NPL_UI_CURSOR_NS_RESIZE = 4,
+    NPL_UI_CURSOR_CROSSHAIR = 5
+};
+
 NplUiPlatformWindow *npl_ui_platform_create_window(
     const char *title, int width, int height, NplUiEventQueue *eq,
     NplUiNativeSurface *out_surface);
@@ -280,6 +290,7 @@ void npl_ui_platform_wait_events(NplUiPlatformWindow *win, int timeout_ms);
 void npl_ui_platform_wake(NplUiPlatformWindow *win);
 /* mode: 0 = system, 1 = dark, 2 = light */
 void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode);
+void npl_ui_platform_set_cursor(NplUiPlatformWindow *win, int cursor);
 typedef void (*NplUiLiveResizeFn)(void *userdata, int phys_w, int phys_h,
                                   float scale);
 void npl_ui_platform_set_live_resize_cb(NplUiPlatformWindow *win,

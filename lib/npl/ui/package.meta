@@ -39,6 +39,7 @@
       (ui-window-wake "npl_ui_window_wake" 1)
       (ui-window-set-ime-rect "npl_ui_window_set_ime_rect" 5)
       (ui-window-set-appearance "npl_ui_window_set_appearance" 2)
+      (ui-window-set-cursor "npl_ui_window_set_cursor_ffi" 2)
       (ui-window-title "npl_ui_window_title" 2)
       (ui-window-bind-scene "npl_ui_window_bind_scene" 2)
       (ui-window-unbind-scene "npl_ui_window_unbind_scene" 1)

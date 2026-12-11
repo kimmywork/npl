@@ -23,6 +23,7 @@
              (node (mount-vnode (render-fn hovered active focused))))
         (node-prop-set! node 'focusable #t)
         (node-prop-set! node 'on-hover-change (lambda (h) (signal-set! hovered h)))
+        (node-prop-set! node 'cursor 'pointer)
         (node-prop-set! node 'on-mouse-down (lambda (_) (signal-set! active #t) 'stop))
         (node-prop-set! node 'on-mouse-up
           (lambda (_)

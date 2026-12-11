@@ -517,6 +517,21 @@ void npl_ui_platform_set_live_resize_cb(NplUiPlatformWindow *win,
     win->live_userdata = userdata;
 }
 
+void npl_ui_platform_set_cursor(NplUiPlatformWindow *win, int cursor)
+{
+    NSCursor *c;
+    (void)win;
+    switch (cursor) {
+        case NPL_UI_CURSOR_POINTER: c = [NSCursor pointingHandCursor]; break;
+        case NPL_UI_CURSOR_TEXT: c = [NSCursor IBeamCursor]; break;
+        case NPL_UI_CURSOR_EW_RESIZE: c = [NSCursor resizeLeftRightCursor]; break;
+        case NPL_UI_CURSOR_NS_RESIZE: c = [NSCursor resizeUpDownCursor]; break;
+        case NPL_UI_CURSOR_CROSSHAIR: c = [NSCursor crosshairCursor]; break;
+        default: c = [NSCursor arrowCursor]; break;
+    }
+    if (c) [c set];
+}
+
 void npl_ui_platform_set_appearance(NplUiPlatformWindow *win, int mode)
 {
     if (!win || !win->window) return;
