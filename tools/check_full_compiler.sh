@@ -93,7 +93,8 @@ emit() {
     [ -s "$3" ]
 }
 
-build_ssa "$ROOT/bootstrap/current.ssa" "$WORK/compiler"
+cmake -DOUTPUT="$BUILD/bootstrap/current.ssa" -P "$ROOT/cmake/BootstrapSeed.cmake"
+build_ssa "$BUILD/bootstrap/current.ssa" "$WORK/compiler"
 
 # T2 acceptance: SRFI 18 cross-thread continuation invocation. Native-only:
 # the differential fixture runner compares nplc and npli output, but a

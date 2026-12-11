@@ -22,8 +22,9 @@ claimed and how it is checked.
   numbers; Unicode 15.1 strings, characters, ports, `read`, and `write`.
 - Records, pattern matching, hash tables as `(npl hashtable)` / `(srfi 125)`, and a C FFI
   with typed `define-c-function` stubs and `(npl ffi)` resources.
-- The compiler is self-hosting: `bootstrap/current.ssa` is the checked-in
-  recovery artifact and must reproduce itself in a gen1/gen2/gen3 relay.
+- The compiler is self-hosting: clean builds fetch the release pinned in
+  `bootstrap/seed.lock` and verify its SHA-256. CI checks the gen1/gen2/gen3
+  relay. See [bootstrap recovery and updates](docs/bootstrap.md#publishing-the-current-seed).
 
 ## Libraries
 

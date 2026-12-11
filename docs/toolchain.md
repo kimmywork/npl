@@ -1,24 +1,24 @@
 # Compiler Toolchain
 
-The repository stores compiler source and canonical QBE SSA, not a compiler binary. The permanent bootstrap compiler and the evolving full compiler have separate recovery roles.
+The repository stores compiler source and the digests of the released QBE SSA. The permanent bootstrap compiler and the evolving full compiler have separate recovery roles.
 
 ## Verify The Relay
 
 The former permanent chain (`bootstrap/stage0/nplc0`, `bootstrap/compiler/`, `bootstrap/bootstrap.ssa`, `bootstrap/runtime/`) was removed from the tree; see `docs/bootstrap.md` for its freeze commits and recovery commands. The current runtime may change object layouts and entry points freely.
 
-`bootstrap/current.ssa` is the current full-compiler recovery artifact. Verify the historical relay with:
+`build/bootstrap/current.ssa` is the current full-compiler recovery artifact. Verify the historical relay with:
 
 ```bash
 ./tools/check_current_fixed_point.sh
 ```
 
-The command builds a compiler from `bootstrap/current.ssa`, emits `gen1.ssa`, rebuilds from gen1, emits gen2, rebuilds from gen2, emits gen3, and requires all three SSA files to be byte-identical. It prints the canonical line count and SHA-256. To retain relay artifacts:
+The command builds a compiler from `build/bootstrap/current.ssa`, emits `gen1.ssa`, rebuilds from gen1, emits gen2, rebuilds from gen2, emits gen3, and requires all three SSA files to be byte-identical. It prints the canonical line count and SHA-256. To retain relay artifacts:
 
 ```bash
 ./tools/check_current_fixed_point.sh --keep --work-dir /tmp/npl-fixed-point
 ```
 
-`bootstrap/current.ssa` is the unified `nplc` (compiler and driver in one program). Running `./tools/check_current_fixed_point.sh` verifies that a strict relay reproduces its canonical line count and SHA-256.
+`build/bootstrap/current.ssa` is the unified `nplc` (compiler and driver in one program). Running `./tools/check_current_fixed_point.sh` verifies that a strict relay reproduces its canonical line count and SHA-256.
 
 Since 2026-10-21 the runtime collects a 1 MiB nursery and runs full collections from 128 MiB, so a self-compilation emission peaks near 0.27 GB RSS and no threshold override is needed on a loaded host. (With the earlier 1 GiB threshold an emission stalled for hours in paging on 2026-09-30 and needed `NPL_GC_THRESHOLD_BYTES=268435456`.)
 
@@ -34,7 +34,7 @@ After changing `src/compiler/`, regenerate and install the canonical artifact wi
 ./tools/update_current_ssa.sh
 ```
 
-This first runs the complete gen1/gen2/gen3 comparison. Only after it succeeds does it replace `bootstrap/current.ssa`; no assembly, object, or binary is stored in Git.
+This first runs the complete gen1/gen2/gen3 comparison. After it succeeds, commit the updated `bootstrap/seed.lock`. See [seed rotation and unpublished PR builds](bootstrap.md#publishing-the-current-seed).
 
 ## Version
 
@@ -42,7 +42,7 @@ This first runs the complete gen1/gen2/gen3 comparison. Only after it succeeds d
 `CMakeLists.txt` and `src/compiler/common/version.scm`; keep the three
 equal). The source constant is what `nplc --version` and `npli --version`
 print. Because it is part of the compiler source, changing the version
-changes `bootstrap/current.ssa`; regenerate the seed with the relay. Release
+changes `build/bootstrap/current.ssa`; regenerate the seed with the relay. Release
 notes are in [CHANGELOG](../CHANGELOG.md); a release is a `v<version>` git
 tag on a commit that passed the gate on macOS and Linux
 ([testing](testing.md)).
@@ -54,7 +54,7 @@ tag on a commit that passed the gate on macOS and Linux
 cmake --install build --prefix PREFIX    # install
 ```
 
-CMake builds `nplc` from `bootstrap/current.ssa` and then `npli` with that `nplc`; Ninja rebuilds each only when the seed, runtime, or NPL sources change. `tools/build_nplc.sh` and `tools/build_npli.sh` remain for building to a custom output path. Builds without an explicit configuration default to `RelWithDebInfo`.
+CMake builds `nplc` from `build/bootstrap/current.ssa` and then `npli` with that `nplc`; Ninja rebuilds each only when the seed, runtime, or NPL sources change. `tools/build_nplc.sh` and `tools/build_npli.sh` remain for building to a custom output path. Builds without an explicit configuration default to `RelWithDebInfo`.
 
 Install layout, which the build tree mirrors with links so `build/bin/nplc` behaves exactly like an installed one:
 
@@ -134,7 +134,7 @@ The script copies tracked and non-ignored files into `build/linux/src` and runs 
 
 ## Standard Libraries
 
-R7RS library sources live under `lib/scheme/`; they are runtime compiler inputs, not embedded in `bootstrap/current.ssa`. `nplc` locates them as described above. User libraries remain relative to the source program.
+R7RS library sources live under `lib/scheme/`; they are runtime compiler inputs, not embedded in `build/bootstrap/current.ssa`. `nplc` locates them as described above. User libraries remain relative to the source program.
 
 Libraries and programs can declare further runtime C functions with `define-c-primitive`; see [C Functions From NPL](ffi.md). Only `(npl internal primitive)` is compiler-defined. It maps the backend/runtime intrinsics and derived syntax needed by checked-in standard libraries. Changes to ordinary `(scheme ...)` implementation or exports do not require canonical compiler regeneration; changes to the primitive registry, loader, lowering, or runtime ABI do.
 

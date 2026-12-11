@@ -20,15 +20,29 @@ cleanup() {
     rm -rf "$WORK"
 }
 trap cleanup EXIT
-mkdir -p "$WORK/tools" "$WORK/bin" "$WORK/build/qbe" "$WORK/bootstrap"
-cp "$ROOT/tools/check_current_fixed_point.sh" "$WORK/tools/"
-cp "$ROOT/tools/update_current_ssa.sh" "$WORK/tools/"
-printf 'seed\n' > "$WORK/bootstrap/current.ssa"
+mkdir -p "$WORK/tools" "$WORK/bin" "$WORK/build/qbe" "$WORK/build/bootstrap" "$WORK/bootstrap" "$WORK/cmake"
+cp "$ROOT/tools/"{bootstrap-base,prepare_bootstrap,check_current_fixed_point,update_current_ssa}.sh "$WORK/tools/"
+cp "$ROOT/cmake/BootstrapSeed.cmake" "$WORK/cmake/"
+cd "$WORK"
+printf 'seed\n' > build/bootstrap/current.ssa
+cp build/bootstrap/current.ssa build/bootstrap/previous.ssa
+base=$(cmake -E sha256sum build/bootstrap/current.ssa | cut -d' ' -f1)
+printf 'previous=%s\ncurrent=%s\n' "$base" "$base" > bootstrap/seed.lock
+git init -q
+git add bootstrap/seed.lock
+git -c user.email=test@example.invalid -c user.name=test commit -qm base
+export NPL_BOOTSTRAP_BASE=HEAD
+REAL_CMAKE=$(command -v cmake)
+export REAL_CMAKE
 cat > "$WORK/bin/cmake" <<'STUB'
+#!/bin/bash
+if [[ $1 == -S ]]; then exit 0; fi
+exec "$REAL_CMAKE" "$@"
+STUB
+cat > "$WORK/bin/ninja" <<'STUB'
 #!/bin/bash
 exit 0
 STUB
-cp "$WORK/bin/cmake" "$WORK/bin/ninja"
 cat > "$WORK/build/qbe/qbe" <<'STUB'
 #!/bin/bash
 cp "$3" "$2"
@@ -61,16 +75,33 @@ export STUB_COMPILER="$WORK/compiler"
 export RELAY_TEST_CHILD="$WORK/sleeper.pid"
 export RELAY_TEST_MODE=pass
 bash "$WORK/tools/update_current_ssa.sh" > "$WORK/pass.log" 2>&1 || fail 'passing relay failed'
-grep -Fx canonical "$WORK/bootstrap/current.ssa" >/dev/null || fail 'passing relay did not install the seed'
+grep -Fx canonical "$WORK/build/bootstrap/current.ssa" >/dev/null || fail 'passing relay did not install the seed'
 grep -F 'current compiler fixed point: PASS' "$WORK/pass.log" >/dev/null ||
     fail 'passing relay did not report the fixed point'
+
+pins=$(cat bootstrap/seed.lock)
+expected=$(cmake -E sha256sum build/bootstrap/current.ssa | cut -d' ' -f1)
+grep -Fxq "previous=$base" bootstrap/seed.lock || fail 'lost base pin'
+grep -Fxq "current=$expected" bootstrap/seed.lock || fail 'wrong canonical pin'
+# A fresh PR checkout can build an unpublished current from the published base.
+rm build/bootstrap/current.ssa
+bash tools/prepare_bootstrap.sh HEAD > "$WORK/prepare.log" 2>&1 || fail 'unpublished seed recovery failed'
+grep -Fxq canonical build/bootstrap/current.ssa || fail 'incorrect recovered seed'
+bash tools/update_current_ssa.sh > "$WORK/repeat.log" 2>&1 || fail 'repeat rotation failed'
+[[ $(cat bootstrap/seed.lock) == "$pins" ]] || fail 'repeat rotation changed pins'
+if cmake -DOUTPUT="$WORK/build/bootstrap/current.ssa" -DINPUT="$WORK/build/bootstrap/previous.ssa" \
+    -P cmake/BootstrapSeed.cmake > "$WORK/hash-error.log" 2>&1; then fail 'accepted wrong digest'; fi
+grep -Fxq canonical build/bootstrap/current.ssa || fail 'hash failure overwrote seed'
+printf 'previous=%s\ncurrent=%s\n' "$expected" "$expected" > bootstrap/seed.lock
+if bash tools/prepare_bootstrap.sh HEAD > "$WORK/stale.log" 2>&1; then fail 'accepted stale predecessor'; fi
+printf '%s\n' "$pins" > bootstrap/seed.lock
 
 for mode in fail empty drift; do
     export RELAY_TEST_MODE=$mode
     status=0
     bash "$WORK/tools/update_current_ssa.sh" > "$WORK/fail.log" 2>&1 || status=$?
     [ "$status" -ne 0 ] || fail "$mode emission unexpectedly succeeded"
-    grep -Fx canonical "$WORK/bootstrap/current.ssa" >/dev/null ||
+    grep -Fx canonical "$WORK/build/bootstrap/current.ssa" >/dev/null ||
         fail "$mode emission overwrote the seed"
     artifacts=$(awk '/incomplete SSA update; artifacts:/ {print $NF}' "$WORK/fail.log")
     [ -n "$artifacts" ] || fail "$mode emission reported no artifacts"
@@ -100,10 +131,10 @@ if kill -0 "$child" 2>/dev/null; then
     kill -TERM "$child"
     fail 'relay cancellation left a child alive'
 fi
-grep -Fx canonical "$WORK/bootstrap/current.ssa" >/dev/null ||
+grep -Fx canonical "$WORK/build/bootstrap/current.ssa" >/dev/null ||
     fail 'cancellation overwrote the seed'
 artifacts=$(awk '/incomplete SSA update; artifacts:/ {print $NF}' "$WORK/cancel.log")
 [ -n "$artifacts" ] || fail 'cancellation reported no artifacts'
 [ -s "$artifacts/current-compiler" ] || fail 'cancellation lost its compiler'
 rm -rf "$artifacts"
-echo 'relay scripts: PASS (success, failed/empty/drifting emission, cancellation, seed preservation)'
+echo 'relay scripts: PASS (success, pin rotation, unpublished recovery, stale base, digest rejection, cancellation)'

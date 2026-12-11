@@ -58,7 +58,7 @@
              "tools/toolchain/" "tools/build_"))
          #t)
         ((ci-any-exact? path
-           '("bootstrap/current.ssa" "CMakeLists.txt" "VERSION"
+           '("bootstrap/seed.lock" "CMakeLists.txt" "VERSION"
              ".github/workflows/ci.yml"
              "tools/ci-changes.sld" "tools/ci-changes.scm"
              "tools/ci-changes-tests.scm"

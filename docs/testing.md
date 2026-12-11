@@ -244,7 +244,7 @@ over the bootstrap relay); each is a candidate for the same NPL helper API.
 ## Compiler suites and contracts
 
 `check_full_compiler.sh` remains the compiler acceptance adapter. It builds a
-compiler from `bootstrap/current.ssa` and runs `src/compiler/tests/*.scm`
+compiler from `build/bootstrap/current.ssa` and runs `src/compiler/tests/*.scm`
 through `(npl test)`, plus negative programs under `contracts/`,
 `reader-errors/`, and `macro-errors/`, SSA probes, and C-extension checks.
 
@@ -253,13 +253,13 @@ it to a compiler-suite manifest is the next test-infrastructure increment.
 
 ## The seed and relay
 
-`bootstrap/current.ssa` is the compiler's own source compiled to QBE SSA. A
+`build/bootstrap/current.ssa` is the compiler's own source compiled to QBE SSA. A
 change to `src/compiler/` or the runtime ABI requires a relay; `lib/` changes
 do not.
 
 ```bash
 tools/check_current_fixed_point.sh   # verify only
-tools/update_current_ssa.sh          # verify, then install gen3
+tools/update_current_ssa.sh          # verify, then update the seed pins
 ```
 
 The relay prints the canonical seed line count and SHA-256; seed updates are

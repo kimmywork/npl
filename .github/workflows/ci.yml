@@ -10,14 +10,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build-toolchain:
     name: Build toolchain (nplc & npli)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 40
     env:
       CC: clang
       NPL_TEST_LC_ALL: C.UTF-8
@@ -36,13 +36,22 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build clang
+
+      - name: Prepare verified bootstrap seed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+          fi
+          tools/prepare_bootstrap.sh "$BASE"
 
       - name: Build nplc, npli, and runtime harnesses
         run: |
@@ -59,10 +68,7 @@ jobs:
           set -euo pipefail
           export NPL_NATIVE_PATH="$PWD/build/lib/npl/native"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            if ! git rev-parse --verify "origin/${{ github.base_ref }}" >/dev/null 2>&1; then
-              git fetch --no-tags origin "${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
-            fi
-            ./build/bin/npli ./tools/ci-changes.scm --base "origin/${{ github.base_ref }}" | tee -a "$GITHUB_OUTPUT"
+            ./build/bin/npli ./tools/ci-changes.scm --base "${{ github.event.pull_request.base.sha }}" | tee -a "$GITHUB_OUTPUT"
           else
             ./build/bin/npli ./tools/ci-changes.scm --all | tee -a "$GITHUB_OUTPUT"
           fi
@@ -334,7 +340,16 @@ jobs:
       - name: Verify current.ssa fixed point
         run: |
           ./tools/check_current_fixed_point.sh --work-dir "$RUNNER_TEMP/relay"
-          cmp bootstrap/current.ssa "$RUNNER_TEMP/relay/canonical.ssa"
+          cmp build/bootstrap/current.ssa "$RUNNER_TEMP/relay/canonical.ssa"
+          cp "$RUNNER_TEMP/relay/canonical.ssa" "$RUNNER_TEMP/current.ssa"
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          name: verified-bootstrap
+          path: ${{ runner.temp }}/current.ssa
+          if-no-files-found: error
+          retention-days: 1
 
   ast-grep-lint:
     name: AST lint (C & Scheme)
@@ -490,9 +505,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-bootstrap
+          path: ${{ runner.temp }}/verified-bootstrap
       - name: Publish content-addressed SSA
         env:
           GH_TOKEN: ${{ secrets.SSA_RELEASE_TOKEN }}
           SOURCE_TOKEN: ${{ github.token }}
           RELEASE_REPO: npl-lang/npl-ssa-releases
-        run: bash tools/release_bootstrap.sh
+        run: bash tools/release_bootstrap.sh "$RUNNER_TEMP/verified-bootstrap/current.ssa"

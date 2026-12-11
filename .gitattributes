@@ -8,8 +8,3 @@
 # survived `git add --renormalize` with CRLF still in the index -- so ask for
 # the conversion explicitly.
 docs/reference/*.html text
-
-# The self-hosted compiler seed is QBE IL: QBE rejects a carriage return
-# after `}`, so the committed blob must always use LF line endings, and so
-# must the working-tree copy.
-bootstrap/current.ssa text eol=lf

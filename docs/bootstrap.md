@@ -63,12 +63,33 @@ git -C "$REPO" archive 63912b8 bootstrap/stage0 bootstrap/tools/check_bootstrap.
 
 ## Publishing the current seed
 
-On a push to `master`, CI compares the canonical self-hosted fixed point with
-`bootstrap/current.ssa`. After the Linux gate passes, the release job uploads
-`current.ssa` to `npl-lang/npl-ssa-releases` under `bootstrap-<sha256>` and verifies the downloaded bytes before
-publishing. The release records the producing commit. `latest` follows the
-current master publication. Consumers pin the full hash and verify the asset.
-The tracked seed remains the input to clean source builds during this migration.
+`bootstrap/seed.lock` records the previous and current SHA-256 digests. The
+first release bootstraps both pins with the same digest. CMake downloads the
+pinned `current.ssa` with curl into `<build>/bootstrap/current.ssa`, checks
+its SHA-256, and reuses a valid cached copy offline. Curl honors its usual
+proxy environment variables. To seed an offline build from a local copy:
+
+```bash
+cmake -DINPUT=/path/to/current.ssa -DOUTPUT="$PWD/build/bootstrap/current.ssa" -P cmake/BootstrapSeed.cmake
+```
+
+After changing compiler output, update your base ref and run
+`tools/update_current_ssa.sh --relay-codegen`. The updater uses `origin/master`
+(or `NPL_BOOTSTRAP_BASE`), keeps the published base as `previous` across edits
+on the same branch, and records the SHA-256 of the canonical fixed point as
+`current`. Commit the lock file. A fresh checkout of an unpublished candidate
+can run `tools/prepare_bootstrap.sh origin/master` before the normal build.
+If another compiler PR advances the base, rebase and regenerate the pins.
+The relay must be able to link its starting seed against the checkout's
+runtime; ABI transitions may need a compatibility bridge.
+
+CI checks the pin transition against the PR base or the pre-push master
+commit, rebuilds changed seeds from `previous`, and verifies the candidate
+hash. The strict fixed-point job rebuilds from `current` and compares its
+canonical output byte-for-byte. On master, it passes that exact file to the
+release job. After the Linux gate passes the publisher verifies the digest,
+uploads to `bootstrap-<sha256>`, downloads and compares the bytes, and promotes
+the release to latest if the source commit is still the head of master.
 
 Before the first publication, initialize the release repository's default
 branch (a README commit is sufficient). In the compiler repository, set the

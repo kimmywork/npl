@@ -180,14 +180,14 @@
             (qbe (string-append root "/build/qbe/qbe"))
             (source (string-append root "/src/compiler/main.scm"))
             (stdlib (string-append root "/lib"))
-            (seed (string-append root "/bootstrap/current.ssa"))
+            (seed (string-append root "/build/bootstrap/current.ssa"))
             (work (make-temporary-directory)))
         (let ((configured (= (run-command "cmake" "-S" root "-B" build
                                           "-G" "Ninja") 0))
               (built #f))
           (if configured
               (set! built (= (run-command "ninja" "-C" build
-                                          "qbe_build" "npl_runtime") 0))
+                                          "npl_bootstrap_seed" "qbe_build" "npl_runtime") 0))
               #f)
           (if (not built)
               (begin

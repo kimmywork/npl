@@ -4,8 +4,9 @@ set -euo pipefail
 : "${GH_TOKEN:?set SSA_RELEASE_TOKEN for the release repository}"
 : "${SOURCE_TOKEN:?missing source repository read token}"
 : "${RELEASE_REPO:?missing release destination}"
-seed=bootstrap/current.ssa
+seed=${1:?supply the verified current.ssa artifact}
 digest=$(sha256sum "$seed" | cut -d' ' -f1)
+grep -Fxq "current=$digest" bootstrap/seed.lock || { echo "Release asset differs from current pin" >&2; exit 1; }
 tag="bootstrap-$digest"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

@@ -14,7 +14,11 @@
 set(NPL_BIN_DIR ${CMAKE_BINARY_DIR}/bin)
 set(NPLC_BIN ${NPL_BIN_DIR}/nplc${CMAKE_EXECUTABLE_SUFFIX})
 set(NPLI_BIN ${NPL_BIN_DIR}/npli${CMAKE_EXECUTABLE_SUFFIX})
-set(NPL_SEED ${CMAKE_SOURCE_DIR}/bootstrap/current.ssa)
+set(NPL_SEED ${CMAKE_BINARY_DIR}/bootstrap/current.ssa)
+add_custom_target(npl_bootstrap_seed
+  COMMAND ${CMAKE_COMMAND} -DOUTPUT=${NPL_SEED} -P ${CMAKE_SOURCE_DIR}/cmake/BootstrapSeed.cmake
+  BYPRODUCTS ${NPL_SEED}
+  VERBATIM)
 set(NPL_RUNTIME_ARCHIVE ${CMAKE_BINARY_DIR}/runtime/libnpl_runtime.a)
 
 if(WIN32)
@@ -25,7 +29,7 @@ endif()
 
 add_custom_command(
   OUTPUT ${NPLC_BIN}
-  DEPENDS ${NPL_SEED} qbe_build npl_qbe npl_qbe_embed npl_runtime
+  DEPENDS ${NPL_SEED} npl_bootstrap_seed qbe_build npl_qbe npl_qbe_embed npl_runtime
   COMMAND ${CMAKE_COMMAND} -E make_directory ${NPL_BIN_DIR}
   COMMAND ${QBE_BIN} -o ${CMAKE_BINARY_DIR}/nplc.s ${NPL_SEED}
   COMMAND ${CMAKE_C_COMPILER} -o ${NPLC_BIN} ${CMAKE_BINARY_DIR}/nplc.s
