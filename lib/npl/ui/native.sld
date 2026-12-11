@@ -22,6 +22,7 @@
           ui-scene-node-remove-child ui-scene-node-set-children
           ui-scene-node-destroy ui-scene-layout ui-scene-hit-test
           ui-scene-animate-spring ui-scene-oscillate ui-scene-oscillate-stop
+          ui-scene-set-corner-style
           ui-scene-tick ui-scene-active-anims
           ui-scene-text-measure-count ui-scene-simulate-resize
           ;; Binary little-endian helpers shared by draw/layout/event layers
@@ -226,6 +227,8 @@
          fixnum "npl_ui_scene_oscillate_ffi")
        (define-c-primitive (scene-osc-stop-raw (id fixnum) (ch fixnum))
          fixnum "npl_ui_scene_oscillate_stop_ffi")
+       (define-c-primitive (scene-corner-style-raw (corner fixnum))
+         fixnum "npl_ui_scene_set_corner_style_ffi")
        (define-c-primitive (scene-tick-raw (dt real))
          fixnum "npl_ui_scene_tick_ffi")
        (define-c-primitive (scene-active-anims-raw (dummy fixnum))
@@ -302,6 +305,7 @@
        (define scene-spring-raw #f)
        (define scene-osc-raw #f)
        (define scene-osc-stop-raw #f)
+       (define scene-corner-style-raw #f)
        (define scene-tick-raw #f)
        (define scene-active-anims-raw #f)
        (define scene-measure-count-raw #f)
@@ -360,6 +364,7 @@
                            (set! scene-spring-raw (ffi-procedure "npl_ui_scene_animate_spring_ffi" 5))
                            (set! scene-osc-raw (ffi-procedure "npl_ui_scene_oscillate_ffi" 6))
                            (set! scene-osc-stop-raw (ffi-procedure "npl_ui_scene_oscillate_stop_ffi" 2))
+                           (set! scene-corner-style-raw (ffi-procedure "npl_ui_scene_set_corner_style_ffi" 1))
                            (set! scene-tick-raw (ffi-procedure "npl_ui_scene_tick_ffi" 1))
                            (set! scene-active-anims-raw (ffi-procedure "npl_ui_scene_active_anims_ffi" 1))
                            (set! scene-measure-count-raw (ffi-procedure "npl_ui_scene_text_measure_count" 1))
@@ -385,6 +390,7 @@
                                               scene-paint-raw
                                               scene-layout-raw scene-simulate-resize-raw
                                               scene-hit-test-raw scene-tick-raw
+                                              scene-corner-style-raw
                                               text-measure-raw text-shape-raw
                                               path-tess-raw icon-emit-raw
                                               shader-compile-raw shader-reload-raw
@@ -554,6 +560,9 @@
     (define (ui-scene-oscillate-stop id ch)
       (require-ui-native!)
       (scene-osc-stop-raw id ch))
+    (define (ui-scene-set-corner-style corner)
+      (require-ui-native!)
+      (scene-corner-style-raw corner))
     (define (ui-scene-tick dt)
       (require-ui-native!)
       (scene-tick-raw dt))

@@ -592,9 +592,16 @@ NplVal npl_ui_scene_oscillate_stop_ffi(NplVal id_v, NplVal ch_v)
         (int32_t)npl_fixnum_value(id_v), (int32_t)npl_fixnum_value(ch_v)));
 }
 
-/* (ui-scene-tick dt) -> active animation count */
-NplVal npl_ui_scene_tick_ffi(NplVal dt_v)
+/* (ui-scene-set-corner-style corner) -> 0 */
+NplVal npl_ui_scene_set_corner_style_ffi(NplVal corner_v)
 {
+    if (!npl_is_fixnum(corner_v)) return npl_fixnum(-1);
+    npl_ui_scene_set_corner_style((int32_t)npl_fixnum_value(corner_v));
+    return npl_fixnum(0);
+}
+
+/* (ui-scene-tick dt) -> active animation count */
+NplVal npl_ui_scene_tick_ffi(NplVal dt_v){
     return npl_fixnum(npl_ui_scene_tick((float)npl_real_double(dt_v)));
 }
 

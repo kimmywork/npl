@@ -93,8 +93,10 @@
 13. **原生光标协议（完成）**：`ui-window-set-cursor` 支持 default/pointer/text/ew-resize/ns-resize/crosshair；macOS NSCursor、Win32 IDC + WM_SETCURSOR、Linux XCreateFontCursor/XDefineCursor；运行循环在 hover 变化时沿祖先链解析 `'cursor` 属性并只在变化时同步。`pressable` 默认 pointer，文本输入/区域默认 text，canvas 可显式指定 crosshair 等。
 14. **首帧黑屏修复**：`ui-tick!` 只有拿到真实逻辑尺寸且 `ui-frame-submit` 成功后才清除 frame dirty；surface 获取失败时 backend 返回 -1 并保留 dirty，下一轮重试；`EVT-FOCUS` / `EVT-WAKE` 也会标脏，窗口首次显示/激活时主动补一帧。这修复了 nplc/npli 启动首屏黑、必须缩放窗口才重绘的问题。
 15. **组件库 D 阶段首批**：新增 `ui-icon` 矢量图标组件；Checkbox 勾选、Select 下拉箭头、Tree 展开/收起、DataTable 排序、Dialog 关闭、Toast 语义图标全部替换为 Lucide 图标；按钮补齐 4 变体 × 3 尺寸与 3px 外扩 focus ring；Switch 改为 C spring 滑块；SplitPane 分隔条带 ew-resize 光标；Dialog/Toast portal 使用 `window-size-signal` 而非 1280×800；`ui-icon` 校验 id，`draw-icon!` 错误带 id/坐标尺寸信息。ScrollView 新增可见滚动条（track + 比例 thumb），并在 layout 尺寸变化时强制重建 custom draw 缓存（canvas/滚动条/光标）。
-16. **Components Playground**：新增 `examples/ui/components_playground.scm`，顶部实时切换 accent/mode/radius/density，两个内容列覆盖全部标准组件（按钮矩阵、表单、文本域、Tabs、Tree、DataTable、Menu、SplitPane、Dialog、Toast），整页可滚动。
-17. **未完成**：组件库剩余细节（tabs segmented/underline 双风格、input 逐行选区/行号槽、toast 动效）、`(canvas ...)` image 纹理、glass/tw 组件便捷类、Prompt D 综合 studio showcase 与端到端截图门槛。
+16. **Components Playground**：新增 `examples/ui/components_playground.scm`，顶部实时切换 accent/mode/radius/density，以及 Circular / Continuous（Apple squircle）圆角风格；两个内容列覆盖全部标准组件（按钮矩阵、表单、文本域、Tabs、Tree、DataTable、Menu、SplitPane、Dialog、Toast），并新增 Surfaces 卡片：场景级 Liquid Glass（Kawase 背景 + refraction/rim）与运行时编译的 WGSL material。整页可滚动。
+17. **连续圆角（squircle）**：quad/glass SDF 增加 `corner` 通道，场景样式新增 `corner-style`（`continuous` / `circular`，默认继承场景级 `scene-corner-style!`）。`NplUiNodeStyle` 72→76 bytes，`NplUiQuadWire` 64→68 bytes，`draw-quad!` 记录同步为 72 bytes，避免 custom draw 解析错位。新增像素级 `tests/unit/ui_corner_style_test.scm`。
+18. **滚动中的 custom draw**：`node-scroll-set!` 在滚动偏移变化时递归把带 `on-paint` 的子树标记为 DIRTY-PAINT，使 canvas/图标/滚动条按新的绝对坐标重建，修复滚动后 checkbox 勾选图标、材质卡片停留在旧位置的问题。`ui-icon` 使用声明的 `size` 绘制，避免动态重挂载在 layout 前以 0×0 绘制。
+19. **未完成**：组件库剩余细节（tabs segmented/underline 双风格、input 逐行选区/行号槽、toast 动效）、`(canvas ...)` image 纹理、glass/tw 组件便捷类、Prompt D 综合 studio showcase 与端到端截图门槛。
 
 ---
 

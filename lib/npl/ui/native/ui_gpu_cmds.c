@@ -108,6 +108,8 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
                 ctx->quads_cap = ncap;
             }
             memcpy(&inst, &wq, sizeof(wq));
+            inst.corner = wq.corner;
+            inst.pad0 = inst.pad1 = inst.pad2 = 0;
             if (clip_depth > 0) {
                 inst.clip_x = clip_stack[clip_depth - 1][0];
                 inst.clip_y = clip_stack[clip_depth - 1][1];
@@ -176,6 +178,7 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
             gi.params[1] = wg.strength;
             gi.params[2] = wg.dispersion;
             gi.params[3] = 1.0f;
+            gi.corner = wg.corner;
             if (clip_depth > 0) {
                 memcpy(gi.clip, clip_stack[clip_depth - 1], 16);
             } else {

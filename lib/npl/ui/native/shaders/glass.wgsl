@@ -13,6 +13,7 @@ struct Glass {
   rim: vec4<f32>,
   params: vec4<f32>, /* edge_width, strength, dispersion, dither */
   clip: vec4<f32>,
+  corner: vec4<u32>, /* x: 0 = circular arc, 1 = continuous/squircle */
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> glasses: array<Glass>;
@@ -64,7 +65,7 @@ fn hash21(p: vec2<f32>) -> f32 {
   }
   let half_size = g.rect.zw * 0.5;
   let local = in.screen_pos - g.rect.xy - half_size;
-  let sd = sd_rounded_box(local, half_size, g.radii);
+  let sd = sd_box_style(local, half_size, g.radii, g.corner.x != 0u);
   let aa = max(0.5 / max(u.scale, 1.0), 0.5);
   let cov = 1.0 - smoothstep(-aa, aa, sd);
   if (cov <= 0.001) { discard; }

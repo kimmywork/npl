@@ -45,6 +45,8 @@ typedef struct {
     float rim[4];
     float params[4];
     float clip[4];
+    uint32_t corner;            /* 0 = circular, 1 = continuous */
+    uint32_t pad[3];
 } WgpuGlassInstance;
 
 typedef struct {

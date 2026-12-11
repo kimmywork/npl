@@ -26,6 +26,7 @@
           scene-focus-next! scene-node-count
           scene-dirty? scene-dirty-set! scene-sync-transforms!
           node-animate-spring! node-oscillate! node-oscillate-stop!
+          scene-corner-style!
           window-size-signal
           node-absolute-xy
           node-translate-x node-translate-y node-scale-x node-scale-y
@@ -116,7 +117,7 @@
 
     (define node-table (make-hash-table eq?))
     (define layout-spec-buf (make-bytevector 100 0))
-    (define scene-style-buf (make-bytevector 72 0))
+    (define scene-style-buf (make-bytevector 76 0))
     (define scene-paint-buf (make-bytevector (* 1024 1024) 0))
     (define scene-paint-dirty #t)
     (define scene-custom-dl (make-draw-list 65536))
@@ -165,6 +166,15 @@
     (define (node-oscillate-stop! node channel)
       (if (ui-native-available?)
           (ui-scene-oscillate-stop (node-id node) channel)))
+
+    ;; Scene-global corner shape default: 'circular or 'continuous (squircle).
+    ;; Per-node `corner-style` props override this.
+    (define (scene-corner-style! style)
+      (let ((v (if (eq? style 'continuous) 1 0)))
+        (if (ui-native-available?)
+            (ui-scene-set-corner-style v))
+        (set! scene-paint-dirty #t)
+        (set! scene-dirty #t)))
 
     (define (node-mark-dirty! node flag)
       (set! scene-dirty #t)
@@ -246,6 +256,11 @@
             (bv-set-u32-le! b 60 (node-prop-ref node 'glass-tint #xFFFFFF26))
             (bv-set-u32-le! b 64 (node-prop-ref node 'glass-rim #xFFFFFFFF))
             (bv-set-i32-le! b 68 (if (node-prop-ref node 'glass #f) 1 0))
+            (bv-set-i32-le! b 72
+                            (let ((cs (node-prop-ref node 'corner-style #f)))
+                              (cond ((eq? cs 'continuous) 1)
+                                    ((eq? cs 'circular) 0)
+                                    (else -1))))
             (ui-scene-node-set-style (node-id node) scene-style-buf)
             (if (eq? (node-kind node) 'text)
                 (ui-scene-node-set-text
@@ -296,12 +311,27 @@
                 old)))
         (node-mark-dirty! parent DIRTY-LAYOUT)))
 
+    ;; Custom draws bake absolute coordinates when they are rebuilt.  A scroll
+    ;; offset only changes the C transform, so canvases/scrollbars would keep
+    ;; stale coordinates until the next unrelated repaint.  Rebuild them when
+    ;; an ancestor scroll changes.
+    (define (mark-canvas-subtree! node)
+      (for-each
+        (lambda (c)
+          (if (node-prop-ref c 'on-paint #f)
+              (node-mark-dirty! c DIRTY-PAINT))
+          (mark-canvas-subtree! c))
+        (node-children node)))
+
     (define (node-scroll-set! node sx sy)
-      (node-scroll-x-set! node sx)
-      (node-scroll-y-set! node sy)
-      (if (ui-native-available?)
-          (sync-meta! node))
-      (node-mark-dirty! node DIRTY-TRANSFORM))
+      (let ((changed (or (not (= sx (node-scroll-x node)))
+                         (not (= sy (node-scroll-y node))))))
+        (node-scroll-x-set! node sx)
+        (node-scroll-y-set! node sy)
+        (if (ui-native-available?)
+            (sync-meta! node))
+        (if changed (mark-canvas-subtree! node))
+        (node-mark-dirty! node DIRTY-TRANSFORM)))
 
     (define-record-type <scene-root>
       (%make-scene-root root focused hovered captured nodes-buf rects-buf

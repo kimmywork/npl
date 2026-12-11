@@ -9,6 +9,7 @@ struct Quad {
   colors: vec4<u32>,
   params: vec4<f32>,
   clip: vec4<f32>,
+  corner: vec4<u32>, /* x: 0 = circular arc, 1 = continuous/squircle */
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> quads: array<Quad>;
@@ -50,7 +51,8 @@ struct VsOut {
   }
   let half_size = q.bounds.zw * 0.5;
   let p = in.local_pos - half_size;
-  let dist = sd_rounded_box(p, half_size, q.radii);
+  let continuous = q.corner.x != 0u;
+  let dist = sd_box_style(p, half_size, q.radii, continuous);
   let aa = max(0.5 / max(u.scale, 1.0), 0.5);
   let fill_cov = 1.0 - smoothstep(-aa, aa, dist);
   var c1 = unpack_rgba(q.colors.x);
@@ -63,7 +65,7 @@ struct VsOut {
   let blur = q.params.y;
   if (blur > 0.0 && q.colors.w != 0u) {
     let sp = p - vec2<f32>(q.params.z, q.params.w);
-    let sdist = sd_rounded_box(sp, half_size, q.radii);
+    let sdist = sd_box_style(sp, half_size, q.radii, continuous);
     let scov = 1.0 - smoothstep(-blur, blur, sdist);
     let scol = unpack_rgba(q.colors.w);
     out_col = vec4<f32>(scol.rgb, scol.a * scov);

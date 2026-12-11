@@ -41,6 +41,7 @@ static double scene_wall_seconds(void)
 #endif
 }
 static int64_t g_live_window;
+static int32_t g_corner_style = 0;
 static int32_t g_live_root;
 static float g_last_clear_r = 0.04f;
 static float g_last_clear_g = 0.04f;
@@ -83,6 +84,7 @@ int npl_ui_scene_node_create(int32_t id, int32_t kind)
     n->used = 1;
     n->kind = kind;
     n->parent = -1;
+    n->style.corner_style = -1;
     n->spec.width = -1.0f;
     n->spec.height = -1.0f;
     n->spec.min_w = -1.0f;
@@ -466,6 +468,11 @@ int npl_ui_scene_active_anims(void)
     return g_active_anims + g_active_osc;
 }
 
+void npl_ui_scene_set_corner_style(int32_t corner)
+{
+    g_corner_style = corner > 0 ? 1 : 0;
+}
+
 int npl_ui_scene_oscillate(int32_t id, int32_t channel, float base,
                            float amp, float freq, float phase)
 {
@@ -537,7 +544,7 @@ static uint32_t alpha_mul(uint32_t color, float opacity)
 static void emit_quad(SceneWriter *out, float x, float y, float w, float h,
                       float radius, uint32_t bg, uint32_t bg2,
                       uint32_t border, float border_w, uint32_t shadow,
-                      float shadow_blur, float opacity)
+                      float shadow_blur, float opacity, int32_t corner)
 {
     NplUiQuadWire q;
     memset(&q, 0, sizeof(q));
@@ -550,6 +557,7 @@ static void emit_quad(SceneWriter *out, float x, float y, float w, float h,
     q.border_width = border_w;
     q.shadow_blur = shadow_blur;
     q.shadow_oy = 2.0f;
+    q.corner = corner >= 0 ? (uint32_t)corner : (uint32_t)g_corner_style;
     writer_u32(out, NPL_UI_CMD_QUAD);
     writer_bytes(out, &q, sizeof(q));
 }
@@ -557,7 +565,7 @@ static void emit_quad(SceneWriter *out, float x, float y, float w, float h,
 static void emit_glass(SceneWriter *out, float x, float y, float w, float h,
                        float radius, float edge, float strength,
                        float dispersion, uint32_t tint, uint32_t rim,
-                       float opacity)
+                       float opacity, int32_t corner)
 {
     NplUiGlassWire g;
     memset(&g, 0, sizeof(g));
@@ -568,6 +576,7 @@ static void emit_glass(SceneWriter *out, float x, float y, float w, float h,
     g.edge_width = edge;
     g.strength = strength;
     g.dispersion = dispersion;
+    g.corner = corner >= 0 ? (uint32_t)corner : (uint32_t)g_corner_style;
     writer_u32(out, NPL_UI_CMD_GLASS);
     writer_bytes(out, &g, sizeof(g));
 }
@@ -614,13 +623,14 @@ static void paint_node(int32_t id, float ox, float oy, float inherited,
         emit_quad(w, x, y, n->rect.w * n->sx, n->rect.h * n->sy,
                   n->style.radius, n->style.bg, n->style.bg2,
                   n->style.border, n->style.border_w, n->style.shadow,
-                  n->style.shadow_blur, op);
+                  n->style.shadow_blur, op, n->style.corner_style);
     }
     if (n->style.glass > 0) {
         emit_glass(w, x, y, n->rect.w * n->sx, n->rect.h * n->sy,
                    n->style.radius, n->style.glass_edge,
                    n->style.glass_strength, n->style.glass_dispersion,
-                   n->style.glass_tint, n->style.glass_rim, op);
+                   n->style.glass_tint, n->style.glass_rim, op,
+                   n->style.corner_style);
     }
     if (n->kind == 1 && n->text_len > 0 && glyph_scratch) {
         float maxw = n->rect.w;

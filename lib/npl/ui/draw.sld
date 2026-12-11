@@ -166,7 +166,7 @@
         (bv-set-f32-le! bv (+ off 56) 0.0)
         (dl-len-set! dl (+ off 60))))
 
-    ;; Encode 68-byte CMD_QUAD (4-byte op + 64-byte NplUiQuadWire).
+    ;; Encode 72-byte CMD_QUAD (4-byte op + 68-byte NplUiQuadWire).
     (define (draw-quad! dl x y w h fill-rgba
                         . opt)
       (let* ((r0 (if (pair? opt) (car opt) 0.0))
@@ -190,7 +190,7 @@
              (shadow-ox (if (pair? opt) (car opt) 0.0))
              (opt (if (pair? opt) (cdr opt) '()))
              (shadow-oy (if (pair? opt) (car opt) 0.0)))
-        (dl-ensure! dl 68)
+        (dl-ensure! dl 72)
         (let ((bv (dl-buf dl))
               (off (dl-len dl)))
           (bv-set-u32-le! bv off CMD-QUAD)
@@ -210,7 +210,8 @@
           (bv-set-f32-le! bv (+ off 56) shadow-blur)
           (bv-set-f32-le! bv (+ off 60) shadow-ox)
           (bv-set-f32-le! bv (+ off 64) shadow-oy)
-          (dl-len-set! dl (+ off 68)))))
+          (bv-set-u32-le! bv (+ off 68) 0) ; corner: canvas draws are circular
+          (dl-len-set! dl (+ off 72)))))
 
     ;; Encode 52-byte CMD_GLYPH (4-byte op + 48-byte NplUiGlyphWire).
     (define (draw-glyph! dl x y w h u0 v0 u1 v1 color-rgba is-color)

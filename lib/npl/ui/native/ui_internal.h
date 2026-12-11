@@ -153,6 +153,8 @@ typedef struct {
     float shadow_ox;
     float shadow_oy;
     float clip_x, clip_y, clip_w, clip_h; /* filled by GPU encoder from clip stack */
+    uint32_t corner;            /* 0 = circular arc, 1 = continuous/squircle */
+    uint32_t pad0, pad1, pad2;
 } NplUiQuadInstance;
 
 /* Wire payload for CMD_QUAD (64 bytes; clip rect comes from clip stack). */
@@ -167,6 +169,7 @@ typedef struct {
     float shadow_blur;
     float shadow_ox;
     float shadow_oy;
+    uint32_t corner;            /* 0 = circular arc, 1 = continuous/squircle */
 } NplUiQuadWire;
 
 /* Wire payload for CMD_GLYPH (48 bytes). */
@@ -188,7 +191,7 @@ typedef struct {
     float edge_width;   /* rim/refraction band width in logical px */
     float strength;     /* 0..1 refraction strength */
     float dispersion;   /* 0..1 chromatic dispersion */
-    float pad;
+    uint32_t corner;    /* 0 = circular arc, 1 = continuous/squircle */
 } NplUiGlassWire;
 
 /* Wire payload for CMD_MATERIAL (84 bytes; clip rect comes from clip stack). */
@@ -382,6 +385,7 @@ typedef struct {
     uint32_t glass_tint;
     uint32_t glass_rim;
     int32_t glass;
+    int32_t corner_style;       /* -1 = use the scene default, 0/1 explicit */
 } NplUiNodeStyle;
 
 typedef struct {
@@ -452,6 +456,7 @@ int npl_ui_scene_animate_spring(int32_t id, int32_t channel, float target,
 int npl_ui_scene_oscillate(int32_t id, int32_t channel, float base,
                            float amp, float freq, float phase);
 int npl_ui_scene_oscillate_stop(int32_t id, int32_t channel);
+void npl_ui_scene_set_corner_style(int32_t corner);
 int npl_ui_scene_tick(float dt);
 int npl_ui_scene_active_anims(void);
 int npl_ui_text_measure_count(void);

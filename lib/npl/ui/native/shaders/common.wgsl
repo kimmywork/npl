@@ -29,3 +29,24 @@ fn sd_rounded_box(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
   let q = abs(p) - half_size + vec2<f32>(clamped_r, clamped_r);
   return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - clamped_r;
 }
+
+/* Apple-style continuous corner (squircle).  Uses an n=4 superellipse for
+ * the corner lobe while keeping the straight edges of a rounded box.  The
+ * distance is approximate but stable enough for the 1px AA band. */
+fn sd_continuous_box(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
+  let r_pair = select(radii.xw, radii.yz, p.x > 0.0);
+  let r = select(r_pair.x, r_pair.y, p.y > 0.0);
+  let clamped_r = min(r, min(half_size.x, half_size.y));
+  let q = abs(p) - half_size + vec2<f32>(clamped_r, clamped_r);
+  let qp = max(q, vec2<f32>(0.0, 0.0));
+  let lobe = pow(pow(qp.x, 4.0) + pow(qp.y, 4.0), 0.25);
+  return min(max(q.x, q.y), 0.0) + lobe - clamped_r;
+}
+
+fn sd_box_style(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>,
+                continuous: bool) -> f32 {
+  if (continuous) {
+    return sd_continuous_box(p, half_size, radii);
+  }
+  return sd_rounded_box(p, half_size, radii);
+}

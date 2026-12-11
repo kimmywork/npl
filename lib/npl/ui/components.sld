@@ -26,7 +26,9 @@
           (let ((id (if (procedure? icon-id) (icon-id) icon-id)))
             (if (not (and (integer? id) (>= id 0) (< id 24)))
                 (error "ui-icon: invalid icon id" icon-id id))
-            (painter-icon! p 0 0 w h
+            ;; Use the declared size, not the node rect: a dynamically
+            ;; remounted icon can paint once before layout assigns w/h.
+            (painter-icon! p 0 0 size size
                            (if (procedure? color) (color) color)
                            id 2.0)))))
 

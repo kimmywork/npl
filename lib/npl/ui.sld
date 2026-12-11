@@ -7,7 +7,7 @@
           create-root on-cleanup dispose-owner!
           with-suspense with-error-boundary make-resource resource-value
           define-component mount-vnode ui-show ui-for
-          make-scene-root scene-layout! scene-paint!
+          make-scene-root scene-layout! scene-paint! scene-corner-style!
           dark-theme light-theme theme-token with-theme toggle-theme! set-theme!
           make-theme-from-seed extend-theme theme-contrast
           tw tw-token

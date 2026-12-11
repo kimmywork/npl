@@ -12,6 +12,84 @@
 
 (define seeds (vector #xEAB308FF #x1D4ED8FF #x10B981FF #xF43F5EFF #x8B5CF6FF))
 
+;; A WGSL material compiled once at startup.  The card falls back to a plain
+;; gradient if this machine's backend rejects the shader.
+(define material-src
+  "fn npl_material(in: MaterialIn) -> vec4<f32> {\n  let uv = in.uv;\n  let t = in.p0.x;\n  let a = 0.5 + 0.5 * sin(t + uv.x * 6.2831);\n  let b = 0.5 + 0.5 * sin(t * 1.3 + uv.y * 6.2831 + uv.x * 3.0);\n  let g = 0.5 + 0.5 * sin(t * 0.7 + (uv.x + uv.y) * 4.0);\n  return vec4<f32>(0.12 + 0.62 * a, 0.10 + 0.48 * b, 0.42 + 0.55 * g, 1.0);\n}\n")
+(define material-result (ui-shader-compile material-src))
+(define material-id (if (integer? material-result) material-result 0))
+
+(define (choice-chip label value sig)
+  (pressable
+    (lambda (_)
+      (signal-set! sig value)
+      'stop)
+    (lambda (hovered active focused)
+      `(box (padding (6 12)
+              radius ,(lambda () (theme-token 'radius-sm 6.0))
+              bg ,(lambda ()
+                    (cond ((eq? (signal-get sig) value)
+                           (theme-token 'accent))
+                          ((signal-get hovered)
+                           (theme-token 'surface-hover))
+                          (else (theme-token 'surface-alt))))
+              border-width 1.0
+              border-color ,(lambda ()
+                              (if (eq? (signal-get sig) value)
+                                  (theme-token 'accent)
+                                  (theme-token 'border)))
+              cursor pointer)
+         (text (font-size 12.0 weight 700
+                color ,(lambda ()
+                        (if (eq? (signal-get sig) value)
+                            #xFFFFFFFF
+                            (theme-token 'text-muted))))
+               ,label)))))
+
+(define (glass-demo)
+  `(box (position relative width 360 height 150 radius 22 clip #t
+         bg #x0B1220FF bg2 #x2A1240FF
+         border-width 1.0
+         border-color #xFFFFFF22)
+     (box (position absolute x -10 y -20 width 220 height 160 radius 90
+           bg #xFF3B6BFF bg2 #x7A5CFFFF))
+     (box (position absolute x 170 y -40 width 220 height 180 radius 100
+           bg #x22D3EEFF bg2 #x0EA5E9FF))
+     (box (position absolute x 120 y 70 width 250 height 170 radius 100
+           bg #xF59E0BFF bg2 #xEC4899FF))
+     (box (position absolute x 20 y 22 width 250 height 106 radius 28
+           direction column justify center gap 5 padding 18
+           glass #t
+           glass-strength 1.0
+           glass-edge 26.0
+           glass-dispersion 0.6
+           glass-tint #xFFFFFF1C
+           glass-rim #xCCFFFFFF)
+       (text (font-size 17.0 weight 800 color #xFFFFFFFF) "Liquid Glass")
+       (text (font-size 12.0 color #xD9E6FFFF)
+             "Kawase backdrop · refraction · rim"))))
+
+(define (material-demo)
+  (if (> material-id 0)
+      (canvas 300 150
+        (lambda (p w h)
+          (painter-shader! p material-id 0 0 w h
+                           (list 1.7 0.0 0.0 0.0)
+                           (list 0.0 0.0 0.0 0.0)
+                           (list 0.0 0.0 0.0 0.0)
+                           (list 0.0 0.0 0.0 0.0))
+          (painter-text! p "WGSL material" 14.0 16.0 16.0 #xFFFFFFFF 240.0)
+          (painter-text! p "compiled at runtime · live params"
+                         14.0 40.0 11.0 #xE6F0FFFF 260.0))
+        'radius 22.0 'clip #t)
+      (canvas 300 150
+        (lambda (p w h)
+          (painter-quad! p 0 0 w h #x7C3AEDFF 22.0)
+          (painter-text! p "Material unavailable" 14.0 16.0 14.0
+                         #xFFFFFFFF 260.0))
+        'radius 22.0 'clip #t)))
+
+
 (define (card title . children)
   `(box (direction column gap 10 padding 14
          radius ,(lambda () (theme-token 'radius-lg 14.0))
@@ -43,6 +121,7 @@
          (mode-sig (make-signal 'dark))
          (radius-sig (make-signal 1.0))
          (density-sig (make-signal 1.0))
+         (corner-sig (make-signal 'circular))
          (checked (make-signal #t))
          (enabled (make-signal #t))
          (volume (make-signal 0.4))
@@ -75,7 +154,8 @@
                                      (vector-ref seeds (signal-get accent-idx)) 16)
                                    " · " (symbol->string (signal-get mode-sig))
                                    " · radius ×" (number->string (signal-get radius-sig))
-                                   " · density ×" (number->string (signal-get density-sig))))))
+                                   " · density ×" (number->string (signal-get density-sig))
+                                   " · corners " (symbol->string (signal-get corner-sig))))))
          ,(ui-button (lambda () (if (eq? (signal-get mode-sig) 'dark)
                                     "Light mode" "Dark mode"))
                      (lambda (_)
@@ -84,30 +164,38 @@
                                         'light 'dark)))
                      'secondary))
 
-       (box (direction row gap 18 align center flex-wrap padding 10 flex-shrink 0
+       (box (direction column gap 12 padding 12 flex-shrink 0
               radius ,(lambda () (theme-token 'radius-md 8.0))
               bg ,(lambda () (theme-token 'surface-alt))
               border-width 1.0
               border-color ,(lambda () (theme-token 'border)))
-         (text (font-size 12.0 weight 700
-                color ,(lambda () (theme-token 'text-muted))) "ACCENT")
-         ,@(map (lambda (i)
-                  `(box (width 32 height 32 radius 8
-                         bg ,(vector-ref seeds i)
-                         border-width 2
-                         border-color ,(lambda ()
-                                         (if (= i (signal-get accent-idx))
-                                             #xFFFFFFFF 0))
-                         on-click ,(lambda (_)
-                                     (signal-set! accent-idx i)
-                                     'stop))))
-                (list 0 1 2 3 4))
-         (text (font-size 12.0 weight 700
-                color ,(lambda () (theme-token 'text-muted))) "RADIUS")
-         ,(ui-slider radius-sig 0.5 2.0 100.0)
-         (text (font-size 12.0 weight 700
-                color ,(lambda () (theme-token 'text-muted))) "DENSITY")
-         ,(ui-slider density-sig 0.85 1.2 100.0))
+         (box (direction row gap 16 align center flex-wrap)
+           (text (font-size 12.0 weight 700
+                  color ,(lambda () (theme-token 'text-muted))) "ACCENT")
+           ,@(map (lambda (i)
+                    `(box (width 32 height 32 radius 8
+                           bg ,(vector-ref seeds i)
+                           border-width 2
+                           border-color ,(lambda ()
+                                           (if (= i (signal-get accent-idx))
+                                               #xFFFFFFFF 0))
+                           on-click ,(lambda (_)
+                                       (signal-set! accent-idx i)
+                                       'stop))))
+                  (list 0 1 2 3 4))
+           (box (width 1 height 24 bg ,(lambda () (theme-token 'border))))
+           (text (font-size 12.0 weight 700
+                  color ,(lambda () (theme-token 'text-muted))) "RADIUS")
+           ,(ui-slider radius-sig 0.5 2.0 190.0))
+         (box (direction row gap 16 align center flex-wrap)
+           (text (font-size 12.0 weight 700
+                  color ,(lambda () (theme-token 'text-muted))) "DENSITY")
+           ,(ui-slider density-sig 0.85 1.2 190.0)
+           (box (width 1 height 24 bg ,(lambda () (theme-token 'border))))
+           (text (font-size 12.0 weight 700
+                  color ,(lambda () (theme-token 'text-muted))) "CORNERS")
+           ,(choice-chip "Circular" 'circular corner-sig)
+           ,(choice-chip "Continuous" 'continuous corner-sig)))
 
        (box (direction row gap 14 align start flex-shrink 0)
          (box (flex 1 direction column gap 14)
@@ -164,6 +252,12 @@
               (ui-data-table columns rows-sig 190.0))))
 
        (box (direction row gap 14 flex-shrink 0)
+         ,(card "Surfaces"
+            `(box (direction row gap 14 align start)
+               ,(glass-demo)
+               ,(material-demo))))
+
+       (box (direction row gap 14 flex-shrink 0)
          ,(card "Menu"
             (ui-menu
                (list (cons "New file" (cons "cmd+n" (lambda (_) #f)))
@@ -203,7 +297,8 @@
             'accent (vector-ref seeds (signal-get accent-idx))
             'radius-scale (signal-get radius-sig)
             'density (signal-get density-sig)
-            'surface-material 'solid))))
+            'surface-material 'solid))
+        (scene-corner-style! (signal-get corner-sig))))
 
     `(box (flex 1 bg ,(lambda () (theme-token 'bg)))
        ,(scroll-view '(flex 1 direction column clip #t)
