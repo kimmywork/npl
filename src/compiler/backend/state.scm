@@ -42,6 +42,9 @@
 (define HAS-INIT (cell 0))
 ; set! targets of the top-level form being emitted; see collect-assigned.
 (define ASSIGNED-NAMES (cell ()))
+; Names referenced inside any nested lambda of the current C function;
+; assigned locals not in this set use a QBE stack slot instead of a heap cell.
+(define CAPTURED-NAMES (cell ()))
 ; data-segment global slots registered as GC roots at program start
 (define GLOBAL-ROOTS (cell ()))
 ; primitives referenced as values; their closure wrappers are emitted once
@@ -97,10 +100,10 @@
 ; QBE symbol of a top-level procedure. The prefix keeps program names off C
 ; symbols (main, which nplc generates, and libc's free, read, ...); sanitize
 ; escapes every _, so no sanitized name starts with _npl_.
-(define (function-symbol nm) (string-append "_npl_fn_" (sanitize nm 0 "")))
+(define (function-symbol nm) (string-append "_npl_fn_" (mangle-backend-ident nm)))
 ; Its direct entry (frontend/direct-calls.scm), when it is direct-safe.
 (define (direct-function-symbol nm)
-  (string-append "_npl_dfn_" (sanitize nm 0 "")))
+  (string-append "_npl_dfn_" (mangle-backend-ident nm)))
 
 ; registry stores the BARE symbol; callers prepend '$' themselves
 (define (register-func nm arity)

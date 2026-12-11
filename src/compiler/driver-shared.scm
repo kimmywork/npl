@@ -162,3 +162,26 @@
                     (driver-windows-package-dll config entry (car rest))
                     destination-dir)
                   (loop (cdr rest)))))))))
+
+(define (driver-use-embedded-qbe? config)
+  (if (driver-get config DRIVER-QBE)
+      #f
+      (if (get-environment-variable "NPL_QBE")
+          #f
+          (let ((ext (get-environment-variable "NPL_QBE_EXTERNAL")))
+            (if ext (not (string=? ext "1")) #t)))))
+
+(define (driver-assemble config ssa assembly)
+  (let ((embedded (if (driver-use-embedded-qbe? config)
+                      (npl_qbe_compile_ssa ssa assembly)
+                      -1)))
+    (if (= embedded 0)
+        0
+        (if (= embedded -1)
+            (let ((status
+                    (run-process
+                      (cons (driver-qbe config)
+                        (cons "-o" (cons assembly (cons ssa ()))))
+                      #f)))
+              (if (= status 0) 0 (driver-stage-failure "qbe" status)))
+            (driver-stage-failure "qbe" embedded)))))

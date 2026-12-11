@@ -43,7 +43,7 @@ void npl_sched_lock_leave(void)
 
 static NplVal boxed(void *header)
 {
-    return (NplVal)(uintptr_t)header | TAG_PTR;
+    return (NplVal)(uintptr_t)header | TAG_BOXED;
 }
 
 NplVal npl_boxed_thread(void *header) { return boxed(header); }
@@ -106,7 +106,7 @@ int npl_thread_timeout(NplVal timeout, struct timespec *deadline,
     }
     *has_deadline = 1;
     /* Absolute time objects are not real numbers; check them first. */
-    if (npl_is_ptr(timeout) && npl_header(timeout)->tag == BOX_TIME) {
+    if (npl_is_boxed(timeout) && npl_header(timeout)->tag == BOX_TIME) {
         deadline_from(((NplTime *)npl_header(timeout))->seconds, deadline);
         return 1;
     }
@@ -216,7 +216,7 @@ NplVal npl_thread_exception(int kind, NplVal reason)
 
 static int tagged(NplVal value, uint32_t tag)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == tag;
+    return npl_is_boxed(value) && npl_header(value)->tag == tag;
 }
 
 static void require(NplVal value, uint32_t tag, const char *who)
@@ -325,7 +325,7 @@ NplVal npl_current_time(void) { return npl_thread_time(monotonic_seconds()); }
 NplVal npl_current_exception_handler(void)
 {
     NplVal chain = npl_current_handler();
-    if (!npl_is_ptr(chain) || npl_header(chain)->tag != BOX_HANDLER_FRAME)
+    if (!npl_is_boxed(chain) || npl_header(chain)->tag != BOX_HANDLER_FRAME)
         return npl_unspecified();
     return ((NplHandlerFrame *)npl_header(chain))->procedure;
 }
@@ -409,7 +409,7 @@ void npl_sched_abandon_mutexes(NplThread *thread)
 {
     NplVal self = boxed(thread);
     for (NplVal rest = thread->owned_mutexes;
-         npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
+         npl_is_pair(rest);
          rest = npl_pair_ptr(rest)->cdr) {
         NplVal mutex_value = npl_pair_ptr(rest)->car;
         if (!tagged(mutex_value, BOX_MUTEX)) continue;

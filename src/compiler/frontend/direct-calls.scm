@@ -268,7 +268,7 @@
     (if callee callee (direct-first-unsafe (direct-tails entry)))))
 
 (define (direct-callee-reason callee)
-  (if (direct-prefix? "_npl_lib_" (direct-name callee))
+  (if (mangle-library-symbol? (direct-name callee))
       "library-call"
       "calls-unsafe"))
 
@@ -377,10 +377,10 @@
 ; conversion.
 (define (direct-calls-analyze! forms)
   (cell-set! DIRECT-FUNCTIONS (direct-function-entries forms))
-  (cell-set! DIRECT-TABLE
-    (direct-fill-table!
-      (list->vector (direct-empty-buckets DIRECT-BUCKET-COUNT ()))
-      (cell-get DIRECT-FUNCTIONS)))
+  (let ((table (list->vector (direct-empty-buckets DIRECT-BUCKET-COUNT ()))))
+    (direct-fill-table! table (nplm-direct-entries (cell-get NPLM-EXTERNAL-EXPORTS)))
+    (direct-fill-table! table (cell-get DIRECT-FUNCTIONS))
+    (cell-set! DIRECT-TABLE table))
   (direct-walk-functions forms)
   (direct-settle (cell-get DIRECT-FUNCTIONS))
   (if (get-environment-variable "NPL_DIRECT_REPORT")

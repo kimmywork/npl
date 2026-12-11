@@ -25,6 +25,7 @@ int npl_raise_from_primitive(NplVal object)
     NplTailContext *context = CTX->tail_context;
     if (!context || npl_is_nil(npl_current_handler())) return 0;
     npl_gc_restore_root_count_internal(context->root_count);
+    npl_handle_restore_count_internal(context->handle_count);
     (void)npl_gc_swap_stack_bottom(context->stack_bottom);
     CTX->escape_depth = context->escape_depth;
     CTX->tail_context = context;
@@ -36,8 +37,11 @@ static void mark_context_tails(NplThreadContext *owner, void *data)
 {
     (void)data;
     if (!owner->attached) return;
+    npl_gc_mark_candidate_internal(owner->fiber_resume_val);
+    npl_gc_mark_candidate_internal(owner->fiber_restored_cap);
     for (NplTailContext *context = owner->tail_context; context;
          context = context->previous) {
+        npl_gc_mark_candidate_internal(context->fiber_arguments);
         npl_gc_mark_candidate_internal(context->environment);
         npl_gc_mark_candidate_internal(context->saved_segment);
     }
@@ -55,6 +59,21 @@ void npl_control_mark_roots(void)
     npl_thread_foreach(mark_context_tails, NULL);
 }
 
+/* A copied fiber frame can retain argv even after its trampoline returns.
+ * Each dispatch owns a managed vector so later shots can reuse those exact
+ * addresses and values. Ordinary trampolines reuse their malloc buffer. */
+static void set_fiber_arguments(NplTailContext *context, int64_t argc, NplVal *argv)
+{
+    /* Native callers may pass malloc-backed argv. Protect its contents over
+     * the vector allocation, including exact roots updated by a minor GC. */
+    int roots = npl_gc_root_count_internal();
+    for (int64_t i = 0; i < argc; i++) npl_gc_root(&argv[i]);
+    context->fiber_arguments = argc ? npl_make_vector(argc, argv) : npl_nil();
+    context->arguments = argc
+        ? ((NplVector *)npl_header(context->fiber_arguments))->data : NULL;
+    npl_gc_restore_root_count_internal(roots);
+}
+
 void npl_tail_request(NplGenericFunction function, NplVal environment,
                       int64_t argc, NplVal *argv)
 {
@@ -68,26 +87,33 @@ void npl_tail_request(NplGenericFunction function, NplVal environment,
         exit(1);
     }
 
-    if ((uint64_t)argc > CTX->tail_context->argument_capacity) {
-        size_t capacity = CTX->tail_context->argument_capacity;
-        if (capacity == 0) capacity = 8;
-        while (capacity < (uint64_t)argc) {
-            if (capacity > SIZE_MAX / 2) npl_runtime_oom_internal();
-            capacity *= 2;
+    NplTailContext *context = CTX->tail_context;
+    if (context->fiber_arguments) {
+        npl_gc_root(&environment);
+        set_fiber_arguments(context, argc, argv);
+        npl_gc_unroot(&environment);
+    } else {
+        if ((uint64_t)argc > context->argument_capacity) {
+            size_t capacity = context->argument_capacity;
+            if (capacity == 0) capacity = 8;
+            while (capacity < (uint64_t)argc) {
+                if (capacity > SIZE_MAX / 2) npl_runtime_oom_internal();
+                capacity *= 2;
+            }
+            NplVal *arguments = (NplVal *)realloc(
+                context->arguments, capacity * sizeof(NplVal));
+            if (!arguments) npl_runtime_oom_internal();
+            context->arguments = arguments;
+            context->argument_capacity = capacity;
+            CTX->tail_buffers->arguments = arguments;
         }
-        NplVal *arguments = (NplVal *)realloc(
-            CTX->tail_context->arguments, capacity * sizeof(NplVal));
-        if (!arguments) npl_runtime_oom_internal();
-        CTX->tail_context->arguments = arguments;
-        CTX->tail_context->argument_capacity = capacity;
-        CTX->tail_buffers->arguments = arguments;
+        for (int64_t i = 0; i < argc; i++)
+            context->arguments[i] = argv[i];
+        CTX->tail_buffers->argc = argc;
     }
-    for (int64_t i = 0; i < argc; i++)
-        CTX->tail_context->arguments[i] = argv[i];
     CTX->tail_context->function = function;
     CTX->tail_context->environment = environment;
     CTX->tail_context->argc = argc;
-    CTX->tail_buffers->argc = argc;
     CTX->tail_context->pending = 1;
 }
 
@@ -104,7 +130,7 @@ void npl_apply_tail(int64_t argc, NplVal *argv)
     int64_t fixed = argc - 3;
     int64_t spread = 0;
     for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest)) {
-        if (!npl_is_ptr(rest) || npl_header(rest)->tag != BOX_PAIR)
+        if (!npl_is_pair(rest))
             npl_primitive_error("apply", "expected a proper list", list);
         if ((spread & 1023) == 1023) npl_safepoint_poll();
         if (spread >= (int64_t)UINT32_MAX - fixed - 1)
@@ -151,7 +177,7 @@ static void report_closure_arity(const char *who, const NplClosure *closure,
 
 static int segment_frame_same(NplVal left, NplVal right)
 {
-    if (!npl_is_ptr(left) || !npl_is_ptr(right)) return 0;
+    if (!npl_is_boxed(left) || !npl_is_boxed(right)) return 0;
     if (npl_header(left)->tag != BOX_CONTINUATION_SEGMENT ||
         npl_header(right)->tag != BOX_CONTINUATION_SEGMENT)
         return 0;
@@ -179,7 +205,7 @@ static NplVal adopt_current_frame(NplVal incoming)
  * created before the current mark scope (it is an ancestor of the
  * current frame). Entering the callee inside the same dynamic extent
  * must not discard the marked copy of the nearer frame. */
-    if (npl_is_ptr(incoming) && npl_is_ptr(CTX->current_segment) &&
+    if (npl_is_boxed(incoming) && npl_is_boxed(CTX->current_segment) &&
         npl_header(incoming)->tag == BOX_CONTINUATION_SEGMENT &&
         npl_header(CTX->current_segment)->tag == BOX_CONTINUATION_SEGMENT) {
         /* Only a shallower segment can be a strict ancestor. In particular,
@@ -196,23 +222,23 @@ static NplVal adopt_current_frame(NplVal incoming)
 
 void npl_tail_request_closure(NplVal value, int64_t argc, NplVal *argv)
 {
-    while (npl_is_ptr(value) &&
+    while (npl_is_boxed(value) &&
            npl_header(value)->tag == BOX_CONTINUATION)
         value = ((NplContinuation *)npl_header(value))->procedure;
-    if (npl_is_ptr(value) &&
+    if (npl_is_boxed(value) &&
         npl_header(value)->tag == BOX_CONTINUATION_SEGMENT) {
         NplContinuationSegment *segment =
             (NplContinuationSegment *)npl_header(value);
         CTX->current_segment = segment->parent;
         value = segment->closure;
-    } else if (argc > 0 && npl_is_ptr(argv[argc - 1]) &&
+    } else if (argc > 0 && npl_is_boxed(argv[argc - 1]) &&
                npl_header(argv[argc - 1])->tag ==
                    BOX_CONTINUATION_SEGMENT) {
         /* A procedure call's trailing continuation establishes the frame
  * that a capture inside the callee belongs to. */
         CTX->current_segment = adopt_current_frame(argv[argc - 1]);
     }
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_PROMISE) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_PROMISE) {
         if (argc != 1) {
             fprintf(stderr, "force: expected zero arguments\n");
             exit(1);
@@ -220,11 +246,11 @@ void npl_tail_request_closure(NplVal value, int64_t argc, NplVal *argv)
         npl_force(value, argv[0]);
         return;
     }
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_PARAMETER) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_PARAMETER) {
         npl_parameter_dispatch(value, argc, argv);
         return;
     }
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE)
         npl_primitive_error("application", "not a procedure", value);
     NplClosure *closure = (NplClosure *)npl_header(value);
     if (!closure_accepts_arity(closure, argc))
@@ -232,8 +258,8 @@ void npl_tail_request_closure(NplVal value, int64_t argc, NplVal *argv)
     npl_tail_request(closure->function, closure->environment, argc, argv);
 }
 
-NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
-                      int64_t argc, NplVal *argv)
+static NplVal run_trampoline(NplGenericFunction function, NplVal environment,
+                             int64_t argc, NplVal *argv, int owns_argv)
 {
     /* The stack scan must reach every compiled frame, including the caller
  * of a nested trampoline (npl_call_sync), whose temporaries may be live
@@ -259,20 +285,33 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
                 (long long)argc);
         exit(1);
     }
-    if (argc > 0) {
-        context.arguments = (NplVal *)malloc((size_t)argc * sizeof(NplVal));
-        if (!context.arguments) npl_runtime_oom_internal();
-        context.argument_capacity = (size_t)argc;
-        for (int64_t i = 0; i < argc; i++) context.arguments[i] = argv[i];
+    context.fiber_arguments = 0;
+    if (CTX->current_fiber) {
+        npl_gc_root(&context.environment);
+        set_fiber_arguments(&context, argc, argv);
+        npl_gc_unroot(&context.environment);
+        environment = context.environment;
+        if (owns_argv) free(argv);
+    } else {
+        if (owns_argv) {
+            context.arguments = argv;
+            context.argument_capacity = (size_t)argc;
+        } else if (argc > 0) {
+            context.arguments = (NplVal *)malloc((size_t)argc * sizeof(NplVal));
+            if (!context.arguments) npl_runtime_oom_internal();
+            context.argument_capacity = (size_t)argc;
+            for (int64_t i = 0; i < argc; i++) context.arguments[i] = argv[i];
+        }
+        NplTailBuffer *buffer = (NplTailBuffer *)malloc(sizeof(*buffer));
+        if (!buffer) npl_runtime_oom_internal();
+        buffer->previous = CTX->tail_buffers;
+        buffer->arguments = context.arguments;
+        buffer->argc = argc;
+        CTX->tail_buffers = buffer;
     }
-    NplTailBuffer *buffer = (NplTailBuffer *)malloc(sizeof(*buffer));
-    if (!buffer) npl_runtime_oom_internal();
-    buffer->previous = CTX->tail_buffers;
-    buffer->arguments = context.arguments;
-    buffer->argc = argc;
-    CTX->tail_buffers = buffer;
     CTX->tail_context = &context;
     context.root_count = npl_gc_root_count_internal();
+    context.handle_count = npl_handle_count_internal();
     context.stack_bottom = stack_bottom;
     context.escape_depth = CTX->escape_depth;
     context.stack_limit = NPL_STACK_LIMIT_GET();
@@ -289,6 +328,7 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
         npl_gc_restore_root_count_internal(context.root_count);
+        npl_handle_restore_count_internal(context.handle_count);
         NPL_STACK_LIMIT_SET(context.stack_limit);
         CTX->current_segment = context.saved_segment;
         function = context.function;
@@ -310,17 +350,25 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
     }
 
     (void)npl_gc_swap_stack_bottom(saved_stack_bottom);
-    NplTailBuffer *active_buffer = CTX->tail_buffers;
-    if (!active_buffer || active_buffer->arguments != context.arguments) {
-        fprintf(stderr, "npl_trampoline: tail buffer stack corrupted\n");
-        exit(1);
+    if (!context.fiber_arguments) {
+        NplTailBuffer *active_buffer = CTX->tail_buffers;
+        if (!active_buffer || active_buffer->arguments != context.arguments) {
+            fprintf(stderr, "npl_trampoline: tail buffer stack corrupted\n");
+            exit(1);
+        }
+        CTX->tail_buffers = active_buffer->previous;
+        free(active_buffer->arguments);
+        free(active_buffer);
     }
-    CTX->tail_buffers = active_buffer->previous;
-    free(active_buffer->arguments);
-    free(active_buffer);
     CTX->tail_context = context.previous;
     CTX->current_segment = context.saved_segment;
     return result;
+}
+
+NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
+                      int64_t argc, NplVal *argv)
+{
+    return run_trampoline(function, environment, argc, argv, 0);
 }
 
 /* A cancellation / uncaught-exception longjmp to thread_entry skips the
@@ -340,25 +388,25 @@ void npl_trampoline_release_abandoned(void)
 
 NplVal npl_apply(NplVal value, int64_t argc, NplVal *argv)
 {
-    while (npl_is_ptr(value) &&
+    while (npl_is_boxed(value) &&
            npl_header(value)->tag == BOX_CONTINUATION)
         value = ((NplContinuation *)npl_header(value))->procedure;
-    if (npl_is_ptr(value) &&
+    if (npl_is_boxed(value) &&
         npl_header(value)->tag == BOX_CONTINUATION_SEGMENT) {
         NplContinuationSegment *segment =
             (NplContinuationSegment *)npl_header(value);
         CTX->current_segment = segment->parent;
         value = segment->closure;
-    } else if (argc > 0 && npl_is_ptr(argv[argc - 1]) &&
+    } else if (argc > 0 && npl_is_boxed(argv[argc - 1]) &&
                npl_header(argv[argc - 1])->tag ==
                    BOX_CONTINUATION_SEGMENT) {
         CTX->current_segment = adopt_current_frame(argv[argc - 1]);
     }
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_PARAMETER) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_PARAMETER) {
         npl_parameter_dispatch(value, argc, argv);
         return npl_nil();
     }
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_CLOSURE)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE)
         npl_primitive_error("application", "not a procedure", value);
     NplClosure *closure = (NplClosure *)npl_header(value);
     if (!closure_accepts_arity(closure, argc))
@@ -379,7 +427,7 @@ static NplVal sync_apply_entry(NplVal procedure, int64_t argc, NplVal *argv)
  * equality and hash procedures (hashtable.c). */
 NplVal npl_apply_sync(NplVal value, int64_t argc, NplVal *argv)
 {
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_CLOSURE) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_CLOSURE) {
         NplClosure *closure = (NplClosure *)npl_header(value);
         if (!closure_accepts_arity(closure, argc + 1))
             report_closure_arity("npl_apply_sync", closure, argc + 1);
@@ -387,7 +435,7 @@ NplVal npl_apply_sync(NplVal value, int64_t argc, NplVal *argv)
                              argc, argv);
     }
     if (npl_is_false(npl_procedure_p(value)) &&
-        (!npl_is_ptr(value) ||
+        (!npl_is_boxed(value) ||
          npl_header(value)->tag != BOX_CONTINUATION_SEGMENT))
         npl_primitive_error("application", "not a procedure", value);
     return npl_call_sync(sync_apply_entry, value, argc, argv);
@@ -438,6 +486,7 @@ NplVal npl_call_cc(NplVal procedure)
     int saved_shared = npl_shared_depth();
     int saved_cleanup = npl_cleanup_depth();
     size_t saved_roots = npl_gc_root_count_internal();
+    int saved_handles = npl_handle_count_internal();
 
     NplVal result;
     if (setjmp(frame->jump) == 0) {
@@ -450,6 +499,7 @@ NplVal npl_call_cc(NplVal procedure)
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
         npl_gc_restore_root_count_internal(saved_roots);
+        npl_handle_restore_count_internal(saved_handles);
         result = frame->value;
         NPL_STACK_LIMIT_SET(frame->saved_stack_limit);
     }
@@ -534,6 +584,7 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     frame.saved_tail_buffers = CTX->tail_buffers;
     frame.saved_escape_depth = CTX->escape_depth;
     frame.saved_root_count = npl_gc_root_count_internal();
+    frame.saved_handle_count = npl_handle_count_internal();
     frame.saved_stack_bottom = npl_gc_stack_bottom_internal();
     frame.saved_segment = CTX->current_segment;
 
@@ -553,10 +604,9 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     int saved_shared = npl_shared_depth();
     int saved_cleanup = npl_cleanup_depth();
     if (setjmp(frame.jump) == 0) {
-        NplVal result = npl_trampoline(function, environment, argc + 1,
-                                       arguments);
+        NplVal result = run_trampoline(function, environment, argc + 1,
+                                       arguments, 1);
         CTX->sync_frame = frame.previous;
-        free(arguments);
         npl_handler_pop(handler);
         return result;
     }
@@ -566,11 +616,11 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     npl_cleanup_release_to(saved_cleanup);
     npl_shared_release_to(saved_shared);
     CTX->sync_frame = frame.previous;
-    free(arguments);
     CTX->tail_context = frame.saved_tail_context;
     CTX->escape_depth = frame.saved_escape_depth;
     CTX->current_segment = frame.saved_segment;
     npl_gc_restore_root_count_internal(frame.saved_root_count);
+    npl_handle_restore_count_internal(frame.saved_handle_count);
     (void)npl_gc_swap_stack_bottom(frame.saved_stack_bottom);
     NplVal raised = frame.raised;
     if (!npl_raise_from_primitive(raised)) {

@@ -9,7 +9,7 @@
 
 int npl_is_complex(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_COMPLEX;
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_COMPLEX;
 }
 
 /* Canonical rectangular form: an exact-zero imaginary part denotes a real
@@ -34,7 +34,7 @@ NplVal npl_complex_make(NplVal real, NplVal imag)
     complex->imag = imag;
     npl_gc_unroot(&imag);
     npl_gc_unroot(&real);
-    return (NplVal)(uintptr_t)complex | TAG_PTR;
+    return (NplVal)(uintptr_t)complex | TAG_BOXED;
 }
 
 NplVal npl_complex_p(NplVal value)

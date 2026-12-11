@@ -54,7 +54,7 @@ static void atomic_unlock(void)
 
 static int tagged(NplVal value, uint32_t tag)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == tag;
+    return npl_is_boxed(value) && npl_header(value)->tag == tag;
 }
 
 static void require(NplVal value, uint32_t tag, const char *who)
@@ -235,7 +235,7 @@ NplVal npl_atomic_flag_make(void)
     flag->header.tag = BOX_ATOMIC_FLAG;
     flag->header.flags = 0;
     flag->value = 0;
-    return (NplVal)(uintptr_t)flag | TAG_PTR;
+    return (NplVal)(uintptr_t)flag | TAG_BOXED;
 }
 
 NplVal npl_atomic_flag_p(NplVal value)
@@ -281,7 +281,7 @@ NplVal npl_atomic_box_make(NplVal value)
     box->header.tag = BOX_ATOMIC_BOX;
     box->header.flags = 0;
     box->value = value;
-    return (NplVal)(uintptr_t)box | TAG_PTR;
+    return (NplVal)(uintptr_t)box | TAG_BOXED;
 }
 
 NplVal npl_atomic_box_p(NplVal value)
@@ -367,7 +367,7 @@ NplVal npl_atomic_fxbox_make(NplVal value)
     box->header.tag = BOX_ATOMIC_FXBOX;
     box->header.flags = 0;
     box->value = initial;
-    return (NplVal)(uintptr_t)box | TAG_PTR;
+    return (NplVal)(uintptr_t)box | TAG_BOXED;
 }
 
 NplVal npl_atomic_fxbox_p(NplVal value)
@@ -551,7 +551,7 @@ NplVal npl_atomic_pair_make(NplVal first, NplVal second)
     pair->header.flags = 0;
     pair->first = first;
     pair->second = second;
-    return (NplVal)(uintptr_t)pair | TAG_PTR;
+    return (NplVal)(uintptr_t)pair | TAG_BOXED;
 }
 
 NplVal npl_atomic_pair_p(NplVal value)

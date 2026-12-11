@@ -65,6 +65,9 @@
           (begin
             (if (not (datum-symbol? (car identifiers)))
                 (fatal "definition name must be an identifier"))
+            (if (mangle-library-symbol? (datum-symbol-name (car identifiers)))
+                (fatal (string-append "reserved identifier prefix npl__M: "
+                                      (datum-symbol-name (car identifiers)))))
             (checked-identifiers-into (cdr identifiers)
                                       (cons (car identifiers) acc))))))
 

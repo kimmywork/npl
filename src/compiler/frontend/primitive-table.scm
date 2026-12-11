@@ -175,6 +175,8 @@
     ("npl_current_second" fixed 0 0)
     ("npl_platform_feature" fixed 1 0)
     ("npl_platform_features" fixed 0 0)
+    ("npl_qbe_compile_ssa" fixed 2 0)
+    ("npl_debug_backtrace" fixed 0 0)
     ("npl_platform_triple" fixed 0 0)
     ("open-input-file" fixed 1 0)
     ("npl_try_open_file" fixed 2 0)

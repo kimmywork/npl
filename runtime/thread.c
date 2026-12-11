@@ -118,6 +118,7 @@ static NplThreadContext *attach_context(uintptr_t stack_bottom)
     /* Publish the TLS pointer before registering roots: npl_gc_root resolves
  * the current context through it. */
     npl_tls_current_context = context;
+    NPL_EXEC_CTX_SET((uintptr_t)context);
     npl_stack_init_internal(stack_bottom);
     npl_gc_root(&context->current_wind);
     npl_gc_root(&context->current_handler);
@@ -249,6 +250,7 @@ void npl_thread_detach(void)
     context->tail_context = NULL;
     context->sync_frame = NULL;
     context->read_recovery = NULL;
+    npl_handle_free_thread_blocks_internal(context);
     free(context->roots);
     context->roots = NULL;
     context->root_count = 0;
@@ -258,6 +260,7 @@ void npl_thread_detach(void)
     context->held_locks = NULL;
     context->held_locks_capacity = 0;
     npl_tls_current_context = NULL;
+    NPL_EXEC_CTX_SET(0);
     free(context);
 }
 
@@ -313,6 +316,7 @@ uintptr_t npl_gc_stack_bottom_internal(void)
 uintptr_t npl_gc_stack_high_internal(void)
 {
     NplThreadContext *context = CTX;
+    if (context->fiber_stack_top) return context->fiber_stack_top;
     if (context->stack_os_top > context->stack_bottom)
         return context->stack_os_top;
     return context->stack_bottom;
@@ -382,6 +386,26 @@ void npl_gc_root(NplVal *root)
         context->root_capacity = capacity;
     }
     context->roots[context->root_count++] = root;
+}
+
+void npl_gc_register_roots_slice(NplVal *const *roots, int64_t count)
+{
+    if (!roots || count <= 0) return;
+    NplThreadContext *context = CTX;
+    int64_t needed = (int64_t)context->root_count + count;
+    if (needed > (int64_t)context->root_capacity) {
+        int64_t capacity = context->root_capacity ? (int64_t)context->root_capacity
+                                                  : NPL_ROOTS_INITIAL;
+        while (capacity < needed) capacity *= 2;
+        NplVal **grown = (NplVal **)realloc(
+            context->roots, (size_t)capacity * sizeof(NplVal *));
+        if (!grown) npl_runtime_oom_internal();
+        context->roots = grown;
+        context->root_capacity = (int)capacity;
+    }
+    for (int64_t i = 0; i < count; i++) {
+        context->roots[context->root_count++] = roots[i];
+    }
 }
 
 /* Primitive-error unwinding (trampoline.c) drops roots registered by the C

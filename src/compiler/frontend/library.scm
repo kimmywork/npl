@@ -5,7 +5,9 @@
 (define LIBRARY-STANDARD-INDEX (cell ()))
 (define LIBRARY-REGISTRY (cell ()))
 (define LIBRARY-OUTPUT (cell ()))
-(define LIBRARY-NEXT-ID (cell 0))
+(define LIBRARY-STRICT-R7RS (cell #f))
+(define (library-set-strict-r7rs! flag)
+  (cell-set! LIBRARY-STRICT-R7RS (if flag #t #f)))
 
 ; Entry: (key form base state exports info); info is set by library-load
 ; (library-record-load!, library-definitions.scm).
@@ -475,7 +477,7 @@
 
 (define (library-payload-origin payload entries)
   (if (null? entries)
-      (if (library-payload-has-prefix? payload "_npl_lib_")
+      (if (mangle-library-symbol? payload)
           "a library"
           "(npl internal primitive)")
       (let ((info (cell-get (library-entry-info (car entries)))))
@@ -512,43 +514,45 @@
   (let ((identifier (datum-symbol (library-binding-name binding))))
     (if (= (library-binding-kind binding) 1)
         (let ((existing
-                (lookup-value-binding identifier (car bundle))))
-          (if (> (string-length existing) 0)
-              (if (not (string=? existing
-                         (library-binding-payload binding)))
-                  (fatal (library-conflict-message
-                           (library-binding-name binding) existing
-                           (library-binding-payload binding)))))
-          (if (> (string-length existing) 0)
-              bundle
-              (cons
-                (add-value-binding identifier
-                  (library-binding-payload binding) (car bundle))
-                (cdr bundle))))
+                (lookup-value-binding identifier (car bundle)))
+              (incoming (library-binding-payload binding)))
+          (cond
+            ((= (string-length existing) 0)
+             (cons (add-value-binding identifier incoming (car bundle))
+                   (cdr bundle)))
+            ((string=? existing incoming) bundle)
+            ((cell-get LIBRARY-STRICT-R7RS)
+             (fatal (library-conflict-message
+                      (library-binding-name binding) existing incoming)))
+            (else
+             (cons (add-value-binding identifier incoming (car bundle))
+                   (cdr bundle)))))
         (let ((existing
-                (lookup-macro-cell identifier (car (cdr bundle)))))
-          (if (not (null? existing))
-              (if (not (if (eq? existing (library-binding-payload binding))
-                           #t
-                           (if (if (core-syntax-value? (cell-get existing))
-                                   (core-syntax-value?
-                                     (cell-get (library-binding-payload binding)))
-                                   #f)
-                               (string=? (core-syntax-value-name
-                                           (cell-get existing))
-                                         (core-syntax-value-name
-                                           (cell-get (library-binding-payload binding))))
-                               #f)))
-                  (fatal (string-append "conflicting imported syntax: "
-                                        (library-binding-name binding)))))
-          (if (not (null? existing))
-              bundle
-              (cons (car bundle)
-                (cons
-                  (add-macro-cell-binding identifier
-                    (library-binding-payload binding)
-                    (car (cdr bundle)))
-                  ())))))))
+                (lookup-macro-cell identifier (car (cdr bundle))))
+              (incoming (library-binding-payload binding)))
+          (cond
+            ((null? existing)
+             (cons (car bundle)
+               (cons (add-macro-cell-binding identifier incoming
+                       (car (cdr bundle)))
+                     ())))
+            ((if (eq? existing incoming)
+                 #t
+                 (if (if (core-syntax-value? (cell-get existing))
+                         (core-syntax-value? (cell-get incoming))
+                         #f)
+                     (string=? (core-syntax-value-name (cell-get existing))
+                               (core-syntax-value-name (cell-get incoming)))
+                     #f))
+             bundle)
+            ((cell-get LIBRARY-STRICT-R7RS)
+             (fatal (string-append "conflicting imported syntax: "
+                                   (library-binding-name binding))))
+            (else
+             (cons (car bundle)
+               (cons (add-macro-cell-binding identifier incoming
+                       (car (cdr bundle)))
+                     ()))))))))
 
 (define (library-import-bindings bindings bundle)
   (if (null? bindings)
@@ -567,10 +571,8 @@
 
 (define LIBRARY-PREFIX-KEYS (cell ()))
 
-(define (library-prefix)
-  (cell-set! LIBRARY-NEXT-ID (+ 1 (cell-get LIBRARY-NEXT-ID)))
-  (string-append "_npl_lib_"
-    (string-append (number->string (cell-get LIBRARY-NEXT-ID)) "_")))
+(define (library-prefix key)
+  (mangle-library-prefix key))
 
 ; Emitted names carry a per-library prefix; procedure printing wants the
 ; source library key and the unprefixed name.
@@ -593,9 +595,16 @@
       (let ((identifier (car identifiers)))
         (if (not (datum-symbol? identifier))
             (fatal "library definition needs an identifier"))
-        (if (> (string-length
-                 (lookup-value-binding identifier environment)) 0)
-            (fatal "library definition conflicts with import"))
+        (let ((existing (lookup-value-binding identifier environment)))
+          (if (> (string-length existing) 0)
+              (cond
+                ((library-payload-has-prefix? existing prefix)
+                 (fatal (string-append "duplicate library definition: "
+                                       (datum-symbol-name identifier))))
+                ((cell-get LIBRARY-STRICT-R7RS)
+                 (fatal "library definition conflicts with import"))
+                (else 0))
+              0))
         (library-predeclare-identifiers
           (cdr identifiers) prefix
           (add-value-binding identifier
@@ -619,10 +628,8 @@
           #t
           (raw-form? form "define-syntax"))))
 
-(define (library-private-initializer form)
-  (let ((name
-          (datum-symbol
-            (string-append (library-prefix) "initializer"))))
+(define (library-private-initializer form prefix seq)
+  (let ((name (datum-symbol (mangle-library-private-init prefix seq))))
     (cons (datum-symbol "define")
       (cons name (cons form ())))))
 
@@ -640,17 +647,20 @@
 
 ; Expanded library body: definitions stay; anything else is evaluated for
 ; effect at load time through a private top-level definition.
-(define (library-wrap-expressions forms)
+(define (library-wrap-expressions forms prefix seq)
   (if (null? forms)
       ()
-      (cons
-        (if (library-body-definition? (car forms))
-            (car forms)
-            (library-private-initializer (car forms)))
-        (library-wrap-expressions (cdr forms)))))
+      (if (library-body-definition? (car forms))
+          (cons (car forms)
+                (library-wrap-expressions (cdr forms) prefix seq))
+          (cons (library-private-initializer (car forms) prefix seq)
+                (library-wrap-expressions (cdr forms) prefix (+ seq 1))))))
 
 (define (library-load name)
-  (let ((entry (library-external-entry name)))
+  (let ((from-nplm (nplm-try-load-library name)))
+    (if from-nplm
+        from-nplm
+        (let ((entry (library-external-entry name)))
     (let ((state (cell-get (library-entry-state entry))))
       (if (= state 1)
           (fatal (string-append "library cycle: "
@@ -673,7 +683,7 @@
                   (let ((library-body
                           (library-normalize-body
                             (car (cdr (cdr parts))))))
-                    (let ((prefix (library-prefix))
+                    (let ((prefix (library-prefix (library-entry-key entry)))
                           (saved-prefix (cell-get TOP-DEFINITION-PREFIX)))
                     (cell-set! LIBRARY-PREFIX-KEYS
                       (cons (cons prefix (library-entry-key entry))
@@ -696,10 +706,10 @@
                                   (cdr expanded))))
                           (library-record-load!
                             entry prefix parts (car expanded)
-                            (library-wrap-expressions (car expanded)))
+                            (library-wrap-expressions (car expanded) prefix 1))
                           (cell-set! (library-entry-exports entry) exports)
                           (cell-set! (library-entry-state entry) 2)
-                          exports)))))))))))))
+                          exports)))))))))))))))
 
 (define (library-expand-program-conditionals forms)
   (if (null? forms)
@@ -754,8 +764,8 @@
   (cell-set! LIBRARY-REGISTRY ())
   (cell-set! LIBRARY-STANDARD-INDEX ())
   (cell-set! LIBRARY-OUTPUT ())
-  (cell-set! LIBRARY-NEXT-ID 0)
   (native-package-reset!)
+  (nplm-reset!)
   (library-register-inline forms root)
   (cell-set! LIBRARY-PRIMITIVE-MACROS
     (expand-derived-syntax
@@ -769,6 +779,9 @@
               (car split)
               (cons () (cons () ())))))
       (let ((body (car (cdr split))))
+        (if (cell-get LIBRARY-STRICT-R7RS)
+            (library-check-top-imports body (car imports))
+            0)
         (let ((value-env
                 (predeclare-globals body (car imports))))
           (let ((program

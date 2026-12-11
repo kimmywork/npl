@@ -17,6 +17,7 @@
  * uncaught raise. */
 
 #include "npl.h"
+#include "dap.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,23 +56,24 @@ void npl_report_error_object(NplVal object)
 {
     /* Mirrors the uncaught report of other raised values: message, then
      * each irritant in write form, on stderr. */
-    if (npl_is_ptr(object) && npl_header(object)->tag == BOX_RECORD) {
-        NplVector *record = (NplVector *)npl_header(object);
-        if (record->length == 4) {
-            NplVal error_port = npl_current_error_port();
-            npl_display_port(record->data[2], error_port);
-            for (NplVal rest = record->data[3];
-                 npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
-                 rest = npl_pair_ptr(rest)->cdr) {
-                npl_display_port(npl_string(": ", 2), error_port);
-                npl_write_port(npl_pair_ptr(rest)->car, error_port);
-            }
-            npl_newline_port(error_port);
-            npl_flush_output_port(error_port);
-            return;
+    NplVector *record = npl_is_boxed(object) && npl_header(object)->tag == BOX_RECORD
+        ? (NplVector *)npl_header(object) : NULL;
+    if (record && record->length == 4) {
+        NplVal error_port = npl_current_error_port();
+        npl_display_port(record->data[2], error_port);
+        for (NplVal rest = record->data[3];
+             npl_is_pair(rest);
+             rest = npl_pair_ptr(rest)->cdr) {
+            npl_display_port(npl_string(": ", 2), error_port);
+            npl_write_port(npl_pair_ptr(rest)->car, error_port);
         }
+        npl_newline_port(error_port);
+        npl_flush_output_port(error_port);
+    } else {
+        fprintf(stderr, "uncaught exception\n");
     }
-    fprintf(stderr, "uncaught exception\n");
+    npl_debug_print_backtrace(stderr);
+    npl_dap_on_exception("uncaught", object);
 }
 
 static void raise_error_object(NplVal object)

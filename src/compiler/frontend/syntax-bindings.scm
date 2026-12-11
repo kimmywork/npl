@@ -97,13 +97,19 @@
                      (string-append FLUID-BINDING-PREFIX parameter)
                      environment))
 
+(define SOURCE-BINDING-HOOK (cell #f))
+(define (observe-source-binding identifier emitted)
+  (let ((observe (cell-get SOURCE-BINDING-HOOK)))
+    (if observe (observe identifier emitted)))
+  emitted)
+
 (define (lookup-value-binding identifier environment)
   (let ((name (datum-symbol-name identifier))
         (mark (identifier-mark identifier))
         (source (identifier-source-mark identifier)))
     (let ((binding (lookup-value-binding-key name mark source environment)))
       (if (> (string-length binding) 0)
-          binding
+          (observe-source-binding identifier binding)
           (lookup-value-alias
             name mark source (cell-get TRANSCRIPTION-ALIASES))))))
 
@@ -194,13 +200,19 @@
 
 (define (fill-value-binding-layer table identifiers)
   (if (pair? identifiers)
-      (let ((name (datum-symbol-name (car identifiers))))
+      (let* ((name (datum-symbol-name (car identifiers)))
+             (prefix (cell-get TOP-DEFINITION-PREFIX))
+             (emitted (if (= (string-length prefix) 0)
+                          name
+                          (string-append prefix (sanitize name 0 "")))))
+        (observe-source-binding (car identifiers) emitted)
         (npl_hash_table_set table name
-          (cons (cons (identifier-mark (car identifiers)) name)
+          (cons (cons (identifier-mark (car identifiers)) emitted)
                 (npl_hash_table_ref table name ())))
         (fill-value-binding-layer table (cdr identifiers)))))
 
 (define (add-value-binding identifier emitted environment)
+  (observe-source-binding identifier emitted)
   (cons (cons (datum-symbol-name identifier)
               (cons (identifier-mark identifier) (cons emitted ())))
         environment))

@@ -47,7 +47,7 @@ static void *helper_entry(void *argument);
 
 static NplVal boxed_vthread(NplVirtualThread *vt)
 {
-    return (NplVal)(uintptr_t)vt | TAG_PTR;
+    return (NplVal)(uintptr_t)vt | TAG_BOXED;
 }
 
 void npl_vthread_helper_configure(void)
@@ -184,7 +184,7 @@ static void *helper_entry(void *argument)
         npl_gc_block_end();
         if (!vt) break;
 
-        if (!npl_is_ptr(vt->work) ||
+        if (!npl_is_boxed(vt->work) ||
             npl_header(vt->work)->tag != BOX_CLOSURE) {
             fprintf(stderr, "virtual thread: invalid await work thunk\n");
             exit(1);

@@ -21,6 +21,7 @@
 #define _GNU_SOURCE
 
 #include "diag.h"
+#include "dap.h"
 
 #include "heap.h"
 #include "npl.h"
@@ -333,6 +334,7 @@ static int env_flag(const char *name)
 
 void npl_diag_init(void)
 {
+    npl_dap_init();
     memset(&npl_diag_counters, 0, sizeof(npl_diag_counters));
     npl_diag_stats = env_flag("NPL_STATS");
     const char *profile_env = getenv("NPL_PROFILE");

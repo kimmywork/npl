@@ -15,11 +15,17 @@
  */
 
 #include "diag.h"
+#include "bibop.h"
 #include "heap.h"
 #include "thread-sched.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+typedef void (*NplSlotVisitor)(NplVal *slot);
+void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot);
+void npl_gc_forward_handles_internal(void);
+void npl_gc_mark_child_internal(NplVal value);
 
 static NplAllocMeta *g_mark_stack = NULL;
 static int g_minor = 0;
@@ -45,11 +51,16 @@ void npl_gc_begin_internal(int minor)
     __atomic_store_n(&g_gc_running, 1, __ATOMIC_RELAXED);
     g_minor = minor;
     g_mark_stack = NULL;
+    npl_bibop_gc_begin(minor);
 }
 
-void npl_gc_mark_candidate_internal(NplVal value)
+static void mark_value_internal(NplVal value, int pin)
 {
     if (!npl_is_ptr(value)) return;
+    if (npl_is_pair(value)) {
+        npl_bibop_mark_pair(value, pin);
+        return;
+    }
     NplAllocMeta *meta = npl_heap_find_managed_meta(npl_header(value));
     if (!meta || meta->marked) return;
     /* A minor collection neither marks nor traces old objects: their young
@@ -61,6 +72,16 @@ void npl_gc_mark_candidate_internal(NplVal value)
     g_mark_stack = meta;
 }
 
+void npl_gc_mark_candidate_internal(NplVal value)
+{
+    mark_value_internal(value, 1);
+}
+
+void npl_gc_mark_child_internal(NplVal value)
+{
+    mark_value_internal(value, 0);
+}
+
 /* Mark one thread's registered roots. The collector calls this for every
  * context in the process-wide registry, so a collection triggered on one
  * thread still sees every other thread's root stack. */
@@ -70,7 +91,7 @@ static void mark_thread_roots(NplThreadContext *context, void *data)
     if (!context->attached) return;
     for (int i = 0; i < context->root_count; i++) {
         if (context->roots[i])
-            npl_gc_mark_candidate_internal(*context->roots[i]);
+            npl_gc_mark_child_internal(*context->roots[i]);
     }
 }
 
@@ -82,20 +103,34 @@ static void count_remembered_context(NplThreadContext *context, void *data)
 
 /* Scan one thread's remembered set. The world is stopped, so no mutator can
  * add to it while this runs. */
+static void mark_children(NplHeader *object)
+{
+    npl_gc_visit_children_internal(object, npl_gc_mark_child_internal);
+    if (object->tag != BOX_CAPTURED_STACK) return;
+    NplCapturedStack *cap = (NplCapturedStack *)object;
+    uintptr_t registers = (uintptr_t)&cap->regs;
+    npl_gc_mark_words_internal(registers, registers + sizeof(cap->regs));
+    if (!npl_is_nil(cap->stack_bv)) {
+        NplBytevector *stack = (NplBytevector *)npl_header(cap->stack_bv);
+        uintptr_t begin = (uintptr_t)stack->data;
+        npl_gc_mark_words_internal(begin, begin + cap->used_bytes);
+    }
+}
+
 static void mark_remembered_context(NplThreadContext *context, void *data)
 {
     (void)data;
     for (size_t i = 0; i < context->remembered_count; i++) {
         NplHeader *object = context->remembered[i];
         npl_parameter_extents_prune(object);
-        npl_gc_visit_children_internal(object,
-                                       npl_gc_mark_candidate_internal);
+        mark_children(object);
     }
 }
 
 void npl_gc_mark_roots_internal(void)
 {
     npl_thread_foreach(mark_thread_roots, NULL);
+    npl_gc_mark_handles_and_pins_internal();
     npl_control_mark_roots();
     npl_virtual_thread_mark_roots();
     npl_pending_thread_mark_roots();
@@ -106,11 +141,11 @@ void npl_gc_mark_roots_internal(void)
             NPL_DIAG_MAX(remembered_peak, peak + g_orphan_count);
         }
         npl_symbol_mark_minor_roots();
+        npl_bibop_mark_remembered();
         npl_thread_foreach(mark_remembered_context, NULL);
         for (size_t i = 0; i < g_orphan_count; i++) {
             npl_parameter_extents_prune(g_orphans[i]);
-            npl_gc_visit_children_internal(g_orphans[i],
-                                           npl_gc_mark_candidate_internal);
+            mark_children(g_orphans[i]);
         }
     } else {
         npl_symbol_mark_roots();
@@ -120,12 +155,13 @@ void npl_gc_mark_roots_internal(void)
 
 void npl_gc_drain_internal(void)
 {
-    while (g_mark_stack) {
-        NplAllocMeta *meta = g_mark_stack;
-        g_mark_stack = meta->link.mark_next;
-        npl_parameter_extents_prune((NplHeader *)npl_meta_object(meta));
-        npl_gc_visit_children_internal((NplHeader *)npl_meta_object(meta),
-                       npl_gc_mark_candidate_internal);
+    while (g_mark_stack || npl_bibop_drain_step()) {
+        while (g_mark_stack) {
+            NplAllocMeta *meta = g_mark_stack;
+            g_mark_stack = meta->link.mark_next;
+            npl_parameter_extents_prune((NplHeader *)npl_meta_object(meta));
+            mark_children((NplHeader *)npl_meta_object(meta));
+        }
     }
 }
 
@@ -137,9 +173,28 @@ void npl_gc_drain_internal(void)
 
 /* The write barrier for compiled code, which stores into a field inline
  * (compiler backend/inline.scm): holder is a tagged heap value. */
+int npl_gc_is_young_value_internal(NplVal value)
+{
+    if (!npl_is_ptr(value)) return 0;
+    if (npl_is_pair(value)) {
+        NplBibopPage *page = npl_bibop_find_page(npl_pair_ptr(value));
+        return page && !page->is_old;
+    }
+    return !(__atomic_load_n(&npl_header(value)->flags, __ATOMIC_RELAXED) &
+             (NPL_FLAG_OLD | NPL_FLAG_STATIC));
+}
+
+void npl_gc_pair_write_barrier_internal(NplPair *pair, NplVal value)
+{
+    npl_bibop_pair_write_barrier(pair, value);
+}
+
 void npl_gc_write_barrier_value(NplVal holder, NplVal value)
 {
-    npl_gc_write_barrier(npl_header(holder), value);
+    if (npl_is_pair(holder))
+        npl_gc_pair_write_barrier(npl_pair_ptr(holder), value);
+    else if (npl_is_boxed(holder))
+        npl_gc_write_barrier(npl_header(holder), value);
 }
 
 /* Lock-free thread-local remembered-set push. Atomically claims the
@@ -212,8 +267,7 @@ void npl_gc_write_barrier_atomic(void *object, NplVal value)
     NplHeader *holder = (NplHeader *)object;
     uint32_t hflags = npl_header_flags_load(holder);
     if ((hflags & (NPL_FLAG_OLD | NPL_FLAG_REMEMBERED)) == NPL_FLAG_OLD &&
-        !(npl_header_flags_load(npl_header(value)) &
-          (NPL_FLAG_OLD | NPL_FLAG_STATIC)))
+        npl_gc_is_young_value_internal(value))
         npl_gc_remember_internal(holder);
 }
 
@@ -224,6 +278,14 @@ static int g_verify_report = 0;
 static void verify_child(NplVal value)
 {
     if (!npl_is_ptr(value)) return;
+    if (npl_is_pair(value)) {
+        if (!npl_gc_is_young_value_internal(value)) return;
+        if (g_verify_report && g_verify_missed < 8)
+            fprintf(stderr, "npl gc verify: old tag %u holds young pair "
+                    "without a barrier\n", g_verify_holder->tag);
+        g_verify_missed++;
+        return;
+    }
     NplHeader *child = npl_header(value);
     if (!npl_heap_find_managed_meta(child) ||
         (npl_header_flags_load(child) & (NPL_FLAG_OLD | NPL_FLAG_STATIC)))
@@ -256,6 +318,7 @@ size_t npl_gc_verify_barriers(int report)
             npl_gc_visit_children_internal(header, verify_child);
         }
     }
+    g_verify_missed += npl_bibop_verify_barriers(report);
     return g_verify_missed;
 }
 
@@ -377,10 +440,46 @@ size_t npl_gc_nursery_bytes(void)
     return __atomic_load_n(&g_nursery_bytes, __ATOMIC_RELAXED);
 }
 
+static void forward_thread_roots(NplThreadContext *context, void *data)
+{
+    (void)data;
+    if (!context->attached) return;
+    for (int i = 0; i < context->root_count; i++) {
+        if (context->roots[i])
+            npl_bibop_forward_slot(context->roots[i]);
+    }
+    for (size_t i = 0; i < context->remembered_count; i++) {
+        npl_gc_visit_slots_internal(context->remembered[i],
+                                    npl_bibop_forward_slot);
+    }
+}
+
+void npl_gc_forward_all_slots_internal(void)
+{
+    npl_thread_foreach(forward_thread_roots, NULL);
+    npl_gc_forward_handles_internal();
+    for (size_t i = 0; i < g_orphan_count; i++) {
+        npl_gc_visit_slots_internal(g_orphans[i], npl_bibop_forward_slot);
+    }
+    for (size_t index = 0; index < g_young_region_count; index++) {
+        unsigned char *cursor = g_young_regions[index].begin;
+        unsigned char *end = g_young_regions[index].end;
+        while (cursor < end) {
+            NplAllocMeta *meta = (NplAllocMeta *)(void *)cursor;
+            cursor += NPL_META_SIZE + meta->capacity;
+            if (meta->magic == NPL_META_MAGIC_LIVE && meta->marked) {
+                npl_gc_visit_slots_internal((NplHeader *)npl_meta_object(meta),
+                                            npl_bibop_forward_slot);
+            }
+        }
+    }
+}
+
 void npl_gc_sweep_minor_internal(void)
 {
     NplAllocMeta *run = NULL;
     size_t survivors = 0;
+    npl_bibop_minor_evacuate_and_sweep(&survivors);
     for (size_t index = 0; index < g_young_region_count; index++) {
         unsigned char *cursor = g_young_regions[index].begin;
         unsigned char *end = g_young_regions[index].end;
@@ -434,6 +533,16 @@ static size_t g_dangling = 0;
 static void verify_live_child(NplVal value)
 {
     if (!npl_is_ptr(value)) return;
+    if (npl_is_pair(value)) {
+        NplPair *p = npl_pair_ptr(value);
+        if (npl_bibop_find_live_pair(p, NULL) || npl_bibop_find_page(p) == NULL)
+            return;
+        if (g_dangling < 8)
+            fprintf(stderr, "npl gc verify: tag %u holds a freed pair\n",
+                    g_verify_holder->tag);
+        g_dangling++;
+        return;
+    }
     NplHeader *child = npl_header(value);
     if (npl_heap_find_managed_meta(child) ||
         !npl_heap_address_in_chunk((uintptr_t)child))
@@ -462,6 +571,7 @@ size_t npl_gc_verify_heap_internal(void)
                                            verify_live_child);
         }
     }
+    g_dangling += npl_bibop_verify_heap(1);
     return g_dangling;
 }
 
@@ -471,6 +581,7 @@ void npl_gc_sweep_internal(void)
     memset(g_free_bin_mask, 0, sizeof(g_free_bin_mask));
     for (NplChunk *chunk = g_chunks; chunk; chunk = chunk->next)
         sweep_chunk(chunk);
+    npl_bibop_full_sweep();
     end_young_generation(0);
 
     size_t allocated = __atomic_load_n(&g_allocated, __ATOMIC_RELAXED);

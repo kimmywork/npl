@@ -1,0 +1,5 @@
+id: c-no-plain-gc-resume-slot
+valid:
+  - void scan(void) { visit_atomic_slot(&vt->resume_value, visit_slot); }
+invalid:
+  - void scan(void) { visit_slot(&vt->resume_value); }

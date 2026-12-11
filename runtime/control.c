@@ -7,6 +7,7 @@
  * are not. */
 
 #include "npl.h"
+#include "dap.h"
 #include "thread.h"
 #include <setjmp.h>
 #include <stdio.h>
@@ -60,14 +61,14 @@ NplVal npl_make_values(int64_t argc, NplVal *argv)
     values->count = (uint32_t)argc;
     values->capacity = (uint32_t)argc;
     for (int64_t i = 0; i < argc; i++) values->data[i] = argv[i];
-    return (NplVal)(uintptr_t)values | TAG_PTR;
+    return (NplVal)(uintptr_t)values | TAG_BOXED;
 }
 
 NplVal npl_list_to_values(NplVal list)
 {
     int64_t count = 0;
     for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest)) {
-        if (!npl_is_ptr(rest) || npl_header(rest)->tag != BOX_PAIR) {
+        if (!npl_is_pair(rest)) {
             fprintf(stderr, "continuation: arguments are not a proper list\n");
             exit(1);
         }
@@ -89,12 +90,12 @@ NplVal npl_list_to_values(NplVal list)
         rest = npl_cdr(rest);
     }
     npl_gc_unroot(&list);
-    return (NplVal)(uintptr_t)values | TAG_PTR;
+    return (NplVal)(uintptr_t)values | TAG_BOXED;
 }
 
 NplVal npl_expect_one(NplVal value)
 {
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_VALUES) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_VALUES) {
         NplValues *values = (NplValues *)npl_header(value);
         npl_primitive_error("value context", "expected 1 value",
                             npl_fixnum((int64_t)values->count));
@@ -111,7 +112,7 @@ void npl_values_dispatch(NplVal consumer_value, NplVal continuation,
 
     uint32_t count = 1;
     NplVal *values = &value;
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_VALUES) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_VALUES) {
         NplValues *multiple = (NplValues *)npl_header(value);
         count = multiple->count;
         values = multiple->data;
@@ -130,7 +131,7 @@ void npl_values_dispatch(NplVal consumer_value, NplVal continuation,
 
 NplWindFrame *require_wind_frame(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_WIND_FRAME) {
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_WIND_FRAME) {
         fprintf(stderr, "%s: invalid wind frame\n", who);
         exit(1);
     }
@@ -163,12 +164,12 @@ static NplVal make_promise_state(uint32_t state, NplVal value)
     promise->state = state;
     promise->reserved = 0;
     promise->value = value;
-    return (NplVal)(uintptr_t)promise | TAG_PTR;
+    return (NplVal)(uintptr_t)promise | TAG_BOXED;
 }
 
 static NplVal make_promise(NplVal value)
 {
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_PROMISE)
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_PROMISE)
         return value;
     return make_promise_state(PROMISE_DONE, value);
 }
@@ -191,7 +192,7 @@ NplVal npl_promise_op(int64_t argc, NplVal *argv)
     case 0:
         return make_promise(argv[1]);
     case 1:
-        return (npl_is_ptr(argv[1]) &&
+        return (npl_is_boxed(argv[1]) &&
                 npl_header(argv[1])->tag == BOX_PROMISE)
             ? npl_true() : npl_false();
     case 2:
@@ -209,14 +210,14 @@ static void promise_force_step(NplVal context_value, NplVal value);
 static NplVal promise_force_resume(NplVal environment, int64_t argc,
                                    NplVal *argv)
 {
-    if (argc != 1 || !npl_is_ptr(environment) ||
+    if (argc != 1 || !npl_is_boxed(environment) ||
         npl_header(environment)->tag != BOX_PROMISE_CONTEXT) {
         fprintf(stderr, "force: invalid promise callback\n");
         exit(1);
     }
     NplPromiseContext *context =
         (NplPromiseContext *)npl_header(environment);
-    if (!npl_is_ptr(context->current) ||
+    if (!npl_is_boxed(context->current) ||
         npl_header(context->current)->tag != BOX_PROMISE) {
         fprintf(stderr, "force: invalid promise state\n");
         exit(1);
@@ -242,7 +243,7 @@ static void promise_force_step(NplVal context_value, NplVal value)
 {
     NplPromiseContext *context =
         (NplPromiseContext *)npl_header(context_value);
-    while (npl_is_ptr(value) &&
+    while (npl_is_boxed(value) &&
            npl_header(value)->tag == BOX_PROMISE) {
         NplPromise *promise = (NplPromise *)npl_header(value);
         if (promise->state == PROMISE_DONE) {
@@ -262,7 +263,7 @@ static void promise_force_step(NplVal context_value, NplVal value)
         return;
     }
 
-    if (npl_is_ptr(context->root) &&
+    if (npl_is_boxed(context->root) &&
         npl_header(context->root)->tag == BOX_PROMISE) {
         NplPromise *root = (NplPromise *)npl_header(context->root);
         if (root->state != PROMISE_DONE) {
@@ -278,7 +279,7 @@ static void promise_force_step(NplVal context_value, NplVal value)
 
 void npl_force(NplVal value, NplVal continuation)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_PROMISE) {
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PROMISE) {
         npl_tail_request_closure(continuation, 1, &value);
         return;
     }
@@ -289,7 +290,7 @@ void npl_force(NplVal value, NplVal continuation)
     context->root = value;
     context->current = value;
     context->continuation = continuation;
-    promise_force_step((NplVal)(uintptr_t)context | TAG_PTR, value);
+    promise_force_step((NplVal)(uintptr_t)context | TAG_BOXED, value);
 }
 
 NplVal npl_handler_push(NplVal procedure)
@@ -303,7 +304,7 @@ NplVal npl_handler_push(NplVal procedure)
     frame->header.flags = 0;
     frame->parent = CTX->current_handler;
     frame->procedure = procedure;
-    CTX->current_handler = (NplVal)(uintptr_t)frame | TAG_PTR;
+    CTX->current_handler = (NplVal)(uintptr_t)frame | TAG_BOXED;
     return CTX->current_handler;
 }
 
@@ -320,7 +321,7 @@ NplVal npl_handler_push_initial(NplVal procedure)
 
 NplVal npl_handler_pop(NplVal value)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_HANDLER_FRAME ||
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_HANDLER_FRAME ||
         CTX->current_handler != value) {
         fprintf(stderr, "with-exception-handler: non-current handler exit\n");
         exit(1);
@@ -335,6 +336,8 @@ static NplVal raise_handler_returned(NplVal environment, int64_t argc,
 
 void npl_raise(NplVal value, NplVal continuation, int64_t continuable)
 {
+    npl_debug_capture_backtrace();
+    npl_dap_on_exception("raised", value);
     if (npl_is_nil(CTX->current_handler)) {
         /* A continuation captured on the primordial thread has an empty
  * handler chain. Invoked on a worker, its uncaught raise must reach
@@ -348,7 +351,7 @@ void npl_raise(NplVal value, NplVal continuation, int64_t continuable)
             exit(1);
         }
     }
-    if (!npl_is_ptr(CTX->current_handler) ||
+    if (!npl_is_boxed(CTX->current_handler) ||
         npl_header(CTX->current_handler)->tag != BOX_HANDLER_FRAME) {
         fprintf(stderr, "raise: invalid handler chain\n");
         exit(1);
@@ -376,7 +379,7 @@ void npl_raise(NplVal value, NplVal continuation, int64_t continuable)
     context->value = value;
     context->continuable = continuable ? 1u : 0u;
     context->reserved = 0;
-    NplVal context_value = (NplVal)(uintptr_t)context | TAG_PTR;
+    NplVal context_value = (NplVal)(uintptr_t)context | TAG_BOXED;
 
     CTX->current_handler = frame->parent;
     NplVal callback = npl_make_closure(
@@ -388,7 +391,7 @@ void npl_raise(NplVal value, NplVal continuation, int64_t continuable)
 static NplVal raise_handler_returned(NplVal environment, int64_t argc,
                                      NplVal *argv)
 {
-    if (argc != 1 || !npl_is_ptr(environment) ||
+    if (argc != 1 || !npl_is_boxed(environment) ||
         npl_header(environment)->tag != BOX_RAISE_CONTEXT) {
         fprintf(stderr, "raise: invalid handler callback\n");
         exit(1);
@@ -428,7 +431,7 @@ NplVal npl_wind_push(NplVal before, NplVal after)
     frame->extent_key = CTX->pending_extent_key;
     CTX->pending_extent_key = npl_nil();
     frame->id = CTX->next_wind_id++;
-    CTX->current_wind = (NplVal)(uintptr_t)frame | TAG_PTR;
+    CTX->current_wind = (NplVal)(uintptr_t)frame | TAG_BOXED;
     return CTX->current_wind;
 }
 

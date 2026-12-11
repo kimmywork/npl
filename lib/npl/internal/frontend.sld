@@ -1,5 +1,7 @@
 (define-library (npl internal frontend)
   (export make-frontend-session
+          frontend-source-bindings
+          package-meta-shared-files
           frontend-expand-datum
           frontend-register-runtime-library!
           frontend-reset-interaction-bindings!
@@ -13,6 +15,7 @@
           (rename core-body-expression frontend-core-body-expression)
           frontend-bytevector-items->runtime
           frontend-set-native-hook!
+          frontend-set-strict-r7rs!
           frontend-set-c-primitive-hook!
           frontend-numeric-alias-suffixes
           (rename primitive-row frontend-primitive-row)
@@ -46,11 +49,15 @@
   (include "../../../src/compiler/frontend/c-primitives.scm")
   (include "../../../src/compiler/frontend/c-functions.scm")
   (include "../../../src/compiler/frontend/native-packages.scm")
+  (include "../../../src/compiler/frontend/package-meta.scm")
   (include "../../../src/compiler/frontend/numeric-aliases.scm")
+  (include "../../../src/compiler/frontend/mangle.scm")
   (include "../../../src/compiler/frontend/library.scm")
   (include "../../../src/compiler/frontend/platform.scm")
   (include "../../../src/compiler/frontend/library-definitions.scm")
   (begin
+    (define (nplm-try-load-library name) #f)
+    (define (nplm-reset!) 0)
     (define FRONTEND-ERROR-TAG 930)
     (define FRONTEND-SESSION-TAG 931)
 
@@ -69,6 +76,9 @@
     ; See src/compiler/frontend/library-definitions.scm.
     (define (frontend-set-native-hook! hook)
       (cell-set! LIBRARY-NATIVE-HOOK hook))
+
+    (define (frontend-set-strict-r7rs! flag)
+      (library-set-strict-r7rs! flag))
 
     (define (frontend-set-c-primitive-hook! hook)
       (cell-set! C-PRIMITIVE-HOOK hook))
@@ -115,7 +125,7 @@
       (vector-set! session 14 (cell-get LIBRARY-REGISTRY))
       (vector-set! session 15 (cell-get LIBRARY-OUTPUT))
       (vector-set! session 16 (cell-get LIBRARY-PRIMITIVE-MACROS))
-      (vector-set! session 17 (cell-get LIBRARY-NEXT-ID))
+      (vector-set! session 17 (cell-get LIBRARY-STRICT-R7RS))
       (vector-set! session 18 (cell-get TRANSCRIPTION-ALIASES))
       (vector-set! session 19 (cell-get TRANSCRIPTION-MACRO-ALIASES))
       (vector-set! session 20 (cell-get PHASE-VALUE-ENV))
@@ -146,7 +156,7 @@
       (cell-set! LIBRARY-REGISTRY (vector-ref session 14))
       (cell-set! LIBRARY-OUTPUT (vector-ref session 15))
       (cell-set! LIBRARY-PRIMITIVE-MACROS (vector-ref session 16))
-      (cell-set! LIBRARY-NEXT-ID (vector-ref session 17))
+      (cell-set! LIBRARY-STRICT-R7RS (vector-ref session 17))
       (cell-set! TRANSCRIPTION-ALIASES (vector-ref session 18))
       (cell-set! TRANSCRIPTION-MACRO-ALIASES (vector-ref session 19))
       (cell-set! PHASE-VALUE-ENV (vector-ref session 20))
@@ -165,7 +175,7 @@
     (define (frontend-blank-session)
       (vector FRONTEND-SESSION-TAG () ()
               () () 0 () 0 () 1000000000 0 0
-              "" () () () () 0 () ()
+              "" () () () () #f () ()
               () () () () "" ()
               () () () 0 ()))
 
@@ -240,7 +250,7 @@
       (cell-set! LIBRARY-REGISTRY ())
       (cell-set! LIBRARY-STANDARD-INDEX ())
       (cell-set! LIBRARY-OUTPUT ())
-      (cell-set! LIBRARY-NEXT-ID 0))
+      (cell-set! LIBRARY-STRICT-R7RS #f))
 
     (define (make-frontend-session)
       (let ((previous (frontend-current-state))
@@ -473,6 +483,47 @@
 
     (define (frontend-runtime->datum value)
       (frontend-runtime->datum-seen value (frontend-memo-make)))
+
+    ; Resolve the identifiers of one editor buffer using the regular expander.
+    ; Restrict observations to the input tokens, excluding library dependencies.
+    (define (frontend-source-bindings text directory)
+      (let ((spans (new-mark-table)) (rows (npl_make_hash_table 1 #f #f 0))
+            (result (cell ())) (previous (frontend-current-state))
+            (session (make-frontend-session))
+            (c-hook (cell-get C-PRIMITIVE-HOOK))
+            (native-hook (cell-get LIBRARY-NATIVE-HOOK))
+            (packages (cell-get NATIVE-PACKAGES))
+            (old-spans (cell-get LEX-SOURCE-SPANS))
+            (old-hook (cell-get SOURCE-BINDING-HOOK)))
+        (dynamic-wind
+          (lambda ()
+            (frontend-activate-state! session)
+            (cell-set! C-PRIMITIVE-HOOK #f)
+            (cell-set! LIBRARY-NATIVE-HOOK #f)
+            (cell-set! LEX-SOURCE-SPANS spans))
+          (lambda ()
+            (with-frontend-errors
+              (lambda ()
+                (let ((forms (parse-source-text text)))
+                  (cell-set! LEX-SOURCE-SPANS #f)
+                  (cell-set! SOURCE-BINDING-HOOK
+                    (lambda (id emitted)
+                      (let ((span (npl_hash_table_ref spans id #f)))
+                        (if span
+                            (let ((row (npl_hash_table_ref rows (car span) #f)))
+                              (if row (set-cdr! row emitted)
+                                  (let ((entry (cons span emitted)))
+                                    (npl_hash_table_set rows (car span) entry)
+                                    (cell-set! result (cons entry (cell-get result))))))))))
+                  (expand-source-program forms directory)
+                  (cell-get result)))))
+          (lambda ()
+            (cell-set! LEX-SOURCE-SPANS old-spans)
+            (cell-set! SOURCE-BINDING-HOOK old-hook)
+            (cell-set! NATIVE-PACKAGES packages)
+            (cell-set! C-PRIMITIVE-HOOK c-hook)
+            (cell-set! LIBRARY-NATIVE-HOOK native-hook)
+            (frontend-activate-state! previous)))))
 
     (define (frontend-expand-datum session datum)
       (let ((previous (frontend-current-state))

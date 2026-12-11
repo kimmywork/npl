@@ -26,11 +26,8 @@ static int curly_equal_seen(NplVal left, NplVal right, NplVal seen)
     if (left == right) return 1;
     if (!npl_is_ptr(left) || !npl_is_ptr(right))
         return npl_eqv(left, right) == npl_true();
-    NplHeader *a = npl_header(left);
-    NplHeader *b = npl_header(right);
-    if (a->tag != b->tag) return 0;
-    switch (a->tag) {
-    case BOX_PAIR: {
+    if (npl_is_pair(left) || npl_is_pair(right)) {
+        if (!npl_is_pair(left) || !npl_is_pair(right)) return 0;
         if (curly_seen_pair(left, right, seen)) return 1;
         NplVal next = curly_seen_push(left, right, seen);
         npl_gc_root(&next);
@@ -40,6 +37,10 @@ static int curly_equal_seen(NplVal left, NplVal right, NplVal seen)
         npl_gc_unroot(&next);
         return result;
     }
+    NplHeader *a = npl_header(left);
+    NplHeader *b = npl_header(right);
+    if (a->tag != b->tag) return 0;
+    switch (a->tag) {
     case BOX_VECTOR: {
         NplVector *va = (NplVector *)a;
         NplVector *vb = (NplVector *)b;

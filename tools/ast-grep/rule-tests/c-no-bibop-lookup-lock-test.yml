@@ -1,0 +1,6 @@
+id: c-no-bibop-lookup-lock
+valid:
+  - 'NplBibopPage *npl_bibop_find_page(const void *p) { return lookup(__atomic_load_n(&table, __ATOMIC_ACQUIRE), p); }'
+invalid:
+  - 'NplBibopPage *npl_bibop_find_page(const void *p) { pthread_rwlock_rdlock(&table_lock); return lookup(p); }'
+  - 'NplBibopPage *npl_bibop_find_page(const void *p) { pthread_mutex_lock(&table_lock); return lookup(p); }'

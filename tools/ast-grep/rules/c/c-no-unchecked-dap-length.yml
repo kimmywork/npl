@@ -1,0 +1,10 @@
+id: c-no-unchecked-dap-length
+language: c
+severity: error
+message: Validate the end pointer when parsing numeric fields from DAP frames.
+files:
+  - runtime/dap*.c
+rule:
+  any:
+    - pattern: strtoul($TEXT, NULL, $BASE)
+    - pattern: strtoull($TEXT, NULL, $BASE)

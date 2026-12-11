@@ -46,12 +46,12 @@
 
 static NplVal boxed(void *header)
 {
-    return (NplVal)(uintptr_t)header | TAG_PTR;
+    return (NplVal)(uintptr_t)header | TAG_BOXED;
 }
 
 static int tagged(NplVal value, uint32_t tag)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == tag;
+    return npl_is_boxed(value) && npl_header(value)->tag == tag;
 }
 
 static NplVirtualThread *require_vthread(NplVal value, const char *who)
@@ -309,7 +309,7 @@ int npl_vthread_migration_count(NplVal value)
  * returning here ends the current trampoline. */
 static NplVal raw_continuation(NplVal continuation)
 {
-    while (npl_is_ptr(continuation) &&
+    while (npl_is_boxed(continuation) &&
            npl_header(continuation)->tag == BOX_CONTINUATION_SEGMENT)
         continuation = ((NplContinuationSegment *)
                             npl_header(continuation))->closure;
@@ -719,6 +719,7 @@ static void *carrier_entry(void *argument)
          * published the virtual thread's result. */
         jmp_buf mount_jump;
         int saved_root_count = npl_gc_root_count_internal();
+        int saved_handle_count = npl_handle_count_internal();
         uintptr_t saved_stack_bottom = npl_gc_stack_bottom_internal();
         CTX->mount_jump = &mount_jump;
         if (setjmp(mount_jump) == 0) {
@@ -742,6 +743,7 @@ static void *carrier_entry(void *argument)
             npl_shared_release_all();
             npl_trampoline_release_abandoned();
             npl_gc_restore_root_count_internal(saved_root_count);
+            npl_handle_restore_count_internal(saved_handle_count);
             (void)npl_gc_swap_stack_bottom(saved_stack_bottom);
         }
         CTX->mount_jump = NULL;

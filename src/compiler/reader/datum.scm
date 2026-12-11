@@ -293,6 +293,14 @@
         (curly-map (cdr items))
         (cons (datum-symbol "$nfx$") (cdr items)))))
 
+(define (parse-source-identifier cur name)
+  (let ((id (datum-symbol name)) (table (cell-get LEX-SOURCE-SPANS)))
+    (if table
+        (let ((span (npl_hash_table_ref table (car (car cur)) #f)))
+          (if span (npl_hash_table_set table id span))))
+    (advance! cur)
+    id))
+
 (define (parse-quote-plain cur)
   (let ((k (peek-kind cur)))
     (case k
@@ -302,11 +310,8 @@
       ((22) (fatal "unexpected ]"))
       ((4) (let ((nm (peek-payload cur)))
              (if (string=? nm ".") (fatal "misplaced dot"))
-             (advance! cur)
-             (datum-symbol nm)))
-      ((19) (let ((nm (peek-payload cur)))
-              (advance! cur)
-              (datum-symbol nm)))
+             (parse-source-identifier cur nm)))
+      ((19) (parse-source-identifier cur (peek-payload cur)))
       ((23) (let ((nm (peek-payload cur)))
               (advance! cur)
               (datum-keyword nm)))

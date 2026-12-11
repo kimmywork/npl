@@ -22,6 +22,7 @@ int npl_datum_delimiter(int code);
 void npl_reader_skip_space(NplDatumReader *reader);
 int npl_symbol_named(NplVal value, const char *name);
 
+NplVal npl_read_array_from_items(NplVal list, int64_t rank);
 NplVal npl_reverse_onto(NplVal values, NplVal tail);
 NplVal npl_read_token_datum(NplDatumReader *reader, int first);
 NplVal npl_read_list_datum(NplDatumReader *reader, int open);

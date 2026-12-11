@@ -13,6 +13,7 @@
  */
 
 #include "npl.h"
+#include "bibop.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -90,11 +91,11 @@ static uint64_t equal_hash(NplVal value, int *budget)
 {
     if (--*budget < 0) return 0;
     if (!npl_is_ptr(value)) return mix(value);
-    NplHeader *header = npl_header(value);
-    switch (header->tag) {
-    case BOX_PAIR:
+    if (npl_is_pair(value))
         return combine(equal_hash(npl_pair_ptr(value)->car, budget),
                        equal_hash(npl_pair_ptr(value)->cdr, budget));
+    NplHeader *header = npl_header(value);
+    switch (header->tag) {
     case BOX_STRING:
         return string_hash(value);
     case BOX_BYTEVECTOR:
@@ -138,7 +139,7 @@ NplVal npl_hash_value(NplVal kind, NplVal value)
     case NPL_HASH_EQV: return hash_fixnum(eqv_hash(value));
     case NPL_HASH_EQUAL: return hash_fixnum(equal_hash(value, &budget));
     case NPL_HASH_STRING:
-        if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_STRING)
+        if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING)
             npl_primitive_error("string-hash", "expected a string", value);
         return hash_fixnum(string_hash(value));
     default:
@@ -153,7 +154,7 @@ NplVal npl_hash_value(NplVal kind, NplVal value)
 
 static NplHashTable *require_table(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_HASHTABLE)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_HASHTABLE)
         npl_primitive_error(who, "expected a hash table", value);
     return (NplHashTable *)npl_header(value);
 }
@@ -183,12 +184,12 @@ static NplVal new_entries(uint32_t capacity)
     vector->length = (uint32_t)length;
     vector->capacity = (uint32_t)length;
     for (size_t i = 0; i < length; i++) vector->data[i] = EMPTY_SLOT;
-    return (NplVal)(uintptr_t)vector | TAG_PTR;
+    return (NplVal)(uintptr_t)vector | TAG_BOXED;
 }
 
 static int is_string(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_STRING;
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_STRING;
 }
 
 /* A user hash procedure's result as a slot hash. */
@@ -222,10 +223,8 @@ static int equal_bounded(NplVal a, NplVal b, int *budget)
         if (a == b) return 1;
         if (--*budget < 0) return -1;
         if (!npl_is_ptr(a) || !npl_is_ptr(b)) return npl_eqv(a, b) == npl_true();
-        uint32_t tag = npl_header(a)->tag;
-        if (tag != npl_header(b)->tag) return npl_eqv(a, b) == npl_true();
-        switch (tag) {
-        case BOX_PAIR: {
+        if (npl_is_pair(a) || npl_is_pair(b)) {
+            if (!npl_is_pair(a) || !npl_is_pair(b)) return 0;
             int head = equal_bounded(npl_pair_ptr(a)->car,
                                      npl_pair_ptr(b)->car, budget);
             if (head != 1) return head;
@@ -233,6 +232,9 @@ static int equal_bounded(NplVal a, NplVal b, int *budget)
             b = npl_pair_ptr(b)->cdr;
             continue;
         }
+        uint32_t tag = npl_header(a)->tag;
+        if (tag != npl_header(b)->tag) return npl_eqv(a, b) == npl_true();
+        switch (tag) {
         case BOX_STRING:
             return npl_string_same_chars_internal(
                 (const NplString *)npl_header(a),
@@ -299,9 +301,12 @@ static int same_key(NplHashTable *table, NplVal stored, NplVal key)
  * a new association for key goes to (the first deleted slot on the probe
  * path, else the empty slot ending it). An equivalence procedure that
  * mutates the table restarts the probe on the new entries. */
+static void ensure_fresh_epoch(NplHashTable *table);
+
 static int64_t find_slot(NplHashTable *table, NplVal key, uint64_t hash,
                          int64_t *insert)
 {
+    ensure_fresh_epoch(table);
     NplVal stored_hash = hash_fixnum(hash);
     uint32_t start = (uint32_t)npl_fixnum_value(stored_hash);
     for (;;) {
@@ -357,6 +362,45 @@ static void resize(NplHashTable *table, uint32_t capacity)
     npl_gc_unroot(&entries);
 }
 
+static void ensure_fresh_epoch(NplHashTable *table)
+{
+    if (table->kind != NPL_HASH_EQ && table->kind != NPL_HASH_EQV) return;
+    uint32_t epoch;
+    while (table->hash_epoch !=
+           (epoch = __atomic_load_n(&npl_bibop_move_epoch, __ATOMIC_RELAXED))) {
+        if (table->count == 0) {
+            table->hash_epoch = epoch;
+            return;
+        }
+        uint32_t cap = table->capacity;
+        NplVal entries = new_entries(cap);
+        npl_gc_root(&entries);
+        NplVal *from = slots(table);
+        NplVal *to = ((NplVector *)npl_header(entries))->data;
+        uint32_t mask = cap - 1;
+        for (uint32_t i = 0; i < cap; i++) {
+            NplVal *slot = from + (size_t)i * 3;
+            if (slot[0] == EMPTY_SLOT || slot[0] == DELETED_SLOT) continue;
+            NplVal k = slot[1];
+            uint64_t h = table->kind == NPL_HASH_EQ ? mix(k) : eqv_hash(k);
+            NplVal sh = hash_fixnum(h);
+            uint32_t idx = (uint32_t)npl_fixnum_value(sh) & mask;
+            while (to[(size_t)idx * 3] != EMPTY_SLOT)
+                idx = (idx + 1) & mask;
+            NplVal *target = to + (size_t)idx * 3;
+            target[0] = sh;
+            target[1] = k;
+            target[2] = slot[2];
+        }
+        table->entries = entries;
+        table->used = table->count;
+        table->cursor = 0;
+        table->hash_epoch = epoch;
+        npl_gc_write_barrier(table, entries);
+        npl_gc_unroot(&entries);
+    }
+}
+
 static uint32_t capacity_for(uint64_t count)
 {
     uint32_t capacity = 8;
@@ -392,16 +436,16 @@ NplVal npl_make_hash_table(NplVal kind, NplVal equivalence, NplVal hash,
     table->used = 0;
     table->capacity = ((NplVector *)npl_header(entries))->length / 3;
     table->cursor = 0;
-    table->reserved = 0;
+    table->hash_epoch = __atomic_load_n(&npl_bibop_move_epoch, __ATOMIC_RELAXED);
     table->entries = entries;
     table->equivalence = equivalence;
     table->hash = hash;
-    return (NplVal)(uintptr_t)table | TAG_PTR;
+    return (NplVal)(uintptr_t)table | TAG_BOXED;
 }
 
 NplVal npl_hash_table_p(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_HASHTABLE
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_HASHTABLE
         ? npl_true() : npl_false();
 }
 
@@ -530,7 +574,7 @@ NplVal npl_hash_table_items(NplVal value)
         items->data[next++] = entry[1];
         items->data[next++] = entry[2];
     }
-    return (NplVal)(uintptr_t)items | TAG_PTR;
+    return (NplVal)(uintptr_t)items | TAG_BOXED;
 }
 
 NplVal npl_hash_table_clear(NplVal value)
@@ -564,7 +608,7 @@ NplVal npl_hash_table_copy(NplVal value, NplVal mutable_p)
     *table = *source;
     table->header.flags = npl_is_false(mutable_p) ? NPL_FLAG_LITERAL : 0;
     table->entries = entries;
-    return (NplVal)(uintptr_t)table | TAG_PTR;
+    return (NplVal)(uintptr_t)table | TAG_BOXED;
 }
 
 /* (key . value) of an association, which is removed. The scan resumes
@@ -612,7 +656,7 @@ NplVal npl_hash_table_info(NplVal value, NplVal which)
 NplVal npl_same_procedure_p(NplVal a, NplVal b)
 {
     if (a == b) return npl_true();
-    if (!npl_is_ptr(a) || !npl_is_ptr(b) ||
+    if (!npl_is_boxed(a) || !npl_is_boxed(b) ||
         npl_header(a)->tag != BOX_CLOSURE || npl_header(b)->tag != BOX_CLOSURE)
         return npl_false();
     NplClosure *left = (NplClosure *)npl_header(a);

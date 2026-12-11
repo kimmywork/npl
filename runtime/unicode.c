@@ -143,7 +143,7 @@ NplVal npl_char_full_case(NplVal character, NplVal kind)
  * in lib/scheme/char.sld). */
 NplVal npl_string_full_case(NplVal string, NplVal kind)
 {
-    if (!npl_is_ptr(string) || npl_header(string)->tag != BOX_STRING)
+    if (!npl_is_boxed(string) || npl_header(string)->tag != BOX_STRING)
         npl_primitive_error("string case", "expected a string", string);
     const uint32_t (*table)[5];
     size_t table_count;

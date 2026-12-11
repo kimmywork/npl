@@ -81,26 +81,10 @@
 (define (pair-question args env)
   (check-arity args 1 1)
   (let ((v (emit-expr (car args) env)))
-    (let ((low (new-tmp)))
-      (func-line (string-append low " =w and " v ", 3"))
-      (let ((isp (new-tmp)))
-        (func-line (string-append isp " =w ceqw " low ", 1"))
-        (let ((lt (new-label)))
-          (let ((lf (new-label)))
-            (let ((ld (new-label)))
-              (let ((raw (new-tmp)))
-                (func-line (string-append "jnz " isp ", " lt ", " lf))
-                (func-line lt)
-                (let ((addr (new-tmp)))
-                  (func-line (string-append addr " =l add " v ", -1"))
-                  (let ((hdr (new-tmp)))
-                    (func-line (string-append hdr " =l loadsw " addr))
-                    (func-line (string-append raw " =w ceqw " hdr ", 0"))
-                    (func-line (string-append "jmp " ld))
-                    (func-line lf)
-                    (func-line (string-append raw " =l copy 0"))
-                    (func-line ld)
-                    (bool-from-raw raw)))))))))))
+    (let ((low (new-tmp)) (raw (new-tmp)))
+      (func-line (string-append low " =l and " v ", 7"))
+      (func-line (string-append raw " =w ceql " low ", 1"))
+      (bool-from-raw raw))))
 
 ; (exit) is (exit #t); npl_exit maps the object to a status (R7RS 6.14).
 (define (progn-exit args env)
@@ -139,25 +123,35 @@
          (exit 31)))
 
 (define (make-cell-op value)
-  (let ((cell-op (new-tmp)))
-    (func-line (string-append cell-op " =l call $npl_cons(l " value ", l 2)"))
-    cell-op))
+  (emit-inline-cons value "2"))
 
 ; Cells are always fresh mutable NplPairs (TAG_PTR = 1, car at byte offset 8,
 ; so tagged address + 7 points directly to the car slot).
 (define (read-cell-op cell-op)
   (let ((address (new-tmp)) (value (new-tmp)))
-    (func-line (string-append address " =l add " cell-op ", 7"))
+    (func-line (string-append address " =l sub " cell-op ", 1"))
     (func-line (string-append value " =l loadl " address))
     value))
 
 ; Inline cell write: store directly into the fresh mutable NplPair's car
-; slot (tagged address + 7) followed by the inline generational write barrier.
+; slot (tagged address - 1) followed by the pair write barrier on pointer stores.
 (define (write-cell-op cell-op value)
-  (let ((address (new-tmp)) (done (new-label)))
-    (func-line (string-append address " =l add " cell-op ", 7"))
+  (let ((address (new-tmp)) (vtag (new-tmp)) (is-ptr (new-tmp))
+        (check-old (new-label)) (slow (new-label)) (done (new-label)))
+    (func-line (string-append address " =l sub " cell-op ", 1"))
     (func-line (string-append "storel " value ", " address))
-    (emit-inline-write-barrier cell-op value done)
+    (func-line (string-append vtag " =l and " value ", 3"))
+    (func-line (string-append is-ptr " =w ceql " vtag ", 1"))
+    (func-line (string-append "jnz " is-ptr ", " check-old ", " done))
+    (func-line check-old)
+    (let ((page (new-tmp)) (old-addr (new-tmp)) (is-old (new-tmp)))
+      (func-line (string-append page " =l and " address ", -65536"))
+      (func-line (string-append old-addr " =l add " page ", 8"))
+      (func-line (string-append is-old " =w loadub " old-addr))
+      (func-line (string-append "jnz " is-old ", " slow ", " done)))
+    (func-line slow)
+    (func-line (string-append "call $npl_gc_write_barrier_value(l "
+                              cell-op ", l " value ")"))
     (func-line done)))
 
 (define (symbol-value nm env)
@@ -364,20 +358,7 @@
                               " " va ", " vb))
     (func-line (string-append "jmp " merge))
     (func-line slow)
-    (let ((order (new-tmp)))
-      (func-line (string-append order " =w call $npl_number_compare(l "
-                                va ", l " vb ")"))
-      ; npl_number_compare returns -1, 0, 1, or 2 (unordered / NaN).
-      ; For <, <=, =, comparing against 0 rejects 2; for > and >=,
-      ; compare against 1 (ceqw / unsigned culew) so 2 yields false.
-      (cond
-        ((string=? opn ">")
-         (func-line (string-append raw " =w ceqw " order ", 1")))
-        ((string=? opn ">=")
-         (func-line (string-append raw " =w culew " order ", 1")))
-        (else
-         (func-line (string-append raw " =w " (compare-instruction opn "w")
-                                   " " order ", 0")))))
+    (emit-float-compare-or-call raw opn va vb merge)
     (func-line merge)
     raw))
 
@@ -443,27 +424,38 @@
 ;; A registered intrinsic is emitted from its PRIMITIVE-TABLE row; any other
 ;; name is a top-level user function.
 (define (route-call nm args env)
-  (let ((row (primitive-row nm)))
-    (cond
-      ((not row)
-       (if (> (string-length (lookup-func nm)) 0)
-           (if (> (string-length (numeric-alias-primitive-name nm)) 0)
-               (emit-numeric-alias-call nm args env)
-               (if (direct-target nm (count-up args 0))
-                   (direct-call nm args env)
-                   (user-call nm args env)))
-           (unknown-call nm)))
+  (if (if (if (not (mangle-library-symbol? nm))
+              (mir-string-member? nm (cell-get MIR-SHADOWED-PRIMS))
+              #f)
+          (> (string-length (lookup-func nm)) 0)
+          #f)
+      (if (direct-target nm (count-up args 0))
+          (direct-call nm args env)
+          (user-call nm args env))
+      (let ((row (primitive-row nm)))
+        (cond
+          ((not row)
+           (if (> (string-length (lookup-func nm)) 0)
+               (if (> (string-length (numeric-alias-primitive-name nm)) 0)
+                   (emit-numeric-alias-call nm args env)
+                   (if (direct-target nm (count-up args 0))
+                       (direct-call nm args env)
+                       (user-call nm args env)))
+               (unknown-call nm)))
       ((string=? (primitive-row-kind row) "fixed")
-       (checked-call (primitive-row-symbol row)
-                     (primitive-row-required row) args env))
+       (let ((inlined (try-inline-fixed-primitive nm args env)))
+         (if inlined
+             inlined
+             (checked-call (primitive-row-symbol row)
+                           (primitive-row-required row) args env))))
       ((string=? (primitive-row-kind row) "out-port")
        (optional-output-call (primitive-row-symbol row)
                              (primitive-row-required row) args env))
       ((string=? (primitive-row-kind row) "in-port")
        (optional-input-call (primitive-row-symbol row) args env))
-      ((string=? (primitive-row-kind row) "count")
-       (collection-call (primitive-row-symbol row) args env))
-      (else (emit-special-primitive nm row args env)))))
+          ((string=? (primitive-row-kind row) "count")
+           (collection-call (primitive-row-symbol row) args env))
+          (else (emit-special-primitive nm row args env))))))
 
 (define (emit-special-primitive nm row args env)
   (cond
@@ -484,9 +476,9 @@
     ((string=? nm "not") (not-builtin args env))
     ((string=? nm "eq?") (eq-builtin args env))
     ((string=? nm "exit") (progn-exit args env))
-    ((string=? nm "set-car!") (two-to-unspecified (primitive-row-symbol row) args env))
-    ((string=? nm "set-cdr!") (two-to-unspecified (primitive-row-symbol row) args env))
-    ((string=? nm "string-length") (len-as-fixnum args env))
+    ((string=? nm "set-car!") (inline-set-car args env))
+    ((string=? nm "set-cdr!") (inline-set-cdr args env))
+    ((string=? nm "string-length") (inline-string-length args env))
     ((string=? nm "string=?") (streq-builtin args env))
     ((string=? nm "apply")
      (fatal "apply outside tail position after control conversion"))
@@ -525,8 +517,7 @@
 (define (direct-list-op ops)
   (if (null? ops)
       "2"
-      (call-with-ops "npl_cons"
-        (cons (car ops) (cons (direct-list-op (cdr ops)) ())))))
+      (emit-inline-cons (car ops) (direct-list-op (cdr ops)))))
 
 (define (user-call nm args env)
   (let ((argn (count-up args 0)))

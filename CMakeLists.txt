@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 # Keep in sync with VERSION; the release version is informational.
-project(npl VERSION 0.1.1 LANGUAGES C)
+project(npl VERSION 0.1.1 LANGUAGES C ASM)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -111,6 +111,81 @@ else()
   )
   add_custom_target(qbe_build DEPENDS ${QBE_BIN})
 endif()
+
+# In-process QBE 1.3 static library for nplc (P2.3).
+set(NPL_QBE_SOURCES
+  ${QBE_SOURCE_DIR}/util.c
+  ${QBE_SOURCE_DIR}/parse.c
+  ${QBE_SOURCE_DIR}/abi.c
+  ${QBE_SOURCE_DIR}/cfg.c
+  ${QBE_SOURCE_DIR}/mem.c
+  ${QBE_SOURCE_DIR}/ssa.c
+  ${QBE_SOURCE_DIR}/alias.c
+  ${QBE_SOURCE_DIR}/load.c
+  ${QBE_SOURCE_DIR}/copy.c
+  ${QBE_SOURCE_DIR}/fold.c
+  ${QBE_SOURCE_DIR}/gvn.c
+  ${QBE_SOURCE_DIR}/gcm.c
+  ${QBE_SOURCE_DIR}/ifopt.c
+  ${QBE_SOURCE_DIR}/simpl.c
+  ${QBE_SOURCE_DIR}/live.c
+  ${QBE_SOURCE_DIR}/spill.c
+  ${QBE_SOURCE_DIR}/rega.c
+  ${QBE_SOURCE_DIR}/emit.c
+  ${QBE_SOURCE_DIR}/amd64/targ.c
+  ${QBE_SOURCE_DIR}/amd64/sysv.c
+  ${QBE_SOURCE_DIR}/amd64/winabi.c
+  ${QBE_SOURCE_DIR}/amd64/isel.c
+  ${QBE_SOURCE_DIR}/amd64/emit.c
+  ${QBE_SOURCE_DIR}/arm64/targ.c
+  ${QBE_SOURCE_DIR}/arm64/abi.c
+  ${QBE_SOURCE_DIR}/arm64/isel.c
+  ${QBE_SOURCE_DIR}/arm64/emit.c
+  ${QBE_SOURCE_DIR}/rv64/targ.c
+  ${QBE_SOURCE_DIR}/rv64/abi.c
+  ${QBE_SOURCE_DIR}/rv64/isel.c
+  ${QBE_SOURCE_DIR}/rv64/emit.c
+)
+add_library(npl_qbe STATIC ${NPL_QBE_SOURCES})
+target_include_directories(npl_qbe PRIVATE ${CMAKE_BINARY_DIR}/qbe ${QBE_SOURCE_DIR})
+if(WIN32)
+  target_compile_definitions(npl_qbe PRIVATE Deftgt=T_amd64_win)
+elseif(APPLE)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+    target_compile_definitions(npl_qbe PRIVATE Deftgt=T_arm64_apple)
+  else()
+    target_compile_definitions(npl_qbe PRIVATE Deftgt=T_amd64_apple)
+  endif()
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+  target_compile_definitions(npl_qbe PRIVATE Deftgt=T_arm64)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
+  target_compile_definitions(npl_qbe PRIVATE Deftgt=T_rv64)
+else()
+  target_compile_definitions(npl_qbe PRIVATE Deftgt=T_amd64_sysv)
+endif()
+target_compile_options(npl_qbe PRIVATE -std=c99)
+set_target_properties(npl_qbe PROPERTIES
+  ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qbe
+)
+set(NPL_QBE_ARCHIVE ${CMAKE_BINARY_DIR}/qbe/libnpl_qbe.a)
+add_library(npl_qbe_embed OBJECT ${QBE_SOURCE_DIR}/qbe_embed.c)
+target_include_directories(npl_qbe_embed PRIVATE ${CMAKE_BINARY_DIR}/qbe ${QBE_SOURCE_DIR})
+if(WIN32)
+  target_compile_definitions(npl_qbe_embed PRIVATE Deftgt=T_amd64_win)
+elseif(APPLE)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+    target_compile_definitions(npl_qbe_embed PRIVATE Deftgt=T_arm64_apple)
+  else()
+    target_compile_definitions(npl_qbe_embed PRIVATE Deftgt=T_amd64_apple)
+  endif()
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+  target_compile_definitions(npl_qbe_embed PRIVATE Deftgt=T_arm64)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
+  target_compile_definitions(npl_qbe_embed PRIVATE Deftgt=T_rv64)
+else()
+  target_compile_definitions(npl_qbe_embed PRIVATE Deftgt=T_amd64_sysv)
+endif()
+target_compile_options(npl_qbe_embed PRIVATE -std=c99)
 
 # Discover the assembler/linker from clang to keep the pipeline native
 set(AS_BIN /usr/bin/as)

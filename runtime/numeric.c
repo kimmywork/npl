@@ -69,7 +69,7 @@ static NplVal finish_integer(NplBigint *number, int32_t sign, uint32_t count)
     number->count = count;
     NplVal small;
     if (small_integer(sign, number->limbs, count, &small)) return small;
-    return (NplVal)(uintptr_t)number | TAG_PTR;
+    return (NplVal)(uintptr_t)number | TAG_BOXED;
 }
 
 NplVal npl_box_integer_limbs_internal(int32_t sign, const uint32_t *limbs,
@@ -108,7 +108,7 @@ static void integer_view(NplIntegerView *view, NplVal value,
         view->limbs = view->small;
         return;
     }
-    if (npl_is_ptr(value) && npl_header(value)->tag == BOX_BIGNUM) {
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_BIGNUM) {
         NplBigint *number = (NplBigint *)npl_header(value);
         view->sign = number->sign;
         view->count = number->count;
@@ -188,7 +188,7 @@ static NplVal integer_add_magnitudes(int32_t sign,
 
 static int is_rational_box(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_RATIONAL;
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_RATIONAL;
 }
 
 NplVal npl_rational_numerator(NplVal value)
@@ -231,7 +231,7 @@ NplVal npl_rational_make(NplVal numerator, NplVal denominator)
         value->header.flags = 0;
         value->numerator = numerator;
         value->denominator = denominator;
-        result = (NplVal)(uintptr_t)value | TAG_PTR;
+        result = (NplVal)(uintptr_t)value | TAG_BOXED;
     }
     npl_gc_unroot(&common);
     npl_gc_unroot(&denominator);
@@ -281,7 +281,7 @@ NplVal npl_number_p(NplVal value)
 {
     return (npl_is_fixnum(value) || is_rational_box(value) || npl_is_complex(value) ||
             npl_is_inexact(value) ||
-            (npl_is_ptr(value) && npl_header(value)->tag == BOX_BIGNUM))
+            (npl_is_boxed(value) && npl_header(value)->tag == BOX_BIGNUM))
         ? npl_true() : npl_false();
 }
 

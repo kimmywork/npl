@@ -1,0 +1,5 @@
+id: c-dap-response-before-resume
+valid:
+  - void step(void) { npl_dap_send_response(seq, cmd, 1, NULL, NULL); resume_world_with_step(tid, mode); }
+invalid:
+  - void step(void) { resume_world_with_step(tid, mode); npl_dap_send_response(seq, cmd, 1, NULL, NULL); }

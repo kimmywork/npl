@@ -33,6 +33,7 @@
 #include "npl.h"
 #include "thread.h"
 #include "thread-sched.h"
+#include "dap.h"
 #include "virtual-thread-sched.h"
 #include "model-trace.h"
 #include <errno.h>
@@ -193,7 +194,7 @@ int npl_vthread_sched_ensure_locked(void)
 void npl_virtual_thread_mark_roots(void)
 {
     for (NplVirtualThread *vt = g_all_head; vt; vt = vt->all_next)
-        npl_gc_mark_candidate_internal((NplVal)(uintptr_t)vt | TAG_PTR);
+        npl_gc_mark_candidate_internal((NplVal)(uintptr_t)vt | TAG_BOXED);
 }
 
 void npl_vthread_registry_add_locked(NplVal value)
@@ -503,4 +504,42 @@ void npl_vthread_sched_release(void)
     g_inject_tail = NULL;
     __atomic_store_n(&g_parked, 0, __ATOMIC_SEQ_CST);
     g_wake_cursor = 0;
+}
+
+size_t npl_vthread_snapshot_all(NplDapVtInfo *out, size_t max_count)
+{
+    if (!out || max_count == 0) return 0;
+    size_t n = 0;
+    pthread_mutex_lock(&g_lock);
+    for (NplVirtualThread *vt = g_all_head; vt && n < max_count; vt = vt->all_next) {
+        NplDapVtInfo *info = &out[n++];
+        memset(info, 0, sizeof(*info));
+        info->id = vt->id;
+        info->state = vt->state;
+        info->park_count = vt->park_count;
+        info->resume_count = vt->resume_count;
+        info->migration_count = vt->migration_count;
+        info->carrier_index = vt->carrier_index;
+        if (npl_is_boxed(vt->name) && npl_header(vt->name)->tag == BOX_STRING &&
+            !(npl_header(vt->name)->flags & NPL_FLAG_OUT_OF_LINE)) {
+            NplString *str = (NplString *)npl_header(vt->name);
+            snprintf(info->name, sizeof(info->name), "%.*s",
+                     (int)str->length, str->data);
+        } else {
+            snprintf(info->name, sizeof(info->name), "vthread-%llu",
+                     (unsigned long long)vt->id);
+        }
+        if (npl_is_boxed(vt->continuation) &&
+            npl_header(vt->continuation)->tag == BOX_CLOSURE) {
+            NplClosure *c = (NplClosure *)npl_header(vt->continuation);
+            info->cont_fn = (uintptr_t)c->function;
+        }
+        if (npl_is_boxed(vt->thunk) &&
+            npl_header(vt->thunk)->tag == BOX_CLOSURE) {
+            NplClosure *c = (NplClosure *)npl_header(vt->thunk);
+            info->thunk_fn = (uintptr_t)c->function;
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    return n;
 }

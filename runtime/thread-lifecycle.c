@@ -22,7 +22,7 @@
 
 static int tagged(NplVal value, uint32_t tag)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == tag;
+    return npl_is_boxed(value) && npl_header(value)->tag == tag;
 }
 
 static NplThread *require_thread(NplVal value, const char *who)
@@ -68,7 +68,7 @@ static NplVal list_cell(NplVal head)
 static void list_link(NplVal *head, void *owner, NplVal cell)
 {
     npl_pair_ptr(cell)->cdr = *head;
-    npl_gc_write_barrier(npl_pair_ptr(cell), *head);
+    npl_gc_pair_write_barrier(npl_pair_ptr(cell), *head);
     *head = cell;
     npl_gc_write_barrier(owner, cell);
 }
@@ -77,7 +77,7 @@ static void list_unlink(NplVal *head, void *owner, NplVal item)
 {
     NplVal previous = npl_nil();
     for (NplVal rest = *head;
-         npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;) {
+         npl_is_pair(rest);) {
         NplVal cell = rest;
         NplVal next = npl_pair_ptr(cell)->cdr;
         if (npl_pair_ptr(cell)->car == item) {
@@ -86,7 +86,7 @@ static void list_unlink(NplVal *head, void *owner, NplVal item)
                 npl_gc_write_barrier(owner, next);
             } else {
                 npl_pair_ptr(previous)->cdr = next;
-                npl_gc_write_barrier(npl_pair_ptr(previous), next);
+                npl_gc_pair_write_barrier(npl_pair_ptr(previous), next);
             }
             return;
         }
@@ -98,7 +98,7 @@ static void list_unlink(NplVal *head, void *owner, NplVal item)
 static int list_contains(NplVal list, NplVal item)
 {
     for (NplVal rest = list;
-         npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
+         npl_is_pair(rest);
          rest = npl_pair_ptr(rest)->cdr)
         if (npl_pair_ptr(rest)->car == item) return 1;
     return 0;
@@ -517,7 +517,7 @@ static int mutex_free(NplThread *self, void *data)
 static void wake_one_mutex_waiter(NplMutex *mutex)
 {
     NplVal rest = mutex->waiters;
-    if (npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR) {
+    if (npl_is_pair(rest)) {
         NplVal waiter = npl_pair_ptr(rest)->car;
         if (tagged(waiter, BOX_THREAD))
             ((NplThread *)npl_header(waiter))->wake = 1;
@@ -712,7 +712,7 @@ NplVal npl_condvar_signal(NplVal value)
     NplCondvar *cv = require_condvar(value, "condition-variable-signal!");
     npl_sched_lock_enter();
     NplVal rest = cv->waiters;
-    if (npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR) {
+    if (npl_is_pair(rest)) {
         NplVal waiter = npl_pair_ptr(rest)->car;
         if (tagged(waiter, BOX_THREAD)) {
             ((NplThread *)npl_header(waiter))->wake = 1;
@@ -731,7 +731,7 @@ NplVal npl_condvar_broadcast(NplVal value)
     NplCondvar *cv = require_condvar(value, "condition-variable-broadcast!");
     npl_sched_lock_enter();
     for (NplVal rest = cv->waiters;
-         npl_is_ptr(rest) && npl_header(rest)->tag == BOX_PAIR;
+         npl_is_pair(rest);
          rest = npl_pair_ptr(rest)->cdr) {
         NplVal waiter = npl_pair_ptr(rest)->car;
         if (tagged(waiter, BOX_THREAD))

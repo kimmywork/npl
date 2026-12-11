@@ -32,10 +32,12 @@
 typedef uintptr_t NplVal;
 typedef NplVal (*NplGenericFunction)(NplVal, int64_t, NplVal *);
 
-/* ---- Tag bits (low 2 bits) ---- */
-#define TAG_FIXNUM  0   /* fixnum: value in upper 62 bits */
-#define TAG_PTR     1   /* pointer to boxed NplVal */
-#define TAG_IMM     2   /* immediate (nil, bool, char) */
+/* ---- Tag bits (low 2/3 bits) ---- */
+#define TAG_FIXNUM  0   /* fixnum: value in upper 62 bits (v & 3 == 0) */
+#define TAG_PAIR    1   /* pointer to 16-byte headerless NplPair (v & 7 == 1) */
+#define TAG_IMM     2   /* immediate (nil, bool, char) (v & 3 == 2) */
+#define TAG_BOXED   5   /* pointer to boxed NplHeader object (v & 7 == 5) */
+#define TAG_PTR     1   /* legacy alias: (v & 3) == 1 matches PAIR or BOXED */
 
 /* Signed 62-bit fixnum range (the tag occupies the low two bits). */
 #define NPL_FIXNUM_MIN (-(INT64_C(1) << 61))
@@ -112,6 +114,7 @@ typedef NplVal (*NplGenericFunction)(NplVal, int64_t, NplVal *);
 /* parameterization mapping cell and opaque thread local. */
 #define BOX_PARAMETER_CELL 46
 #define BOX_THREAD_LOCAL 47
+#define BOX_CAPTURED_STACK 48
 /* Root completion protocol selected by npl_default_prompt_set_root. */
 #define NPL_PROMPT_ROOT_NONE 0
 #define NPL_PROMPT_ROOT_PROGRAM 1
@@ -136,9 +139,8 @@ typedef struct {
     uint32_t flags;    /* NPL_FLAG_* bits */
 } NplHeader;
 
-/* ---- Pair ---- */
+/* ---- Pair (16-byte headerless BIBOP cell) ---- */
 typedef struct {
-    NplHeader header;
     NplVal car;
     NplVal cdr;
 } NplPair;
@@ -580,7 +582,7 @@ typedef struct {
     uint32_t used;          /* live and deleted slots */
     uint32_t capacity;      /* slots, a power of two */
     uint32_t cursor;        /* hash-table-pop! scan position */
-    uint32_t reserved;
+    uint32_t hash_epoch;
     NplVal entries;
     NplVal equivalence;     /* NPL_HASH_EQUAL, NPL_HASH_GENERAL: the predicate */
     NplVal hash;            /* NPL_HASH_GENERAL: the hash procedure */
@@ -642,7 +644,15 @@ static inline uint32_t npl_char_value(NplVal v) {
 }
 
 static inline int npl_is_ptr(NplVal v) {
-    return (v & 3) == TAG_PTR;
+    return (v & 3) == 1;
+}
+
+static inline int npl_is_pair(NplVal v) {
+    return (v & 7) == TAG_PAIR;
+}
+
+static inline int npl_is_boxed(NplVal v) {
+    return (v & 7) == TAG_BOXED;
 }
 
 static inline int npl_is_nil(NplVal v) {
@@ -658,7 +668,15 @@ static inline int npl_is_false(NplVal v) {
 }
 
 static inline NplHeader *npl_header(NplVal v) {
-    return (NplHeader *)(v & ~(NplVal)3);
+    return (NplHeader *)(v & ~(NplVal)7);
+}
+
+static inline NplVal npl_make_pair_val(NplPair *p) {
+    return (NplVal)(uintptr_t)p | TAG_PAIR;
+}
+
+static inline NplVal npl_make_boxed_val(void *p) {
+    return (NplVal)(uintptr_t)p | TAG_BOXED;
 }
 
 /* Atomic header flag helpers: header->flags can be updated concurrently by
@@ -699,14 +717,21 @@ void npl_gc_visit_children_internal(NplHeader *header, NplChildVisitor visit);
  * NPL_FLAG_STATIC skip the slow path alongside old objects; young
  * heap-frozen NPL_FLAG_LITERAL objects (and any data-segment literal without
  * NPL_FLAG_STATIC) still trigger the barrier. */
+int npl_gc_is_young_value_internal(NplVal value);
+void npl_gc_pair_write_barrier_internal(NplPair *pair, NplVal value);
+
 static inline void npl_gc_write_barrier(void *object, NplVal value) {
     NplHeader *holder = (NplHeader *)object;
     uint32_t hflags = __atomic_load_n(&holder->flags, __ATOMIC_RELAXED);
     if ((hflags & (NPL_FLAG_OLD | NPL_FLAG_REMEMBERED)) == NPL_FLAG_OLD &&
         npl_is_ptr(value) &&
-        !(__atomic_load_n(&npl_header(value)->flags, __ATOMIC_RELAXED) &
-          (NPL_FLAG_OLD | NPL_FLAG_STATIC)))
+        npl_gc_is_young_value_internal(value))
         npl_gc_remember_internal(holder);
+}
+
+static inline void npl_gc_pair_write_barrier(NplPair *pair, NplVal value) {
+    if (npl_is_ptr(value))
+        npl_gc_pair_write_barrier_internal(pair, value);
 }
 
 /* parameter cells and legacy bindings can be read by another thread's
@@ -727,12 +752,37 @@ static inline void npl_parameter_value_store(void *object, NplVal *slot,
 }
 
 static inline NplPair *npl_pair_ptr(NplVal v) {
-    return (NplPair *)(v & ~(NplVal)3);
+    return (NplPair *)(v & ~(NplVal)7);
 }
 
 static inline uint32_t npl_box_tag(NplVal v) {
     return npl_header(v)->tag;
 }
 
+typedef struct {
+#if defined(__aarch64__)
+    uint64_t regs[13];
+    uint64_t fpregs[8];
+#else
+    uint64_t rbx, rbp, r12, r13, r14, r15, rsp, rip;
+#endif
+} NplFiberRegs;
+
+typedef struct {
+    NplHeader header;
+    NplFiberRegs regs;
+    uintptr_t orig_stack_top, saved_stack_limit;
+    size_t used_bytes;
+    NplVal stack_bv;
+    NplVal wind, handler, parameters, prompts, prompt_overrides;
+    NplVal prompt_splices, parameterization, parameter_cells;
+    NplVal thread_cells, default_prompt, marks;
+    void *saved_tail_context, *saved_tail_buffers, *saved_sync_frame;
+    void *saved_handle_scope;
+    NplVal handles;
+    uint64_t thread_id;
+    int saved_escape_depth, root_base, local_roots, handle_base;
+    uintptr_t roots[];
+} NplCapturedStack;
 
 #endif /* NPL_VALUE_H */

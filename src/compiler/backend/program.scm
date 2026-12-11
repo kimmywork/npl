@@ -37,7 +37,7 @@
 ; variable's global slot before emitting any form; otherwise such a call,
 ; whose callee is still unknown, is rejected as an unknown builtin. The slot
 ; and its initializer are still emitted with the definition itself.
-(define (global-slot nm) (string-append "$gv_" (sanitize nm 0 "")))
+(define (global-slot nm) (string-append "$gv_" (mangle-backend-ident nm)))
 
 (define (variable-name e) (cdr (car (cdr e))))
 
@@ -69,31 +69,32 @@
             (emit-global-slot (cdr nm-e) init))))))
 
 (define (emit-global-slot nm init)
-  (let ((slot (global-slot nm)))
+  (let ((slot (global-slot nm))
+        (dpfx (backend-global-data-prefix nm)))
     (if (number? init)
-        (data-line (string-append slot " = { l "
+        (data-line (string-append dpfx slot " = { l "
                                   (integer-literal-op init #t) " }"))
         (if (null? init)
-            (data-line (string-append slot " = { l 2 }"))
+            (data-line (string-append dpfx slot " = { l 2 }"))
             (if (str-atom? init)
                 (begin
-                  (declare-string-box init 1)
-                  (data-line (string-append "data " slot " = { l $s_"
+                  (declare-string-box init 129)
+                  (data-line (string-append dpfx slot " = { l $s_"
                                             (number->string (cell-get DATAN))
-                                            "+1 }")))
+                                            "+5 }")))
                 (if (sym-atom? init)
-                    (data-line (string-append slot " = { l "
+                    (data-line (string-append dpfx slot " = { l "
                                               (intern-sym (cdr init))
                                               "+1 }"))
                     (if (datum-keyword? init)
                         (data-line
-                          (string-append slot " = { l "
+                          (string-append dpfx slot " = { l "
                             (intern-keyword (datum-keyword-name init))
                             "+1 }"))
                     ; runtime-computed initializer: placeholder slot now,
                     ; real value stored by $npl_global_inits at startup
                     (begin
-                      (data-line (string-append "data " slot " = { l 2 }"))
+                      (data-line (string-append dpfx slot " = { l 2 }"))
                       (cell-set! HAS-INIT 7)
                       (cell-set! CURBUF "I")
                       (let ((v (emit-expr init ())))
@@ -106,13 +107,13 @@
   (let ((txt (cdr init)))
     (cell-set! DATAN (+ 1 (cell-get DATAN)))
     (let ((lab (string-append "$s_" (number->string (cell-get DATAN)))))
-      (data-line (static-text-box lab 1 1 txt)))))
+      (data-line (static-text-box lab 1 129 txt)))))
 
 
 
 (define (emit-function-header nm)
   (func-line
-    (string-append "function l $" (function-symbol nm)
+    (string-append (backend-export-prefix nm) "function l $" (function-symbol nm)
                    "(l %npl_env, l %npl_argc, l %npl_argv) {"))
   (func-line "@start"))
 
@@ -323,7 +324,8 @@
         (slot (new-tmp)))
     (cell-set! FUNC-BUF ())
     (func-line
-      (string-append "function l $" (direct-function-symbol name) "("
+      (string-append (backend-export-prefix name) "function l $"
+                     (direct-function-symbol name) "("
                      (if (null? ops) "" (args-join ops)) ") {"))
     (func-line "@start")
     (func-line
@@ -351,12 +353,14 @@
     (set-current-buffer! ())
     (let ((env (bind-direct-params params temps ())))
       (let ((cells (current-buffer)))
-        (set-current-buffer! prologue)
-        (emit-hoisted-body
-          (if (self-loop-eligible? name signature) name #f)
-          params #f body env
-          (lambda (jumps) (append-list cells (guard jumps)))
-          #t)))))
+        (let ((allocs (body-lines cells #t))
+              (inits (body-lines cells #f)))
+          (set-current-buffer! (append-list allocs prologue))
+          (emit-hoisted-body
+            (if (self-loop-eligible? name signature) name #f)
+            params #f body env
+            (lambda (jumps) (append-list inits (guard jumps)))
+            #t))))))
 
 ; The entry nplc generates (CONTROL-ENTRY-NAME, frontend/control-program.scm)
 ; is the C main. Emitted programs follow the same runtime ABI as stage0
@@ -377,18 +381,26 @@
 
 (define (emit-top-level f)
   (cell-set! ASSIGNED-NAMES (collect-assigned f ()))
+  (cell-set! CAPTURED-NAMES (collect-captured-expr f ()))
   (cell-set! LOCAL-LOOP-CELLS ())
   (if (fun-def? f)
       ; sig = ((100 . nm) . params); body-list = (car (cdr (cdr f)))
-      (if (string=? (defined-name f) CONTROL-ENTRY-NAME)
-          (emit-main (cdr (car (cdr f))) (car (cdr (cdr f))))
-          (emit-function (defined-name f)
-                         (cdr (car (cdr f)))
-                         (car (cdr (cdr f)))))
+      (cond
+        ((string=? (defined-name f) CONTROL-ENTRY-NAME)
+         (emit-main (cdr (car (cdr f))) (car (cdr (cdr f)))))
+        ((string=? (defined-name f) MODULE-RUNNER-NAME)
+         (emit-module-runner (car (cdr (cdr f)))))
+        (else
+         (debug-register-fn! (defined-name f))
+         (emit-function (defined-name f)
+                        (cdr (car (cdr f)))
+                        (car (cdr (cdr f))))))
       (if (direct-def? f)
-          (emit-direct-function (defined-name f)
-                                (cdr (car (cdr f)))
-                                (car (cdr (cdr f))))
+          (begin
+            (debug-mark-direct! (defined-name f))
+            (emit-direct-function (defined-name f)
+                                  (cdr (car (cdr f)))
+                                  (car (cdr (cdr f)))))
           (if (var-def? f)
               (variable-def f)
               (fatal "top level must contain definitions")))))
@@ -401,15 +413,32 @@
   (cell-set! LAMBDA-BUF ())
   (cell-set! FUNC-BUF ()))
 
+(define (print-global-roots-items slots first)
+  (if (null? slots)
+      0
+      (begin
+        (if first 0 (display ", "))
+        (display "l ")
+        (display (car slots))
+        (print-global-roots-items (cdr slots) #f))))
+
+(define (print-global-roots-table slots)
+  (if (null? slots)
+      0
+      (begin
+        (display "data $npl_global_roots_table = { ")
+        (print-global-roots-items slots #t)
+        (display " }")
+        (newline))))
+
 (define (print-global-roots slots)
   (if (null? slots)
       0
       (begin
-        (display "call $npl_gc_root(l ")
-        (display (car slots))
+        (display "call $npl_gc_register_roots_slice(l $npl_global_roots_table, l ")
+        (display (count-up slots 0))
         (display ")")
-        (newline)
-        (print-global-roots (cdr slots)))))
+        (newline))))
 
 ; Static symbol boxes join the runtime intern table before any code runs, so
 ; quoted symbols are eq? to symbols made by read and string->symbol.
@@ -420,7 +449,7 @@
         ; QBE call operands cannot carry an offset; tag the address first.
         (display "%static_symbol =l add ")
         (display (cdr (car entries)))
-        (display ", 1")
+        (display ", 5")
         (newline)
         (display "call $npl_intern_static_symbol(l %static_symbol)")
         (newline)
@@ -432,7 +461,7 @@
       (begin
         (display "%static_keyword =l add ")
         (display (cdr (car entries)))
-        (display ", 1")
+        (display ", 5")
         (newline)
         (display "call $npl_intern_static_keyword(l %static_keyword)")
         (newline)
@@ -444,39 +473,56 @@
   ; can be emitted.
   (emit-primitive-wrappers (rev (cell-get PRIMITIVE-VALUES)))
   (flush-code-buffers)
-  (display "function l $npl_global_inits() {")
-  (newline)
-  (display "@start")
-  (newline)
-  (print-static-symbols (rev (cell-get SYMS)))
-  (print-static-keywords (rev (cell-get KEYWORDS)))
-  (print-global-roots (rev (cell-get GLOBAL-ROOTS)))
+  (let ((roots (rev (cell-get GLOBAL-ROOTS)))
+        (descs (rev (cell-get DEBUG-DESCS))))
+    (print-global-roots-table roots)
+    (print-debug-desc-table "main" descs)
+    (display "function l $npl_global_inits() {")
+    (newline)
+    (display "@start")
+    (newline)
+    (print-nplm-dep-inits)
+    (print-static-symbols (rev (cell-get SYMS)))
+    (print-static-keywords (rev (cell-get KEYWORDS)))
+    (print-global-roots roots)
+    (print-debug-desc-reg "main" descs)
   (if (= (cell-get HAS-INIT) 7)
       (print-lines (rev (cell-get INIT-BUF)))
       0)
-  (display "ret 2")
-  (newline)
-  (display "}")
-  (newline))
+    (display "ret 2")
+    (newline)
+    (display "}")
+    (newline)))
 
 (define (print-lines xs)
   (if (null? xs)
       0
       (begin (display (car xs)) (newline) (print-lines (cdr xs)))))
 
-(define (emit-program path)
+(define (compile-to-mir path)
   (let ((raw-forms
           (expand-includes (parse-source-file path)
                            (path-dir path)
                            (cons path ()))))
-    (let ((lowered
+    (let ((core
             (arity-specialize-program
               (lower-program
                 (expand-source-program raw-forms (path-dir path))))))
+      (mir-verify-module!
+        (mir-optimize-module
+          (mir-lower-program "main" core))))))
+
+(define (emit-mir path port)
+  (mir-print-module (compile-to-mir path) port))
+
+(define (emit-program path)
+  (let ((lowered (mir-module-to-core (compile-to-mir path))))
       (direct-calls-analyze! lowered)
       (let ((forms (control-program lowered)))
+        (debug-reset!)
         (pass-register-globals forms)
         (pass-register-functions forms)
+        (register-external-nplm-symbols!)
         ; T1: the executable owns both direct-entry slots in EVERY link mode.
         ; npl_stack_limit is a `thread data` TLS slot (one per OS thread);
         ; npl_opaque_zero stays a process-wide immutable zero.  The runtime
@@ -485,6 +531,7 @@
         ; backend has no link-mode special case here.  C-only harnesses link
         ; runtime/standalone-slots.c instead.
         (data-line "export thread data $npl_stack_limit = { l 0 }")
+        (data-line "export thread data $npl_exec_ctx = { l 0 }")
         (data-line "export data $npl_opaque_zero = { l 0 }")
         ; T1.3: one process-wide world-stop flag read by generated polls.
         ; The coordinator sets it when a collection asks mutators to publish
@@ -492,7 +539,7 @@
         ; one instruction (QBE does not hoist it out of a loop).
         (data-line "export data $npl_gc_stop_requested = { l 0 }")
         (emit-all-forms forms)
-        (dump-and-print)))))
+        (dump-and-print))))
 
 (define (emit-all-forms forms)
   (if (null? forms)
@@ -514,9 +561,11 @@
         (saved-self (cell-get SELF-FUNCTION))
         (saved-cells (cell-get LOCAL-LOOP-CELLS))
         (saved-direct (cell-get DIRECT-ENTRY))
+        (saved-captured (cell-get CAPTURED-NAMES))
         (ops (direct-param-ops params 0)) (slot (new-tmp)))
     (cell-set! LOCAL-BUF ())
     (cell-set! LOCAL-LOOP-CELLS ())
+    (cell-set! CAPTURED-NAMES (collect-captured-list body ()))
     (cell-set! CURBUF "X")
     (cell-set! SELF-FUNCTION #f)
     (func-line
@@ -546,6 +595,7 @@
     (cell-set! LOCAL-LOOP-CELLS saved-cells)
     (cell-set! SELF-FUNCTION saved-self)
     (cell-set! DIRECT-ENTRY saved-direct)
+    (cell-set! CAPTURED-NAMES saved-captured)
     (cell-set! CURBUF saved-mode)))
 
 (define (emit-lambda-direct-body params body temps capture-env guard)
@@ -553,7 +603,9 @@
     (set-current-buffer! ())
     (let ((env (bind-direct-params params temps capture-env)))
       (let ((cells (current-buffer)))
-        (set-current-buffer! prologue)
-        (emit-hoisted-body #f params #f body env
-          (lambda (jumps) (append-list cells (guard jumps)))
-          #t)))))
+        (let ((allocs (body-lines cells #t))
+              (inits (body-lines cells #f)))
+          (set-current-buffer! (append-list allocs prologue))
+          (emit-hoisted-body #f params #f body env
+            (lambda (jumps) (append-list inits (guard jumps)))
+            #t))))))

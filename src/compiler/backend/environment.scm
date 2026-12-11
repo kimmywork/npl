@@ -2,13 +2,17 @@
 
 ; ---------------- expression emission ----------------
 
-; A binding entry is (name cell? . op). Cell bindings hold a heap cell and are
-; used for assigned, letrec, and internal-definition variables; every other
-; lexical variable is immutable, so op is its SSA value and needs no cell.
+; A binding entry is (name kind . op):
+;   #f -> immutable SSA value (op is SSA temp)
+;   #t -> heap cell (op is tagged NplPair cell)
+;   2  -> stack slot (op is alloc8 8 address, uncaptured local set! target)
 (define (env-extend env nm cell-op) (cons (cons nm (cons #t cell-op)) env))
+(define (env-extend-slot env nm slot-op) (cons (cons nm (cons 2 slot-op)) env))
 (define (env-extend-value env nm value)
   (cons (cons nm (cons #f value)) env))
-(define (env-entry-cell? entry) (car (cdr entry)))
+(define (env-entry-kind entry) (car (cdr entry)))
+(define (env-entry-cell? entry) (eq? (car (cdr entry)) #t))
+(define (env-entry-slot? entry) (eq? (car (cdr entry)) 2))
 (define (env-entry-op entry) (cdr (cdr entry)))
 
 (define (env-entry env nm)
@@ -24,16 +28,34 @@
     (if entry
         (if (env-entry-cell? entry)
             (env-entry-op entry)
-            (fatal (string-append "internal: write to immutable " nm)))
+            (fatal (string-append "internal: write to non-cell " nm)))
         "")))
+
+; Write value to a lexical binding (heap cell or stack slot); returns #t if
+; lexically bound, #f if free (caller writes global).
+(define (env-write! env nm value)
+  (let ((entry (env-entry env nm)))
+    (if entry
+        (begin
+          (cond
+            ((env-entry-cell? entry) (write-cell-op (env-entry-op entry) value))
+            ((env-entry-slot? entry)
+             (func-line (string-append "storel " value ", " (env-entry-op entry))))
+            (else (fatal (string-append "internal: write to immutable " nm))))
+          #t)
+        #f)))
 
 ; Value operand for reads; "" when the name is not lexically bound.
 (define (env-read env nm)
   (let ((entry (env-entry env nm)))
     (if entry
-        (if (env-entry-cell? entry)
-            (read-cell-op (env-entry-op entry))
-            (env-entry-op entry))
+        (cond
+          ((env-entry-cell? entry) (read-cell-op (env-entry-op entry)))
+          ((env-entry-slot? entry)
+           (let ((val (new-tmp)))
+             (func-line (string-append val " =l loadl " (env-entry-op entry)))
+             val))
+          (else (env-entry-op entry)))
         "")))
 
 ; Collect names from a core form. The walk follows core node shapes so bare
@@ -91,15 +113,68 @@
 
 (define (collect-assigned e acc) (core-names e #f acc))
 
+; Collect all variable names referenced inside any nested lambda (212/219)
+; within a form or expression list. Over-approximates (ignores shadowing) so
+; no variable captured by a closure ever gets a stack slot.
+(define (collect-captured-list es acc)
+  (if (pair-shape? es)
+      (collect-captured-list (cdr es) (collect-captured-expr (car es) acc))
+      acc))
+
+(define (collect-captured-bindings bs acc)
+  (if (pair-shape? bs)
+      (collect-captured-bindings
+        (cdr bs)
+        (if (pair-shape? (car bs))
+            (collect-captured-expr (cdr (car bs)) acc)
+            acc))
+      acc))
+
+(define (collect-captured-expr e acc)
+  (if (not (pair-shape? e))
+      acc
+      (if (not (number? (car e)))
+          (collect-captured-list e acc)
+          (case (car e)
+            ((100 101 102 103 104 108 109 110 204) acc)
+            ((200) (collect-captured-expr (car (cdr (cdr e))) acc))
+            ((211 218) (collect-captured-list (car (cdr (cdr e))) acc))
+            ((212) (core-names-list (car (cdr (cdr e))) #t acc))
+            ((219)
+             (core-names (car (cdr e)) #t
+               (core-names-list (car (cdr (cdr (cdr e)))) #t acc)))
+            ((224) (collect-captured-expr (car (cdr e)) acc))
+            ((223)
+             (collect-captured-expr (car (cdr e))
+               (collect-captured-list (car (cdr (cdr e)))
+                 (collect-captured-expr (car (cdr (cdr (cdr e)))) acc))))
+            ((214 220 221 222)
+             (collect-captured-list
+               (car (cdr (cdr e)))
+               (collect-captured-bindings (car (cdr e)) acc)))
+            ((217) (collect-captured-expr (car (cdr (cdr e))) acc))
+            (else (collect-captured-list (cdr e) acc))))))
+
 (define (assigned-name? nm names)
   (if (null? names)
       #f
       (if (string=? nm (car names)) #t (assigned-name? nm (cdr names)))))
 
-; Bind an initialized variable, allocating a cell only when it is assigned.
+(define (make-slot-op value)
+  (let ((slot (new-tmp)))
+    (emit-alloc8 slot "8")
+    (func-line (string-append "storel " value ", " slot))
+    slot))
+
+; Bind an initialized variable:
+;   - unassigned -> immutable SSA value
+;   - assigned & captured by a nested lambda -> heap cell
+;   - assigned & uncaptured -> QBE stack slot (zero heap alloc, no barrier)
 (define (env-bind env nm value)
   (if (assigned-name? nm (cell-get ASSIGNED-NAMES))
-      (env-extend env nm (make-cell-op value))
+      (if (assigned-name? nm (cell-get CAPTURED-NAMES))
+          (env-extend env nm (make-cell-op value))
+          (env-extend-slot env nm (make-slot-op value)))
       (env-extend-value env nm value)))
 
 (define (env-name-seen? name seen)
@@ -197,9 +272,9 @@
 ; capture i is the word at byte 48 + 8i of NplClosure, and %npl_env carries
 ; pointer tag 1. Only this lambda's creation site builds closures for its
 ; function, so the layout needs no check.
-(define (capture-offset index) (number->string (+ 47 (* index 8))))
+(define (capture-offset index) (number->string (+ 43 (* index 8))))
 ; NplClosure.direct, as an offset from the tagged closure pointer.
-(define CLOSURE-DIRECT-OFFSET "39")
+(define CLOSURE-DIRECT-OFFSET "35")
 
 (define (bind-captures captures index env)
   (if (null? captures)
@@ -218,17 +293,16 @@
 (define (capture-ops captures)
   (if (null? captures)
       ()
-      (cons (env-entry-op (car captures)) (capture-ops (cdr captures)))))
+      (begin
+        (if (env-entry-slot? (car captures))
+            (fatal (string-append "internal: stack slot captured: "
+                                  (car (car captures))))
+            0)
+        (cons (env-entry-op (car captures)) (capture-ops (cdr captures))))))
 
 (define (emit-flat-closure name params captures)
-  (let ((ops (capture-ops captures)))
-    (let ((argv (argv-op ops)) (closure (new-tmp)))
-      (func-line
-        (string-append closure " =l call $npl_make_flat_closure(l $" name
-                       ", l " (number->string (parameter-arity params))
-                       ", l " (number->string (count-up ops 0))
-                       ", l " argv ")"))
-      closure)))
+  (emit-inline-flat-closure name (parameter-arity params)
+    (capture-ops captures)))
 
 (define (emit-lambda e env) (emit-named-lambda e env #f))
 
@@ -276,9 +350,11 @@
             (let ((saved-local (cell-get LOCAL-BUF))
                   (saved-self (cell-get SELF-FUNCTION))
                   (saved-cells (cell-get LOCAL-LOOP-CELLS))
-                  (saved-direct (cell-get DIRECT-ENTRY)))
+                  (saved-direct (cell-get DIRECT-ENTRY))
+                  (saved-captured (cell-get CAPTURED-NAMES)))
               (cell-set! LOCAL-BUF ())
               (cell-set! LOCAL-LOOP-CELLS ())
+              (cell-set! CAPTURED-NAMES (collect-captured-list body ()))
               (cell-set! CURBUF "X")
               ; A lambda is its own C function: a call to the enclosing
               ; top-level function from it is never a direct self jump, and
@@ -299,5 +375,6 @@
               (cell-set! LOCAL-LOOP-CELLS saved-cells)
               (cell-set! SELF-FUNCTION saved-self)
               (cell-set! DIRECT-ENTRY saved-direct)
+              (cell-set! CAPTURED-NAMES saved-captured)
               (cell-set! CURBUF saved-mode)
               (emit-flat-closure name params captures))))))))

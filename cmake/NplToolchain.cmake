@@ -25,10 +25,11 @@ endif()
 
 add_custom_command(
   OUTPUT ${NPLC_BIN}
-  DEPENDS ${NPL_SEED} qbe_build npl_runtime
+  DEPENDS ${NPL_SEED} qbe_build npl_qbe npl_qbe_embed npl_runtime
   COMMAND ${CMAKE_COMMAND} -E make_directory ${NPL_BIN_DIR}
   COMMAND ${QBE_BIN} -o ${CMAKE_BINARY_DIR}/nplc.s ${NPL_SEED}
   COMMAND ${CMAKE_C_COMPILER} -o ${NPLC_BIN} ${CMAKE_BINARY_DIR}/nplc.s
+          $<TARGET_OBJECTS:npl_qbe_embed> ${NPL_QBE_ARCHIVE}
           ${NPL_RUNTIME_ARCHIVE} ${NPLC_LINK_LIBS}
   COMMENT "nplc: canonical SSA -> executable"
   VERBATIM)
@@ -114,6 +115,7 @@ if(WIN32)
     "        (only (npl util) path-directory)\n"
     "        (scheme repl)\n"
     "        (scheme internal evaluator)\n"
+    "        (only (npl internal frontend) package-meta-shared-files)\n"
     "        (npl internal repl-io)\n"
     "        (only (npl internal primitive) read-file))\n"
     "(define REPL-STDLIB \"${CMAKE_SOURCE_DIR}/lib\")\n"
@@ -166,12 +168,13 @@ if(WIN32)
     COMMENT "nplc: define-c-struct layout cache (Windows)"
     VERBATIM)
   add_custom_target(npl_c_struct_layouts ALL DEPENDS ${NPL_STRUCT_CACHE})
+add_dependencies(npl_c_struct_layouts nplc)
 
   add_custom_target(npli ALL DEPENDS ${NPLI_BIN}
                     ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll
                     ${CMAKE_BINARY_DIR}/bin/libnpl_net.dll
                     ${CMAKE_BINARY_DIR}/bin/libnpl_fs.dll)
-  add_dependencies(npli npl_time npl_time_shared
+  add_dependencies(npli nplc npl_time npl_time_shared
                    npl_net npl_net_shared npl_fs npl_fs_shared
                    npl_runtime_shared
                    npl_c_struct_layouts
@@ -213,6 +216,7 @@ add_custom_command(
   COMMENT "nplc: define-c-struct layout cache"
   VERBATIM)
 add_custom_target(npl_c_struct_layouts ALL DEPENDS ${NPL_STRUCT_CACHE})
+add_dependencies(npl_c_struct_layouts nplc)
 
 # The build tree mirrors the install layout with links, so build/bin/nplc and
 # build/bin/npli resolve tools and libraries exactly as an installation does.
@@ -267,14 +271,14 @@ add_custom_command(
   OUTPUT ${NPLI_BIN}
   DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES} ${CMAKE_SOURCE_DIR}/tools/build_npli.sh
           npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared
-  COMMAND ${CMAKE_COMMAND} -E env NPL_SKIP_NPLC_BUILD=1
+  COMMAND ${CMAKE_COMMAND} -E env NPL_SKIP_NPLC_BUILD=1 NPL_BUILD_DIR=${CMAKE_BINARY_DIR}
           bash ${CMAKE_SOURCE_DIR}/tools/build_npli.sh ${NPLI_BIN}
   COMMENT "npli: nplc src/repl/main.scm"
   VERBATIM)
 add_custom_target(npli ALL DEPENDS ${NPLI_BIN})
 # The gate builds only nplc and npli, so npli also pulls in every native
 # artifact that nplc's static or shared link modes need at test time.
-add_dependencies(npli npl_time npl_unix npl_net npl_fs
+add_dependencies(npli nplc npl_time npl_unix npl_net npl_fs
                  npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared
                  npl_runtime_shared npl_c_struct_layouts
                  npl_demo_crc32 npl_demo_crc32_static)

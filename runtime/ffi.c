@@ -39,12 +39,12 @@ NplVal npl_pointer(void *address)
     pointer->sized = 0;
     pointer->owned = 0;
     pointer->block = npl_nil();
-    return (NplVal)(uintptr_t)pointer | TAG_PTR;
+    return (NplVal)(uintptr_t)pointer | TAG_BOXED;
 }
 
 int npl_is_pointer(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_POINTER;
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_POINTER;
 }
 
 void *npl_pointer_address(NplVal value, const char *who)
@@ -181,7 +181,7 @@ void *npl_ffi_to_pointer(NplVal value, const char *who)
 /* A C string argument: a string whose UTF-8 has no NUL byte. */
 void npl_ffi_check_string(NplVal value, const char *who)
 {
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_STRING)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING)
         npl_primitive_error(who, "expected a string", value);
     size_t length;
     int owned;
@@ -247,14 +247,14 @@ NplVal npl_ffi_from_pointer(void *address)
 
 static int ffi_pair_p(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_PAIR;
+    return npl_is_pair(value);
 }
 
 static int ffi_string_is(NplVal value, const char *text)
 {
     const NplString *string;
     size_t length = strlen(text);
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_STRING)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING)
         return 0;
     /* Descriptor type strings are ASCII and stored inline; compare them
      * without allocating a temporary string on every C call. */
@@ -296,7 +296,7 @@ void *npl_ffi_struct_pointer(NplVal value, const char *expected,
     NplVal pointer_value;
     NplPointer *pointer;
     size_t size;
-    if (!npl_is_ptr(value) || npl_header(value)->tag != BOX_RECORD)
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_RECORD)
         npl_primitive_error(who, "expected a C struct view", value);
     record = (NplVector *)npl_header(value);
     if (record->length < 3)
@@ -315,7 +315,7 @@ void *npl_ffi_struct_pointer(NplVal value, const char *expected,
         npl_primitive_error(who, "C struct view is not live", value);
     if (pointer->sized) {
         NplFfiBlock *block = NULL;
-        if (npl_is_ptr(pointer->block) &&
+        if (npl_is_boxed(pointer->block) &&
             npl_header(pointer->block)->tag == BOX_FFI_BLOCK)
             block = (NplFfiBlock *)npl_header(pointer->block);
         if (block == NULL || !block->live)

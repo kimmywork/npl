@@ -287,9 +287,10 @@ static NplLabelSlot *label_slot(NplLabels *labels, NplVal key, int create)
  * them need labels too. */
 static int labelled_kind(NplVal value)
 {
-    if (!npl_is_ptr(value)) return 0;
+    if (npl_is_pair(value)) return 1;
+    if (!npl_is_boxed(value)) return 0;
     uint32_t tag = npl_header(value)->tag;
-    return tag == BOX_PAIR || tag == BOX_VECTOR ||
+    return tag == BOX_VECTOR ||
            (tag == BOX_RECORD &&
             npl_record_type_p_internal(((NplVector *)npl_header(value))->data[0]));
 }
@@ -319,8 +320,8 @@ static void finish(NplLabels *labels, NplVal value)
 static void find_labels(NplLabels *labels, NplVal value, int shared)
 {
     if (!labelled_kind(value) || visit(labels, value, shared)) return;
-    uint32_t tag = npl_header(value)->tag;
-    if (tag != BOX_PAIR) {
+    if (!npl_is_pair(value)) {
+        uint32_t tag = npl_header(value)->tag;
         /* A record's slot 0 is its type, which is not printed. */
         NplVector *vector = (NplVector *)npl_header(value);
         for (uint32_t i = tag == BOX_RECORD ? 1 : 0; i < vector->length; i++)
@@ -335,7 +336,7 @@ static void find_labels(NplLabels *labels, NplVal value, int shared)
         find_labels(labels, npl_pair_ptr(pair)->car, shared);
         NplVal next = npl_pair_ptr(pair)->cdr;
         if (!labelled_kind(next)) break;
-        if (npl_header(next)->tag != BOX_PAIR) {
+        if (!npl_is_pair(next)) {
             find_labels(labels, next, shared);
             break;
         }
@@ -379,8 +380,7 @@ static void print_pair(NplPrinter *printer, NplVal value)
     print_datum(printer, npl_pair_ptr(value)->car);
     NplVal rest = npl_pair_ptr(value)->cdr;
     /* A labelled cdr is printed in dotted form so its label has a place. */
-    while (npl_is_ptr(rest) && npl_box_tag(rest) == BOX_PAIR &&
-           !marked_slot(printer, rest)) {
+    while (npl_is_pair(rest) && !marked_slot(printer, rest)) {
         output_char(port, ' ');
         print_datum(printer, npl_pair_ptr(rest)->car);
         rest = npl_pair_ptr(rest)->cdr;
@@ -410,7 +410,7 @@ static void print_record(NplPrinter *printer, NplVal value)
         NplVal names = descriptor->data[2];
         for (uint32_t i = 1; i < record->length; i++) {
             output_char(port, ' ');
-            if (npl_is_ptr(names) && npl_box_tag(names) == BOX_PAIR) {
+            if (npl_is_pair(names)) {
                 print_datum(&plain, npl_pair_ptr(names)->car);
                 output_text(port, ": ");
                 names = npl_pair_ptr(names)->cdr;
@@ -454,12 +454,11 @@ static void print_datum(NplPrinter *printer, NplVal value)
     } else if (npl_is_char(value)) {
         if (printer->write) write_character(port, npl_char_value(value));
         else output_char(port, (int)npl_char_value(value));
-    } else if (npl_is_ptr(value)) {
+    } else if (npl_is_pair(value)) {
+        print_pair(printer, value);
+    } else if (npl_is_boxed(value)) {
         NplHeader *header = npl_header(value);
         switch (header->tag) {
-        case BOX_PAIR:
-            print_pair(printer, value);
-            break;
         case BOX_STRING:
             if (printer->write)
                 write_escaped_string(port, (const NplString *)header);

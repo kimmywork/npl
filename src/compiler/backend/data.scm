@@ -45,7 +45,7 @@
 ; boxes are immutable, so the runtime never reads it).
 (define (static-text-box lab tag flags text)
   (let ((wide (wide-text? text 0)))
-    (string-append lab " = { w " (number->string tag)
+    (string-append lab " = align 8 { w " (number->string tag)
       (string-append ", w " (number->string (if wide (+ flags 2) flags))
         (string-append ", w " (number->string (string-length text))
           (string-append ", w " (number->string (+ 1 (string-length text)))
@@ -91,9 +91,19 @@
   (label-ref-op (fresh-string-label text)))
 
 (define (label-constant lab)
-  (string-append lab "+1"))
+  (string-append lab "+5"))
 
 (define (label-ref-op lab)
+  (let ((address (new-tmp)))
+    (func-line (string-append address " =l copy " lab))
+    (let ((tagged (new-tmp)))
+      (func-line (string-append tagged " =l add " address ", 5"))
+      tagged)))
+
+(define (pair-label-constant lab)
+  (string-append lab "+1"))
+
+(define (pair-label-ref-op lab)
   (let ((address (new-tmp)))
     (func-line (string-append address " =l copy " lab))
     (let ((tagged (new-tmp)))
@@ -113,7 +123,7 @@
                 (name-lab (intern-sym display-name)))
             (npl_hash_table_set (cell-get STATIC-CLOSURES) key lab)
             (data-line
-              (string-append lab " = align 8 { w 4, w 1, l $" fn-symbol
+              (string-append lab " = align 8 { w 4, w 129, l $" fn-symbol
                              ", l 2, l " (number->string arity)
                              ", l 0, l 0, l " (label-constant name-lab) " }"))
             lab)))))
@@ -138,7 +148,7 @@
     ((pair-shape? d)
      (let ((known (datum-object-label (cell-get DATUM-OBJS) d)))
        (if (> (string-length known) 0)
-           (label-ref-op known)
+           (pair-label-ref-op known)
            (build-static-pair d))))
     (else
       (begin
@@ -180,8 +190,8 @@
     ((pair-shape? datum)
      (let ((known (datum-object-label (cell-get DATUM-OBJS) datum)))
        (if (> (string-length known) 0)
-           (label-constant known)
-           (label-constant (ensure-static-pair datum)))))
+           (pair-label-constant known)
+           (pair-label-constant (ensure-static-pair datum)))))
     (else
       (begin
         (display "nplc: bad static datum: " (current-error-port))
@@ -230,7 +240,7 @@
             (let ((items (literal-vector-items datum)))
               (let ((count (count-up items 0)))
                 (data-line
-                  (string-append lab " = { w 2, w 1, w "
+                  (string-append lab " = align 8 { w 2, w 129, w "
                     (number->string count) ", w " (number->string count)
                     (static-vector-items items) " }"))
                 lab)))))))
@@ -266,7 +276,7 @@
             (let ((items (literal-bytevector-items datum)))
               (let ((count (count-up items 0)))
                 (data-line
-                  (string-append lab " = { w 6, w 1, w "
+                  (string-append lab " = align 8 { w 6, w 129, w "
                     (number->string count) ", w " (number->string count)
                     (bytevector-items items) " }"))
                 lab)))))))
@@ -278,9 +288,9 @@
     (let ((car-op (walk-static-datum (car datum))))
       (let ((cdr-op (walk-static-datum (cdr datum))))
         (data-line
-          (string-append lab " = { w 0, w 1, l " car-op
+          (string-append lab " = align 8 { l " car-op
                          ", l " cdr-op " }"))
         lab))))
 
 (define (build-static-pair d)
-  (label-ref-op (ensure-static-pair d)))
+  (pair-label-ref-op (ensure-static-pair d)))

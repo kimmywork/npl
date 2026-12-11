@@ -18,7 +18,7 @@
 
 static NplVal boxed(void *header)
 {
-    return (NplVal)(uintptr_t)header | TAG_PTR;
+    return (NplVal)(uintptr_t)header | TAG_BOXED;
 }
 
 /* SRFI 18: the initial continuation stores its result in the end-result

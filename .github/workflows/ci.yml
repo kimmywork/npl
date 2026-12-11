@@ -50,7 +50,7 @@ jobs:
           ninja -C build nplc npli gc_stress numeric_stress \
             thread_test safepoint_test thread_object_test thread_lifecycle_test \
             shared_lock_test blocking_io_test virtual_thread_test parameter_test \
-            parameter_integrity_test atomic_test io_poller_test diag_test hardening_test pbt_runtime_test
+            parameter_integrity_test atomic_test io_poller_test diag_test hardening_test pbt_runtime_test handle_pin_test
 
       - name: Classify changed files with npli
         id: classify
@@ -229,7 +229,17 @@ jobs:
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
       - name: Run full compiler language, SSA, FFI, and contract suites
-        run: ./tools/run_tests.sh --suite compiler
+        run: |
+          ./tools/run_tests.sh --suite compiler
+          ./tools/check_p13_separate_compilation.sh
+          ./tools/check_p21_optimizations.sh
+          ./tools/check_p22_mir_passes.sh
+          ./tools/check_p23_debug_and_qbe.sh
+          ./tools/check_p24_m3_inline_alloc.sh
+          ./tools/check_p3_fiber_callcc.sh
+          ./tools/check_p3_dap.sh
+          ./tools/check_p3_lsp.sh
+          ./build/runtime/handle_pin_test
 
   fixtures:
     name: Expect fixtures (shard ${{ matrix.shard }}/2)
@@ -322,7 +332,9 @@ jobs:
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
       - name: Verify current.ssa fixed point
-        run: ./tools/check_current_fixed_point.sh
+        run: |
+          ./tools/check_current_fixed_point.sh --work-dir "$RUNNER_TEMP/relay"
+          cmp bootstrap/current.ssa "$RUNNER_TEMP/relay/canonical.ssa"
 
   ast-grep-lint:
     name: AST lint (C & Scheme)
@@ -463,3 +475,24 @@ jobs:
             esac
           done
           exit "$failed"
+
+  release-bootstrap:
+    name: Publish verified bootstrap seed
+    needs: [linux-gate, fixed-point]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    concurrency:
+      group: bootstrap-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish content-addressed SSA
+        env:
+          GH_TOKEN: ${{ secrets.SSA_RELEASE_TOKEN }}
+          SOURCE_TOKEN: ${{ github.token }}
+          RELEASE_REPO: npl-lang/npl-ssa-releases
+        run: bash tools/release_bootstrap.sh

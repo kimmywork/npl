@@ -328,6 +328,9 @@ void npl_wrong_argument_count(int64_t argc);
 void npl_apply_tail(int64_t argc, NplVal *argv);
 void npl_tail_request_closure(NplVal closure, int64_t argc, NplVal *argv);
 NplVal npl_call_cc(NplVal procedure);
+NplVal npl_fiber_run(NplVal proc);
+NplVal npl_fiber_call_cc(NplVal proc);
+NplVal npl_fiber_active_p(void);
 NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
                       int64_t argc, NplVal *argv);
 void npl_tail_request(NplGenericFunction function, NplVal environment,
@@ -372,22 +375,28 @@ extern uintptr_t npl_opaque_zero;
  * single-copy atomic, preserving the one-load common poll path. */
 extern uintptr_t npl_gc_stop_requested;
 
+extern NPL_TLS uintptr_t npl_exec_ctx;
+
 #if defined(_WIN32)
 void npl_win_register_slots(uintptr_t *gc_stop_ptr,
                             uintptr_t (*get_stack_limit)(void),
                             void (*set_stack_limit)(uintptr_t));
+void npl_win_register_exec_ctx(void (*set_exec_ctx)(uintptr_t));
 #endif
 
 #if defined(_WIN32) && defined(NPL_RUNTIME_SHARED_DLL)
 uintptr_t npl_win_get_stack_limit(void);
 void npl_win_set_stack_limit(uintptr_t value);
+void npl_win_set_exec_ctx(uintptr_t value);
 uintptr_t *npl_win_gc_stop_ptr(void);
 #define NPL_STACK_LIMIT_GET() npl_win_get_stack_limit()
 #define NPL_STACK_LIMIT_SET(v) npl_win_set_stack_limit((v))
+#define NPL_EXEC_CTX_SET(v) npl_win_set_exec_ctx((v))
 #define NPL_GC_STOP_PTR() npl_win_gc_stop_ptr()
 #else
 #define NPL_STACK_LIMIT_GET() (npl_stack_limit)
 #define NPL_STACK_LIMIT_SET(v) (npl_stack_limit = (v))
+#define NPL_EXEC_CTX_SET(v) (npl_exec_ctx = (v))
 #define NPL_GC_STOP_PTR() (&npl_gc_stop_requested)
 #endif
 
@@ -681,6 +690,12 @@ NplVal npl_ffi_values(int64_t count, NplVal *values);
 void npl_primitive_error(const char *who, const char *message,
                          NplVal irritant);
 void npl_report_error_object(NplVal object);
+void npl_debug_register_descriptors(const void *descs_ptr, int64_t count);
+void npl_debug_capture_backtrace(void);
+void npl_debug_print_backtrace(FILE *out);
+NplVal npl_debug_backtrace(void);
+int npl_qbe_compile_ssa_file(const char *ssa_path, const char *asm_path);
+NplVal npl_qbe_compile_ssa(NplVal ssa_val, NplVal asm_val);
 void npl_primitive_file_error(const char *who, const char *message,
                               NplVal irritant);
 /* kind "posix" with the symbolic errno name as the first irritant. */

@@ -43,10 +43,12 @@ typedef struct NplTailContext {
     int64_t argc;
     NplVal *arguments;
     size_t argument_capacity;
+    NplVal fiber_arguments; /* managed argv backing for copyable fiber stacks */
     int pending;
     /* Primitive-error unwind target (error.c): state restored on longjmp. */
     jmp_buf unwind;
     int root_count;
+    int handle_count;
     uintptr_t stack_bottom;
     int escape_depth;
     /* npl_stack_limit (stack.c) when the trampoline started. */
@@ -83,6 +85,7 @@ typedef struct NplSyncFrame {
     NplTailBuffer *saved_tail_buffers;
     int saved_escape_depth;
     int saved_root_count;
+    int saved_handle_count;
     uintptr_t saved_stack_bottom;
     NplVal saved_segment;
 } NplSyncFrame;
@@ -94,6 +97,15 @@ typedef struct NplSyncFrame {
  * and the EOF singleton stay process-wide. */
 
 typedef struct NplThreadContext {
+    /* Hot inline-allocation state (offsets 0..48, identical on all 64-bit targets). */
+    unsigned char *tlab_cursor;
+    unsigned char *tlab_limit;
+    void *tlab_chunk;              /* NplChunk *, opaque here */
+    size_t tlab_bytes;             /* bytes handed out, not yet flushed */
+    size_t tlab_objects;           /* blocks handed out, not yet flushed */
+    void *bibop_page;              /* current young NplBibopPage * */
+    size_t tlab_region;            /* index into the young-region log */
+
     struct NplThreadContext *next;   /* process-wide registry linkage */
     uintptr_t native_handle;         /* pthread_self() at registration */
     uint64_t id;                     /* stable runtime-assigned id */
@@ -116,6 +128,9 @@ typedef struct NplThreadContext {
     NplVal **roots;
     int root_count;
     int root_capacity;
+    int handle_count;
+    void *handle_blocks;
+    NplHandleScope *handle_scope;
 
     /* This thread's remembered set: old objects it stored a young pointer
      * into. A store already holds the heap lock, so the common barrier is a
@@ -207,23 +222,30 @@ typedef struct NplThreadContext {
     /* logical thread currently mounted on this carrier. */
     void *logical_thread;
 
-    /* Thread-local allocation buffer (alloc.c). An ordinary mutator bumps
-     * its own region of a chunk with no lock and no shared counter; the
-     * region is sealed at refill, at every collection, and at detach. A
-     * GC-excluded or blocked thread must not hold one: it keeps running
-     * while the collector sweeps. `tlab_cursor` is NULL without a buffer. */
-    unsigned char *tlab_cursor;
-    unsigned char *tlab_limit;
-    void *tlab_chunk;              /* NplChunk *, opaque here */
-    size_t tlab_region;            /* index into the young-region log */
-    size_t tlab_bytes;             /* bytes handed out, not yet flushed */
-    size_t tlab_objects;           /* blocks handed out, not yet flushed */
+
 
     /* C-side scratch buffers that must be freed when a cancellation or
  * primitive-error longjmp skips their function. Frames are heap allocated
  * so they survive the unwind; npl_shared_release_all releases them. */
     struct NplCleanupFrame *cleanup;
     int cleanup_depth;
+
+    /* DAP debugger per-thread pause & stepping state. */
+    uintptr_t dap_saved_fp;
+    uintptr_t dap_saved_pc;
+    int dap_step_mode;          /* 0=none, 1=in, 2=over, 3=out */
+    uintptr_t dap_step_fp;
+    uintptr_t dap_step_pc;
+    const char *dap_step_loc;
+    uintptr_t dap_last_bp_fp;
+    const char *dap_last_bp_loc;
+    int dap_parked;
+    /* Fiber stack-switching & zero-trampoline call/cc state. */
+    struct NplFiber *current_fiber;
+    uintptr_t fiber_stack_top;
+    NplVal fiber_resume_val;
+    NplVal fiber_restored_cap;
+    intptr_t fiber_reloc_delta;
 } NplThreadContext;
 
 /* The current context lives in one native TLS slot. npl_ctx() is the hot
@@ -299,4 +321,7 @@ static inline void npl_safepoint_poll_inline(void)
         return;
     npl_safepoint_poll();
 }
+NplVal npl_handle_snapshot_internal(int start, int end);
+void npl_handle_install_internal(int start, NplVal snapshot);
+void npl_handle_free_thread_blocks_internal(NplThreadContext *ctx);
 #endif /* NPL_THREAD_H */

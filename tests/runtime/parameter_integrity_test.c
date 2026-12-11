@@ -27,7 +27,7 @@ static NplVal binding(NplVal parent, NplVal parameter, int value)
     record->cell = cell;
     record->owner = npl_binding_owner();
     npl_gc_unroot(&cell);
-    return (NplVal)(uintptr_t)record | TAG_PTR;
+    return (NplVal)(uintptr_t)record | TAG_BOXED;
 }
 
 static void cache_parent_consistency(void)

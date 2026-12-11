@@ -32,6 +32,7 @@
  */
 
 #include "diag.h"
+#include "bibop.h"
 #include "heap.h"
 #include "thread.h"
 #include <pthread.h>
@@ -48,6 +49,27 @@
 #define MAP_ANONYMOUS MAP_ANON
 #endif
 #endif
+
+#define NPL_STATIC_ASSERT(name, cond) typedef char npl_sa_##name[(cond) ? 1 : -1]
+NPL_STATIC_ASSERT(ctx_tlab_cursor, offsetof(NplThreadContext, tlab_cursor) == 0);
+NPL_STATIC_ASSERT(ctx_tlab_limit, offsetof(NplThreadContext, tlab_limit) == 8);
+NPL_STATIC_ASSERT(ctx_tlab_chunk, offsetof(NplThreadContext, tlab_chunk) == 16);
+NPL_STATIC_ASSERT(ctx_tlab_bytes, offsetof(NplThreadContext, tlab_bytes) == 24);
+NPL_STATIC_ASSERT(ctx_tlab_objects, offsetof(NplThreadContext, tlab_objects) == 32);
+NPL_STATIC_ASSERT(meta_size, NPL_META_SIZE == 48);
+NPL_STATIC_ASSERT(meta_magic, offsetof(NplAllocMeta, magic) == 0);
+NPL_STATIC_ASSERT(meta_link, offsetof(NplAllocMeta, link) == 8);
+NPL_STATIC_ASSERT(meta_owner, offsetof(NplAllocMeta, owner) == 16);
+NPL_STATIC_ASSERT(meta_size_field, offsetof(NplAllocMeta, size) == 24);
+NPL_STATIC_ASSERT(meta_capacity, offsetof(NplAllocMeta, capacity) == 32);
+NPL_STATIC_ASSERT(meta_marked, offsetof(NplAllocMeta, marked) == 40);
+NPL_STATIC_ASSERT(closure_function, offsetof(NplClosure, function) == 8);
+NPL_STATIC_ASSERT(closure_env, offsetof(NplClosure, environment) == 16);
+NPL_STATIC_ASSERT(closure_arity, offsetof(NplClosure, arity) == 24);
+NPL_STATIC_ASSERT(closure_count, offsetof(NplClosure, capture_count) == 32);
+NPL_STATIC_ASSERT(closure_direct, offsetof(NplClosure, direct) == 40);
+NPL_STATIC_ASSERT(closure_captures, offsetof(NplClosure, captures) == 48);
+NPL_STATIC_ASSERT(float_size, sizeof(NplFloat) == 16);
 
 #define CTX npl_ctx()
 
@@ -449,6 +471,7 @@ static NplAllocMeta *tlab_take(NplThreadContext *context, size_t size,
  * tail to the free bins, so every later chunk walk sees whole blocks. */
 void npl_heap_retire_locked(NplThreadContext *context)
 {
+    npl_bibop_retire_thread_page(context);
     if (context->tlab_cursor) {
         unsigned char *cursor = context->tlab_cursor;
         size_t unused = (size_t)(context->tlab_limit - cursor);
@@ -523,6 +546,11 @@ static void maybe_collect(const NplThreadContext *context, size_t size)
         npl_gc_collect();
     else if (nursery != 0 && young + size >= nursery)
         npl_gc_collect_minor_internal();
+}
+
+void npl_gc_maybe_collect_bytes_internal(size_t size)
+{
+    maybe_collect(CTX, size);
 }
 
 /* Carve a region under the heap lock and take one block from it. `keep`

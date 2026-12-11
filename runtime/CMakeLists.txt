@@ -10,12 +10,21 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/control.c
   ${RUNTIME_SRC_DIR}/dynamic-context.c
   ${RUNTIME_SRC_DIR}/coordinator.c
+  ${RUNTIME_SRC_DIR}/dap.c
+  ${RUNTIME_SRC_DIR}/dap-inspect.c
+  ${RUNTIME_SRC_DIR}/dap-io.c
+  ${RUNTIME_SRC_DIR}/dap-json.c
+  ${RUNTIME_SRC_DIR}/debug.c
   ${RUNTIME_SRC_DIR}/diag.c
   ${RUNTIME_SRC_DIR}/error.c
   ${RUNTIME_SRC_DIR}/ffi.c
+  ${RUNTIME_SRC_DIR}/fiber.c
+  ${RUNTIME_SRC_DIR}/fiber_switch.S
   ${RUNTIME_SRC_DIR}/ffi-memory.c
   ${RUNTIME_SRC_DIR}/gc.c
   ${RUNTIME_SRC_DIR}/gc-sweep.c
+  ${RUNTIME_SRC_DIR}/bibop.c
+  ${RUNTIME_SRC_DIR}/gc-handles.c
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
   ${RUNTIME_SRC_DIR}/io.c
@@ -29,9 +38,12 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/parameter.c
   ${RUNTIME_SRC_DIR}/parameter-localize.c
   ${RUNTIME_SRC_DIR}/platform.c
+  ${RUNTIME_SRC_DIR}/port-predicates.c
   ${RUNTIME_SRC_DIR}/port.c
   ${RUNTIME_SRC_DIR}/port-ready.c
   ${RUNTIME_SRC_DIR}/prompt.c
+  ${RUNTIME_SRC_DIR}/qbe-stub.c
+  ${RUNTIME_SRC_DIR}/read-array.c
   ${RUNTIME_SRC_DIR}/read.c
   ${RUNTIME_SRC_DIR}/read-buffer.c
   ${RUNTIME_SRC_DIR}/read-directive.c
@@ -49,6 +61,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/thread-start-root.c
   ${RUNTIME_SRC_DIR}/trampoline.c
   ${RUNTIME_SRC_DIR}/unicode.c
+  ${RUNTIME_SRC_DIR}/bytevector.c
   ${RUNTIME_SRC_DIR}/value.c
   ${RUNTIME_SRC_DIR}/virtual-thread.c
   ${RUNTIME_SRC_DIR}/virtual-thread-helper.c
@@ -209,6 +222,7 @@ npl_add_runtime_test(atomic_bench            atomic_bench.c)
 npl_add_runtime_test(io_poller_test          io_poller_test.c)
 npl_add_runtime_test(hardening_test          hardening_test.c)
 npl_add_runtime_test(pbt_runtime_test        pbt_runtime_test.c)
+npl_add_runtime_test(handle_pin_test         handle_pin_test.c)
 
 # P0 acceptance: late-loaded native package shares one registry, heap, and TLS
 # context across executable, runtime, and dlopen'd plugin (shared & static).

@@ -1,0 +1,10 @@
+id: c-dap-response-before-resume
+language: c
+severity: error
+message: Send the DAP response before resuming threads that can stop again or exit the process.
+files: [runtime/dap.c]
+rule:
+  pattern: resume_world_with_step($TID, $MODE);
+  precedes:
+    pattern: npl_dap_send_response($$$ARGS);
+    stopBy: end

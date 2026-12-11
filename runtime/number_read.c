@@ -13,7 +13,7 @@
  * directly; a wide string (a character above 255) is never a number. */
 static int narrow_string(NplVal value)
 {
-    return npl_is_ptr(value) && npl_header(value)->tag == BOX_STRING &&
+    return npl_is_boxed(value) && npl_header(value)->tag == BOX_STRING &&
            (npl_header(value)->flags & NPL_FLAG_WIDE) == 0;
 }
 
@@ -67,7 +67,7 @@ NplVal npl_integer_from_string(NplVal value)
 NplVal npl_integer_p(NplVal value)
 {
     return (npl_is_fixnum(value) ||
-            (npl_is_ptr(value) && npl_header(value)->tag == BOX_BIGNUM))
+            (npl_is_boxed(value) && npl_header(value)->tag == BOX_BIGNUM))
         ? npl_true() : npl_false();
 }
 

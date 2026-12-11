@@ -189,7 +189,7 @@ reject_import() {
     name=$1
     message=${2:-conflicting imported binding}
     set +e
-    "$WORK/compiler" --emit-qbe --stdlib-root "$ROOT/lib" \
+    "$WORK/compiler" --emit-qbe --strict-r7rs --stdlib-root "$ROOT/lib" \
         "$TESTS/imports/$name.scm" > "$WORK/import-$name.out" 2>&1
     rc=$?
     set -e
@@ -407,6 +407,25 @@ self_function bad | grep -qF 'npl_tail_request'
 LOOPS="$ROOT/tests/fixtures/named-loops"
 emit "$WORK/compiler" "$LOOPS/native.scm" "$WORK/named-loops.ssa"
 loop_lambda() {
+    local lifted
+    lifted=$(awk -v f="function l \$_npl_dfn_$1(" \
+        'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
+        "$WORK/named-loops.ssa" |
+        grep -o '\$_npl_dfn__5fmir_5floop_5f[0-9]*' | head -1 |
+        sed 's/^\$//')
+    if [ -n "$lifted" ]; then
+        printf '%s\n' "$lifted"
+        return
+    fi
+    lifted=$(awk -v f="function l \$_npl_fn_$1(" \
+        'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
+        "$WORK/named-loops.ssa" |
+        grep -o '\$_npl_fn__5fmir_5floop_5f[0-9]*' | head -1 |
+        sed 's/^\$//')
+    if [ -n "$lifted" ]; then
+        printf '%s\n' "$lifted"
+        return
+    fi
     awk -v f="function l \$_npl_fn_$1(" \
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
         "$WORK/named-loops.ssa" |
@@ -414,13 +433,15 @@ loop_lambda() {
         sed 's/.*\$//'
 }
 loops_back() {
-    awk -v f="function l \$$(loop_lambda "$1")(" \
+    local sym
+    sym=$(loop_lambda "$1")
+    [ -n "$sym" ] || return 1
+    awk -v f="function l \$$sym(" \
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
         "$WORK/named-loops.ssa" | awk '
-        /^@start/ {s = 1; next}
-        s && /^@L/ && first == "" {first = $0}
-        /^jmp / {target[$2] = 1}
-        END {exit !(first != "" && (first in target))}'
+        /^@L/ {defined[$0] = 1; next}
+        /^jmp / {if ($2 in defined) back = 1}
+        END {exit !back}'
 }
 for name in sum_2dto spin swap thunks fill emit_2dall; do
     loops_back "$name" || { echo "named loop not a jump: $name" >&2; exit 1; }
@@ -437,7 +458,7 @@ DIRECT="$TESTS/direct-calls"
 NPL_DIRECT_REPORT=1 "$WORK/compiler" --emit-qbe --stdlib-root "$ROOT/lib" \
     "$DIRECT/probe.scm" > "$WORK/direct-report.ssa" \
     2> "$WORK/direct-report.txt"
-grep -v '_npl_lib_\|total' "$WORK/direct-report.txt" |
+grep -v 'npl__M\|_mir_loop_\|total' "$WORK/direct-report.txt" |
     cmp - "$DIRECT/expected.txt"
 emit "$WORK/compiler" "$DIRECT/probe.scm" "$WORK/direct-plain.ssa"
 cmp "$WORK/direct-report.ssa" "$WORK/direct-plain.ssa"
@@ -484,7 +505,7 @@ DLAMBDAS="$ROOT/tests/fixtures/direct-lambdas"
 emit "$WORK/compiler" "$DLAMBDAS/native.scm" "$WORK/direct-lambdas.ssa"
 grep -q '^function l \$_lambda_[0-9]*_d(l %npl_env, l %npl_p0)' \
     "$WORK/direct-lambdas.ssa"
-awk -v f='function l $_npl_fn__5fnpl_5flib_5f1_5fmap_5f2done(' \
+awk -v f='function l $_npl_fn_npl__M6_scheme4_base__map_2done(' \
     'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
     "$WORK/direct-lambdas.ssa" | grep -qF 'call $npl_closure_direct('
 # Lambdas are flat closures: one npl_make_flat_closure per creation and
@@ -497,8 +518,8 @@ if grep -qE 'npl_make_environment|npl_environment_ref' \
     echo "closure environment built outside the flat closure" >&2
     exit 1
 fi
-# Inline primitives (backend/inline.scm): car and cdr load at +7 and +15
-# after a pair-tag test, vector-ref loads from vector+15 after a bounds test,
+# Inline primitives (backend/inline.scm): car and cdr load at -1 and +7
+# after a 3-bit pair-tag test, vector-ref loads from vector+11 after a bounds test,
 # vector-set! and record modifiers store and call the write barrier; the C
 # functions remain only as the failing branch.
 INLINE="$TESTS/inline-primitives"
@@ -508,10 +529,10 @@ inline_function() {
         'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' \
         "$WORK/inline.ssa"
 }
+inline_function _npl_dfn_sum_2dlist | grep -qE '=l add %t[0-9]+, -1$'
 inline_function _npl_dfn_sum_2dlist | grep -qE '=l add %t[0-9]+, 7$'
-inline_function _npl_dfn_sum_2dlist | grep -qE '=l add %t[0-9]+, 15$'
 inline_function _npl_dfn_sum_2dlist | grep -qF 'call $npl_car(l '
-inline_function _npl_dfn_sum_2dvec | grep -qE '=l add %t[0-9]+, 15$'
+inline_function _npl_dfn_sum_2dvec | grep -qE '=l add %t[0-9]+, 11$'
 inline_function _npl_dfn_sum_2dvec | grep -qF 'cultl'
 inline_function _npl_dfn_fill_21 | grep -qF 'call $npl_gc_write_barrier_value(l '
 # A record accessor tests the box tag (22) and the type in slot 0 inline.
