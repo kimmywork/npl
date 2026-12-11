@@ -1,6 +1,6 @@
 ; C primitives declared by a library and by %c-call/%c-procedure: direct
 ; calls, value uses, import prefix and rename, and a declaration sharing a
-; table row's C symbol. tools/check_full_compiler.sh also checks the call
+; table row's C symbol. tools/check-full-compiler.scm also checks the call
 ; sites are direct C calls.
 (import (scheme base) (scheme write) (scheme process-context)
         (libraries c-primitives)

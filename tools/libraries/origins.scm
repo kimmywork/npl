@@ -21,14 +21,6 @@
             (collect-export-bindings
               (cdr cache) (export-bindings exports key out)))))
 
-    (define (export-binding-group name bindings)
-      (if (null? bindings)
-          ()
-          (if (string=? name (car (car bindings)))
-              (cons (car bindings)
-                    (export-binding-group name (cdr bindings)))
-              (export-binding-group name (cdr bindings)))))
-
     (define (origin-entry entry)
       (cons (car (cdr entry)) (car (cdr (cdr entry)))))
 
@@ -135,9 +127,8 @@
 
     ; One conflicting name: 0 when a reviewed exception covers it, 1 when
     ; it is new or changed.  Allowed overlaps are printed as notes.
-    (define (report-export-origin-group name entries exceptions)
-      (let* ((origins (distinct-origins entries ()))
-             (libraries (sorted-strings
+    (define (report-export-origin-group name origins exceptions)
+      (let* ((libraries (sorted-strings
                           (map (lambda (origin) (origin-library (cdr origin)))
                                origins)))
              (exception (assoc name exceptions)))
@@ -190,26 +181,20 @@
       (resolve-all root)
       (if (not (null? LIBRARY-FAILURES))
           (begin (report-failures) #f)
-          (let ((bindings (collect-export-bindings LIBRARY-CACHE '()))
-                (exceptions (read-origin-exceptions root))
-                (seen '())
-                (conflicting '())
-                (failures 0))
-            (let loop ((rest bindings))
-              (if (null? rest)
-                  #t
-                  (let ((name (car (car rest))))
-                    (if (member name seen)
-                        (loop (cdr rest))
-                        (let ((group (export-binding-group name bindings)))
-                          (set! seen (cons name seen))
-                          (if (> (length (distinct-origins group ())) 1)
-                              (set! conflicting (cons name conflicting)))
-                          (set! failures
-                                (+ failures
-                                   (report-export-origin-group
-                                     name group exceptions)))
-                          (loop (cdr rest)))))))
+          (let* ((bindings (collect-export-bindings LIBRARY-CACHE '()))
+                 (groups (group-by-name bindings car))
+                 (exceptions (read-origin-exceptions root))
+                 (conflicting '())
+                 (failures 0))
+            (for-each
+              (lambda (name)
+                (let* ((group (reverse (hash-table-ref groups name)))
+                       (origins (distinct-origins group '())))
+                  (when (pair? (cdr origins))
+                    (set! conflicting (cons name conflicting))
+                    (set! failures (+ failures (report-export-origin-group
+                                                 name origins exceptions))))))
+              (hash-table-keys groups))
             ; Stale exceptions: the overlap was removed, so drop the entry.
             (for-each
               (lambda (exception)

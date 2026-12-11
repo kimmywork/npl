@@ -1,0 +1,15 @@
+(package
+  (schema-version 2)
+  (name "my-demo")
+  (version "0.1.0")
+  (libraries
+    ((my base) "src/my/base.sld")
+    ((my a) "src/my/a.sld")
+    ((my b) "src/my/b.sld"))
+  (native
+    (when (or (feature? linux) (feature? darwin)))
+    (abi nplval)
+    (link-modes (static shared))
+    (system-libs
+      (linux ("m"))
+      (darwin ("objc" (framework "Foundation"))))))

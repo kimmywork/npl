@@ -1,7 +1,7 @@
 #!/bin/bash
 # Verify the historical relay fixed point for the evolving compiler.
 #
-# Builds bootstrap/current.ssa, emits the compiler three times, and requires
+# Builds the pinned release seed, emits the compiler three times, and requires
 # gen1 == gen2 == gen3 byte-for-byte. Use --work-dir to retain the artifacts.
 #
 # --relay-codegen accepts the one-generation transient of a compiler change
@@ -19,7 +19,7 @@ BUILD="$ROOT/build"
 QBE="$BUILD/qbe/qbe"
 RUNTIME="$BUILD/runtime/libnpl_runtime.a"
 SOURCE="$ROOT/src/compiler/main.scm"
-CURRENT="$ROOT/bootstrap/current.ssa"
+CURRENT="$BUILD/bootstrap/current.ssa"
 
 WORK=""
 KEEP=0
@@ -32,6 +32,11 @@ SEED_STATUS=0
 RELAY_CODEGEN=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --seed)
+            [ "$#" -ge 2 ] || exit 2
+            CURRENT=$2
+            shift 2
+            ;;
         --work-dir)
             [ "$#" -ge 2 ] || { echo "--work-dir needs a directory" >&2; exit 2; }
             WORK=$2
@@ -51,7 +56,7 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         *)
-            echo "usage: $0 [--work-dir DIR] [--keep] [--seed-status N] [--relay-codegen]" >&2
+            echo "usage: $0 [--work-dir DIR] [--keep] [--seed FILE] [--seed-status N] [--relay-codegen]" >&2
             exit 2
             ;;
     esac
@@ -134,6 +139,9 @@ emit_compiler() {
     [ -s "$output" ]
 }
 
+if [ "$CURRENT" = "$BUILD/bootstrap/current.ssa" ]; then
+    cmake -DOUTPUT="$CURRENT" -P "$ROOT/cmake/BootstrapSeed.cmake"
+fi
 build_compiler "$CURRENT" "$WORK/current-compiler"
 emit_compiler "$WORK/current-compiler" "$WORK/gen1.ssa" "$SEED_STATUS"
 build_compiler "$WORK/gen1.ssa" "$WORK/gen1-compiler"

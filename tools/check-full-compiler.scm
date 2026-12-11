@@ -1,0 +1,5 @@
+(import (scheme base) (scheme process-context) (tools compiler-acceptance))
+(let ((args (cdr (command-line))))
+  (cond ((null? args) (check-full-compiler #t))
+        ((equal? args '("--skip-runtime-tests")) (check-full-compiler #f))
+        (else (error "usage: check-full-compiler.scm [--skip-runtime-tests]"))))

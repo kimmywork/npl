@@ -13,7 +13,7 @@
           (npl process)
           (npl unix)
           (only (npl test util) read-text-file write-text text-lines
-                file-equal? with-directory trim-newline remove-tree)
+                file-equal? with-directory with-environment trim-newline remove-tree)
           (only (npl test expect) run-fixture-directory))
     (include "toolchain/install.scm")
   (begin
@@ -149,9 +149,12 @@
                         #f)
                     (let* ((entry (car rest))
                            (binary (string-append build "/runtime/" (car entry)))
-                           (passed (if (file-exists? binary)
-                                       (= (run-command (cons binary (cdr entry))) 0)
-                                       #f)))
+                           (invoke (lambda () (= (run-command (cons binary (cdr entry))) 0)))
+                           (passed (and (file-exists? binary)
+                                        (if (string=? (car entry) "parameter_test")
+                                            (with-environment "NPL_GC_NURSERY_BYTES" "65536"
+                                              (lambda () (with-environment "NPL_GC_VERIFY" "100" invoke)))
+                                            (invoke)))))
                       (if (not passed)
                           (begin
                             (display "runtime thread check failed: ")
@@ -180,14 +183,14 @@
             (qbe (string-append root "/build/qbe/qbe"))
             (source (string-append root "/src/compiler/main.scm"))
             (stdlib (string-append root "/lib"))
-            (seed (string-append root "/bootstrap/current.ssa"))
+            (seed (string-append root "/build/bootstrap/current.ssa"))
             (work (make-temporary-directory)))
         (let ((configured (= (run-command "cmake" "-S" root "-B" build
                                           "-G" "Ninja") 0))
               (built #f))
           (if configured
               (set! built (= (run-command "ninja" "-C" build
-                                          "qbe_build" "npl_runtime") 0))
+                                          "npl_bootstrap_seed" "qbe_build" "npl_runtime") 0))
               #f)
           (if (not built)
               (begin

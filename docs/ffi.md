@@ -152,7 +152,7 @@ npli -l ./libclamp.dylib main.scm
 - npli calls functions of at most 8 arguments.
 
 The complete example is `src/compiler/tests/c-extension/` (`main.scm`,
-`clamp.c`, `expected.out`). `tools/check_full_compiler.sh` links it by hand,
+`clamp.c`, `expected.out`). `tools/check-full-compiler.scm` links it by hand,
 `(tools toolchain)` exercises `-L`/`-l`, and `(tools repl-suites)` runs it
 under `npli -l`.
 

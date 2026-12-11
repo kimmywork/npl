@@ -2,6 +2,7 @@
 ; against small library trees so each rule is shown to fire on its own.
 (import (scheme base)
         (scheme file)
+        (scheme process-context)
         (scheme write)
         (npl test)
         (only (npl util) path-join)
@@ -11,6 +12,14 @@
         (tools libraries))
 
 (test-begin "tools-libraries")
+
+(when (member "--suite" (command-line))
+  (with-library-index "."
+    (lambda ()
+      (test-assert "library metadata" (check-libraries "."))
+      (test-assert "duplicate definitions" (check-duplicate-definitions "."))
+      (test-assert "export origins" (check-export-origins "."))
+      (test-assert "library test coverage" (check-library-test-coverage ".")))))
 
 ; ---- normalization ----
 
@@ -96,6 +105,19 @@
   (cons "lib/npl/a.sld"
         "(define-library (npl a) (export helper) (import (scheme base))
            (begin (define (helper x) (and (pair? x) (car x)))))"))
+
+(let ((root (make-tree (list lib-a))))
+  (dynamic-wind
+    (lambda () #f)
+    (lambda ()
+      (test-assert "index resolves the original tree"
+        (with-library-index root (lambda () (check-libraries root))))
+      (write-text (path-join root "lib/npl/a.sld")
+                  "(define-library (npl a) (export absent) (import (scheme base)))")
+      (test-assert "next index observes source edits"
+        (parameterize ((current-output-port (open-output-string)))
+          (not (with-library-index root (lambda () (check-libraries root)))))))
+    (lambda () (remove-tree root))))
 
 ; Rule 1: one exported name, identical definitions in two files.
 (let ((result

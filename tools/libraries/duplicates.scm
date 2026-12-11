@@ -151,7 +151,7 @@
                                   (add (cdr rest)
                                        (cons (car rest) sites))))))))))))
 
-    (define (duplicate-group sites key-of)
+    (define (group-by-name sites key-of)
       (let ((table (make-hash-table string=?)))
         (for-each
           (lambda (site)
@@ -227,7 +227,7 @@
 
     ; Rule 2: one normalized form under several names.
     (define (duplicate-check-forms sites)
-      (let ((table (duplicate-group
+      (let ((table (group-by-name
                      sites
                      (lambda (site)
                        (if (site-normalized site)
@@ -373,7 +373,7 @@
       (set! LIBRARY-FAILURES '())
       (resolve-all root)
       (let* ((sites (duplicate-collect-sites root))
-             (by-name (duplicate-group sites site-name))
+             (by-name (group-by-name sites site-name))
              (name-failures (duplicate-check-names by-name))
              (form-failures (+ (duplicate-check-forms sites)
                                (duplicate-check-aliases sites))))

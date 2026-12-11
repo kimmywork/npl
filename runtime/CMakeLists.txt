@@ -70,6 +70,9 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/write.c
 )
 
+if(NOT WIN32)
+  list(APPEND NPL_RUNTIME_SOURCES ${RUNTIME_SRC_DIR}/process-wait.c)
+endif()
 add_library(npl_runtime_objects OBJECT ${NPL_RUNTIME_SOURCES})
 if(WIN32)
   target_sources(npl_runtime_objects PRIVATE ${RUNTIME_SRC_DIR}/os-win32.c)

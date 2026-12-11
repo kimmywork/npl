@@ -1,5 +1,9 @@
 ; Unit tests for (tools ci-changes).
 (import (scheme base)
+        (scheme process-context)
+        (only (npl test util) with-environment)
+        (only (npl unix) current-directory)
+        (tools test-environment)
         (npl test)
         (tools ci-changes))
 
@@ -8,6 +12,16 @@
     (if entry (cdr entry) 'missing)))
 
 (test-begin "tools-ci-changes")
+
+(with-environment "LC_ALL" #f (lambda ()
+  (with-environment "NPL_TEST_LC_ALL" "C" (lambda ()
+    (for-each (lambda (native expected)
+                (with-environment "NPL_NATIVE_PATH" native (lambda ()
+                  (test-equal "test locale and native library lookup" (list "C" expected)
+                    (begin (configure-test-environment!)
+                           (list (get-environment-variable "LC_ALL")
+                                 (get-environment-variable "NPL_NATIVE_PATH")))))))
+              '(#f "custom/path") (list (string-append (current-directory) "/build/lib/npl/native") "custom/path"))))))
 
 (let ((all (all-ci-suites)))
   (test-equal "all-ci-suites enables ast_lint" #t (flag-of all "ast_lint"))

@@ -46,7 +46,7 @@
         ((string-suffix? ".md" path) #t)
         ((ci-any-exact? path
            '("LICENSE" ".gitignore" "sgconfig.yml"
-             "tools/bench.py" "tools/gen_unicode.py"
+             "tools/bench.scm" "tools/gen_unicode.py"
              "tools/r7rs_inventory.py"))
          #t)
         (else #f)))
@@ -58,12 +58,12 @@
              "tools/toolchain/" "tools/build_"))
          #t)
         ((ci-any-exact? path
-           '("bootstrap/current.ssa" "CMakeLists.txt" "VERSION"
+           '("bootstrap/seed.lock" "CMakeLists.txt" "VERSION"
              ".github/workflows/ci.yml"
              "tools/ci-changes.sld" "tools/ci-changes.scm"
              "tools/ci-changes-tests.scm"
-             "tools/run-tests.scm" "tools/run_tests.sh"
-             "tools/toolchain.sld" "tools/utf8_locale.sh"
+             "tools/run-tests.scm" "tools/test-environment.sld"
+             "tools/toolchain.sld"
              "tools/CMakeLists.txt" "tools/c-struct-cache.scm"))
          #t)
         (else #f)))
@@ -111,7 +111,10 @@
                      '("tools/libraries.sld" "tools/libraries-tests.scm"
                        "tools/export-origins.scm")))
                (ci-add-flags '("libraries") enabled))
-              ((string=? path "tools/check_full_compiler.sh")
+              ((or (string-prefix? "tests/compiler-checks/" path)
+                   (string-prefix? "tools/compiler-checks/" path)
+                   (ci-any-exact? path '("tools/compiler-acceptance.sld" "tools/check-full-compiler.scm"
+                                         "tools/check-phase.scm" "tools/check-lsp.scm" "tools/check-separate-compilation.scm")))
                (ci-add-flags '("compiler") enabled))
               ((ci-any-exact? path
                  '("tools/check_relay_scripts.sh"
@@ -122,7 +125,7 @@
               ((string=? path "tools/repl-suites.sld")
                (ci-add-flags '("repl") enabled))
               ((ci-any-exact? path
-                 '("tools/expect-runner.scm" "tools/run_r7rs_fixture.sh"))
+                 '("tools/expect-runner.scm"))
                (ci-add-flags '("fixtures" "repl") enabled))
               ; Unknown path: fail-safe to full verification.
               (else

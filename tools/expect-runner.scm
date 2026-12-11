@@ -2,6 +2,7 @@
 (import (scheme base)
         (scheme process-context)
         (npl process)
+        (tools test-environment)
         (npl test expect))
 
 (define (main)
@@ -20,4 +21,5 @@
                         "build/bin/npli")))
           (exit (if (run-fixture fixture nplc npli) 0 1))))))
 
+(configure-test-environment!)
 (main)

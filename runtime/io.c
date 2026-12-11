@@ -22,6 +22,7 @@
 #define F_OK 0
 #endif
 #else
+#include "process-wait.h"
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -254,139 +255,90 @@ NplVal npl_process_run_full(NplVal arguments, NplVal input_path,
                              input_path, output_path, error_path);
 }
 #else
-NplVal npl_process_run(NplVal arguments, NplVal output_path)
+static int redirect_stream(posix_spawn_file_actions_t *actions, int fd, NplVal path)
 {
-    size_t count = process_argument_count(arguments);
-    char **argv = (char **)malloc((count + 1) * sizeof(char *));
-    if (!argv) npl_runtime_oom_internal();
-    NplVal rest = arguments;
-    for (size_t index = 0; index < count; index++) {
-        argv[index] = npl_c_string_internal(process_string(npl_car(rest), "run-process"));
-        rest = npl_cdr(rest);
-    }
-    argv[count] = NULL;
-    char *output_file = NULL;
-
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_t *actions_pointer = NULL;
-    int action_status = 0;
-    if (output_path != npl_false()) {
-        output_file = npl_c_string_internal(process_string(output_path, "run-process"));
-        action_status = posix_spawn_file_actions_init(&actions);
-        if (action_status == 0) {
-            action_status = posix_spawn_file_actions_addopen(
-                &actions, STDOUT_FILENO, output_file,
-                O_WRONLY | O_CREAT | O_TRUNC, 0666);
-            actions_pointer = &actions;
-        }
-    }
-    if (action_status != 0) {
-        for (size_t index = 0; index < count; index++) free(argv[index]);
-        free(argv);
-        free(output_file);
-        npl_primitive_file_error("run-process", "cannot configure output",
-                                 output_path);
-    }
-
-    pid_t child = 0;
-    child_deadline_export();
-    int spawn_status = posix_spawnp(
-        &child, argv[0], actions_pointer, NULL, argv, environ);
-    child_deadline_clear();
-    if (actions_pointer) posix_spawn_file_actions_destroy(actions_pointer);
-    for (size_t index = 0; index < count; index++) free(argv[index]);
-    free(argv);
-    free(output_file);
-    if (spawn_status != 0) return npl_fixnum(127);
-
-    int status = 0;
-    /* waitpid blocks with no poll site. Publish the safe context and park so
-     * a concurrent collection scans this thread's stack (including the
-     * argument list) instead of waiting forever. The raise happens after
-     * block_end so a longjmp cannot leave the blocked state set. */
-    int wait_result;
-    npl_gc_block_begin();
-    do {
-        wait_result = waitpid(child, &status, 0);
-    } while (wait_result < 0 && errno == EINTR);
-    npl_gc_block_end();
-    if (wait_result < 0)
-        npl_primitive_error("run-process", "wait failed", arguments);
-    if (WIFEXITED(status)) return npl_fixnum(WEXITSTATUS(status));
-    if (WIFSIGNALED(status)) return npl_fixnum(128 + WTERMSIG(status));
-    return npl_fixnum(1);
+    if (path == npl_false()) return 0;
+    char *filename = npl_c_string_internal(process_string(path, "run-process*"));
+    int flags = fd == STDIN_FILENO ? O_RDONLY : O_WRONLY | O_CREAT | O_TRUNC;
+    int rc = posix_spawn_file_actions_addopen(actions, fd, filename, flags, 0666);
+    free(filename);
+    return rc;
 }
 
-NplVal npl_process_run_full(NplVal arguments, NplVal input_path,
-                           NplVal output_path, NplVal error_path)
+static NplVal run_posix(NplVal arguments, NplVal input, NplVal output,
+                        NplVal error, int timeout_ms, int64_t *cpu_us)
 {
     size_t count = process_argument_count(arguments);
-    char **argv = (char **)malloc((count + 1) * sizeof(char *));
-    NplVal rest = arguments;
-    posix_spawn_file_actions_t actions;
-    int action_status;
-    pid_t child = 0;
-    int spawn_status;
-    int status = 0;
-    if (!argv) npl_runtime_oom_internal();
-    for (size_t index = 0; index < count; index++) {
-        argv[index] = npl_c_string_internal(
-            process_string(npl_car(rest), "run-process*"));
-        rest = npl_cdr(rest);
-    }
-    argv[count] = NULL;
+    NplVal paths[] = {input, output, error};
+    for (int fd = 0; fd < 3; ++fd)
+        if (paths[fd] != npl_false()) (void)process_string(paths[fd], "run-process*");
 
-    action_status = posix_spawn_file_actions_init(&actions);
-    if (action_status == 0 && input_path != npl_false()) {
-        char *path = npl_c_string_internal(
-            process_string(input_path, "run-process*"));
-        action_status = posix_spawn_file_actions_addopen(
-            &actions, STDIN_FILENO, path, O_RDONLY, 0);
-        free(path);
+    posix_spawn_file_actions_t actions;
+    int config = posix_spawn_file_actions_init(&actions);
+    if (config) npl_primitive_file_error("run-process*", "cannot configure process", arguments);
+    for (int fd = 0; fd < 3 && !config; ++fd)
+        config = redirect_stream(&actions, fd, paths[fd]);
+
+    posix_spawnattr_t attr;
+    int have_attr = 0;
+    if (!config && cpu_us) {
+        config = posix_spawnattr_init(&attr);
+        have_attr = !config;
+        if (!config) config = posix_spawnattr_setpgroup(&attr, 0);
+        if (!config) config = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
     }
-    if (action_status == 0 && output_path != npl_false()) {
-        char *path = npl_c_string_internal(
-            process_string(output_path, "run-process*"));
-        action_status = posix_spawn_file_actions_addopen(
-            &actions, STDOUT_FILENO, path,
-            O_WRONLY | O_CREAT | O_TRUNC, 0666);
-        free(path);
-    }
-    if (action_status == 0 && error_path != npl_false()) {
-        char *path = npl_c_string_internal(
-            process_string(error_path, "run-process*"));
-        action_status = posix_spawn_file_actions_addopen(
-            &actions, STDERR_FILENO, path,
-            O_WRONLY | O_CREAT | O_TRUNC, 0666);
-        free(path);
-    }
-    if (action_status != 0) {
-        for (size_t index = 0; index < count; index++) free(argv[index]);
+    pid_t child = 0;
+    int spawn_status = 0;
+    if (!config) {
+        char **argv = calloc(count + 1, sizeof(*argv));
+        if (!argv) npl_runtime_oom_internal();
+        NplVal rest = arguments;
+        for (size_t i = 0; i < count; i++, rest = npl_cdr(rest))
+            argv[i] = npl_c_string_internal(process_string(npl_car(rest), "run-process"));
+        child_deadline_export();
+        spawn_status = posix_spawnp(&child, argv[0], &actions, have_attr ? &attr : NULL, argv, environ);
+        child_deadline_clear();
+        for (size_t i = 0; i < count; i++) free(argv[i]);
         free(argv);
-        npl_primitive_file_error("run-process*", "cannot configure process",
-                                 arguments);
     }
-    child_deadline_export();
-    spawn_status = posix_spawnp(
-        &child, argv[0], &actions, NULL, argv, environ);
-    child_deadline_clear();
     posix_spawn_file_actions_destroy(&actions);
-    for (size_t index = 0; index < count; index++) free(argv[index]);
-    free(argv);
-    if (spawn_status != 0) return npl_fixnum(127);
-    /* waitpid is a blocking call with no poll site; publish the safe context
-     * and park (see npl_process_run). */
-    int wait_result;
+    if (have_attr) posix_spawnattr_destroy(&attr);
+    if (config) npl_primitive_file_error("run-process*", "cannot configure process", arguments);
+    if (spawn_status) return npl_fixnum(127);
+    int code;
     npl_gc_block_begin();
-    do {
-        wait_result = waitpid(child, &status, 0);
-    } while (wait_result < 0 && errno == EINTR);
+    if (cpu_us) {
+        code = npl_wait_measured(child, timeout_ms, cpu_us);
+    } else {
+        int status;
+        pid_t waited;
+        do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+        code = waited < 0 ? -1 : WIFEXITED(status) ? WEXITSTATUS(status) :
+            WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1;
+    }
     npl_gc_block_end();
-    if (wait_result < 0)
-        npl_primitive_error("run-process*", "wait failed", arguments);
-    if (WIFEXITED(status)) return npl_fixnum(WEXITSTATUS(status));
-    if (WIFSIGNALED(status)) return npl_fixnum(128 + WTERMSIG(status));
-    return npl_fixnum(1);
+    if (code < 0) npl_primitive_error("run-process*", "wait failed", arguments);
+    return npl_fixnum(code);
+}
+
+NplVal npl_process_run(NplVal arguments, NplVal output)
+{
+    return run_posix(arguments, npl_false(), output, npl_false(), 0, NULL);
+}
+
+NplVal npl_process_run_full(NplVal arguments, NplVal input, NplVal output, NplVal error)
+{
+    return run_posix(arguments, input, output, error, 0, NULL);
+}
+
+NplVal npl_process_run_measured(NplVal arguments, NplVal input, NplVal output,
+                                NplVal error, NplVal timeout)
+{
+    if (!npl_is_fixnum(timeout) || npl_fixnum_value(timeout) <= 0 || npl_fixnum_value(timeout) > INT_MAX)
+        npl_primitive_error("run-process/measured", "expected positive timeout in milliseconds (up to INT_MAX)", timeout);
+    int64_t cpu = 0;
+    NplVal status = run_posix(arguments, input, output, error, (int)npl_fixnum_value(timeout), &cpu);
+    return npl_cons(status, npl_fixnum(cpu));
 }
 #endif /* _WIN32 */
 

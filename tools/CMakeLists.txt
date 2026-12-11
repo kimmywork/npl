@@ -33,3 +33,26 @@ add_custom_target(smoke_run
   DEPENDS smoke
   VERBATIM
 )
+
+# nplc resolves project libraries relative to the program's directory.
+# Stage the entry beside a tools/ link so that (tools libraries) resolves
+# from the same checkout for native compilation and interpreted self-tests.
+if(NOT WIN32)
+  set(check_dir ${CMAKE_CURRENT_BINARY_DIR}/library-src)
+  file(GLOB_RECURSE check_sources CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/tools/libraries/*.scm
+    ${CMAKE_SOURCE_DIR}/lib/*.scm ${CMAKE_SOURCE_DIR}/lib/*.sld)
+  add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/library-checks
+    DEPENDS nplc ${CMAKE_BINARY_DIR}/bin/nplc npl_time npl_unix npl_c_struct_layouts
+            ${CMAKE_BINARY_DIR}/runtime/libnpl_runtime.a
+            $<TARGET_FILE:npl_time> $<TARGET_FILE:npl_unix>
+            ${CMAKE_SOURCE_DIR}/tools/libraries-tests.scm
+            ${CMAKE_SOURCE_DIR}/tools/libraries.sld ${check_sources}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${check_dir}
+    COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/tools ${check_dir}/tools
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/tools/libraries-tests.scm ${check_dir}/checks.scm
+    COMMAND ${CMAKE_BINARY_DIR}/bin/nplc ${check_dir}/checks.scm -o ${CMAKE_CURRENT_BINARY_DIR}/library-checks
+    VERBATIM)
+  add_custom_target(library_checks DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/library-checks)
+endif()

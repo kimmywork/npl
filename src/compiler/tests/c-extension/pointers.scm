@@ -1,5 +1,5 @@
 ; (npl ffi) pointers and with-resource over pointers.c. Run by nplc
-; (check_full_compiler.sh) and npli -l (check_repl.sh); expected output in
+; (check-full-compiler.scm) and npli -l (check_repl.sh); expected output in
 ; pointers.out.
 (import (scheme base) (scheme write) (scheme process-context) (npl ffi))
 

@@ -1,0 +1,5 @@
+id: scheme-no-repeated-extension-check
+valid:
+  - '(if (extension path ".scm") #t (extension path ".sld"))'
+invalid:
+  - '(if (extension path ".scm") #t (extension path ".scm"))'

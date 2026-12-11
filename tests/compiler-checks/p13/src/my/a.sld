@@ -1,0 +1,16 @@
+(define-library (my a)
+  (import (scheme base) (my base))
+  (export make-a-pt a-scaled with-secret)
+  (begin
+    (define (private-scale n)
+      (* n 10))
+    (define (make-a-pt x)
+      (make-pt (private-scale x) (+ x 1)))
+    (define (a-scaled x)
+      (private-scale x))
+    (define (secret-bump v)
+      (+ v 1000))
+    (define-syntax with-secret
+      (syntax-rules ()
+        ((with-secret expr)
+         (secret-bump expr))))))

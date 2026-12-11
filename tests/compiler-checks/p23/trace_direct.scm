@@ -1,0 +1,8 @@
+(import (scheme base))
+(define (boom x)
+  (car x))
+(define (middle x)
+  (+ 1 (boom x)))
+(define (outer x)
+  (+ 2 (middle x)))
+(outer 42)

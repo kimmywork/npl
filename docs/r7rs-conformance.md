@@ -41,8 +41,8 @@ it is loaded.
 
 ### External conformance suite: 1208 passed, 4 failed, 10 aborted
 
-`tools/run_chibi_suite.sh --native` runs chibi-scheme's independent
-`tests/r7rs-tests.scm` on native `nplc` output (and `tools/run_chibi_suite.sh`
+`build/bin/npli tools/run-chibi.scm --native` runs chibi-scheme's independent
+`tests/r7rs-tests.scm` on native `nplc` output (and `build/bin/npli tools/run-chibi.scm`
 on npli); both give the same result. The four failures, each classified and
 accepted:
 
@@ -66,7 +66,7 @@ accepted:
 ### Three-way fixtures: 41 in the gate
 
 Every behavior the project commits to has a fixture under
-`tests/fixtures/` run by `tools/run_r7rs_fixture.sh` through native,
+`tests/fixtures/` run by `build/bin/npli tools/expect-runner.scm` through native,
 npli, and Guile 3 with byte-identical stdout, stderr, and status. Fixtures
 with `oracle=none` (Guile lacks the behavior: datum labels in `read`,
 `record-update`, cyclic printing, `match-define`) are checked against

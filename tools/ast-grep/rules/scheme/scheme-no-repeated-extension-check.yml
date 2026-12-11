@@ -1,0 +1,10 @@
+id: scheme-no-repeated-extension-check
+language: scheme
+severity: error
+message: The fallback repeats the same file extension check.
+files:
+  - tools/**/*.sld
+  - tools/**/*.scm
+rule:
+  pattern: '(if (extension $PATH $SUFFIX) #t (extension $PATH $SUFFIX))'
+fix: (extension $PATH $SUFFIX)

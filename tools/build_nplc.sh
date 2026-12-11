@@ -13,7 +13,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUILD="$ROOT/build"
 QBE="$BUILD/qbe/qbe"
 RUNTIME="$BUILD/runtime/libnpl_runtime.a"
-CURRENT="$ROOT/bootstrap/current.ssa"
+CURRENT="$BUILD/bootstrap/current.ssa"
 OUTPUT=${1:-"$BUILD/bin/nplc"}
 CC_BIN=${CC:-cc}
 CC_PATH=$(command -v "$CC_BIN")
@@ -26,7 +26,7 @@ case "$OUTPUT" in
 esac
 
 cmake -S "$ROOT" -B "$BUILD" -G Ninja >/dev/null
-ninja -C "$BUILD" qbe_build npl_runtime >/dev/null
+ninja -C "$BUILD" npl_bootstrap_seed qbe_build npl_runtime >/dev/null
 mkdir -p "$(dirname "$OUTPUT")"
 
 work=$(mktemp -d)

@@ -10,14 +10,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build-toolchain:
     name: Build toolchain (nplc & npli)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 120
     env:
       CC: clang
       NPL_TEST_LC_ALL: C.UTF-8
@@ -36,13 +36,26 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build clang
+
+      - name: Prepare verified bootstrap seed
+        env:
+          NPL_SEED_PUBLICATION_WAIT: "3600"
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=$(git rev-parse --verify HEAD^ 2>/dev/null || git rev-parse HEAD)
+          fi
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+          fi
+          tools/prepare_bootstrap.sh "$BASE"
 
       - name: Build nplc, npli, and runtime harnesses
         run: |
@@ -59,13 +72,14 @@ jobs:
           set -euo pipefail
           export NPL_NATIVE_PATH="$PWD/build/lib/npl/native"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            if ! git rev-parse --verify "origin/${{ github.base_ref }}" >/dev/null 2>&1; then
-              git fetch --no-tags origin "${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
-            fi
-            ./build/bin/npli ./tools/ci-changes.scm --base "origin/${{ github.base_ref }}" | tee -a "$GITHUB_OUTPUT"
+            ./build/bin/npli ./tools/ci-changes.scm --base "${{ github.event.pull_request.base.sha }}" | tee -a "$GITHUB_OUTPUT"
           else
             ./build/bin/npli ./tools/ci-changes.scm --all | tee -a "$GITHUB_OUTPUT"
           fi
+
+      - name: Compile library checker and regression tests
+        if: steps.classify.outputs.libraries == 'true'
+        run: cmake --build build --target library_checks
 
       - name: Pack build tree
         if: steps.classify.outputs.upload == 'true'
@@ -87,6 +101,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
+      NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
       NPL_NO_BUILD: "1"
       NPL_TEST_LC_ALL: C.UTF-8
 
@@ -103,7 +118,9 @@ jobs:
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
       - name: Run library metadata, duplicates, origins, and coverage checks
-        run: ./tools/run_tests.sh --suite libraries
+        env:
+          NPL_LIBRARY_CHECKS: build/tools/library-checks
+        run: ./build/bin/npli tools/run-tests.scm --suite libraries
 
   runtime:
     name: Runtime & numeric
@@ -112,6 +129,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
+      NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
       NPL_NO_BUILD: "1"
       NPL_TEST_LC_ALL: C.UTF-8
 
@@ -133,7 +151,7 @@ jobs:
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
       - name: Run C runtime thread, GC, and numeric oracle suites
-        run: ./tools/run_tests.sh --suite runtime
+        run: ./build/bin/npli tools/run-tests.scm --suite runtime
 
   toolchain:
     name: Toolchain, driver & install
@@ -143,6 +161,7 @@ jobs:
     timeout-minutes: 15
     env:
       CC: clang
+      NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
       NPL_NO_BUILD: "1"
       NPL_TEST_LC_ALL: C.UTF-8
 
@@ -165,7 +184,7 @@ jobs:
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
       - name: Run link-modes, driver, install layout, and relay checks
-        run: ./tools/run_tests.sh --suite toolchain
+        run: ./build/bin/npli tools/run-tests.scm --suite toolchain
 
   repl:
     name: REPL & evaluator
@@ -175,6 +194,7 @@ jobs:
     timeout-minutes: 15
     env:
       CC: clang
+      NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
       NPL_NO_BUILD: "1"
       NPL_TEST_LC_ALL: C.UTF-8
 
@@ -197,7 +217,7 @@ jobs:
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
       - name: Run REPL, script mode, and core consistency suites
-        run: ./tools/run_tests.sh --suite repl
+        run: ./build/bin/npli tools/run-tests.scm --suite repl
 
   compiler:
     name: Compiler acceptance
@@ -207,6 +227,7 @@ jobs:
     timeout-minutes: 25
     env:
       CC: clang
+      NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
       NPL_NO_BUILD: "1"
       NPL_TEST_LC_ALL: C.UTF-8
 
@@ -230,15 +251,15 @@ jobs:
 
       - name: Run full compiler language, SSA, FFI, and contract suites
         run: |
-          ./tools/run_tests.sh --suite compiler
-          ./tools/check_p13_separate_compilation.sh
-          ./tools/check_p21_optimizations.sh
-          ./tools/check_p22_mir_passes.sh
-          ./tools/check_p23_debug_and_qbe.sh
-          ./tools/check_p24_m3_inline_alloc.sh
-          ./tools/check_p3_fiber_callcc.sh
+          ./build/bin/npli tools/run-tests.scm --suite compiler
+          ./build/bin/npli tools/check-separate-compilation.scm
+          ./build/bin/npli tools/compiler-checks/optimizations.scm p21
+          ./build/bin/npli tools/compiler-checks/optimizations.scm p22
+          ./build/bin/npli tools/check-phase.scm p23
+          ./build/bin/npli tools/check-phase.scm p24
+          ./build/bin/npli tools/check-phase.scm fiber
           ./tools/check_p3_dap.sh
-          ./tools/check_p3_lsp.sh
+          ./build/bin/npli tools/check-lsp.scm
           ./build/runtime/handle_pin_test
 
   fixtures:
@@ -253,6 +274,7 @@ jobs:
         shard: [1, 2]
     env:
       CC: clang
+      NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
       NPL_NO_BUILD: "1"
       NPL_TEST_LC_ALL: C.UTF-8
 
@@ -275,7 +297,7 @@ jobs:
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
       - name: Run differential expect fixtures
-        run: ./tools/run_tests.sh --suite fixtures --shard ${{ matrix.shard }}/2
+        run: ./build/bin/npli tools/run-tests.scm --suite fixtures --shard ${{ matrix.shard }}/2
 
   unit-property:
     name: Unit & property tests
@@ -285,6 +307,7 @@ jobs:
     timeout-minutes: 15
     env:
       CC: clang
+      NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
       NPL_NO_BUILD: "1"
       NPL_TEST_LC_ALL: C.UTF-8
 
@@ -307,7 +330,7 @@ jobs:
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
       - name: Run unit and property suites
-        run: ./tools/run_tests.sh --suite unit --suite property
+        run: ./build/bin/npli tools/run-tests.scm --suite unit --suite property
 
   fixed-point:
     name: Bootstrap fixed-point
@@ -316,6 +339,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
+      NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
       NPL_NO_BUILD: "1"
       NPL_TEST_LC_ALL: C.UTF-8
 
@@ -334,7 +358,16 @@ jobs:
       - name: Verify current.ssa fixed point
         run: |
           ./tools/check_current_fixed_point.sh --work-dir "$RUNNER_TEMP/relay"
-          cmp bootstrap/current.ssa "$RUNNER_TEMP/relay/canonical.ssa"
+          cmp build/bootstrap/current.ssa "$RUNNER_TEMP/relay/canonical.ssa"
+          cp "$RUNNER_TEMP/relay/canonical.ssa" "$RUNNER_TEMP/current.ssa"
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          name: verified-bootstrap
+          path: ${{ runner.temp }}/current.ssa
+          if-no-files-found: error
+          retention-days: 1
 
   ast-grep-lint:
     name: AST lint (C & Scheme)
@@ -485,14 +518,23 @@ jobs:
       contents: read
     concurrency:
       group: bootstrap-release
+      queue: max
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-bootstrap
+          path: ${{ runner.temp }}/verified-bootstrap
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf build-linux.tar.gz
       - name: Publish content-addressed SSA
         env:
           GH_TOKEN: ${{ secrets.SSA_RELEASE_TOKEN }}
           SOURCE_TOKEN: ${{ github.token }}
           RELEASE_REPO: npl-lang/npl-ssa-releases
-        run: bash tools/release_bootstrap.sh
+        run: ./build/bin/npli tools/release-bootstrap.scm "$RUNNER_TEMP/verified-bootstrap/current.ssa"

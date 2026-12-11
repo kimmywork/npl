@@ -2,7 +2,7 @@
 ; stores the young FfiBlock into the (possibly promoted) pointer box, so it
 ; must record a write barrier; otherwise the block is swept while the owner
 ; and its views still point at the malloc'd memory.  Run this suite with a
-; small nursery (check_full_compiler.sh) so the stores cross a collection.
+; small nursery (check-full-compiler.scm) so the stores cross a collection.
 
 (import (scheme base)
         (scheme write)

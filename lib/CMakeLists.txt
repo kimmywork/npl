@@ -215,7 +215,7 @@ if(NPL_ENABLE_TLS)
     target_link_libraries(npl_tls PRIVATE crypt32 bcrypt npl_runtime_shared)
     target_link_options(npl_tls PRIVATE -Wl,--export-all-symbols)
   else()
-    target_link_libraries(npl_tls PRIVATE pthread)
+    target_link_libraries(npl_tls PRIVATE pthread npl_runtime_shared)
   endif()
   set_target_properties(npl_tls PROPERTIES
     PREFIX "lib"
