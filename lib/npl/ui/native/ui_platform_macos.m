@@ -392,7 +392,8 @@ NplUiPlatformWindow *npl_ui_platform_create_window(
         [win->window setTitle:[NSString stringWithUTF8String:(title ? title : "NPL UI")]];
         [win->window setAcceptsMouseMovedEvents:YES];
 
-        win->view = [[NplUiContentView alloc] initWithFrame:frame];
+        win->view = [[NplUiContentView alloc]
+            initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
         win->view->eq = eq;
         win->view->markedRange = NSMakeRange(NSNotFound, 0);
         [win->view setWantsLayer:YES];
@@ -401,6 +402,9 @@ NplUiPlatformWindow *npl_ui_platform_create_window(
         if (sc <= 0.0) sc = 1.0;
         win->metalLayer.contentsScale = sc;
         win->metalLayer.contentsGravity = kCAGravityTopLeft;
+        win->metalLayer.frame = win->view.bounds;
+        win->metalLayer.drawableSize =
+            CGSizeMake(frame.size.width * sc, frame.size.height * sc);
         win->view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
         [win->view setLayer:win->metalLayer];
         [win->window setContentView:win->view];
