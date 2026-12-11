@@ -6,6 +6,7 @@
 #include "bibop.h"
 #include "heap.h"
 #include "thread.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,7 @@ static NplBibopPage *g_bibop_old_avail_pages = NULL;
 static NplBibopPage *g_bibop_locked_young_page = NULL;
 
 /* Open-addressing hash set of registered page base addresses. */
+static pthread_rwlock_t g_page_table_lock = PTHREAD_RWLOCK_INITIALIZER;
 static uintptr_t *g_page_table = NULL;
 static size_t g_page_table_cap = 0;
 static size_t g_page_table_len = 0;
@@ -84,36 +86,50 @@ static void page_table_rehash(size_t new_cap)
 
 static void page_table_insert(uintptr_t base)
 {
+    pthread_rwlock_wrlock(&g_page_table_lock);
     if (g_page_table_cap == 0 || (g_page_table_len + 1u) * 2u >= g_page_table_cap) {
         page_table_rehash(g_page_table_cap ? g_page_table_cap * 2u : 1024u);
     }
     size_t mask = g_page_table_cap - 1u;
     size_t slot = page_hash(base) & mask;
     while (g_page_table[slot]) {
-        if (g_page_table[slot] == base) return;
+        if (g_page_table[slot] == base) {
+            pthread_rwlock_unlock(&g_page_table_lock);
+            return;
+        }
         slot = (slot + 1u) & mask;
     }
     g_page_table[slot] = base;
     g_page_table_len++;
+    pthread_rwlock_unlock(&g_page_table_lock);
 }
 
 NplBibopPage *npl_bibop_find_page(const void *ptr)
 {
-    if (!ptr || (((uintptr_t)ptr & 0xfu) != 0) || !g_page_table_cap)
+    if (!ptr || (((uintptr_t)ptr & 0xfu) != 0))
         return NULL;
     uintptr_t base = (uintptr_t)ptr & NPL_BIBOP_PAGE_MASK;
     if (!base) return NULL;
+    pthread_rwlock_rdlock(&g_page_table_lock);
+    if (!g_page_table_cap) {
+        pthread_rwlock_unlock(&g_page_table_lock);
+        return NULL;
+    }
     size_t mask = g_page_table_cap - 1u;
     size_t slot = page_hash(base) & mask;
+    NplBibopPage *found = NULL;
     for (;;) {
         uintptr_t entry = g_page_table[slot];
         if (entry == base) {
             NplBibopPage *page = (NplBibopPage *)base;
-            return page->magic == NPL_BIBOP_MAGIC ? page : NULL;
+            if (page->magic == NPL_BIBOP_MAGIC) found = page;
+            break;
         }
-        if (entry == 0) return NULL;
+        if (entry == 0) break;
         slot = (slot + 1u) & mask;
     }
+    pthread_rwlock_unlock(&g_page_table_lock);
+    return found;
 }
 
 NplBibopPage *npl_bibop_find_live_pair(const void *ptr, uint16_t *out_idx)
@@ -318,17 +334,17 @@ NplPair *npl_bibop_alloc_pair(void)
 
 int npl_bibop_pair_is_literal(const NplPair *pair)
 {
-    uint16_t idx;
-    NplBibopPage *page = npl_bibop_find_live_pair(pair, &idx);
+    NplBibopPage *page = npl_bibop_find_page(pair);
     if (!page) return 1; /* static data-segment pair */
+    uint16_t idx = npl_bibop_slot_index(pair);
     return npl_bibop_bit_test_atomic(page->literal_bits, idx);
 }
 
 void npl_bibop_pair_set_literal(NplPair *pair)
 {
-    uint16_t idx;
-    NplBibopPage *page = npl_bibop_find_live_pair(pair, &idx);
+    NplBibopPage *page = npl_bibop_find_page(pair);
     if (!page) return;
+    uint16_t idx = npl_bibop_slot_index(pair);
     npl_bibop_bit_set_atomic(page->literal_bits, idx);
 }
 
@@ -340,9 +356,9 @@ void npl_bibop_pair_remember(NplBibopPage *page, uint16_t idx)
 void npl_bibop_pair_write_barrier(NplPair *pair, NplVal value)
 {
     if (!npl_is_ptr(value)) return;
-    uint16_t idx;
-    NplBibopPage *page = npl_bibop_find_live_pair(pair, &idx);
+    NplBibopPage *page = npl_bibop_find_page(pair);
     if (!page || !page->is_old) return;
+    uint16_t idx = npl_bibop_slot_index(pair);
     if (npl_gc_is_young_value_internal(value))
         npl_bibop_pair_remember(page, idx);
 }
