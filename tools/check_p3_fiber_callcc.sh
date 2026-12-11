@@ -87,4 +87,9 @@ if [ "$OUT" != "$EXPECTED" ]; then
   exit 1
 fi
 
+"${CC:-cc}" -std=c99 -O2 -fno-omit-frame-pointer -I"$ROOT/runtime" \
+  "$ROOT/tests/runtime/fiber_restore_test.c" "$ROOT/runtime/standalone-slots.c" \
+  "$(dirname "$NPLC")/../runtime/libnpl_runtime.a" -lpthread -ldl -lm -o "$WORK/fiber_restore"
+NPL_GC_VERIFY=1 "$WORK/fiber_restore"
+
 echo "check_p3_fiber_callcc: PASS (zero-trampoline fiber-call/cc, multi-shot, rbp relocation, NPL_GC_VERIFY=1)"

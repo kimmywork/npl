@@ -778,7 +778,11 @@ typedef struct {
     NplVal prompt_splices, parameterization, parameter_cells;
     NplVal thread_cells, default_prompt, marks;
     void *saved_tail_context, *saved_tail_buffers, *saved_sync_frame;
-    int saved_escape_depth, saved_root_count, saved_handle_count;
+    void *saved_handle_scope;
+    NplVal handles;
+    uint64_t thread_id;
+    int saved_escape_depth, root_base, local_roots, handle_base;
+    uintptr_t roots[];
 } NplCapturedStack;
 
 #endif /* NPL_VALUE_H */

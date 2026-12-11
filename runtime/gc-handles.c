@@ -90,6 +90,35 @@ NplHandle *npl_handle_new(NplVal value)
     return (NplHandle *)&cur->slots[slot_idx];
 }
 
+/* Fiber stack copies contain stable NplHandle pointers into this thread's
+ * blocks. Snapshot their values as exact GC slots and refill the same blocks
+ * on re-entry, even if intervening scopes reused those slots. */
+NplVal npl_handle_snapshot_internal(int start, int end)
+{
+    if (start == end) return npl_nil();
+    int count = end - start;
+    NplVector *values = npl_alloc_object(sizeof(*values) + count * sizeof(NplVal));
+    values->header.tag = BOX_VECTOR;
+    values->length = values->capacity = (uint32_t)count;
+    NplHandleBlock *block = CTX->handle_blocks;
+    for (int i = 0; i < start / NPL_HANDLE_BLOCK_SLOTS; i++) block = block->next;
+    for (int i = 0; i < count; i++) {
+        int slot = (start + i) % NPL_HANDLE_BLOCK_SLOTS;
+        values->data[i] = block->slots[slot];
+        if (slot == NPL_HANDLE_BLOCK_SLOTS - 1) block = block->next;
+    }
+    return npl_make_boxed_val(values);
+}
+
+void npl_handle_install_internal(int start, NplVal snapshot)
+{
+    CTX->handle_count = start;
+    if (npl_is_nil(snapshot)) return;
+    NplVector *values = (NplVector *)npl_header(snapshot);
+    for (uint32_t i = 0; i < values->length; i++)
+        npl_handle_new(values->data[i]);
+}
+
 void npl_handle_free_thread_blocks_internal(NplThreadContext *ctx)
 {
     if (!ctx) return;

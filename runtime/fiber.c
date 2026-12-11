@@ -143,12 +143,38 @@ static NplVal call_direct_or_apply(NplVal proc, int64_t argc, NplVal *argv)
 void npl_fiber_entry_c(void)
 {
     NplFiber *f = CTX->current_fiber;
-    if (f->restored_entry == 2) {
-        f->result = npl_fiber_call_cc(f->entry_proc);
-    } else {
-        f->result = call_direct_or_apply(f->entry_proc, 0, NULL);
-    }
+    NplVal result = f->restored_entry == 2
+        ? npl_fiber_call_cc(f->entry_proc)
+        : call_direct_or_apply(f->entry_proc, 0, NULL);
+    /* A continuation can return here on a different physical fiber. */
+    f = CTX->current_fiber;
+    f->result = result;
     npl_fiber_swap(&f->regs, &f->parent_regs);
+}
+
+static void save_parent_frames(NplFiber *f)
+{
+    f->parent_tail = CTX->tail_context;
+    f->parent_buffers = CTX->tail_buffers;
+    f->parent_sync = CTX->sync_frame;
+    f->parent_scope = CTX->handle_scope;
+    f->parent_handle_count = f->handle_base = CTX->handle_count;
+    f->displaced_handles = npl_nil();
+    npl_gc_root(&f->displaced_handles);
+    f->parent_root_count = CTX->root_count;
+}
+
+static void restore_parent_frames(NplFiber *f)
+{
+    CTX->tail_context = f->parent_tail;
+    CTX->tail_buffers = f->parent_buffers;
+    CTX->sync_frame = f->parent_sync;
+    CTX->handle_scope = f->parent_scope;
+    if (!npl_is_nil(f->displaced_handles))
+        npl_handle_install_internal(0, f->displaced_handles);
+    CTX->handle_count = f->parent_handle_count;
+    npl_gc_restore_root_count_internal(f->parent_root_count);
+    npl_gc_unroot(&f->displaced_handles);
 }
 
 static NplVal run_on_fresh_fiber(NplVal proc, int mode)
@@ -172,12 +198,14 @@ static NplVal run_on_fresh_fiber(NplVal proc, int mode)
     f->regs.rbp = 0;
 #endif
 
+    save_parent_frames(f);
     CTX->current_fiber = f;
     CTX->fiber_stack_top = f->stack_top;
     NPL_STACK_LIMIT_SET(f->stack_base + NPL_FIBER_GUARD_BYTES);
 
     npl_fiber_swap(&f->parent_regs, &f->regs);
 
+    restore_parent_frames(f);
     CTX->current_fiber = f->prev_fiber;
     CTX->fiber_stack_top = f->prev_fiber_stack_top;
     NPL_STACK_LIMIT_SET(f->prev_stack_limit);
@@ -214,9 +242,67 @@ static void relocate_fp_chain(uintptr_t bp, uintptr_t old_sp, uintptr_t old_top,
     }
 }
 
+/* Optimized native callers can cache &scope or a root-slot address in a
+ * callee-saved register. While a deeper call is active the ABI may spill
+ * that register anywhere in its frame. Record the addresses of registered
+ * frame objects; never treat the whole stack-address range as pointers. */
+static void register_stack_address(uint8_t *map, uintptr_t sp, size_t bytes,
+                                   const void *ptr)
+{
+    uintptr_t offset = (uintptr_t)ptr - sp;
+    if (offset < bytes && offset % sizeof(uintptr_t) == 0)
+        map[offset / sizeof(uintptr_t)] = 1;
+}
+
+static void register_frame_addresses(uint8_t *map, const NplCapturedStack *cap)
+{
+    uintptr_t sp = cap->orig_stack_top - cap->used_bytes;
+    NplBytevector *bv = (NplBytevector *)npl_header(cap->stack_bv);
+    for (int i = 0; i < cap->local_roots; i++)
+        register_stack_address(map, sp, cap->used_bytes, (void *)cap->roots[i]);
+    NplHandleScope *scope = cap->saved_handle_scope;
+    while ((uintptr_t)scope - sp < cap->used_bytes) {
+        register_stack_address(map, sp, cap->used_bytes, scope);
+        NplHandleScope copy;
+        memcpy(&copy, bv->data + ((uintptr_t)scope - sp), sizeof(copy));
+        scope = copy.previous;
+    }
+    NplTailBuffer *buffer = cap->saved_tail_buffers;
+    while ((uintptr_t)buffer - sp < cap->used_bytes) {
+        NplTailBuffer copy;
+        memcpy(&copy, bv->data + ((uintptr_t)buffer - sp), sizeof(copy));
+        register_stack_address(map, sp, cap->used_bytes, buffer);
+        register_stack_address(map, sp, cap->used_bytes, copy.arguments);
+        buffer = copy.previous;
+    }
+}
+
+static void relocate_registered_words(void *data, size_t len, uintptr_t sp,
+                                      size_t bytes, const uint8_t *map, intptr_t delta)
+{
+    uint8_t *words = data;
+    for (size_t i = 0; i + sizeof(uintptr_t) <= len; i += sizeof(uintptr_t)) {
+        uintptr_t word;
+        memcpy(&word, words + i, sizeof(word));
+        uintptr_t offset = word - sp;
+        if (offset >= bytes || offset % sizeof(word) || !map[offset / sizeof(word)]) continue;
+        word += delta;
+        memcpy(words + i, &word, sizeof(word));
+    }
+}
+
 static void restore_captured_onto_fiber(NplCapturedStack *cap, NplFiber *target,
                                         NplVal val)
 {
+    if (target->parent_handle_count > cap->handle_base &&
+        npl_is_nil(target->displaced_handles)) {
+        NplVal owner = npl_make_boxed_val(cap);
+        npl_gc_root(&owner);
+        npl_gc_root(&val);
+        target->displaced_handles = npl_handle_snapshot_internal(0, target->parent_handle_count);
+        npl_gc_unroot(&val);
+        npl_gc_unroot(&owner);
+    }
     intptr_t delta = (intptr_t)target->stack_top - (intptr_t)cap->orig_stack_top;
     uintptr_t dst_sp = target->stack_top - cap->used_bytes;
     target->restore_regs = cap->regs;
@@ -229,6 +315,19 @@ static void restore_captured_onto_fiber(NplCapturedStack *cap, NplFiber *target,
     target->restore_regs.rbp = (uint64_t)((intptr_t)cap->regs.rbp + delta);
 #endif
 
+    if (delta) {
+        uint8_t *map = calloc(cap->used_bytes / sizeof(uintptr_t), 1);
+        if (!map) npl_runtime_oom_internal();
+        register_frame_addresses(map, cap);
+        target->restore_addresses = map;
+#if defined(__aarch64__)
+        size_t gp_bytes = 10 * sizeof(uint64_t); /* x19 through x28 */
+#else
+        size_t gp_bytes = offsetof(NplFiberRegs, rsp);
+#endif
+        relocate_registered_words(&target->restore_regs, gp_bytes,
+            cap->orig_stack_top - cap->used_bytes, cap->used_bytes, map, delta);
+    }
     CTX->fiber_resume_val = val;
     CTX->fiber_restored_cap = (NplVal)(uintptr_t)cap | TAG_BOXED;
     CTX->fiber_reloc_delta = delta;
@@ -248,6 +347,8 @@ static NplVal fiber_k_invoke(NplVal env, NplVal val)
         exit(1);
     }
     NplCapturedStack *cap = (NplCapturedStack *)npl_header(env);
+    if (!npl_is_nil(cap->handles) && cap->thread_id != CTX->id)
+        npl_primitive_error("fiber-call/cc", "native handles belong to another thread", val);
     NplFiber *target = CTX->current_fiber;
 
     if (target != NULL) {
@@ -256,8 +357,6 @@ static NplVal fiber_k_invoke(NplVal env, NplVal val)
 
     /* Invoked from outside any active fiber (e.g. multi-shot re-entry after
      * fiber-run returned): enter a fresh fiber and restore onto it. */
-    int outer_rc = npl_gc_root_count_internal();
-    int outer_hc = npl_handle_count_internal();
     npl_gc_root(&env);
     npl_gc_root(&val);
     NplFiber *f = fiber_alloc();
@@ -265,24 +364,18 @@ static NplVal fiber_k_invoke(NplVal env, NplVal val)
     f->prev_fiber_stack_top = CTX->fiber_stack_top;
     f->prev_stack_limit = NPL_STACK_LIMIT_GET();
     f->result = npl_nil();
-    NplTailContext *outer_tc = CTX->tail_context;
-    NplTailBuffer *outer_tb = CTX->tail_buffers;
-    NplSyncFrame *outer_sf = CTX->sync_frame;
     int outer_ed = CTX->escape_depth;
 
+    save_parent_frames(f);
     if (npl_fiber_save_regs_ret(&f->parent_regs) == 0) {
         cap = (NplCapturedStack *)npl_header(env);
-        npl_gc_unroot(&val);
-        npl_gc_unroot(&env);
         restore_captured_onto_fiber(cap, f, val);
     }
 
-    CTX->tail_context = outer_tc;
-    CTX->tail_buffers = outer_tb;
-    CTX->sync_frame = outer_sf;
+    restore_parent_frames(f);
+    npl_gc_unroot(&val);
+    npl_gc_unroot(&env);
     CTX->escape_depth = outer_ed;
-    npl_gc_restore_root_count_internal(outer_rc);
-    npl_handle_restore_count_internal(outer_hc);
     CTX->current_fiber = NULL;
     CTX->fiber_stack_top = f->prev_fiber_stack_top;
     NPL_STACK_LIMIT_SET(f->prev_stack_limit);
@@ -329,8 +422,7 @@ static void save_dynamic_state(NplCapturedStack *cap)
     cap->saved_tail_buffers = CTX->tail_buffers;
     cap->saved_sync_frame = CTX->sync_frame;
     cap->saved_escape_depth = CTX->escape_depth;
-    cap->saved_root_count = npl_gc_root_count_internal();
-    cap->saved_handle_count = npl_handle_count_internal();
+    cap->saved_handle_scope = CTX->handle_scope;
     npl_gc_write_barrier(cap, cap->wind);
     npl_gc_write_barrier(cap, cap->handler);
     npl_gc_write_barrier(cap, cap->parameters);
@@ -352,42 +444,61 @@ static uintptr_t reloc_ptr(uintptr_t addr, uintptr_t old_sp,
     return addr;
 }
 
+/* Only the nodes in the copied interval belong to the continuation. Graft
+ * their last link onto the invoking fiber's live parent. Never follow a
+ * pointer into the stack of a parent that has already returned. */
+static void *restore_link(void *saved, uintptr_t sp, uintptr_t top,
+                          intptr_t delta, void *parent)
+{
+    uintptr_t addr = (uintptr_t)saved;
+    return addr >= sp && addr < top ? (void *)(addr + delta) : parent;
+}
+
 static void restore_dynamic_state(const NplCapturedStack *cap, intptr_t delta)
 {
-    uintptr_t old_top = cap->orig_stack_top;
-    uintptr_t old_sp = old_top - cap->used_bytes;
-    uintptr_t tc_addr = reloc_ptr((uintptr_t)cap->saved_tail_context,
-                                  old_sp, old_top, delta);
-    CTX->tail_context = (NplTailContext *)tc_addr;
-    if (delta != 0) {
-        for (NplTailContext *tc = CTX->tail_context; tc != NULL; ) {
-            uintptr_t prev = reloc_ptr((uintptr_t)tc->previous,
-                                       old_sp, old_top, delta);
-            tc->previous = (NplTailContext *)prev;
-            tc = tc->previous;
-        }
+    NplFiber *f = CTX->current_fiber;
+    uintptr_t top = cap->orig_stack_top;
+    uintptr_t sp = top - cap->used_bytes;
+    int root_delta = f->parent_root_count - cap->root_base;
+    NplTailContext **tail = &CTX->tail_context;
+    void *saved = cap->saved_tail_context;
+    while ((*tail = restore_link(saved, sp, top, delta, f->parent_tail)) != f->parent_tail) {
+        (*tail)->root_count += root_delta;
+        saved = (*tail)->previous;
+        tail = &(*tail)->previous;
     }
-    CTX->tail_buffers = (NplTailBuffer *)cap->saved_tail_buffers;
-    uintptr_t sf_addr = reloc_ptr((uintptr_t)cap->saved_sync_frame,
-                                  old_sp, old_top, delta);
-    CTX->sync_frame = (NplSyncFrame *)sf_addr;
-    if (delta != 0) {
-        for (NplSyncFrame *sf = CTX->sync_frame; sf != NULL; sf = sf->previous) {
-            sf->previous = (NplSyncFrame *)reloc_ptr(
-                (uintptr_t)sf->previous, old_sp, old_top, delta);
-            sf->saved_tail_context = (NplTailContext *)reloc_ptr(
-                (uintptr_t)sf->saved_tail_context, old_sp, old_top, delta);
-        }
+    NplTailBuffer **buffer = &CTX->tail_buffers;
+    saved = cap->saved_tail_buffers;
+    while ((*buffer = restore_link(saved, sp, top, delta, f->parent_buffers)) != f->parent_buffers) {
+        (*buffer)->arguments = (NplVal *)reloc_ptr((uintptr_t)(*buffer)->arguments, sp, top, delta);
+        saved = (*buffer)->previous;
+        buffer = &(*buffer)->previous;
+    }
+    NplSyncFrame **sync = &CTX->sync_frame;
+    saved = cap->saved_sync_frame;
+    while ((*sync = restore_link(saved, sp, top, delta, f->parent_sync)) != f->parent_sync) {
+        (*sync)->saved_tail_context = restore_link((*sync)->saved_tail_context, sp, top, delta, f->parent_tail);
+        (*sync)->saved_tail_buffers = restore_link((*sync)->saved_tail_buffers, sp, top, delta, f->parent_buffers);
+        (*sync)->saved_root_count += root_delta;
+        saved = (*sync)->previous;
+        sync = &(*sync)->previous;
     }
     CTX->escape_depth = cap->saved_escape_depth;
-    npl_gc_restore_root_count_internal(cap->saved_root_count);
-    if (delta != 0) {
-        for (int i = 0; i < CTX->root_count; i++) {
-            CTX->roots[i] = (NplVal *)reloc_ptr(
-                (uintptr_t)CTX->roots[i], old_sp, old_top, delta);
-        }
+    npl_gc_restore_root_count_internal(f->parent_root_count);
+    for (int i = 0; i < cap->local_roots; i++)
+        npl_gc_root((NplVal *)reloc_ptr(cap->roots[i], sp, top, delta));
+
+    NplHandleScope **scope = &CTX->handle_scope;
+    saved = cap->saved_handle_scope;
+    while ((*scope = restore_link(saved, sp, top, delta, f->parent_scope)) != f->parent_scope) {
+        saved = (*scope)->previous;
+        scope = &(*scope)->previous;
     }
-    npl_handle_restore_count_internal(cap->saved_handle_count);
+    f->handle_base = cap->handle_base;
+    /* A shallower invoking scope may never have initialized the gap. */
+    CTX->handle_count = f->parent_handle_count;
+    while (CTX->handle_count < f->handle_base) npl_handle_new(npl_nil());
+    npl_handle_install_internal(f->handle_base, cap->handles);
     CTX->current_wind = cap->wind;
     CTX->current_handler = cap->handler;
     CTX->current_parameters = cap->parameters;
@@ -408,18 +519,27 @@ NplVal npl_fiber_call_cc(NplVal proc)
     }
     NplFiber *f = CTX->current_fiber;
 
+    int local_roots = CTX->root_count - f->parent_root_count;
     npl_gc_root(&proc);
     NplCapturedStack *cap =
-        (NplCapturedStack *)npl_alloc_object(sizeof(NplCapturedStack));
+        (NplCapturedStack *)npl_alloc_object(sizeof(*cap) + local_roots * sizeof(uintptr_t));
     cap->header.tag = BOX_CAPTURED_STACK;
     cap->header.flags = 0;
     cap->orig_stack_top = f->stack_top;
     cap->used_bytes = 0;
     cap->stack_bv = npl_nil();
     save_dynamic_state(cap);
-    cap->saved_root_count -= 1; /* exclude &proc rooted above */
+    cap->root_base = f->parent_root_count;
+    cap->local_roots = local_roots;
+    for (int i = 0; i < local_roots; i++)
+        cap->roots[i] = (uintptr_t)CTX->roots[cap->root_base + i];
+    cap->thread_id = CTX->id;
+    cap->handle_base = f->handle_base;
+    cap->handles = npl_nil();
     NplVal cap_val = (NplVal)(uintptr_t)cap | TAG_BOXED;
     npl_gc_root(&cap_val);
+    cap->handles = npl_handle_snapshot_internal(f->handle_base, CTX->handle_count);
+    npl_gc_write_barrier(cap, cap->handles);
 
     if (npl_fiber_save_regs_ret(&cap->regs) == 0) {
         cap = (NplCapturedStack *)npl_header(cap_val);
@@ -442,15 +562,8 @@ NplVal npl_fiber_call_cc(NplVal proc)
         cap->stack_bv = bv;
         npl_gc_write_barrier(cap, bv);
 
-        /* Ensure cap is in the remembered set if any captured stack word is
-         * a young boxed/pair pointer, so minor GC visits cap->stack_bv. */
-        const uintptr_t *words = (const uintptr_t *)(const void *)bv_obj->data;
-        size_t nwords = used / sizeof(uintptr_t);
-        for (size_t i = 0; i < nwords; i++) {
-            NplVal cand = (NplVal)words[i];
-            if ((cand & 3u) == TAG_PTR) npl_gc_write_barrier(cap, cand);
-        }
-
+        /* The fresh stack bytevector edge remembers an old cap. Its raw
+         * words and saved registers are validated and pinned during marking. */
         NplVal k = npl_make_closure(fiber_k_cps, cap_val, 2);
         NplDirectCast kc; kc.d1 = fiber_k_direct; ((NplClosure *)npl_header(k))->direct = kc.gen;
         npl_gc_unroot(&cap_val);
@@ -478,6 +591,14 @@ NplVal npl_fiber_call_cc(NplVal proc)
     intptr_t saved_delta = CTX->fiber_reloc_delta;
     CTX->fiber_reloc_delta = 0;
     restore_dynamic_state(restored, saved_delta);
+    if (saved_delta) {
+        NplFiber *target = CTX->current_fiber;
+        relocate_registered_words((void *)(target->stack_top - restored->used_bytes),
+            restored->used_bytes, restored->orig_stack_top - restored->used_bytes,
+            restored->used_bytes, target->restore_addresses, saved_delta);
+        free(target->restore_addresses);
+        target->restore_addresses = NULL;
+    }
     NplVal res = CTX->fiber_resume_val;
     CTX->fiber_resume_val = npl_nil();
     CTX->fiber_restored_cap = npl_nil();

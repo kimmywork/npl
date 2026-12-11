@@ -103,14 +103,27 @@ static void count_remembered_context(NplThreadContext *context, void *data)
 
 /* Scan one thread's remembered set. The world is stopped, so no mutator can
  * add to it while this runs. */
+static void mark_children(NplHeader *object)
+{
+    npl_gc_visit_children_internal(object, npl_gc_mark_child_internal);
+    if (object->tag != BOX_CAPTURED_STACK) return;
+    NplCapturedStack *cap = (NplCapturedStack *)object;
+    uintptr_t registers = (uintptr_t)&cap->regs;
+    npl_gc_mark_words_internal(registers, registers + sizeof(cap->regs));
+    if (!npl_is_nil(cap->stack_bv)) {
+        NplBytevector *stack = (NplBytevector *)npl_header(cap->stack_bv);
+        uintptr_t begin = (uintptr_t)stack->data;
+        npl_gc_mark_words_internal(begin, begin + cap->used_bytes);
+    }
+}
+
 static void mark_remembered_context(NplThreadContext *context, void *data)
 {
     (void)data;
     for (size_t i = 0; i < context->remembered_count; i++) {
         NplHeader *object = context->remembered[i];
         npl_parameter_extents_prune(object);
-        npl_gc_visit_children_internal(object,
-                                       npl_gc_mark_child_internal);
+        mark_children(object);
     }
 }
 
@@ -132,8 +145,7 @@ void npl_gc_mark_roots_internal(void)
         npl_thread_foreach(mark_remembered_context, NULL);
         for (size_t i = 0; i < g_orphan_count; i++) {
             npl_parameter_extents_prune(g_orphans[i]);
-            npl_gc_visit_children_internal(g_orphans[i],
-                                           npl_gc_mark_child_internal);
+            mark_children(g_orphans[i]);
         }
     } else {
         npl_symbol_mark_roots();
@@ -148,8 +160,7 @@ void npl_gc_drain_internal(void)
             NplAllocMeta *meta = g_mark_stack;
             g_mark_stack = meta->link.mark_next;
             npl_parameter_extents_prune((NplHeader *)npl_meta_object(meta));
-            npl_gc_visit_children_internal((NplHeader *)npl_meta_object(meta),
-                           npl_gc_mark_child_internal);
+            mark_children((NplHeader *)npl_meta_object(meta));
         }
     }
 }

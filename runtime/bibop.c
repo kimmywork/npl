@@ -6,7 +6,6 @@
 #include "bibop.h"
 #include "heap.h"
 #include "thread.h"
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,10 +39,17 @@ static NplBibopPage *g_bibop_free_pages = NULL;
 static NplBibopPage *g_bibop_old_avail_pages = NULL;
 static NplBibopPage *g_bibop_locked_young_page = NULL;
 
-/* Open-addressing hash set of registered page base addresses. */
-static pthread_rwlock_t g_page_table_lock = PTHREAD_RWLOCK_INITIALIZER;
-static uintptr_t *g_page_table = NULL;
-static size_t g_page_table_cap = 0;
+/* Writers hold the heap lock. Readers may still be probing an older table
+ * after publication, including on GC-excluded threads. Keep generations for
+ * the lifetime of the registered pages. Doubling bounds all retired slots
+ * together to fewer than the current capacity. */
+typedef struct PageTable {
+    struct PageTable *previous;
+    size_t capacity;
+    uintptr_t slots[];
+} PageTable;
+
+static PageTable *g_page_table;
 static size_t g_page_table_len = 0;
 
 /* Mark stack and evacuation buffer (used only during STW). */
@@ -67,69 +73,56 @@ static inline size_t page_hash(uintptr_t base)
     return (size_t)x;
 }
 
-static void page_table_rehash(size_t new_cap)
+/* Slots only transition from empty to a permanent page address. The heap
+ * lock serializes insertions, so the first empty slot belongs to the writer. */
+static void insert_page(PageTable *table, uintptr_t base)
 {
-    uintptr_t *next = (uintptr_t *)calloc(new_cap, sizeof(uintptr_t));
+    size_t mask = table->capacity - 1u;
+    size_t slot = page_hash(base) & mask;
+    while (table->slots[slot]) slot = (slot + 1u) & mask;
+    __atomic_store_n(&table->slots[slot], base, __ATOMIC_RELEASE);
+}
+
+static PageTable *page_table_grow(PageTable *old)
+{
+    size_t cap = old ? old->capacity * 2u : 1024u;
+    PageTable *next = calloc(1, sizeof(*next) + cap * sizeof(uintptr_t));
     if (!next) npl_runtime_oom_internal();
-    size_t mask = new_cap - 1u;
-    for (size_t i = 0; i < g_page_table_cap; i++) {
-        uintptr_t k = g_page_table[i];
-        if (!k) continue;
-        size_t slot = page_hash(k) & mask;
-        while (next[slot]) slot = (slot + 1u) & mask;
-        next[slot] = k;
+    next->capacity = cap;
+    next->previous = old;
+    if (old) {
+        for (size_t i = 0; i < old->capacity; i++) {
+            uintptr_t entry = old->slots[i];
+            if (entry) insert_page(next, entry);
+        }
     }
-    free(g_page_table);
-    g_page_table = next;
-    g_page_table_cap = new_cap;
+    __atomic_store_n(&g_page_table, next, __ATOMIC_RELEASE);
+    return next;
 }
 
 static void page_table_insert(uintptr_t base)
 {
-    pthread_rwlock_wrlock(&g_page_table_lock);
-    if (g_page_table_cap == 0 || (g_page_table_len + 1u) * 2u >= g_page_table_cap) {
-        page_table_rehash(g_page_table_cap ? g_page_table_cap * 2u : 1024u);
-    }
-    size_t mask = g_page_table_cap - 1u;
-    size_t slot = page_hash(base) & mask;
-    while (g_page_table[slot]) {
-        if (g_page_table[slot] == base) {
-            pthread_rwlock_unlock(&g_page_table_lock);
-            return;
-        }
-        slot = (slot + 1u) & mask;
-    }
-    g_page_table[slot] = base;
-    g_page_table_len++;
-    pthread_rwlock_unlock(&g_page_table_lock);
+    PageTable *table = g_page_table;
+    if (!table || (g_page_table_len + 1u) * 2u >= table->capacity)
+        table = page_table_grow(table);
+    insert_page(table, base);
+    g_page_table_len++; /* map_superblock_locked registers each page once */
 }
 
 NplBibopPage *npl_bibop_find_page(const void *ptr)
 {
-    if (!ptr || (((uintptr_t)ptr & 0xfu) != 0))
-        return NULL;
+    if (!ptr || (((uintptr_t)ptr & 0xfu) != 0)) return NULL;
     uintptr_t base = (uintptr_t)ptr & NPL_BIBOP_PAGE_MASK;
-    if (!base) return NULL;
-    pthread_rwlock_rdlock(&g_page_table_lock);
-    if (!g_page_table_cap) {
-        pthread_rwlock_unlock(&g_page_table_lock);
-        return NULL;
-    }
-    size_t mask = g_page_table_cap - 1u;
+    PageTable *table = __atomic_load_n(&g_page_table, __ATOMIC_ACQUIRE);
+    if (!table || !base) return NULL;
+    size_t mask = table->capacity - 1u;
     size_t slot = page_hash(base) & mask;
-    NplBibopPage *found = NULL;
     for (;;) {
-        uintptr_t entry = g_page_table[slot];
-        if (entry == base) {
-            NplBibopPage *page = (NplBibopPage *)base;
-            if (page->magic == NPL_BIBOP_MAGIC) found = page;
-            break;
-        }
-        if (entry == 0) break;
+        uintptr_t entry = __atomic_load_n(&table->slots[slot], __ATOMIC_ACQUIRE);
+        if (!entry) return NULL;
+        if (entry == base) return (NplBibopPage *)base;
         slot = (slot + 1u) & mask;
     }
-    pthread_rwlock_unlock(&g_page_table_lock);
-    return found;
 }
 
 NplBibopPage *npl_bibop_find_live_pair(const void *ptr, uint16_t *out_idx)

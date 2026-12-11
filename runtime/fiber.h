@@ -10,6 +10,7 @@ typedef struct NplFiber {
     NplFiberRegs regs;
     NplFiberRegs parent_regs;
     NplFiberRegs restore_regs;
+    uint8_t *restore_addresses;
     void *mmap_base;
     size_t mmap_size;
     uintptr_t stack_base;
@@ -17,6 +18,12 @@ typedef struct NplFiber {
     uintptr_t prev_fiber_stack_top;
     uintptr_t prev_stack_limit;
     struct NplFiber *prev_fiber;
+    struct NplTailContext *parent_tail;
+    struct NplTailBuffer *parent_buffers;
+    struct NplSyncFrame *parent_sync;
+    NplHandleScope *parent_scope;
+    int parent_root_count, parent_handle_count, handle_base;
+    NplVal displaced_handles;
     NplVal entry_proc;
     NplVal result;
     int restored_entry;

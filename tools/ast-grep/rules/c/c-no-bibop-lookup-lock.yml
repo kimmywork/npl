@@ -1,0 +1,17 @@
+id: c-no-bibop-lookup-lock
+language: c
+severity: error
+message: BIBOP lookup runs on each barrier and GC probe. Use the atomically published table.
+files:
+  - runtime/bibop.c
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: ^pthread_(rwlock_rdlock|mutex_lock)$
+  inside:
+    kind: function_definition
+    has:
+      field: declarator
+      regex: npl_bibop_find_page\(
+    stopBy: end

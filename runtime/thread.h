@@ -43,6 +43,7 @@ typedef struct NplTailContext {
     int64_t argc;
     NplVal *arguments;
     size_t argument_capacity;
+    NplVal fiber_arguments; /* managed argv backing for copyable fiber stacks */
     int pending;
     /* Primitive-error unwind target (error.c): state restored on longjmp. */
     jmp_buf unwind;
@@ -320,5 +321,7 @@ static inline void npl_safepoint_poll_inline(void)
         return;
     npl_safepoint_poll();
 }
+NplVal npl_handle_snapshot_internal(int start, int end);
+void npl_handle_install_internal(int start, NplVal snapshot);
 void npl_handle_free_thread_blocks_internal(NplThreadContext *ctx);
 #endif /* NPL_THREAD_H */

@@ -41,6 +41,7 @@ static void mark_context_tails(NplThreadContext *owner, void *data)
     npl_gc_mark_candidate_internal(owner->fiber_restored_cap);
     for (NplTailContext *context = owner->tail_context; context;
          context = context->previous) {
+        npl_gc_mark_candidate_internal(context->fiber_arguments);
         npl_gc_mark_candidate_internal(context->environment);
         npl_gc_mark_candidate_internal(context->saved_segment);
     }
@@ -58,6 +59,21 @@ void npl_control_mark_roots(void)
     npl_thread_foreach(mark_context_tails, NULL);
 }
 
+/* A copied fiber frame can retain argv even after its trampoline returns.
+ * Each dispatch owns a managed vector so later shots can reuse those exact
+ * addresses and values. Ordinary trampolines reuse their malloc buffer. */
+static void set_fiber_arguments(NplTailContext *context, int64_t argc, NplVal *argv)
+{
+    /* Native callers may pass malloc-backed argv. Protect its contents over
+     * the vector allocation, including exact roots updated by a minor GC. */
+    int roots = npl_gc_root_count_internal();
+    for (int64_t i = 0; i < argc; i++) npl_gc_root(&argv[i]);
+    context->fiber_arguments = argc ? npl_make_vector(argc, argv) : npl_nil();
+    context->arguments = argc
+        ? ((NplVector *)npl_header(context->fiber_arguments))->data : NULL;
+    npl_gc_restore_root_count_internal(roots);
+}
+
 void npl_tail_request(NplGenericFunction function, NplVal environment,
                       int64_t argc, NplVal *argv)
 {
@@ -71,26 +87,33 @@ void npl_tail_request(NplGenericFunction function, NplVal environment,
         exit(1);
     }
 
-    if ((uint64_t)argc > CTX->tail_context->argument_capacity) {
-        size_t capacity = CTX->tail_context->argument_capacity;
-        if (capacity == 0) capacity = 8;
-        while (capacity < (uint64_t)argc) {
-            if (capacity > SIZE_MAX / 2) npl_runtime_oom_internal();
-            capacity *= 2;
+    NplTailContext *context = CTX->tail_context;
+    if (context->fiber_arguments) {
+        npl_gc_root(&environment);
+        set_fiber_arguments(context, argc, argv);
+        npl_gc_unroot(&environment);
+    } else {
+        if ((uint64_t)argc > context->argument_capacity) {
+            size_t capacity = context->argument_capacity;
+            if (capacity == 0) capacity = 8;
+            while (capacity < (uint64_t)argc) {
+                if (capacity > SIZE_MAX / 2) npl_runtime_oom_internal();
+                capacity *= 2;
+            }
+            NplVal *arguments = (NplVal *)realloc(
+                context->arguments, capacity * sizeof(NplVal));
+            if (!arguments) npl_runtime_oom_internal();
+            context->arguments = arguments;
+            context->argument_capacity = capacity;
+            CTX->tail_buffers->arguments = arguments;
         }
-        NplVal *arguments = (NplVal *)realloc(
-            CTX->tail_context->arguments, capacity * sizeof(NplVal));
-        if (!arguments) npl_runtime_oom_internal();
-        CTX->tail_context->arguments = arguments;
-        CTX->tail_context->argument_capacity = capacity;
-        CTX->tail_buffers->arguments = arguments;
+        for (int64_t i = 0; i < argc; i++)
+            context->arguments[i] = argv[i];
+        CTX->tail_buffers->argc = argc;
     }
-    for (int64_t i = 0; i < argc; i++)
-        CTX->tail_context->arguments[i] = argv[i];
     CTX->tail_context->function = function;
     CTX->tail_context->environment = environment;
     CTX->tail_context->argc = argc;
-    CTX->tail_buffers->argc = argc;
     CTX->tail_context->pending = 1;
 }
 
@@ -235,8 +258,8 @@ void npl_tail_request_closure(NplVal value, int64_t argc, NplVal *argv)
     npl_tail_request(closure->function, closure->environment, argc, argv);
 }
 
-NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
-                      int64_t argc, NplVal *argv)
+static NplVal run_trampoline(NplGenericFunction function, NplVal environment,
+                             int64_t argc, NplVal *argv, int owns_argv)
 {
     /* The stack scan must reach every compiled frame, including the caller
  * of a nested trampoline (npl_call_sync), whose temporaries may be live
@@ -262,18 +285,30 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
                 (long long)argc);
         exit(1);
     }
-    if (argc > 0) {
-        context.arguments = (NplVal *)malloc((size_t)argc * sizeof(NplVal));
-        if (!context.arguments) npl_runtime_oom_internal();
-        context.argument_capacity = (size_t)argc;
-        for (int64_t i = 0; i < argc; i++) context.arguments[i] = argv[i];
+    context.fiber_arguments = 0;
+    if (CTX->current_fiber) {
+        npl_gc_root(&context.environment);
+        set_fiber_arguments(&context, argc, argv);
+        npl_gc_unroot(&context.environment);
+        environment = context.environment;
+        if (owns_argv) free(argv);
+    } else {
+        if (owns_argv) {
+            context.arguments = argv;
+            context.argument_capacity = (size_t)argc;
+        } else if (argc > 0) {
+            context.arguments = (NplVal *)malloc((size_t)argc * sizeof(NplVal));
+            if (!context.arguments) npl_runtime_oom_internal();
+            context.argument_capacity = (size_t)argc;
+            for (int64_t i = 0; i < argc; i++) context.arguments[i] = argv[i];
+        }
+        NplTailBuffer *buffer = (NplTailBuffer *)malloc(sizeof(*buffer));
+        if (!buffer) npl_runtime_oom_internal();
+        buffer->previous = CTX->tail_buffers;
+        buffer->arguments = context.arguments;
+        buffer->argc = argc;
+        CTX->tail_buffers = buffer;
     }
-    NplTailBuffer *buffer = (NplTailBuffer *)malloc(sizeof(*buffer));
-    if (!buffer) npl_runtime_oom_internal();
-    buffer->previous = CTX->tail_buffers;
-    buffer->arguments = context.arguments;
-    buffer->argc = argc;
-    CTX->tail_buffers = buffer;
     CTX->tail_context = &context;
     context.root_count = npl_gc_root_count_internal();
     context.handle_count = npl_handle_count_internal();
@@ -315,17 +350,25 @@ NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
     }
 
     (void)npl_gc_swap_stack_bottom(saved_stack_bottom);
-    NplTailBuffer *active_buffer = CTX->tail_buffers;
-    if (!active_buffer || active_buffer->arguments != context.arguments) {
-        fprintf(stderr, "npl_trampoline: tail buffer stack corrupted\n");
-        exit(1);
+    if (!context.fiber_arguments) {
+        NplTailBuffer *active_buffer = CTX->tail_buffers;
+        if (!active_buffer || active_buffer->arguments != context.arguments) {
+            fprintf(stderr, "npl_trampoline: tail buffer stack corrupted\n");
+            exit(1);
+        }
+        CTX->tail_buffers = active_buffer->previous;
+        free(active_buffer->arguments);
+        free(active_buffer);
     }
-    CTX->tail_buffers = active_buffer->previous;
-    free(active_buffer->arguments);
-    free(active_buffer);
     CTX->tail_context = context.previous;
     CTX->current_segment = context.saved_segment;
     return result;
+}
+
+NplVal npl_trampoline(NplGenericFunction function, NplVal environment,
+                      int64_t argc, NplVal *argv)
+{
+    return run_trampoline(function, environment, argc, argv, 0);
 }
 
 /* A cancellation / uncaught-exception longjmp to thread_entry skips the
@@ -561,10 +604,9 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     int saved_shared = npl_shared_depth();
     int saved_cleanup = npl_cleanup_depth();
     if (setjmp(frame.jump) == 0) {
-        NplVal result = npl_trampoline(function, environment, argc + 1,
-                                       arguments);
+        NplVal result = run_trampoline(function, environment, argc + 1,
+                                       arguments, 1);
         CTX->sync_frame = frame.previous;
-        free(arguments);
         npl_handler_pop(handler);
         return result;
     }
@@ -574,7 +616,6 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     npl_cleanup_release_to(saved_cleanup);
     npl_shared_release_to(saved_shared);
     CTX->sync_frame = frame.previous;
-    free(arguments);
     CTX->tail_context = frame.saved_tail_context;
     CTX->escape_depth = frame.saved_escape_depth;
     CTX->current_segment = frame.saved_segment;
