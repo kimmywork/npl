@@ -482,7 +482,7 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
             if (quad_bg) wgpuBindGroupRelease(quad_bg);
             if (glyph_bg) wgpuBindGroupRelease(glyph_bg);
             if (path_bg) wgpuBindGroupRelease(path_bg);
-            return 0;
+            return -1;
         }
         target_view = wgpuTextureCreateView(surf_tex.texture, NULL);
     } else {

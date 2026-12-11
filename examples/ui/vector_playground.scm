@@ -13,11 +13,14 @@
         (scheme file)
         (scheme inexact)
         (scheme process-context)
+        (scheme time)
         (scheme write)
         (npl ui)
         (npl ui scene)
         (npl ui canvas)
-        (npl ui path))
+        (npl ui path)
+        (npl ui async)
+        (npl thread virtual))
 
 (define W 960)
 (define H 620)
@@ -43,7 +46,7 @@
          (curve (make-path))
          (paint-fn
           (lambda (p w h)
-            (let ((t 0.9))
+            (let ((t (signal-get t-sig)))
               (painter-quad! p 0 0 w h #x0B1018FF)
               (painter-quad! p 0 0 w 210 #x111A2AFF)
               (painter-text! p "Vector Playground" 40.0 40.0 28.0 #xFFFFFFFF 500.0)
@@ -101,6 +104,26 @@
                              12.0 #x9FB0C8FF 400.0))))
          (background
           (canvas W H paint-fn 'clip #t)))
+
+    (if animate?
+        (let ((running #t)
+              (start-jiffy (current-jiffy)))
+          (on-cleanup (lambda () (set! running #f)))
+          (ui-spawn-async
+            (lambda ()
+              (let loop ()
+                (if running
+                    (begin
+                      (virtual-thread-sleep! 0.033)
+                      (ui-enqueue-main!
+                        (lambda ()
+                          ;; Read the clock when the main loop actually runs;
+                          ;; queued frames must not replay stale times.
+                          (signal-set! t-sig
+                            (inexact (/ (- (current-jiffy) start-jiffy)
+                                        (jiffies-per-second))))))
+                      (loop)))))
+            #f)))
 
     `(box (flex 1 width ,W height ,H bg #x0B1018FF)
        ,background)))

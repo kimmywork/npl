@@ -79,7 +79,8 @@
                      (tlen (bv-ref-u32-le ev-bv (+ o 28))))
                 (cond
                   ((= type EVT-CLOSE) (set! closed? #t))
-                  ((= type EVT-RESIZE) (scene-dirty-set! #t))
+                  ((or (= type EVT-RESIZE) (= type EVT-FOCUS) (= type EVT-WAKE))
+                   (scene-dirty-set! #t))
                   ((= type EVT-MOUSE-MOVE)
                    (set-car! mx-box f0)
                    (set-car! my-box f1)
@@ -136,7 +137,6 @@
               (if (not (scene-dirty?))
                   0
                   (begin
-                    (scene-dirty-set! #f)
                     (ui-text-begin-frame)
                     (ui-window-info h info-bv)
                     (let* ((pw (bv-ref-i32-le info-bv 0))
@@ -150,14 +150,26 @@
                                 (not (= (vector-ref old 1) lh)))
                             (signal-set! window-size-signal (vector lw lh))))
                       (if (and (> lw 0.0) (> lh 0.0))
-                          (parameterize ((ui-scale-factor scale))
-                            (scene-layout! sr lw lh)
-                            (let-values (((r g b) (decode-bg-rgb)))
-                              (scene-paint! sr dl r g b))
-                            (ui-frame-submit h (draw-list-bytes dl)
-                                             (draw-list-length dl))
-                            1)
-                          0))))))))
+                          (begin
+                            (parameterize ((ui-scale-factor scale))
+                              (scene-layout! sr lw lh)
+                              (let-values (((r g b) (decode-bg-rgb)))
+                                (scene-paint! sr dl r g b)))
+                            ;; Keep the frame dirty until a real submit
+                            ;; succeeds; the first surface texture can fail
+                            ;; before the native window is mapped.
+                            (if (= (ui-frame-submit h (draw-list-bytes dl)
+                                                    (draw-list-length dl))
+                                   0)
+                                (begin
+                                  (scene-dirty-set! #f)
+                                  1)
+                                (begin
+                                  (scene-dirty-set! #t)
+                                  0)))
+                          (begin
+                            (scene-dirty-set! #t)
+                            0)))))))))
 
     ;; Run a single headless offscreen frame and return the RGBA8 bytevector.
     (define (ui-run-headless-frame width height app-thunk)

@@ -89,9 +89,10 @@
 9. **`(tw ...)` 宏（C2）**：`lib/npl/ui/tw.sld` 用 procedural transformer 在展开期把 `'flex-row 'items-center 'gap-2 'px-3 'h-8 'bg-elevated 'border-default 'rounded-md 'shadow-sm` 等 token 编译成 props 列表；主题色/圆角生成 `(lambda () (tw-token '…))` 保持响应式；未知 token 触发 `syntax-error`。支持 margin/padding/gap 的 4px 刻度、flex、尺寸、颜色、边框、阴影、字体、clip/cursor。
 10. **`(canvas ...)` Painter（C3）**：`lib/npl/ui/canvas.sld` 提供 quad/circle/line/icon/path/text/shader + clip/transform/opacity/save/restore；绘制命令进入 C retained custom display list，paint 函数在 dry 模式跟踪 signal 依赖并自动标脏；局部坐标 pointer/wheel/key 回调。image 与原生光标协议仍待补。
 11. **示例**：`examples/ui/theme_lab.scm`（种子切换/对比度）、`tw_gallery.scm`（宏生成的卡片）、`canvas_paint.scm`（可交互画板）、`vector_playground.scm`（Lucide 图标 + Path 填充/描边动画）、`liquid_glass.scm`（拖拽玻璃）。
-12. **Live-resize 动画修复**：原生窗口进入 resize 模态循环时（macOS AppKit / Win32 DefWindowProc），Scheme 主循环被阻塞，只有 C live-resize 回调在画帧，导致动画冻结后跳跃。现在 `npl_ui_scene_live_resize_cb` 先以墙钟 dt 调用 `npl_ui_scene_tick`，并新增 C-owned 正弦振荡通道 `node-oscillate!` / `node-oscillate-stop!`（优先于 spring，随 tick 持续更新）；liquid glass 示例的色块/卡片/球改为振荡通道，无 Scheme 定时器，缩放期间持续运动。`ui-scene-active-anims` 合并 spring 与振荡计数，节点销毁时回收计数。
+12. **Live-resize 动画修复**：原生窗口进入 resize 模态循环时（macOS AppKit / Win32 DefWindowProc），Scheme 主循环被阻塞，只有 C live-resize 回调在画帧，导致动画冻结后跳跃。现在 `npl_ui_scene_live_resize_cb` 先以墙钟 dt 调用 `npl_ui_scene_tick`，并新增 C-owned 正弦振荡通道 `node-oscillate!` / `node-oscillate-stop!`（优先于 spring，随 tick 持续更新）；liquid glass 示例的色块/卡片/球改为振荡通道，无 Scheme 定时器，缩放期间持续运动。Vector Playground 的 canvas 动画使用主循环执行时读取的墙钟时间（`current-jiffy`），排队帧不会回放旧时间；纯 Scheme canvas paint 在模态缩放期间仍无法重跑（C 动画通道不受影响）。`ui-scene-active-anims` 合并 spring 与振荡计数，节点销毁时回收计数。
 13. **原生光标协议（完成）**：`ui-window-set-cursor` 支持 default/pointer/text/ew-resize/ns-resize/crosshair；macOS NSCursor、Win32 IDC + WM_SETCURSOR、Linux XCreateFontCursor/XDefineCursor；运行循环在 hover 变化时沿祖先链解析 `'cursor` 属性并只在变化时同步。`pressable` 默认 pointer，文本输入/区域默认 text，canvas 可显式指定 crosshair 等。
-14. **未完成**：`(canvas ...)` 的 image 纹理、组件库 glass/tw 便捷类、材质参数场景声明式 API、Prompt D 组件全量重构。
+14. **首帧黑屏修复**：`ui-tick!` 只有拿到真实逻辑尺寸且 `ui-frame-submit` 成功后才清除 frame dirty；surface 获取失败时 backend 返回 -1 并保留 dirty，下一轮重试；`EVT-FOCUS` / `EVT-WAKE` 也会标脏，窗口首次显示/激活时主动补一帧。这修复了 nplc/npli 启动首屏黑、必须缩放窗口才重绘的问题。
+15. **未完成**：`(canvas ...)` 的 image 纹理、组件库 glass/tw 便捷类、材质参数场景声明式 API、Prompt D 组件全量重构（完成后新增可配置组件 playground）。
 
 ---
 
