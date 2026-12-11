@@ -118,7 +118,7 @@
                                                  0)))
                     (dl-path-scratch-set! dl bigger)
                     (loop bigger))
-                  (error "draw-icon!: unknown icon id or icon too large"))
+                  (error "draw-icon!: unknown icon id or icon too large" icon-id x y w h))
               (dl-append-path! dl scratch n)))))
 
     ;; 88-byte CMD_MATERIAL (op + rect + id + 4 vec4 params).

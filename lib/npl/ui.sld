@@ -22,7 +22,7 @@
           make-text-buffer text-buffer-text text-buffer-set!
           text-x-for-col text-col-for-x
           pressable draggable scroll-view virtual-list virtual-list-lazy portal
-          ui-button ui-text-input ui-text-area ui-checkbox ui-switch ui-slider
+          ui-icon ui-button ui-text-input ui-text-area ui-checkbox ui-switch ui-slider
           ui-select ui-tabs ui-split-pane ui-tree-view ui-data-table
           ui-menu ui-dialog ui-toast
           ui-spawn-async ui-create-async-resource
@@ -42,9 +42,6 @@
           (npl ui async)
           (npl ui inspector))
   (begin
-    ;; Logical window size for layout/canvas code (updated by the run loop).
-    (define window-size-signal (make-signal (vector 0.0 0.0)))
-
     (define (decode-bg-rgb)
       (let ((c (untrack (lambda () (theme-token 'bg #x11111BFF)))))
         (values (/ (modulo (quotient c 16777216) 256) 255.0)

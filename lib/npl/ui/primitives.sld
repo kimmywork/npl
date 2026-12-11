@@ -12,7 +12,8 @@
           (npl ui native)
           (npl ui signal)
           (npl ui scene)
-          (npl ui sxml))
+          (npl ui sxml)
+          (npl ui draw))
   (begin
     ;; Headless pressable: calls (render-fn hovered-sig active-sig focused-sig)
     ;; and wires pointer/keyboard activation.
@@ -58,6 +59,24 @@
                    (nxt (max 0.0 (min max-scroll (- cur dy)))))
               (signal-set! scroll-y-sig nxt)
               'stop)))
+        ;; Visible scrollbar: track + proportional thumb, drawn on the scroll
+        ;; node so it stays fixed while the children move.
+        (node-prop-set! node 'on-paint
+          (lambda (dl x y w h)
+            (if (and (> max-scroll 0.0) (> h 0.0))
+                (let* ((sy (untrack (lambda () (signal-get scroll-y-sig))))
+                       (content-h (+ h max-scroll))
+                       (thumb-h (max 28.0 (* h (/ h content-h))))
+                       (travel (- h thumb-h))
+                       (ratio (if (> max-scroll 0.0)
+                                  (min 1.0 (/ sy max-scroll)) 0.0))
+                       (tx (- (+ x w) 6.0)))
+                  (draw-quad! dl tx y 4.0 h #xFFFFFF1A 2.0)
+                  (draw-quad! dl tx (+ y (* travel ratio)) 4.0 thumb-h
+                              #xFFFFFF66 2.0)))))
+        (create-effect
+          (lambda ()
+            (node-prop-set! node 'scroll-rev (signal-get scroll-y-sig))))
         node))
 
     ;; Shared viewport: lazy slice + sub-row offset + clamp/reset.

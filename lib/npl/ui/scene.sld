@@ -26,6 +26,7 @@
           scene-focus-next! scene-node-count
           scene-dirty? scene-dirty-set! scene-sync-transforms!
           node-animate-spring! node-oscillate! node-oscillate-stop!
+          window-size-signal
           node-absolute-xy
           node-translate-x node-translate-y node-scale-x node-scale-y
           node-rotate node-opacity
@@ -34,8 +35,11 @@
           (npl list)
           (npl hashtable)
           (npl ui native)
-          (npl ui draw))
+          (npl ui draw)
+          (npl ui signal))
   (begin
+    ;; Logical window size (vector width height), updated by the run loop.
+    (define window-size-signal (make-signal (vector 0.0 0.0)))
     (define DIRTY-CLEAN 0)
     (define DIRTY-LAYOUT 1)
     (define DIRTY-PAINT 2)
@@ -512,9 +516,12 @@
                             (node-rect-y-set! node (bv-ref-f32-le rbuf (+ ro 4)))
                             (node-rect-w-set! node (bv-ref-f32-le rbuf (+ ro 8)))
                             (node-rect-h-set! node (bv-ref-f32-le rbuf (+ ro 12)))
+                            ;; Rect/size changes invalidate cached custom
+                            ;; draws (canvas, scrollbars, carets).
                             (node-dirty-set! node
-                              (bit-and (node-dirty node)
-                                       (+ DIRTY-PAINT DIRTY-TRANSFORM)))))
+                              (bit-or DIRTY-PAINT
+                                      (bit-and (node-dirty node)
+                                               DIRTY-TRANSFORM)))))
                       (if (ui-native-available?)
                           (begin
                             (node-translate-x-set! node (bv-ref-f32-le xfb xo))

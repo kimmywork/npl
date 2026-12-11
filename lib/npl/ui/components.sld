@@ -5,12 +5,13 @@
 ;   ui-select, ui-tabs, ui-split-pane, ui-tree-view, ui-data-table,
 ;   ui-menu, ui-dialog, ui-toast
 (define-library (npl ui components)
-  (export ui-button ui-text-input ui-text-area ui-checkbox ui-switch ui-slider
+  (export ui-icon ui-button ui-text-input ui-text-area ui-checkbox ui-switch ui-slider
           ui-select ui-tabs ui-split-pane ui-tree-view ui-data-table
           ui-menu ui-dialog ui-toast)
   (import (scheme base)
           (npl ui native)
           (npl ui draw)
+          (npl ui canvas)
           (npl ui signal)
           (npl ui scene)
           (npl ui sxml)
@@ -19,40 +20,74 @@
           (npl ui async)
           (npl ui primitives))
   (begin
-    (define (ui-button label on-click . opt-variant)
-      (let ((variant (if (null? opt-variant) 'primary (car opt-variant))))
+    (define (ui-icon icon-id size color)
+      (canvas size size
+        (lambda (p w h)
+          (let ((id (if (procedure? icon-id) (icon-id) icon-id)))
+            (if (not (and (integer? id) (>= id 0) (< id 24)))
+                (error "ui-icon: invalid icon id" icon-id id))
+            (painter-icon! p 0 0 w h
+                           (if (procedure? color) (color) color)
+                           id 2.0)))))
+
+    (define (ui-button label on-click . opts)
+      (let* ((variant (if (null? opts) 'primary (car opts)))
+             (size (if (or (null? opts) (null? (cdr opts)))
+                       'md (cadr opts)))
+             (pad (cond ((eq? size 'sm) (list 4 10))
+                        ((eq? size 'lg) (list 10 18))
+                        (else (list 8 14))))
+             (font-size (lambda ()
+                          (theme-token (cond ((eq? size 'sm) 'font-sm)
+                                             ((eq? size 'lg) 'font-lg)
+                                             (else 'font-md))
+                                       14.0))))
         (pressable on-click
           (lambda (hovered active focused)
-            `(box (padding (8 14)
-                   radius ,(lambda () (theme-token 'radius-md 8.0))
-                   align center
-                   justify center
+            `(box (padding 3
+                   radius ,(lambda () (+ (theme-token 'radius-md 8.0) 3.0))
                    bg ,(lambda ()
-                         (cond
-                           ((eq? variant 'ghost)
-                            (if (signal-get hovered) (theme-token 'surface-hover) 0))
-                           ((eq? variant 'danger)
-                            (theme-token 'danger))
-                           ((eq? variant 'secondary)
+                         (if (signal-get focused)
+                             (theme-token 'focus-ring)
+                             0)))
+               (box (padding ,pad
+                      radius ,(lambda () (theme-token 'radius-md 8.0))
+                      direction row align center justify center gap 6
+                      bg ,(lambda ()
                             (cond
-                              ((signal-get active) (theme-token 'surface-active))
-                              ((signal-get hovered) (theme-token 'surface-hover))
-                              (else (theme-token 'surface-alt))))
-                           (else
-                            (if (signal-get hovered)
-                                (theme-token 'accent-hover)
-                                (theme-token 'accent)))))
-                   border-width ,(lambda () (if (signal-get focused) 2.0 1.0))
-                   border-color ,(lambda ()
-                                   (if (signal-get focused)
-                                       (theme-token 'border-focus)
-                                       (theme-token 'border))))
-               (text (font-size ,(lambda () (theme-token 'font-md 14.0))
-                      color ,(lambda ()
-                               (if (or (eq? variant 'primary) (eq? variant 'danger))
-                                   (theme-token 'accent-text)
-                                   (theme-token 'text))))
-                     ,label))))))
+                              ((eq? variant 'ghost)
+                               (if (signal-get hovered)
+                                   (theme-token 'surface-hover) 0))
+                              ((eq? variant 'danger)
+                               (theme-token 'danger))
+                              ((eq? variant 'secondary)
+                               (cond
+                                 ((signal-get active) (theme-token 'surface-active))
+                                 ((signal-get hovered) (theme-token 'surface-hover))
+                                 (else (theme-token 'surface-alt))))
+                              (else
+                               (cond
+                                 ((signal-get active) (theme-token 'accent-active))
+                                 ((signal-get hovered) (theme-token 'accent-hover))
+                                 (else (theme-token 'accent))))))
+                      border-width 1.0
+                      border-color ,(lambda ()
+                                      (cond
+                                        ((eq? variant 'primary) (theme-token 'accent))
+                                        ((eq? variant 'danger) (theme-token 'danger))
+                                        ((eq? variant 'ghost) 0)
+                                        (else (theme-token 'border))))
+                      shadow-color #x00000044
+                      shadow-blur ,(if (eq? variant 'ghost) 0.0 6.0))
+                 (text (font-size ,font-size
+                        weight 600
+                        color ,(lambda ()
+                                 (cond
+                                   ((eq? variant 'primary) (theme-token 'accent-text))
+                                   ((eq? variant 'danger) #xFFFFFFFF)
+                                   (else (theme-token 'text))))
+                        wrap none)
+                       ,label)))))))
 
     ;; Internal helper shared by ui-text-input and ui-text-area:
     ;; Draws selection highlight, caret bar, and syncs OS IME candidate rect.
@@ -186,26 +221,46 @@
                                          (theme-token 'accent)
                                          (theme-token 'border))))
                  ,(ui-show checked-sig
-                    (lambda () '(box (width 8 height 8 radius 2.0 bg #xFFFFFFFF)))))
+                    (lambda () (ui-icon 5 14 #xFFFFFFFF))))
                (text (font-size ,(lambda () (theme-token 'font-md 14.0))
                       color ,(lambda () (theme-token 'text)))
                      ,label))))))
 
     (define (ui-switch checked-sig . opt-on-change)
-      (let ((on-change (if (null? opt-on-change) #f (car opt-on-change))))
-        (pressable
-          (lambda (_)
-            (let ((nxt (not (untrack (lambda () (signal-get checked-sig))))))
-              (signal-set! checked-sig nxt)
-              (if on-change (on-change nxt))))
-          (lambda (_h _a _f)
-            `(box (width 42 height 24 radius 12.0 padding 3 direction row
-                   justify ,(lambda () (if (signal-get checked-sig) 'end 'start))
-                   bg ,(lambda ()
-                         (if (signal-get checked-sig)
-                             (theme-token 'accent)
-                             (theme-token 'surface-hover))))
-               (box (width 18 height 18 radius 9.0 bg #xFFFFFFFF)))))))
+      (let* ((on-change (if (null? opt-on-change) #f (car opt-on-change)))
+             (knob
+              (mount-vnode
+                `(box (position absolute x 0.0 y 0.0
+                       width 18 height 18 radius 9.0
+                       bg ,(lambda ()
+                              (if (signal-get checked-sig)
+                                  #xFFFFFFFF
+                                  #xE6EAF2FF))
+                       shadow-color #x00000055 shadow-blur 4.0))))
+             (track
+              (pressable
+                (lambda (_)
+                  (let ((nxt (not (untrack (lambda () (signal-get checked-sig))))))
+                    (signal-set! checked-sig nxt)
+                    (if on-change (on-change nxt))))
+                (lambda (_h _a _f)
+                  `(box (width 42 height 24 radius 12.0 padding 3
+                         direction row align center
+                         bg ,(lambda ()
+                               (if (signal-get checked-sig)
+                                   (theme-token 'accent)
+                                   (theme-token 'surface-hover)))
+                         border-width 1.0
+                         border-color ,(lambda ()
+                                         (if (signal-get checked-sig)
+                                             (theme-token 'accent)
+                                             (theme-token 'border))))
+                     ,knob)))))
+        (create-effect
+          (lambda ()
+            (node-animate-spring! knob 0
+              (if (signal-get checked-sig) 18.0 0.0) 380.0 28.0)))
+        track))
 
     (define (ui-slider value-sig min-v max-v . opt-width)
       (let* ((w (if (null? opt-width) 200.0 (inexact (car opt-width))))
@@ -250,9 +305,11 @@
     (define (ui-select options selected-sig)
       (let ((open-sig (make-signal #f)))
         `(box (direction column gap 4)
-           ,(ui-button (lambda () (string-append (signal-get selected-sig) "  v"))
-                       (lambda (_) (signal-update! open-sig not))
-                       'secondary)
+           (box (direction row align center gap 4)
+             ,(ui-button (lambda () (signal-get selected-sig))
+                         (lambda (_) (signal-update! open-sig not))
+                         'secondary)
+             ,(ui-icon 3 14 (lambda () (theme-token 'text-muted))))
            ,(ui-show open-sig
               (lambda ()
                 `(box (direction column gap 2 padding 4 radius 6.0
@@ -322,9 +379,9 @@
                                               (theme-token 'border)))))))
                (box (flex ,(lambda () (- 1.0 (signal-get ratio-sig))) flex-basis 0.0 min-width 0 clip #t direction column)
                  ,right-child))))
+        (node-prop-set! (cadr (node-children container)) 'cursor 'ew-resize)
         container))
 
-    ;; tree-nodes: list of (label children-list)
     (define (ui-tree-view tree-nodes on-select)
       (let ((selected-sig (make-signal "")))
         (define (render-node item depth)
@@ -338,19 +395,19 @@
                     (signal-set! selected-sig label)
                     (if on-select (on-select label)))
                   (lambda (hovered _a _f)
-                    `(box (padding (4 8) radius 4.0 direction row align center
+                    `(box (padding (4 8) radius 4.0 direction row align center gap 4
                            bg ,(lambda ()
                                  (cond
                                    ((string=? (signal-get selected-sig) label) (theme-token 'selection))
                                    ((signal-get hovered) (theme-token 'surface-hover))
                                    (else 0))))
+                       (box (width ,(* depth 14)))
+                       ,(if (null? kids)
+                            (mount-vnode `(box (width 14 height 14)))
+                            (ui-icon (if (signal-get open-sig) 3 1) 14
+                                     (lambda () (theme-token 'text-muted))))
                        (text (font-size 13.0 color ,(lambda () (theme-token 'text)))
-                             ,(lambda ()
-                                (string-append (make-string (* depth 2) #\space)
-                                               (if (null? kids)
-                                                   "  "
-                                                   (if (signal-get open-sig) "v " "> "))
-                                               label))))))
+                             ,label))))
                ,(ui-show open-sig
                   (lambda ()
                     `(box (direction column)
@@ -399,7 +456,7 @@
                      (let ((col-idx i) (col (car cs)))
                        (loop (cdr cs) (+ i 1)
                              (cons
-                               `(box (width ,(cadr col)
+                               `(box (width ,(cadr col) direction row align center gap 4
                                       on-click ,(lambda (_)
                                                   (if (= (untrack (lambda () (signal-get sort-col-sig))) col-idx)
                                                       (signal-update! sort-asc-sig not)
@@ -409,11 +466,14 @@
                                                   'stop))
                                   (text (weight 700 font-size 13.0
                                          color ,(lambda () (theme-token 'text)))
-                                        ,(lambda ()
-                                           (if (= (signal-get sort-col-sig) col-idx)
-                                               (string-append (car col)
-                                                              (if (signal-get sort-asc-sig) " ^" " v"))
-                                               (car col)))))
+                                        ,(car col))
+                                  ,(ui-icon (lambda ()
+                                              (if (signal-get sort-asc-sig) 2 3))
+                                            12
+                                            (lambda ()
+                                              (if (= (signal-get sort-col-sig) col-idx)
+                                                  (theme-token 'text)
+                                                  #x00000000))))
                                acc))))))
            ,(virtual-list sorted-rows 30.0 vh
               (lambda (idx row)
@@ -464,42 +524,80 @@
     (define (ui-dialog open-sig title body-thunk on-close)
       (ui-show open-sig
         (lambda ()
-          (portal 0 0 1280 800
-            (focus-trap
-              `(box (flex 1 align center justify center
-                     bg #x00000088
-                     on-key-down ,(lambda (ev)
-                                    (if (and (= (car ev) KEY-ESCAPE) on-close)
-                                        (begin (on-close) 'stop)
-                                        #f)))
-                 (box (width 440 min-height 220 direction column gap 12 padding 20 radius 12.0
+          (let* ((sz (signal-get window-size-signal))
+                 (w (max 480.0 (vector-ref sz 0)))
+                 (h (max 320.0 (vector-ref sz 1))))
+            (portal 0 0 w h
+              (focus-trap
+                `(box (flex 1 align center justify center
+                       bg #x00000088
+                       on-key-down ,(lambda (ev)
+                                      (if (and (= (car ev) KEY-ESCAPE) on-close)
+                                          (begin (on-close) 'stop)
+                                          #f)))
+                   (box (width 440 min-height 220 direction column gap 12 padding 20 radius 12.0
+                         bg ,(lambda () (theme-token 'surface))
+                         border-width 1.0
+                         border-color ,(lambda () (theme-token 'border))
+                         shadow-color #x00000099
+                         shadow-blur 24.0)
+                     (box (direction row justify space-between align center)
+                       (text (font-size 18.0 weight 700
+                              color ,(lambda () (theme-token 'text)))
+                             ,title)
+                       ,(pressable
+                          (lambda (_) (if on-close (on-close)))
+                          (lambda (hovered _a _focused)
+                            `(box (width 28 height 28 radius 6.0
+                                   align center justify center
+                                   bg ,(lambda ()
+                                          (if (signal-get hovered)
+                                              (theme-token 'surface-hover)
+                                              0)))
+                               ,(ui-icon 8 16
+                                         (lambda () (theme-token 'text)))))))
+                     (box (flex 1 direction column) ,(body-thunk))))))))))
+
+    (define (ui-toast message-sig . opt-variant)
+      (let* ((variant (if (null? opt-variant) 'info (car opt-variant)))
+             (icon-id (cond ((eq? variant 'success) 23)
+                            ((eq? variant 'warning) 21)
+                            ((eq? variant 'error) 22)
+                            (else 20)))
+             (tone (cond ((eq? variant 'success) 'success)
+                         ((eq? variant 'warning) 'warning)
+                         ((eq? variant 'error) 'danger)
+                         (else 'accent))))
+        (ui-show (make-computed (lambda () (> (string-length (signal-get message-sig)) 0)))
+          (lambda ()
+            (let* ((sz (signal-get window-size-signal))
+                   (w (max 360.0 (vector-ref sz 0)))
+                   (h (max 120.0 (vector-ref sz 1))))
+              (portal (- w 360.0) (- h 70.0) 340 46
+                `(box (direction row align center gap 10
+                       padding (10 14) radius 8.0
                        bg ,(lambda () (theme-token 'surface))
                        border-width 1.0
                        border-color ,(lambda () (theme-token 'border))
-                       shadow-color #x00000099
-                       shadow-blur 24.0)
-                   (box (direction row justify space-between align center)
-                     (text (font-size 18.0 weight 700
-                            color ,(lambda () (theme-token 'text)))
-                           ,title)
-                     ,(ui-button "X" (lambda (_) (if on-close (on-close))) 'ghost))
-                   (box (flex 1 direction column) ,(body-thunk)))))))))
+                       shadow-color #x00000066
+                       shadow-blur 12.0)
+                   (box (width 3 height 26 radius 2.0
+                          bg ,(lambda () (theme-token tone))))
+                   ,(ui-icon icon-id 16 (lambda () (theme-token tone)))
+                   (text (font-size 14.0 flex 1 color ,(lambda () (theme-token 'text)))
+                         ,message-sig)
+                   ,(pressable
+                      (lambda (_) (signal-set! message-sig ""))
+                      (lambda (hovered _a _focused)
+                        `(box (width 24 height 24 radius 5.0
+                               align center justify center
+                               bg ,(lambda ()
+                                      (if (signal-get hovered)
+                                          (theme-token 'surface-hover)
+                                          0)))
+                           ,(ui-icon 8 14
+                                     (lambda () (theme-token 'text-muted)))))))))))))
 
-    (define (ui-toast message-sig . opt-variant)
-      (let ((variant (if (null? opt-variant) 'info (car opt-variant))))
-        (ui-show (make-computed (lambda () (> (string-length (signal-get message-sig)) 0)))
-          (lambda ()
-            (portal 20 20 340 46
-              `(box (direction row justify space-between align center
-                     padding (10 14) radius 8.0
-                     bg ,(lambda ()
-                           (cond
-                             ((eq? variant 'success) (theme-token 'success))
-                             ((eq? variant 'warning) (theme-token 'warning))
-                             ((eq? variant 'error) (theme-token 'danger))
-                             (else (theme-token 'accent))))
-                     shadow-color #x00000066
-                     shadow-blur 12.0)
-                 (text (font-size 14.0 color #xFFFFFFFF) ,message-sig)
-                 ,(ui-button "x" (lambda (_) (signal-set! message-sig "")) 'ghost))))))))
+)
+
 )

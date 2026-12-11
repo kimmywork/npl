@@ -92,7 +92,9 @@
 12. **Live-resize 动画修复**：原生窗口进入 resize 模态循环时（macOS AppKit / Win32 DefWindowProc），Scheme 主循环被阻塞，只有 C live-resize 回调在画帧，导致动画冻结后跳跃。现在 `npl_ui_scene_live_resize_cb` 先以墙钟 dt 调用 `npl_ui_scene_tick`，并新增 C-owned 正弦振荡通道 `node-oscillate!` / `node-oscillate-stop!`（优先于 spring，随 tick 持续更新）；liquid glass 示例的色块/卡片/球改为振荡通道，无 Scheme 定时器，缩放期间持续运动。Vector Playground 的 canvas 动画使用主循环执行时读取的墙钟时间（`current-jiffy`），排队帧不会回放旧时间；纯 Scheme canvas paint 在模态缩放期间仍无法重跑（C 动画通道不受影响）。`ui-scene-active-anims` 合并 spring 与振荡计数，节点销毁时回收计数。
 13. **原生光标协议（完成）**：`ui-window-set-cursor` 支持 default/pointer/text/ew-resize/ns-resize/crosshair；macOS NSCursor、Win32 IDC + WM_SETCURSOR、Linux XCreateFontCursor/XDefineCursor；运行循环在 hover 变化时沿祖先链解析 `'cursor` 属性并只在变化时同步。`pressable` 默认 pointer，文本输入/区域默认 text，canvas 可显式指定 crosshair 等。
 14. **首帧黑屏修复**：`ui-tick!` 只有拿到真实逻辑尺寸且 `ui-frame-submit` 成功后才清除 frame dirty；surface 获取失败时 backend 返回 -1 并保留 dirty，下一轮重试；`EVT-FOCUS` / `EVT-WAKE` 也会标脏，窗口首次显示/激活时主动补一帧。这修复了 nplc/npli 启动首屏黑、必须缩放窗口才重绘的问题。
-15. **未完成**：`(canvas ...)` 的 image 纹理、组件库 glass/tw 便捷类、材质参数场景声明式 API、Prompt D 组件全量重构（完成后新增可配置组件 playground）。
+15. **组件库 D 阶段首批**：新增 `ui-icon` 矢量图标组件；Checkbox 勾选、Select 下拉箭头、Tree 展开/收起、DataTable 排序、Dialog 关闭、Toast 语义图标全部替换为 Lucide 图标；按钮补齐 4 变体 × 3 尺寸与 3px 外扩 focus ring；Switch 改为 C spring 滑块；SplitPane 分隔条带 ew-resize 光标；Dialog/Toast portal 使用 `window-size-signal` 而非 1280×800；`ui-icon` 校验 id，`draw-icon!` 错误带 id/坐标尺寸信息。ScrollView 新增可见滚动条（track + 比例 thumb），并在 layout 尺寸变化时强制重建 custom draw 缓存（canvas/滚动条/光标）。
+16. **Components Playground**：新增 `examples/ui/components_playground.scm`，顶部实时切换 accent/mode/radius/density，两个内容列覆盖全部标准组件（按钮矩阵、表单、文本域、Tabs、Tree、DataTable、Menu、SplitPane、Dialog、Toast），整页可滚动。
+17. **未完成**：组件库剩余细节（tabs segmented/underline 双风格、input 逐行选区/行号槽、toast 动效）、`(canvas ...)` image 纹理、glass/tw 组件便捷类、Prompt D 综合 studio showcase 与端到端截图门槛。
 
 ---
 
