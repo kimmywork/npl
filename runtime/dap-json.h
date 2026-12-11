@@ -50,7 +50,8 @@ void dap_sb_i64(DapStrBuf *sb, int64_t v);
 void dap_sb_u64(DapStrBuf *sb, uint64_t v);
 void dap_sb_json_str(DapStrBuf *sb, const char *s);
 
-int dap_io_read_frame(int fd, char **out_body, size_t *out_len);
-int dap_io_write_frame(int fd, const char *body, size_t len);
+int dap_io_readable(int fd, int stop_fd);
+int dap_io_read_frame(int fd, int stop_fd, char **out_body, size_t *out_len);
+int dap_io_write_frame(int fd, int stop_fd, int socket_fd, const char *body, size_t len);
 
 #endif /* NPL_DAP_JSON_H */

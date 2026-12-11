@@ -42,36 +42,34 @@ EOF
 
 "$NPLC" -o "$WORK/dap_target" "$WORK/dap_target.scm"
 
+cat > "$WORK/raise.scm" <<'EOF'
+(import (scheme base))
+(raise 42)
+EOF
+"$NPLC" -o "$WORK/raise" "$WORK/raise.scm"
+"${CC:-cc}" -std=c99 -I"$ROOT/runtime" "$ROOT/tests/runtime/dap_transport_test.c" \
+  "$ROOT/runtime/standalone-slots.c" "$(dirname "$NPLC")/../runtime/libnpl_runtime.a" \
+  -lpthread -ldl -lm -o "$WORK/transport"
+"$WORK/transport" frames
+
 python3 - "$WORK/dap_target" "$WORK/dap_target.scm" << 'PYEOF'
-import json, os, socket, subprocess, sys, time
+import json, os, socket, subprocess, sys
 
 exe, src = sys.argv[1], sys.argv[2]
 env = os.environ.copy()
 env["NPL_DAP_PORT"] = "0"
 env["NPL_DAP_WAIT"] = "1"
 
-proc = subprocess.Popen(
-    [exe],
-    env=env,
-    stdout=subprocess.PIPE,
-    stderr=subprocess.PIPE,
-    text=True,
-)
+def start_tcp(path):
+    proc = subprocess.Popen([path], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    line = proc.stderr.readline().strip()
+    assert line.startswith("NPL_DAP_LISTENING="), line
+    port = int(line.split("=")[1])
+    sock = socket.create_connection(("127.0.0.1", port), timeout=10.0)
+    return proc, sock, sock.makefile("rb")
 
-port = None
-deadline = time.time() + 10.0
-while time.time() < deadline:
-    line = proc.stderr.readline()
-    if not line:
-        break
-    if line.startswith("NPL_DAP_LISTENING="):
-        port = int(line.strip().split("=", 1)[1])
-        break
-
-assert port and port > 0, f"failed to get DAP port, got {port}"
-
-sock = socket.create_connection(("127.0.0.1", port), timeout=10.0)
-sock_f = sock.makefile("rb")
+proc, sock, sock_f = start_tcp(exe)
 seq = 1
 
 def send_req(cmd, args=None):
@@ -110,6 +108,11 @@ send_req("initialize", {"adapterID": "npl-test"})
 init_resp = wait_for("response", "initialize")
 assert init_resp["success"], init_resp
 wait_for("event", "initialized")
+
+# Unsupported commands are echoed in their response, including escaped UTF-16.
+command = "查询🌱"
+send_req(command)
+assert not wait_for("response", command)["success"]
 
 send_req("launch", {"stopOnEntry": False})
 assert wait_for("response", "launch")["success"]
@@ -192,5 +195,36 @@ sock.close()
 out, err = proc.communicate(timeout=10.0)
 assert proc.returncode == 0, f"rc={proc.returncode} err={err}"
 assert out.strip() == "60:42", f"unexpected stdout: {out!r}"
+sock_f.close()
+proc, sock, sock_f = start_tcp(os.path.join(os.path.dirname(exe), "raise"))
+send_req("setExceptionBreakpoints", {"filters": ["uncaught"]})
+assert wait_for("response", "setExceptionBreakpoints")["success"]
+send_req("configurationDone")
+assert wait_for("response", "configurationDone")["success"]
+exception = wait_for("event", "stopped")["body"]
+assert exception["reason"] == "exception" and exception["description"] == "uncaught", exception
+send_req("continue", {"threadId": exception["threadId"]})
+assert wait_for("response", "continue")["success"]
+out, err = proc.communicate(timeout=10)
+assert proc.returncode == 1 and "uncaught exception" in err, err
+sock_f.close()
+sock.close()
+
+# Keep the client connected with a partial header while the host shuts down.
+transport = os.path.join(os.path.dirname(exe), "transport")
+proc, sock, sock_f = start_tcp(transport)
+send_req("initialize")
+assert wait_for("response", "initialize")["success"]
+wait_for("event", "initialized")
+sock.sendall(b"Content-Len")
+out, err = proc.communicate(input="x", timeout=5)
+assert proc.returncode == 0 and out == "shutdown complete\n", (out, err)
+sock_f.close()
+sock.close()
+
+# The stdio transport borrows stdout. A late DAP response must not go there.
+stdio = subprocess.run([transport, "stdio"], input=b"Content-Length:", capture_output=True,
+                       env={**env, "NPL_DAP_STDIO": "1"}, timeout=5)
+assert stdio.returncode == 0 and stdio.stdout == b"shutdown complete\n", stdio
 print("PASS: P3 DAP server (breakpoints, threads/vthreads, stackTrace, scopes/vars, stepOut, continue)")
 PYEOF

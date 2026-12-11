@@ -1,0 +1,6 @@
+id: c-no-unchecked-dap-length
+valid:
+  - unsigned long n = strtoul(header, &end, 10);
+invalid:
+  - unsigned long n = strtoul(header, NULL, 10);
+  - unsigned long long n = strtoull(header, NULL, 10);

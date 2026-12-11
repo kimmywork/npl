@@ -73,7 +73,7 @@ static int g_dap_world_paused = 0;
 static int g_dap_pause_requested = 0;
 static int g_dap_exc_uncaught = 0;
 static int g_dap_exc_all = 0;
-static int g_dap_in_fd = -1;
+static int g_dap_stop_pipe[2] = {-1, -1};
 static int g_dap_out_fd = -1;
 static int g_dap_listen_fd = -1;
 static int64_t g_dap_seq = 1;
@@ -137,7 +137,8 @@ int npl_dap_stop_needed(void)
 
 static void send_json(const char *json, size_t len)
 {
-    if (g_dap_out_fd >= 0) (void)dap_io_write_frame(g_dap_out_fd, json, len);
+    if (g_dap_out_fd >= 0) (void)dap_io_write_frame(g_dap_out_fd, g_dap_stop_pipe[0],
+                                                     g_dap_listen_fd >= 0, json, len);
 }
 
 static void send_event(const char *event_name, const char *body_json)
@@ -555,16 +556,23 @@ static void dispatch_message(const DapJson *msg)
 static void *dap_server_thread(void *arg)
 {
     (void)arg;
+    int input = g_dap_listen_fd >= 0 ? -1 : STDIN_FILENO;
     if (g_dap_listen_fd >= 0) {
-        int client = accept(g_dap_listen_fd, NULL, NULL);
-        if (client < 0) return NULL;
-        g_dap_in_fd = client;
-        g_dap_out_fd = client;
+        if (!dap_io_readable(g_dap_listen_fd, g_dap_stop_pipe[0])) goto done;
+        do { input = accept(g_dap_listen_fd, NULL, NULL); } while (input < 0 && errno == EINTR);
+        if (input < 0) goto done;
+#ifdef SO_NOSIGPIPE
+        int opt = 1;
+        if (setsockopt(input, SOL_SOCKET, SO_NOSIGPIPE, &opt, sizeof(opt))) goto done;
+#endif
     }
+    pthread_mutex_lock(&g_dap_write_lock);
+    g_dap_out_fd = g_dap_listen_fd >= 0 ? input : STDOUT_FILENO;
+    pthread_mutex_unlock(&g_dap_write_lock);
     while (__atomic_load_n(&g_dap_active, __ATOMIC_RELAXED)) {
         char *body = NULL;
         size_t len = 0;
-        if (dap_io_read_frame(g_dap_in_fd, &body, &len) != 0) break;
+        if (dap_io_read_frame(input, g_dap_stop_pipe[0], &body, &len) != 0) break;
         DapJson *msg = dap_json_parse(body, len);
         free(body);
         if (msg) {
@@ -572,6 +580,11 @@ static void *dap_server_thread(void *arg)
             dap_json_free(msg);
         }
     }
+done:
+    pthread_mutex_lock(&g_dap_write_lock);
+    g_dap_out_fd = -1;
+    if (g_dap_listen_fd >= 0 && input >= 0) close(input);
+    pthread_mutex_unlock(&g_dap_write_lock);
     pthread_mutex_lock(&g_dap_lock);
     __atomic_store_n(&g_dap_active, 0, __ATOMIC_RELEASE);
     g_dap_world_paused = 0;
@@ -591,10 +604,7 @@ void npl_dap_init(void)
     int use_stdio = stdio_env && *stdio_env && strcmp(stdio_env, "0") != 0;
     if (!port_env && !use_stdio) return;
     g_dap_wait_config = wait_env && *wait_env && strcmp(wait_env, "0") != 0;
-    if (use_stdio) {
-        g_dap_in_fd = STDIN_FILENO;
-        g_dap_out_fd = STDOUT_FILENO;
-    } else {
+    if (!use_stdio) {
         char *end = NULL;
         errno = 0;
         long parsed_port = strtol(port_env, &end, 10);
@@ -626,25 +636,37 @@ void npl_dap_init(void)
         g_dap_listen_fd = fd;
     }
 
-    __atomic_store_n(&g_dap_active, 1, __ATOMIC_RELEASE);
-    if (pthread_create(&g_dap_thread, NULL, dap_server_thread, NULL) == 0) {
-        g_dap_thread_started = 1;
-        pthread_detach(g_dap_thread);
+    if (pipe(g_dap_stop_pipe) == 0) {
+        g_dap_configured = 0;
+        __atomic_store_n(&g_dap_active, 1, __ATOMIC_RELEASE);
+        if (pthread_create(&g_dap_thread, NULL, dap_server_thread, NULL) == 0) {
+            g_dap_thread_started = 1;
+            return;
+        }
+        __atomic_store_n(&g_dap_active, 0, __ATOMIC_RELEASE);
+        close(g_dap_stop_pipe[0]);
+        close(g_dap_stop_pipe[1]);
     }
+    if (g_dap_listen_fd >= 0) close(g_dap_listen_fd);
+    g_dap_listen_fd = -1;
 }
 
 void npl_dap_shutdown(void)
 {
-    pthread_mutex_lock(&g_dap_lock);
-    __atomic_store_n(&g_dap_active, 0, __ATOMIC_RELEASE);
-    g_dap_world_paused = 0;
-    g_dap_configured = 1;
-    __atomic_store_n(&g_dap_stop_needed, 0, __ATOMIC_RELEASE);
-    pthread_cond_broadcast(&g_dap_resume_cond);
-    pthread_cond_broadcast(&g_dap_config_cond);
-    pthread_mutex_unlock(&g_dap_lock);
-    if (g_dap_listen_fd >= 0) { close(g_dap_listen_fd); g_dap_listen_fd = -1; }
-    if (g_dap_in_fd > 2) { close(g_dap_in_fd); g_dap_in_fd = -1; }
+    if (!g_dap_thread_started) return;
+    /* A child process may have inherited a pipe descriptor. Signal readiness
+     * explicitly so shutdown does not depend on seeing the last writer close. */
+    char stop = 1;
+    ssize_t sent;
+    do { sent = write(g_dap_stop_pipe[1], &stop, 1); } while (sent < 0 && errno == EINTR);
+    npl_gc_block_begin();
+    pthread_join(g_dap_thread, NULL);
+    npl_gc_block_end();
+    close(g_dap_stop_pipe[1]);
+    close(g_dap_stop_pipe[0]);
+    if (g_dap_listen_fd >= 0) close(g_dap_listen_fd);
+    g_dap_listen_fd = -1;
+    g_dap_thread_started = 0;
 }
 
 #endif /* !_WIN32 */

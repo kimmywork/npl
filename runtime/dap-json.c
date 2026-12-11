@@ -2,16 +2,12 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "dap-json.h"
+#include "npl.h"
 #include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-#include <io.h>
-#else
-#include <unistd.h>
-#endif
 
 static char *dup_range(const char *s, size_t n)
 {
@@ -48,6 +44,41 @@ static DapJson *new_json(DapJsonKind kind)
 
 static DapJson *parse_value(JsonParser *p);
 
+static int read_hex_quad(JsonParser *p, uint32_t *code)
+{
+    if (p->len - p->pos < 4) return 0;
+    *code = 0;
+    for (int i = 0; i < 4; i++) {
+        char h = p->src[p->pos++];
+        unsigned digit;
+        if (h >= '0' && h <= '9') digit = h - '0';
+        else if (h >= 'a' && h <= 'f') digit = h - 'a' + 10;
+        else if (h >= 'A' && h <= 'F') digit = h - 'A' + 10;
+        else return 0;
+        *code = (*code << 4) | digit;
+    }
+    return 1;
+}
+
+static int append_unicode_escape(JsonParser *p, DapStrBuf *sb)
+{
+    uint32_t code;
+    if (!read_hex_quad(p, &code)) return 0;
+    if (code >= 0xd800 && code <= 0xdbff) {
+        uint32_t low;
+        if (p->len - p->pos < 2 || memcmp(p->src + p->pos, "\\u", 2)) return 0;
+        p->pos += 2;
+        if (!read_hex_quad(p, &low) || low < 0xdc00 || low > 0xdfff) return 0;
+        code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+    }
+    /* DAP commands and paths are represented by NUL-terminated strings. */
+    if (!code || (code >= 0xdc00 && code <= 0xdfff)) return 0;
+    uint8_t bytes[4];
+    size_t n = npl_utf8_encode_internal(code, bytes);
+    dap_sb_append(sb, (const char *)bytes, n);
+    return 1;
+}
+
 static char *parse_raw_string(JsonParser *p)
 {
     if (p->pos >= p->len || p->src[p->pos] != '"') return NULL;
@@ -72,27 +103,17 @@ static char *parse_raw_string(JsonParser *p)
                 case 'n': dap_sb_char(&sb, '\n'); break;
                 case 'r': dap_sb_char(&sb, '\r'); break;
                 case 't': dap_sb_char(&sb, '\t'); break;
-                case 'u': {
-                    if (p->pos + 4 <= p->len) {
-                        unsigned code = 0;
-                        for (int i = 0; i < 4; i++) {
-                            char h = p->src[p->pos++];
-                            code <<= 4;
-                            if (h >= '0' && h <= '9') code |= (unsigned)(h - '0');
-                            else if (h >= 'a' && h <= 'f') code |= (unsigned)(h - 'a' + 10);
-                            else if (h >= 'A' && h <= 'F') code |= (unsigned)(h - 'A' + 10);
-                        }
-                        if (code < 0x80) dap_sb_char(&sb, (char)code);
-                        else dap_sb_char(&sb, '?');
-                    }
+                case 'u':
+                    if (!append_unicode_escape(p, &sb)) goto invalid;
                     break;
-                }
-                default: dap_sb_char(&sb, esc); break;
+                default: goto invalid;
             }
         } else {
+            if ((unsigned char)c < 0x20) goto invalid;
             dap_sb_char(&sb, c);
         }
     }
+invalid:
     dap_sb_free(&sb);
     return NULL;
 }
@@ -386,89 +407,4 @@ void dap_sb_json_str(DapStrBuf *sb, const char *s)
         }
     }
     dap_sb_char(sb, '"');
-}
-
-static int read_exact(int fd, char *buf, size_t n)
-{
-    size_t got = 0;
-    while (got < n) {
-        ssize_t r = read(fd, buf + got, n - got);
-        if (r < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        if (r == 0) return -1;
-        got += (size_t)r;
-    }
-    return 0;
-}
-
-int dap_io_read_frame(int fd, char **out_body, size_t *out_len)
-{
-    char hdr[4096];
-    size_t hlen = 0;
-    size_t content_len = 0;
-    int found_cl = 0;
-
-    while (hlen + 1 < sizeof(hdr)) {
-        char c;
-        ssize_t r = read(fd, &c, 1);
-        if (r < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        if (r == 0) return -1;
-        hdr[hlen++] = c;
-        hdr[hlen] = '\0';
-        if (hlen >= 4 && memcmp(hdr + hlen - 4, "\r\n\r\n", 4) == 0)
-            break;
-        if (hlen >= 2 && memcmp(hdr + hlen - 2, "\n\n", 2) == 0)
-            break;
-    }
-    const char *p = hdr;
-    while (*p) {
-        if ((p == hdr || p[-1] == '\n') &&
-            (strncmp(p, "Content-Length:", 15) == 0 || strncmp(p, "content-length:", 15) == 0)) {
-            content_len = (size_t)strtoul(p + 15, NULL, 10);
-            found_cl = 1;
-        }
-        p++;
-    }
-    if (!found_cl || content_len > (16u << 20)) return -1;
-    char *body = (char *)malloc(content_len + 1);
-    if (!body) return -1;
-    if (read_exact(fd, body, content_len) != 0) {
-        free(body);
-        return -1;
-    }
-    body[content_len] = '\0';
-    *out_body = body;
-    *out_len = content_len;
-    return 0;
-}
-
-int dap_io_write_frame(int fd, const char *body, size_t len)
-{
-    char hdr[64];
-    int hlen = snprintf(hdr, sizeof(hdr), "Content-Length: %zu\r\n\r\n", len);
-    if (hlen <= 0) return -1;
-    size_t sent = 0;
-    while (sent < (size_t)hlen) {
-        ssize_t w = write(fd, hdr + sent, (size_t)hlen - sent);
-        if (w < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        sent += (size_t)w;
-    }
-    sent = 0;
-    while (sent < len) {
-        ssize_t w = write(fd, body + sent, len - sent);
-        if (w < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        sent += (size_t)w;
-    }
-    return 0;
 }

@@ -12,6 +12,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/coordinator.c
   ${RUNTIME_SRC_DIR}/dap.c
   ${RUNTIME_SRC_DIR}/dap-inspect.c
+  ${RUNTIME_SRC_DIR}/dap-io.c
   ${RUNTIME_SRC_DIR}/dap-json.c
   ${RUNTIME_SRC_DIR}/debug.c
   ${RUNTIME_SRC_DIR}/diag.c

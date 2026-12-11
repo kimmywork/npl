@@ -9,10 +9,25 @@ if [ ! -x "$LSP_BIN" ]; then
   exit 1
 fi
 
-python3 - "$ROOT" "$LSP_BIN" << 'PY'
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/review"
+cat > "$WORK/review/sample.sld" <<'SCM'
+(define-library (review sample)
+  (export located)
+  (import (scheme base))
+  (include "body.scm"))
+SCM
+cat > "$WORK/review/body.scm" <<'SCM'
+;; Definition in a separate source file.
+(define (located x) x)
+SCM
+"${NPLC:-$ROOT/build/bin/nplc}" -c "$WORK/review/sample.sld" -o "$WORK/review/sample.o"
+python3 - "$WORK" "$LSP_BIN" << 'PY'
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 root, lsp_bin = sys.argv[1], sys.argv[2]
 
@@ -224,6 +239,36 @@ assert scoped_edits == [{"range": {"start": {"line": 0, "character": a},
                                   "end": {"line": 0, "character": b}}, "newText": "arg"}
                         for a, b in expected], scoped_edits
 assert scoped_rename(13, "y") is None
+
+def update(text, version):
+    send({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+        "textDocument": {"uri": doc_uri, "version": version}, "contentChanges": [{"text": text}]}})
+    assert recv()["params"]["diagnostics"] == []
+
+def request(method, req_id, **args):
+    send({"jsonrpc": "2.0", "id": req_id, "method": "textDocument/" + method,
+          "params": {"textDocument": {"uri": doc_uri}, **args}})
+    return wait_for_id(req_id)[0]["result"]
+
+update("(import (review sample))\n(located 7)\n", 4)
+position = {"line": 1, "character": 2}
+lib_dir = Path(root) / "review"
+assert (lib_dir / "sample.nplm").is_file()
+assert request("definition", 14, position=position) == {
+    "uri": (lib_dir / "body.scm").as_uri(), "range": {
+        "start": {"line": 1, "character": 9}, "end": {"line": 1, "character": 16}}}
+(lib_dir / "sample.sld").unlink()
+assert any(x["label"] == "located" for x in request("completion", 15, position=position))
+assert "sample.nplm" in request("hover", 16, position=position)["contents"]["value"]
+
+source = ('(begin\n(display "line 1   \n     ) ( line 2")\n'
+          '#| ( #| ) |#\n  ) |#\n' + r'(list #\( #\) #\" #\;)' + '\n(display 7)\n)\n')
+expected = ('(begin\n  (display "line 1   \n     ) ( line 2")\n'
+            '  #| ( #| ) |#\n  ) |#\n  ' + r'(list #\( #\) #\" #\;)' + '\n  (display 7)\n)\n')
+update(source, 5)
+assert request("formatting", 17)[0]["newText"] == expected
+update(expected, 6)
+assert request("formatting", 18)[0]["newText"] == expected
 
 # 12. shutdown + exit
 send({"jsonrpc": "2.0", "id": 11, "method": "shutdown", "params": None})
