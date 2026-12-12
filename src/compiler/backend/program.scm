@@ -518,7 +518,7 @@
 (define (emit-program path)
   (let ((lowered (mir-module-to-core (compile-to-mir path))))
       (direct-calls-analyze! lowered)
-      (let ((forms (control-program lowered)))
+      (let ((forms (control-program (reachable-forms lowered))))
         (debug-reset!)
         (pass-register-globals forms)
         (pass-register-functions forms)

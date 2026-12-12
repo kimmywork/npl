@@ -31,6 +31,7 @@
   "frontend/numeric-aliases.scm"
   "frontend/mangle.scm"
   "frontend/library.scm"
+  "frontend/library-paths.scm"
   "frontend/platform.scm"
   "frontend/library-definitions.scm"
   "frontend/nplm.scm"
@@ -64,8 +65,10 @@
   "backend/tail.scm"
   "backend/bindings.scm"
   "backend/c-stubs.scm"
+  "backend/reachable.scm"
   "backend/program.scm"
   "backend/module.scm"
   "driver-shared.scm"
+  "driver-deps.scm"
   "driver-module.scm"
   "driver.scm")

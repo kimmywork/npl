@@ -111,13 +111,6 @@
   (library-standard-available-in?
     key (cell-get LIBRARY-STANDARD-INDEX)))
 
-(define (library-path-for-key key)
-  (string-append
-    (if (library-installed-key? key)
-        (cell-get LIBRARY-STANDARD-ROOT)
-        (cell-get LIBRARY-ROOT))
-    (string-append key ".sld")))
-
 (define (library-set-standard-root! root)
   (if (= (string-length root) 0)
       (fatal "standard library root must not be empty"))
@@ -132,6 +125,7 @@
       (if (not (null? found))
           found
           (let ((path (library-path-for-key key)))
+            (record-library-input! key path)
             (let ((forms (parse-source-file path)))
               (if (if (null? forms) #t (not (null? (cdr forms))))
                   (fatal "library file must contain one definition"))
@@ -148,6 +142,7 @@
           (let ((path
                   (resolve-include-path
                     base (datum-string-text (car paths)))))
+            (record-library-input! (library-loading-key (cell-get LIBRARY-REGISTRY)) path)
             (append-forms
               (parse-source-file-fold path fold-case)
               (library-read-paths (cdr paths) base fold-case))))))

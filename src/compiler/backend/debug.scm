@@ -367,7 +367,7 @@
         (print-debug-table-items tag (cdr descs) (+ index 1) #f))))
 
 (define (print-debug-desc-table tag descs)
-  (if (null? descs)
+  (if (or (cell-get OMIT-DESCRIPTORS) (null? descs))
       0
       (begin
         (print-debug-strings tag descs 0)
@@ -379,7 +379,7 @@
         (newline))))
 
 (define (print-debug-desc-reg tag descs)
-  (if (null? descs)
+  (if (or (cell-get OMIT-DESCRIPTORS) (null? descs))
       0
       (begin
         (display "call $npl_debug_register_descriptors(l $npl_dbg_t_")

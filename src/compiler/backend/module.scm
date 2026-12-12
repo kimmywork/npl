@@ -292,7 +292,7 @@
     (cell-set! BACKEND-EXPORT-SET (npl_make_hash_table 3 #f #f 0))
     (mark-module-exports! exports)
     (mark-module-hidden-exports! (cell-get NPLM-HIDDEN-EXPORTS))
-    (let* ((converted (control-module lowered))
+    (let* ((converted (control-module (reachable-forms lowered)))
            (has-steps (car converted))
            (forms (cdr converted)))
       (debug-reset!)

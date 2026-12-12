@@ -140,6 +140,8 @@
 
 ; Called by library-load after expanding a body.
 (define (library-record-load! entry prefix parts expanded wrapped)
+  (if (cell-get LIBRARY-LOAD-HOOK)
+      ((cell-get LIBRARY-LOAD-HOOK) (library-entry-key entry) (car (cdr parts))))
   (cell-set! (library-entry-info entry)
              (cons prefix (cons parts (cons expanded ()))))
   (cell-set! LIBRARY-OUTPUT

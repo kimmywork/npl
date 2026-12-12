@@ -53,65 +53,6 @@ endif()
 set(QBE_SOURCE_DIR ${CMAKE_SOURCE_DIR}/external/qbe-1.3)
 set(QBE_BIN ${CMAKE_BINARY_DIR}/qbe/qbe${CMAKE_EXECUTABLE_SUFFIX})
 
-if(WIN32)
-  # Build vendored QBE directly via CMake on Windows (no GNU make/uname needed).
-  file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/qbe)
-  add_executable(qbe_native
-    ${QBE_SOURCE_DIR}/main.c
-    ${QBE_SOURCE_DIR}/util.c
-    ${QBE_SOURCE_DIR}/parse.c
-    ${QBE_SOURCE_DIR}/abi.c
-    ${QBE_SOURCE_DIR}/cfg.c
-    ${QBE_SOURCE_DIR}/mem.c
-    ${QBE_SOURCE_DIR}/ssa.c
-    ${QBE_SOURCE_DIR}/alias.c
-    ${QBE_SOURCE_DIR}/load.c
-    ${QBE_SOURCE_DIR}/copy.c
-    ${QBE_SOURCE_DIR}/fold.c
-    ${QBE_SOURCE_DIR}/gvn.c
-    ${QBE_SOURCE_DIR}/gcm.c
-    ${QBE_SOURCE_DIR}/simpl.c
-    ${QBE_SOURCE_DIR}/ifopt.c
-    ${QBE_SOURCE_DIR}/live.c
-    ${QBE_SOURCE_DIR}/spill.c
-    ${QBE_SOURCE_DIR}/rega.c
-    ${QBE_SOURCE_DIR}/emit.c
-    ${QBE_SOURCE_DIR}/amd64/targ.c
-    ${QBE_SOURCE_DIR}/amd64/sysv.c
-    ${QBE_SOURCE_DIR}/amd64/isel.c
-    ${QBE_SOURCE_DIR}/amd64/emit.c
-    ${QBE_SOURCE_DIR}/amd64/winabi.c
-    ${QBE_SOURCE_DIR}/arm64/targ.c
-    ${QBE_SOURCE_DIR}/arm64/abi.c
-    ${QBE_SOURCE_DIR}/arm64/isel.c
-    ${QBE_SOURCE_DIR}/arm64/emit.c
-    ${QBE_SOURCE_DIR}/rv64/targ.c
-    ${QBE_SOURCE_DIR}/rv64/abi.c
-    ${QBE_SOURCE_DIR}/rv64/isel.c
-    ${QBE_SOURCE_DIR}/rv64/emit.c
-  )
-  target_include_directories(qbe_native PRIVATE ${CMAKE_BINARY_DIR}/qbe ${QBE_SOURCE_DIR})
-  target_compile_definitions(qbe_native PRIVATE Deftgt=T_amd64_win)
-  target_compile_options(qbe_native PRIVATE -std=c99)
-  set_target_properties(qbe_native PROPERTIES
-    OUTPUT_NAME qbe
-    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/qbe>"
-  )
-  add_custom_target(qbe_build DEPENDS qbe_native)
-else()
-  # Build QBE as an external project (plain make, no dependency on cmake)
-  add_custom_command(
-    OUTPUT ${QBE_BIN}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/qbe
-    COMMAND make -C ${QBE_SOURCE_DIR} -j4
-    COMMAND ${CMAKE_COMMAND} -E copy ${QBE_SOURCE_DIR}/qbe ${QBE_BIN}
-    WORKING_DIRECTORY ${QBE_SOURCE_DIR}
-    COMMENT "Building QBE"
-    VERBATIM
-  )
-  add_custom_target(qbe_build DEPENDS ${QBE_BIN})
-endif()
-
 # In-process QBE 1.3 static library for nplc (P2.3).
 set(NPL_QBE_SOURCES
   ${QBE_SOURCE_DIR}/util.c
@@ -168,6 +109,12 @@ set_target_properties(npl_qbe PROPERTIES
   ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/qbe
 )
 set(NPL_QBE_ARCHIVE ${CMAKE_BINARY_DIR}/qbe/libnpl_qbe.a)
+add_executable(qbe_native ${QBE_SOURCE_DIR}/main.c)
+target_link_libraries(qbe_native PRIVATE npl_qbe)
+target_compile_definitions(qbe_native PRIVATE $<TARGET_PROPERTY:npl_qbe,COMPILE_DEFINITIONS>)
+set_target_properties(qbe_native PROPERTIES OUTPUT_NAME qbe
+  RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/qbe>")
+add_custom_target(qbe_build DEPENDS qbe_native)
 add_library(npl_qbe_embed OBJECT ${QBE_SOURCE_DIR}/qbe_embed.c)
 target_include_directories(npl_qbe_embed PRIVATE ${CMAKE_BINARY_DIR}/qbe ${QBE_SOURCE_DIR})
 if(WIN32)
@@ -202,3 +149,6 @@ add_subdirectory(tools)
 add_subdirectory(runtime)
 add_subdirectory(lib)
 include(cmake/NplToolchain.cmake)
+if(NOT WIN32)
+  add_subdirectory(apps/npl)
+endif()

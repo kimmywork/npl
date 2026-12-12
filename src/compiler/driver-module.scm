@@ -61,6 +61,12 @@
 ; Handle P1.3 CLI options. Returns (matched? . remaining-args).
 (define (driver-parse-module-arg! config argument rest)
   (cond
+    ((string=? argument "--prune")
+     (cell-set! PRUNE-FUNCTIONS #t)
+     (cons #t rest))
+    ((string=? argument "--strip-debug")
+     (cell-set! OMIT-DESCRIPTORS #t)
+     (cons #t rest))
     ((string=? argument "--module")
      (cell-set! DRIVER-MODULE-FLAG #t)
      (cons #t rest))
@@ -102,7 +108,8 @@
                  (cons "--module"
                    (cons "--nplm-out" (cons nplm with-ifaces))))
                with-ifaces)))
-    with-mod))
+    (let ((args (if (cell-get PRUNE-FUNCTIONS) (cons "--prune" with-mod) with-mod)))
+      (if (cell-get OMIT-DESCRIPTORS) (cons "--strip-debug" args) args))))
 
 (define (driver-extra-link-args config)
   (append
