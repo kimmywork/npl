@@ -15,3 +15,10 @@ invalid:
           (begin
             (retain-references! (car node) pending)
             (retain-references! (cdr node) pending))))
+  - |
+    (define (retain-references! node pending)
+      (cond
+        ((not (pair? node)) 0)
+        (else
+          (retain-references! (car node) pending)
+          (retain-references! (cdr node) pending))))

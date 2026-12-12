@@ -21,6 +21,21 @@
       (if (null? (cdr forms)) (library-definition? (car forms)) #f)
       #f))
 
+(define (driver-input-entry path)
+  (if (and (string? path) (> (string-length path) 5)
+           (string=? ".nplm"
+                     (substring path (- (string-length path) 5)
+                                (string-length path))))
+      (cons 'interface path)
+      (cons 'source path)))
+
+(define (driver-record-inputs key paths)
+  (if (null? paths)
+      0
+      (begin
+        (record-library-input! key (car paths))
+        (driver-record-inputs key (cdr paths)))))
+
 (define (driver-dependencies config)
   (if (driver-get config DRIVER-OUTPUT) (driver-error "--emit=deps uses stdout"))
   (library-set-standard-root! (driver-stdlib config))
@@ -29,18 +44,26 @@
   (driver-init-iface-paths!)
   (let* ((files (npl_make_hash_table 3 #f #f 0))
          (source (driver-get config DRIVER-SOURCE))
+         (source-inputs '())
          (raw-forms
-           (expand-includes (parse-source-file source)
-                            (path-dir source) (cons source ())))
+           (begin
+             (cell-set! SOURCE-LOC-HOOK
+               (lambda (path text)
+                 (set! source-inputs (cons path source-inputs))))
+             (expand-includes (parse-source-file source)
+                              (path-dir source) (cons source ()))))
          (pure-library? (driver-pure-library? raw-forms))
          (inline-keys (if pure-library? () (driver-library-keys raw-forms)))
          (availability '()))
     (cell-set! LIBRARY-INPUT-HOOK
       (lambda (key path)
-        (npl_hash_table_set files key (cons path (npl_hash_table_ref files key ())))))
+        (npl_hash_table_set files key
+          (cons (driver-input-entry path)
+                (npl_hash_table_ref files key ())))))
     (cell-set! LIBRARY-AVAILABILITY-HOOK
       (lambda (key available)
-        (set! availability (cons (cons key available) availability))))
+        (if (string-member? key inline-keys)
+            (set! availability (cons (cons key available) availability)))))
     (cell-set! LIBRARY-LOAD-HOOK
       (lambda (key imports)
         (if (not (string-member? key inline-keys))
@@ -50,7 +73,7 @@
               (newline)))))
     (if pure-library?
         (let ((key (library-name-key (car (cdr (car raw-forms))))))
-          (record-library-input! key source)
+          (driver-record-inputs key (rev source-inputs))
           (expand-module-unit source))
         (expand-source-program raw-forms (path-dir source)))
     (write (cons 'npl-cond-expand-availability

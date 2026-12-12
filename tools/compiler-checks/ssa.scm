@@ -71,11 +71,21 @@
                    "tests/compiler-checks/p28/prune-cyclic-literal.scm")
              ssa #f)
     (match-check ssa "-E"
-                 "function l \\$npl_(fn|dfn)_dead_2dfunction\\("
+                 "function l \\$_npl_(fn|dfn)_dead_2dfunction\\("
                  #f)
     (build-ssa ssa (tmp "prune-cyclic-literal"))
     (checked (list (tmp "prune-cyclic-literal")) (tmp "out") #f)
     (expect-text (tmp "out") "42\n")))
+
+(define (check-prune-numeric-argument)
+  (let ((ssa (tmp "prune-numeric-argument.ssa")))
+    (checked (list (tmp "compiler") "--prune" "--emit-qbe"
+                   "--stdlib-root" "lib"
+                   "tests/compiler-checks/p28/prune-numeric-argument.scm")
+             ssa #f)
+    (build-ssa ssa (tmp "prune-numeric-argument"))
+    (checked (list (tmp "prune-numeric-argument")) (tmp "out") #f)
+    (expect-text (tmp "out") "10142\n")))
 
 (define (check-ssa)
   (let ((ssa (emit (string-append test-dir "control-segment/probe.scm") "segment")))
@@ -87,6 +97,7 @@
   (check-tail-calls)
   (check-direct-calls)
   (check-prune-cyclic-literal)
+  (check-prune-numeric-argument)
   (let ((ssa (emit "tests/fixtures/direct-lambdas/native.scm" "lambdas")))
     (match-check ssa "-E" "^function l \\$_lambda_[0-9]+_d\\(l %npl_env, l %npl_p0\\)" #t)
     (require-fixed (function-body ssa "_npl_fn_npl__M6_scheme4_base__map_2done") "call $npl_closure_direct("))

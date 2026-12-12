@@ -9,6 +9,16 @@ note: >-
 files:
   - src/compiler/backend/reachable.scm
 rule:
-  pattern: |
-    (define (retain-references! $NODE $PENDING)
-      (if (pair? $NODE) $$$BODY))
+  all:
+    - pattern: |
+        (define (retain-references! $NODE $PENDING) $$$BODY)
+    - has:
+        pattern: (retain-references! (car $NODE) $PENDING)
+        stopBy: end
+    - has:
+        pattern: (retain-references! (cdr $NODE) $PENDING)
+        stopBy: end
+    - not:
+        has:
+          pattern: (core-literal? $NODE)
+          stopBy: end

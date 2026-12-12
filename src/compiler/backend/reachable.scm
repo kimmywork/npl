@@ -15,24 +15,20 @@
     (if form
         (begin
           (npl_hash_table_set pending name #f)
-          (retain-references! (car (cdr (cdr form))) pending)))))
+          (retain-expression-list! (car (cdr (cdr form))) pending)))))
 
 (define (core-literal? node)
   (if (pair-shape? node)
       (if (number? (car node))
           (cond
-            ((= (car node) 101) #t)
-            ((= (car node) 102) #t)
-            ((= (car node) 103) #t)
-            ((= (car node) 104) #t)
-            ((= (car node) 108) #t)
-            ((= (car node) 109) #t)
-            ((= (car node) 110) #t)
             ((= (car node) 204) #t)
             ((= (car node) 205) #t)
             (else #f))
           #f)
       #f))
+
+(define (retain-expression-list! node pending)
+  (retain-references! node pending))
 
 (define (retain-references! node pending)
   (cond

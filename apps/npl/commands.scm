@@ -17,7 +17,9 @@
                          (if prune? '("--prune" "--strip-debug") '()))))
     (when (or (string=? source output)
               (and (fs-exists? output)
-                   (string=? (fs-realpath source) (fs-realpath output))))
+                   (let ((resolved (guard (problem (else #f))
+                                    (fs-realpath output))))
+                     (and resolved (string=? (fs-realpath source) resolved)))))
       (error "output would replace source" source output))
     (make-directory* (path-dirname output))
     (if cache?

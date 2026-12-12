@@ -2,9 +2,10 @@
         (scheme process-context)
         (npl process)
         (only (npl fs) make-directory* delete-directory* path-join)
-        (only (npl test util) read-text-file))
+        (only (npl test util) read-text-file write-text))
 
 (define compiler (or (get-environment-variable "NPLC") "build/bin/nplc"))
+(define npl (or (get-environment-variable "NPL") "build/bin/npl"))
 (define root "tests/compiler-checks/p28")
 (define work (make-temporary-directory))
 (define (tmp name) (path-join work name))
@@ -34,7 +35,14 @@
           (car rows)
           (find-row key (cdr rows)))))
 
-(define (row-files row) (car (cdr row)))
+(define (row-file-path input)
+  (if (and (pair? input)
+           (or (eq? (car input) 'source) (eq? (car input) 'interface)))
+      (cdr input)
+      input))
+
+(define (row-files row)
+  (map row-file-path (car (cdr row))))
 
 (define (contains-string? value values)
   (if (null? values)
@@ -85,11 +93,32 @@
       (unless (find-row "review/dep" (read-rows output))
         (error "interface-backed library was not reported" (read-text-file output))))))
 
+(define (check-manifest-library-name)
+  (let* ((directory (tmp "manifest"))
+         (meta (path-join directory "package.meta"))
+         (source (path-join directory "library.sld"))
+         (output (tmp "manifest.out"))
+         (error-output (tmp "manifest.err")))
+    (make-directory* directory)
+    (write-text meta
+      "(package (schema-version 3) (name demo) (version \"0.1.0\") (libraries ((demo answer) \"library.sld\")))\n")
+    (write-text source
+      "(define-library (demo \"answer\") (export answer) (import (scheme base)) (begin (define answer 42)))\n")
+    (when (= 0 (run-process* (list npl "--manifest" meta "pkg" "resolve")
+                             #f output error-output))
+      (error "accepted string library component" (read-text-file error-output)))
+    (write-text source
+      "(define-library (demo answer) (export answer) (import (scheme base)) (begin (define answer 42)))\n")
+    (unless (= 0 (run-process* (list npl "--manifest" meta "pkg" "resolve")
+                               #f output error-output))
+      (error "rejected symbol library component" (read-text-file error-output)))))
+
 (dynamic-wind
   (lambda () #f)
   (lambda ()
     (check-pure-library)
     (check-inline-library)
     (check-interface-load)
+    (check-manifest-library-name)
     (display "driver deps: PASS\n"))
   (lambda () (delete-directory* work)))

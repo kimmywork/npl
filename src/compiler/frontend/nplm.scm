@@ -628,15 +628,19 @@
              (let* ((fields (cdr spec))
                     (phase-fields (cdr (cdr (cdr fields))))
                     (phases (if (pair? phase-fields) (car phase-fields) ()))
+                    (self (cell #f))
+                    (scope (add-macro-cell-binding
+                             (datum-symbol name) self env))
                     (values (nplm-parse-phase-closure phases
                               (nplm-parse-val-closure (car (cdr fields)) ())))
                     (macros (nplm-parse-macro-closure
-                              (car (cdr (cdr fields))) env ancestors))
+                              (car (cdr (cdr fields))) scope scope))
                     (transformer
                       (parse-syntax-rules (car fields) values macros)))
+               (cell-set! self transformer)
                (nplm-parse-macro-closure (cdr items)
                  (add-macro-cell-binding (datum-symbol name)
-                   (cell transformer) env) ancestors)))
+                   self env) ancestors)))
             (else (fatal "nplm: unknown macro closure")))))))
 
 (define (nplm-primitive-types count)
@@ -704,7 +708,9 @@
                    (arity (car (cdr (cdr ps))))
                    (rest (datum-true? (car (cdr (cdr (cdr ps))))))
                    (dsafe (datum-true? (car (cdr (cdr (cdr (cdr ps))))))))
-              (if (string=? kind "c-primitive")
+              (if (string=? kind "primitive")
+                  0
+                  (if (string=? kind "c-primitive")
                   (begin
                     (if (or (not (mangle-has-prefix? canon "_npl_cprim_"))
                             (< arity 0))
@@ -714,7 +720,7 @@
                         (substring canon 11 (string-length canon)))
                       (nplm-primitive-types arity)
                       (if rest "values" "any")))
-                  (nplm-record-external! canon kind arity rest dsafe)))
+                  (nplm-record-external! canon kind arity rest dsafe))))
             0)
         (nplm-parse-hidden-exports (cdr items)))))
 
