@@ -64,7 +64,7 @@ jobs:
       - name: Build nplc, npli, and runtime harnesses
         run: |
           cmake -S . -B build -G Ninja
-          ninja -C build nplc npli gc_stress numeric_stress \
+          ninja -C build nplc npli npl gc_stress numeric_stress \
             thread_test safepoint_test thread_object_test thread_lifecycle_test \
             shared_lock_test blocking_io_test virtual_thread_test parameter_test \
             parameter_integrity_test atomic_test io_poller_test diag_test hardening_test pbt_runtime_test handle_pin_test

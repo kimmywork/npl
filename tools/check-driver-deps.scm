@@ -5,7 +5,7 @@
         (only (npl test util) read-text-file write-text))
 
 (define compiler (or (get-environment-variable "NPLC") "build/bin/nplc"))
-(define npl (or (get-environment-variable "NPL") "build/bin/npl"))
+(define npl "build/bin/npl")
 (define root "tests/compiler-checks/p28")
 (define work (make-temporary-directory))
 (define (tmp name) (path-join work name))
@@ -104,14 +104,16 @@
       "(package (schema-version 3) (name demo) (version \"0.1.0\") (libraries ((demo answer) \"library.sld\")))\n")
     (write-text source
       "(define-library (demo \"answer\") (export answer) (import (scheme base)) (begin (define answer 42)))\n")
-    (when (= 0 (run-process* (list npl "--manifest" meta "pkg" "resolve")
-                             #f output error-output))
-      (error "accepted string library component" (read-text-file error-output)))
+    (let ((status (run-process* (list npl "--manifest" meta "pkg" "resolve")
+                                #f output error-output)))
+      (when (= 0 status)
+        (error "accepted string library component" status (read-text-file error-output))))
     (write-text source
       "(define-library (demo answer) (export answer) (import (scheme base)) (begin (define answer 42)))\n")
-    (unless (= 0 (run-process* (list npl "--manifest" meta "pkg" "resolve")
-                               #f output error-output))
-      (error "rejected symbol library component" (read-text-file error-output)))))
+    (let ((status (run-process* (list npl "--manifest" meta "pkg" "resolve")
+                                #f output error-output)))
+      (unless (= 0 status)
+        (error "rejected symbol library component" status (read-text-file error-output))))))
 
 (dynamic-wind
   (lambda () #f)
