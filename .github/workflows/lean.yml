@@ -43,6 +43,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build clang python3
 
+      - name: Prepare verified bootstrap seed
+        env:
+          NPL_SEED_PUBLICATION_WAIT: "3600"
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=$(git rev-parse --verify HEAD^ 2>/dev/null || git rev-parse HEAD)
+          fi
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+          fi
+          tools/prepare_bootstrap.sh "$BASE"
+
       - name: Build nplc and npli
         run: |
           cmake -S . -B build -G Ninja
