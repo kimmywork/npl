@@ -17,7 +17,7 @@
 (define-library (npl ui canvas)
   (export canvas
           painter? painter-quad! painter-circle! painter-line!
-          painter-icon! painter-path! painter-text! painter-shader!
+          painter-icon! painter-path! painter-text! painter-shader! painter-image!
           painter-clip! painter-pop-clip!
           painter-save! painter-restore!
           painter-translate! painter-scale! painter-opacity!)
@@ -126,6 +126,14 @@
                                    (bv-ref-f32-le cmds (+ pos 20)))
                    (loop (+ pos 24)))
                   (else out)))))))
+
+    (define (painter-image! p image-id x y w h . opt-tint)
+      (if (not (p-dry? p))
+          (apply draw-image!
+                 (p-dl p) image-id
+                 (paint-x p x) (paint-y p y)
+                 (paint-l p w) (paint-l p h)
+                 opt-tint)))
 
     (define (painter-path! p path-or-bytes color stroke fill?)
       (if (not (p-dry? p))

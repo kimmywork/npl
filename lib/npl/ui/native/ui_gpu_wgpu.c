@@ -70,6 +70,57 @@ static void on_buffer_mapped(WGPUMapAsyncStatus status, WGPUStringView message,
 
 
 
+static int ensure_image_resource(NplUiGpuContext *ctx, uint32_t id,
+                                 WGPUTextureView *out_view)
+{
+    NplUiImageGpu *slot;
+    uint32_t w = 0, h = 0;
+    const uint8_t *pixels = NULL;
+    size_t len = 0;
+    WGPUTextureDescriptor td;
+    WGPUTexelCopyTextureInfo dst;
+    WGPUTexelCopyBufferLayout layout;
+    WGPUExtent3D ext;
+
+    if (!ctx || !out_view || id == 0 || id >= NPL_UI_MAX_IMAGE_RESOURCES) return -1;
+    slot = &ctx->images[id];
+    if (slot->view) {
+        *out_view = slot->view;
+        return 0;
+    }
+    if (!npl_ui_image_get((int32_t)id, &w, &h, &pixels, &len)) return -1;
+
+    memset(&td, 0, sizeof(td));
+    td.label = wgpu_str("npl_ui_image");
+    td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    td.dimension = WGPUTextureDimension_2D;
+    td.size.width = w;
+    td.size.height = h;
+    td.size.depthOrArrayLayers = 1;
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.mipLevelCount = 1;
+    td.sampleCount = 1;
+
+    slot->tex = wgpuDeviceCreateTexture(ctx->device, &td);
+    if (!slot->tex) return -1;
+    slot->view = wgpuTextureCreateView(slot->tex, NULL);
+    if (!slot->view) return -1;
+    slot->w = w;
+    slot->h = h;
+
+    memset(&dst, 0, sizeof(dst));
+    dst.texture = slot->tex;
+    memset(&layout, 0, sizeof(layout));
+    layout.bytesPerRow = w * 4u;
+    layout.rowsPerImage = h;
+    ext.width = w;
+    ext.height = h;
+    ext.depthOrArrayLayers = 1;
+    wgpuQueueWriteTexture(ctx->queue, &dst, pixels, len, &layout, &ext);
+    *out_view = slot->view;
+    return 0;
+}
+
 int npl_ui_gpu_ensure_atlas(NplUiGpuContext *ctx, uint32_t w, uint32_t h)
 {
     WGPUTextureDescriptor td;
@@ -169,6 +220,13 @@ static void wgpu_destroy_ctx(NplUiGpuContext *ctx)
         if (ctx->blur_tex[bi]) wgpuTextureRelease(ctx->blur_tex[bi]);
     }
     if (ctx->atlas_sampler) wgpuSamplerRelease(ctx->atlas_sampler);
+    {
+        int ii;
+        for (ii = 0; ii < NPL_UI_MAX_IMAGE_RESOURCES; ii++) {
+            if (ctx->images[ii].view) wgpuTextureViewRelease(ctx->images[ii].view);
+            if (ctx->images[ii].tex) wgpuTextureRelease(ctx->images[ii].tex);
+        }
+    }
     if (ctx->atlas_view) wgpuTextureViewRelease(ctx->atlas_view);
     if (ctx->atlas_tex) wgpuTextureRelease(ctx->atlas_tex);
     if (ctx->offscreen_view) wgpuTextureViewRelease(ctx->offscreen_view);
@@ -176,6 +234,7 @@ static void wgpu_destroy_ctx(NplUiGpuContext *ctx)
     if (ctx->quad_pipeline) wgpuRenderPipelineRelease(ctx->quad_pipeline);
     if (ctx->glyph_pipeline) wgpuRenderPipelineRelease(ctx->glyph_pipeline);
     if (ctx->path_pipeline) wgpuRenderPipelineRelease(ctx->path_pipeline);
+    if (ctx->image_pipeline) wgpuRenderPipelineRelease(ctx->image_pipeline);
     if (ctx->blit_pipeline) wgpuRenderPipelineRelease(ctx->blit_pipeline);
     if (ctx->kawase_pipeline) wgpuRenderPipelineRelease(ctx->kawase_pipeline);
     if (ctx->glass_pipeline) wgpuRenderPipelineRelease(ctx->glass_pipeline);
@@ -536,6 +595,36 @@ static int wgpu_submit_frame(NplUiGpuContext *ctx, const uint8_t *cmd_bytes,
             wgpuRenderPassEncoderSetVertexBuffer(pass, 0, ctx->path_buf, 0,
                                                  WGPU_WHOLE_SIZE);
             wgpuRenderPassEncoderDraw(pass, b.count, 1, b.first, 0);
+        } else if (b.kind == 3 && ctx->image_pipeline) {
+            WGPUTextureView view = NULL;
+            if (ensure_image_resource(ctx, b.id, &view) == 0) {
+                WGPUBindGroupEntry entries[4];
+                WGPUBindGroupDescriptor bgd;
+                WGPUBindGroup image_bg;
+                size_t bytes = ctx->glyphs_len * sizeof(WgpuGlyphInstance);
+                memset(entries, 0, sizeof(entries));
+                entries[0].binding = 0;
+                entries[0].buffer = ctx->uniform_buf;
+                entries[0].size = sizeof(WgpuUniforms);
+                entries[1].binding = 1;
+                entries[1].buffer = ctx->glyph_buf;
+                entries[1].size = bytes;
+                entries[2].binding = 2;
+                entries[2].textureView = view;
+                entries[3].binding = 3;
+                entries[3].sampler = ctx->atlas_sampler;
+                memset(&bgd, 0, sizeof(bgd));
+                bgd.layout = ctx->glyph_bgl;
+                bgd.entryCount = 4;
+                bgd.entries = entries;
+                image_bg = wgpuDeviceCreateBindGroup(ctx->device, &bgd);
+                if (image_bg) {
+                    wgpuRenderPassEncoderSetPipeline(pass, ctx->image_pipeline);
+                    wgpuRenderPassEncoderSetBindGroup(pass, 0, image_bg, 0, NULL);
+                    wgpuRenderPassEncoderDraw(pass, 6, b.count, 0, b.first);
+                    wgpuBindGroupRelease(image_bg);
+                }
+            }
         }
     }
     wgpuRenderPassEncoderEnd(pass);

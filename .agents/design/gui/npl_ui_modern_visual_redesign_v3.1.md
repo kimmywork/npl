@@ -99,11 +99,11 @@
 19. **组件库 D 阶段第二批**：`ui-tabs` 支持 `underline`（默认）/`segmented` 双风格；文本域多行模式增加等宽行号槽、当前行底色，并按行绘制多行选区；Toast 改为常驻 portal + C spring 淡入，新增 `node-transform-set!`（把初始 tx/ty/opacity 写入 C retained scene）；修复 portal 覆盖层从未绘制的问题（portal pass 现在绘制其子树），并在显示时强制重建子树 custom draw。新增 `examples/ui/studio_showcase.scm` 综合 Studio（侧栏树、分段 Tabs、split 编辑器/预览、Inspector、DataTable、状态栏、Dialog/Toast）。
 20. **Prompt D 收尾**：`hello_window.scm` / `log_viewer.scm` / `code_editor.scm` 改为无缝面板 + 沉浸式标题栏 + 单行截断；`studio_showcase.scm` 增加 `(tw ...)` 头部/侧栏、实时 `(canvas ...)` 波形、LiquidGlass 浮动词条（C oscillator，resize 中继续漂浮）与 WGSL material 热重载。新增 `tests/unit/ui_e2e_click_test.scm`（真实 hit-test + mouse down/up 驱动文本更新）、`tests/unit/ui_visual_lint_test.scm`（无 ASCII 图标、无 1280/800 硬编码）。新增 `tools/ui_visual_gate.sh` + `tools/ui_visual_gate.py`：`hello_window` / `log_viewer` / `code_editor` 三个示例 2x headless 渲染，校验尺寸、黑屏、空帧、纯黑边框、内容占比与 hello 按钮文字居中（ink box ≤2 逻辑 px）；`studio_showcase` 因 lavapipe/无窗口 glass+material 限制改用 Xvfb 交互截图核对。
 21. **组件便捷层与字体覆盖**：新增 `glass-panel` / `surface-panel`（`surface-panel` 随主题 `surface-material` 自动切换 LiquidGlass）与 `(tw 'glass)` / `(tw 'glass-strong)`；新增 `ui-text-missing-glyphs`（macOS CoreText / Linux FreeType / Win32 GDI）与 `tests/unit/ui_font_coverage_test.scm`，把豆腐块检测从人工核对变成可测试能力。
-22. **剩余功能项**：`(canvas ...)` image 纹理支持。
+22. **`(canvas ...)` image 纹理支持**：`ui-image-create`（tightly packed 8-bit RGBA bytevector）/ `ui-image-destroy`；`draw-image!` / `painter-image!`；C `CMD_IMAGE` decode；per-context `NplUiImageGpu` cache；`image.wgsl`；ordered `kind=3` batches；UV + tint；`tests/unit/ui_image_test.scm`。不含 PNG/JPEG 解码、mipmap 与纹理动画。
 
 ### 0.8 当前实现进度总览（2026-12-12）
 
-**总进度：Prompt 0 / A / E1 / B1 / B2 / C / D 均已完成并提交；唯一剩余功能项是 `(canvas ...)` image 纹理。**
+**总进度：Prompt 0 / A / E1 / B1 / B2 / C / D 均已完成并提交；`(canvas ...)` packed RGBA8 image 纹理已实现。PNG/JPEG 解码不是 Canvas Painter 的隐式要求。**
 
 > 图例：✅ 已完成并验证；⚠️ 已实现但受环境/平台限制；⏳ 未实现。
 
@@ -114,9 +114,9 @@
 | E1 | ✅ 已完成 | WGSL 路径管线、Lucide SDF/Path 图标、Kawase LiquidGlass |
 | B1 | ✅ 已完成 | WGSL 源码目录、保序合批、HiDPI 文本、场景画质 v2 |
 | B2 | ✅ 已完成 | 2D Path、Kawase glass、动态 Material API、场景 glass |
-| C | ✅ 已完成 | OKLCH 种子主题、`(tw ...)`、`(canvas ...)`、原生光标 |
+| C | ✅ 已完成 | OKLCH 种子主题、`(tw ...)`、`(canvas ...)`、image 纹理、原生光标 |
 | D | ✅ 已完成 | 组件库重构、4 个示例、端到端截图/点击/字体门槛 |
-| `(canvas ...)` image 纹理 | ⏳ 未实现 | 纹理上传 API、image pipeline、`painter-image!` |
+| `(canvas ...)` image 纹理 | ✅ 已完成 | `ui-image-create` / `ui-image-destroy` + `painter-image!` + `draw-image!`；persistent packed-RGBA8 texture；ordered image batch；`ui_image_registry.c` + `image.wgsl` + `ui_image_test` |
 | Windows 真机验证 | ⚠️ 待验证 | macOS/Linux 已过；Windows 由用户真机跑 UI 套件 |
 | Studio 2x headless 截图 | ⚠️ 部分 | hello/log/code 自动 2x gate；studio 用 Xvfb 交互截图 |
 
@@ -317,7 +317,7 @@
 * **构建期嵌入**：`lib/CMakeLists.txt` 构建时自动将 `shaders/*.wgsl` 生成 `generated/ui_shaders_embedded.h` 编入 `libnpl_ui`（分发零外部文件依赖）。
 * **开发期磁盘热重载**：设置环境变量 `NPL_UI_SHADER_DIR` 后优先读磁盘 `.wgsl`，支持按 `Cmd+Shift+R` 或调用 `(ui-shaders-reload-builtin!)` 经 `wgpuDevicePushErrorScope` 安全重建 Pipeline，调优阴影/玻璃折射秒级生效。
 
-### 4.2 空白自绘原语 `(canvas ...)`、动画/变换/LiquidGlass 与动态 WGSL ✅ 已实现（image ⏳）
+### 4.2 空白自绘原语 `(canvas ...)`、动画/变换/LiquidGlass 与动态 WGSL ✅ 已实现（packed RGBA8 image ✅；PNG/JPEG 解码 ⏳）
 
 1. **空白自绘原语 `(canvas ...)`（`canvas.sld`）**：开放局部坐标 `on-pointer-*`/`on-wheel`/`on-key`/`focusable`/`cursor`，提供完整 2D Painter API（`quad`/`circle`/`line`/`icon`/`path` 曲线与 Earcut 填充描边/`text`/`image`/`shader` + `clip`/`transform`/`opacity` 状态栈），写入 C 端 Retained DisplayList，未脏帧直接 GPU 回放。
 2. **2D 仿射变换与 C 端 120Hz 动画引擎（`ui_anim.c`）**：节点支持 `translate/scale/rotate/origin` + `opacity`（`mat3x2` 栈）；`ui-node-animate!` 声明式触发 C 端 RK4 Spring / Cubic-Bezier / OKLab 插值，120Hz 步进**零 Scheme 回调、零 GC**，收敛即休眠。
@@ -448,7 +448,7 @@
 3. 动态 WGSL 合法编译输出断言 + 故意语法错误不崩溃且返回诊断字符串断言 + reload 热更新像素变化断言。
 ```
 
-### Prompt C — 三层可定制 Theme（OKLCH 派生）、编译期 `(tw ...)` 宏、空白自绘 `(canvas)` 与光标协议 ✅ 已完成（image 纹理除外）
+### Prompt C — 三层可定制 Theme（OKLCH 派生）、编译期 `(tw ...)` 宏、空白自绘 `(canvas)` 与光标协议 ✅ 已完成
 
 ```
 升级 Scheme L1/L2 基础层（lib/npl/ui/theme.sld，新增 tw.sld、canvas.sld，完善原生光标与窗口信号）：

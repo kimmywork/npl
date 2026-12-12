@@ -208,6 +208,7 @@ if(NPL_ENABLE_UI)
     set(_npl_ui_sources
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_handles.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_gpu_wgpu.c
+      ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_image_registry.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_gpu_pipelines.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_gpu_cmds.c
       ${CMAKE_CURRENT_SOURCE_DIR}/npl/ui/native/ui_gpu_glass.c

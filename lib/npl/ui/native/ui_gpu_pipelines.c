@@ -215,6 +215,32 @@ int npl_ui_gpu_create_pipelines(NplUiGpuContext *ctx)
     wgpuPipelineLayoutRelease(pl);
     if (!ctx->glyph_pipeline) return -1;
 
+    /* Image pipeline: same instance layout as glyphs, but samples a separate
+     * persistent RGBA texture per batch instead of the font atlas. */
+    {
+        WGPUShaderModule image_mod;
+        memset(&pl_desc, 0, sizeof(pl_desc));
+        pl_desc.bindGroupLayoutCount = 1;
+        pl_desc.bindGroupLayouts = &ctx->glyph_bgl;
+        pl = wgpuDeviceCreatePipelineLayout(ctx->device, &pl_desc);
+        if (!pl) return -1;
+        {
+            char *src = load_shader_override("image.wgsl");
+            image_mod = npl_ui_gpu_create_module(ctx->device,
+                                           src ? src : NPL_UI_IMAGE_WGSL,
+                                           "npl_ui_image_wgsl");
+            free(src);
+        }
+        frag.module = image_mod;
+        rp_desc.label = wgpu_str("npl_ui_image_pipeline");
+        rp_desc.layout = pl;
+        rp_desc.vertex.module = image_mod;
+        ctx->image_pipeline = wgpuDeviceCreateRenderPipeline(ctx->device, &rp_desc);
+        wgpuShaderModuleRelease(image_mod);
+        wgpuPipelineLayoutRelease(pl);
+        if (!ctx->image_pipeline) return -1;
+    }
+
     /* Path mesh pipeline (CPU-tessellated triangles with coverage ramp) */
     {
         WGPUBindGroupLayoutEntry path_entries[1];

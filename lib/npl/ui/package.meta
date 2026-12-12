@@ -8,6 +8,7 @@
   (native
     (sources ("native/ui_handles.c"
               "native/ui_gpu_wgpu.c"
+              "native/ui_image_registry.c"
               "native/ui_gpu_pipelines.c"
               "native/ui_gpu_cmds.c"
               "native/ui_gpu_glass.c"
@@ -49,6 +50,8 @@
       (ui-clipboard-get "npl_ui_clipboard_get" 2)
       (ui-clipboard-set "npl_ui_clipboard_set" 2)
       (ui-layout-compute "npl_ui_layout_compute" 5)
+      (ui-image-create "npl_ui_image_create_ffi" 3)
+      (ui-image-destroy "npl_ui_image_destroy_ffi" 1)
       (ui-scene-node-create "npl_ui_scene_node_create_ffi" 2)
       (ui-scene-node-set-layout "npl_ui_scene_node_set_layout_ffi" 2)
       (ui-scene-node-set-meta "npl_ui_scene_node_set_meta_ffi" 5)

@@ -13,9 +13,9 @@
           tw tw-token
           canvas
           ui-shader-compile ui-shader-reload! ui-shader-destroy!
-          ui-text-missing-glyphs
+          ui-image-create ui-image-destroy ui-text-missing-glyphs
           painter? painter-quad! painter-circle! painter-line!
-          painter-icon! painter-path! painter-text! painter-shader!
+          painter-icon! painter-path! painter-text! painter-shader! painter-image!
           painter-clip! painter-pop-clip!
           painter-save! painter-restore!
           painter-translate! painter-scale! painter-opacity!

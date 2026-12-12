@@ -62,10 +62,19 @@ typedef struct {
 } NplUiMaterialPipe;
 
 typedef struct {
-    int kind; /* 0 = quad, 1 = glyph, 2 = path, 4 = material */
+    int kind; /* 0 = quad, 1 = glyph, 2 = path, 3 = image, 4 = material */
     uint32_t first;
     uint32_t count;
+    uint32_t id;                    /* image texture id for kind == 3 */
 } WgpuBatch;
+
+typedef struct {
+    WGPUTexture tex;
+    WGPUTextureView view;
+    uint32_t w, h;
+} NplUiImageGpu;
+
+#define NPL_UI_MAX_IMAGE_RESOURCES 256
 
 struct NplUiGpuContext {
     WGPUInstance instance;
@@ -89,6 +98,7 @@ struct NplUiGpuContext {
     WGPURenderPipeline glyph_pipeline;
     WGPUBindGroupLayout path_bgl;
     WGPURenderPipeline path_pipeline;
+    WGPURenderPipeline image_pipeline;
     WGPUBindGroupLayout blit_bgl;
     WGPURenderPipeline blit_pipeline;
     WGPUBindGroupLayout kawase_bgl;
@@ -124,6 +134,10 @@ struct NplUiGpuContext {
     WGPUSampler atlas_sampler;
     uint32_t atlas_w;
     uint32_t atlas_h;
+
+    /* Persistent per-context GPU resources for CMD_IMAGE (ids are registry
+     * keys; id 0 is unused). */
+    NplUiImageGpu images[NPL_UI_MAX_IMAGE_RESOURCES];
 
     /* CPU scratch arrays reused across frames (zero per-frame malloc) */
     NplUiQuadInstance *quads;

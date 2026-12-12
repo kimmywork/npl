@@ -16,6 +16,7 @@
           ui-path-tessellate ui-icon-emit
           ui-shader-compile ui-shader-reload! ui-shader-destroy!
           ui-scale-factor
+          ui-image-create ui-image-destroy
           ui-scene-node-create ui-scene-node-set-layout
           ui-scene-node-set-meta ui-scene-node-set-transform ui-scene-node-set-style
           ui-scene-node-set-text ui-scene-node-set-custom-draw
@@ -199,6 +200,10 @@
        (define-c-primitive (scene-node-set-meta-raw (id fixnum) (kind fixnum)
                                                     (clip fixnum) (sx real) (sy real))
          fixnum "npl_ui_scene_node_set_meta_ffi")
+       (define-c-primitive (image-create-raw (w fixnum) (h fixnum) (rgba bytevector))
+         fixnum "npl_ui_image_create_ffi")
+       (define-c-primitive (image-destroy-raw (id fixnum))
+         fixnum "npl_ui_image_destroy_ffi")
        (define-c-primitive (scene-node-set-transform-raw (id fixnum) (tx real)
                                                          (ty real) (sx real)
                                                          (sy real) (op real))
@@ -303,6 +308,8 @@
        (define scene-node-create-raw #f)
        (define scene-node-set-layout-raw #f)
        (define scene-node-set-meta-raw #f)
+       (define image-create-raw #f)
+       (define image-destroy-raw #f)
        (define scene-node-set-transform-raw #f)
        (define scene-node-set-style-raw #f)
        (define scene-node-set-text-raw #f)
@@ -365,6 +372,8 @@
                            (set! scene-node-create-raw (ffi-procedure "npl_ui_scene_node_create_ffi" 2))
                            (set! scene-node-set-layout-raw (ffi-procedure "npl_ui_scene_node_set_layout_ffi" 2))
                            (set! scene-node-set-meta-raw (ffi-procedure "npl_ui_scene_node_set_meta_ffi" 5))
+                           (set! image-create-raw (ffi-procedure "npl_ui_image_create_ffi" 3))
+                           (set! image-destroy-raw (ffi-procedure "npl_ui_image_destroy_ffi" 1))
                            (set! scene-node-set-transform-raw (ffi-procedure "npl_ui_scene_node_set_transform_ffi" 6))
                            (set! scene-node-set-style-raw (ffi-procedure "npl_ui_scene_node_set_style_ffi" 2))
                            (set! scene-node-set-text-raw (ffi-procedure "npl_ui_scene_node_set_text_ffi" 2))
@@ -402,6 +411,7 @@
                                               text-begin-raw
                                               f32-bits-raw bits-f32-raw
                                               scene-node-create-raw scene-node-set-transform-raw scene-node-set-style-raw
+                                              image-create-raw image-destroy-raw
                                               scene-node-set-text-raw scene-node-set-custom-raw
                                               scene-paint-raw
                                               scene-layout-raw scene-simulate-resize-raw
@@ -540,6 +550,12 @@
     (define (ui-scene-node-set-meta id kind clip sx sy)
       (require-ui-native!)
       (scene-node-set-meta-raw id kind clip sx sy))
+    (define (ui-image-create width height rgba)
+      (require-ui-native!)
+      (image-create-raw width height rgba))
+    (define (ui-image-destroy id)
+      (require-ui-native!)
+      (image-destroy-raw id))
     (define (ui-scene-node-set-transform id tx ty sx sy op)
       (require-ui-native!)
       (scene-node-set-transform-raw id tx ty sx sy op))

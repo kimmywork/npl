@@ -39,6 +39,26 @@ static int push_batch(NplUiGpuContext *ctx, int kind, uint32_t idx)
     return 0;
 }
 
+static int push_image_batch(NplUiGpuContext *ctx, uint32_t idx, uint32_t id)
+{
+    WgpuBatch *b;
+    if (ctx->batches_len >= ctx->batches_cap) {
+        size_t ncap = ctx->batches_cap ? ctx->batches_cap * 2 : UI_WGPU_INIT_BATCHES;
+        WgpuBatch *nb = (WgpuBatch *)realloc(ctx->batches, ncap * sizeof(*nb));
+        if (!nb) return -1;
+        ctx->batches = nb;
+        ctx->batches_cap = ncap;
+    }
+    b = &ctx->batches[ctx->batches_len];
+    memset(b, 0, sizeof(*b));
+    b->kind = 3;
+    b->first = idx;
+    b->count = 1;
+    b->id = id;
+    ctx->batches_len++;
+    return 0;
+}
+
 int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
                                size_t len, float clear_rgba[4])
 {
@@ -153,6 +173,34 @@ int npl_ui_gpu_parse_draw_cmds(NplUiGpuContext *ctx, const uint8_t *bytes,
             }
             if (push_batch(ctx, 1, (uint32_t)ctx->glyphs_len) != 0) return -1;
             ctx->glyphs[ctx->glyphs_len++] = gi;
+        } else if (op == NPL_UI_CMD_IMAGE) {
+            NplUiImageWire wi;
+            WgpuGlyphInstance ii;
+            if (pos + sizeof(wi) > len) break;
+            memcpy(&wi, bytes + pos, sizeof(wi));
+            pos += sizeof(wi);
+            if (ctx->glyphs_len >= ctx->glyphs_cap) {
+                size_t ncap = ctx->glyphs_cap ? ctx->glyphs_cap * 2 : UI_WGPU_INIT_GLYPHS;
+                WgpuGlyphInstance *ng = (WgpuGlyphInstance *)realloc(
+                    ctx->glyphs, ncap * sizeof(*ng));
+                if (!ng) return -1;
+                ctx->glyphs = ng;
+                ctx->glyphs_cap = ncap;
+            }
+            memset(&ii, 0, sizeof(ii));
+            ii.x = wi.x; ii.y = wi.y; ii.w = wi.w; ii.h = wi.h;
+            ii.u0 = wi.u0; ii.v0 = wi.v0; ii.u1 = wi.u1; ii.v1 = wi.v1;
+            ii.color_rgba = wi.tint_rgba;
+            ii.is_color = 1;
+            if (clip_depth > 0) {
+                memcpy(&ii.clip_x, &clip_stack[clip_depth - 1][0], 4u * sizeof(float));
+            } else {
+                ii.clip_w = -1.0f;
+                ii.clip_h = -1.0f;
+            }
+            if (push_image_batch(ctx, (uint32_t)ctx->glyphs_len,
+                                 wi.texture_id) != 0) return -1;
+            ctx->glyphs[ctx->glyphs_len++] = ii;
         } else if (op == NPL_UI_CMD_GLASS) {
             NplUiGlassWire wg;
             WgpuGlassInstance gi;

@@ -5,7 +5,7 @@
 (define-library (npl ui draw)
   (export make-draw-list draw-list? draw-list-reset!
           draw-list-bytes draw-list-length draw-list-replace!
-          draw-clear! draw-quad! draw-glyph! draw-text! draw-text-line!
+          draw-clear! draw-quad! draw-image! draw-glyph! draw-text! draw-text-line!
           draw-icon! draw-path! draw-glass! draw-material!
           draw-push-clip! draw-pop-clip!)
   (import (scheme base)
@@ -13,6 +13,7 @@
   (begin
     (define CMD-CLEAR 1)
     (define CMD-QUAD 2)
+    (define CMD-IMAGE 6)
     (define CMD-GLYPH 3)
     (define CMD-PUSH-CLIP 4)
     (define CMD-POP-CLIP 5)
@@ -212,6 +213,37 @@
           (bv-set-f32-le! bv (+ off 64) shadow-oy)
           (bv-set-u32-le! bv (+ off 68) 0) ; corner: canvas draws are circular
           (dl-len-set! dl (+ off 72)))))
+
+    ;; Encode 52-byte CMD_IMAGE (4-byte op + 48-byte NplUiImageWire).
+    ;; image-id comes from ui-image-create (packed RGBA8); UVs default to the
+    ;; full image and tint defaults to opaque white.  Extra args: tint u0 v0 u1 v1.
+    (define (draw-image! dl image-id x y w h . opt)
+      (let* ((tint (if (pair? opt) (car opt) #xFFFFFFFF))
+             (opt (if (pair? opt) (cdr opt) '()))
+             (u0 (if (pair? opt) (inexact (car opt)) 0.0))
+             (opt (if (pair? opt) (cdr opt) '()))
+             (v0 (if (pair? opt) (inexact (car opt)) 0.0))
+             (opt (if (pair? opt) (cdr opt) '()))
+             (u1 (if (pair? opt) (inexact (car opt)) 1.0))
+             (opt (if (pair? opt) (cdr opt) '()))
+             (v1 (if (pair? opt) (inexact (car opt)) 1.0)))
+        (dl-ensure! dl 52)
+        (let ((bv (dl-buf dl))
+              (off (dl-len dl)))
+          (bv-set-u32-le! bv off CMD-IMAGE)
+          (bv-set-f32-le! bv (+ off 4) x)
+          (bv-set-f32-le! bv (+ off 8) y)
+          (bv-set-f32-le! bv (+ off 12) w)
+          (bv-set-f32-le! bv (+ off 16) h)
+          (bv-set-f32-le! bv (+ off 20) u0)
+          (bv-set-f32-le! bv (+ off 24) v0)
+          (bv-set-f32-le! bv (+ off 28) u1)
+          (bv-set-f32-le! bv (+ off 32) v1)
+          (bv-set-u32-le! bv (+ off 36) tint)
+          (bv-set-u32-le! bv (+ off 40) image-id)
+          (bv-set-u32-le! bv (+ off 44) 0)
+          (bv-set-u32-le! bv (+ off 48) 0)
+          (dl-len-set! dl (+ off 52)))))
 
     ;; Encode 52-byte CMD_GLYPH (4-byte op + 48-byte NplUiGlyphWire).
     (define (draw-glyph! dl x y w h u0 v0 u1 v1 color-rgba is-color)

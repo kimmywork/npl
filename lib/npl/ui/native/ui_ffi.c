@@ -484,6 +484,27 @@ NplVal npl_ui_text_missing_glyphs_ffi(NplVal text_v, NplVal family_v)
         (int)npl_fixnum_value(family_v)));
 }
 
+/* (ui-image-create w h rgba-bv) -> image id or -1.  Pixels are packed RGBA8. */
+NplVal npl_ui_image_create_ffi(NplVal w_v, NplVal h_v, NplVal rgba_v)
+{
+    const NplBytevector *rgba = bv_const(rgba_v);
+    int64_t w, h;
+    if (!npl_is_fixnum(w_v) || !npl_is_fixnum(h_v) || !rgba) return npl_fixnum(-1);
+    w = npl_ffi_to_int64(w_v, 1, UINT32_MAX, "int64_t",
+                         "npl_ui_image_create");
+    h = npl_ffi_to_int64(h_v, 1, UINT32_MAX, "int64_t",
+                         "npl_ui_image_create");
+    return npl_fixnum(npl_ui_image_create(
+        (uint32_t)w, (uint32_t)h, rgba->data, rgba->length));
+}
+
+/* (ui-image-destroy image-id) -> 0 or -1 */
+NplVal npl_ui_image_destroy_ffi(NplVal id_v)
+{
+    if (!npl_is_fixnum(id_v)) return npl_fixnum(-1);
+    return npl_fixnum(npl_ui_image_destroy((int32_t)npl_fixnum_value(id_v)));
+}
+
 /* (ui-scene-node-set-transform id tx ty sx sy opacity) -> 0 or -1 */
 NplVal npl_ui_scene_node_set_transform_ffi(NplVal id_v, NplVal tx_v,
                                            NplVal ty_v, NplVal sx_v,

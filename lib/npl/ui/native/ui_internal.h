@@ -211,6 +211,14 @@ typedef struct {
     uint32_t pad1;
 } NplUiImageWire;
 
+/* Persistent raw-RGBA images for CMD_IMAGE.  Pixels are tightly packed
+ * 8-bit RGBA; PNG/JPEG decoding is intentionally outside this layer. */
+int32_t npl_ui_image_create(uint32_t w, uint32_t h, const uint8_t *rgba,
+                            size_t len);
+int32_t npl_ui_image_destroy(int32_t id);
+int npl_ui_image_get(int32_t id, uint32_t *w, uint32_t *h,
+                     const uint8_t **pixels, size_t *len);
+
 /* Native window surface descriptor passed to GPU backend. */
 typedef enum {
     NPL_UI_SURFACE_NONE = 0,
