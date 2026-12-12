@@ -34,6 +34,9 @@ Options:
   --strict-r7rs     reject cross-library import/define shadowing
   -I DIR            search DIR for .nplm interfaces (env NPL_IFACE_PATH)
   --module          compile as a separate module (emit .nplm + init fn)
+  --emit=deps       list resolved libraries, source files and imports on stdout
+  --prune           omit unreachable procedures
+  --strip-debug     omit debug descriptors for section collection
   -h, --help        show this help
   --version         show the NPL release version
 ")
@@ -79,7 +82,7 @@ Options:
       #f
       (string=? prefix (substring text 0 (string-length prefix)))))
 
-(define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "mir" "nplm" "c-stubs" "c-structs"))
+(define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "mir" "deps" "nplm" "c-stubs" "c-structs"))
 (define DRIVER-RESERVED-KINDS '("staticlib" "dylib"))
 
 (define (driver-listed? text items)
@@ -603,7 +606,8 @@ Options:
 
 (define (driver-link-extra)
   (cond
-    ((npl_platform_feature "darwin") (cons "-lm" ()))
+    ((npl_platform_feature "darwin")
+     (if (cell-get PRUNE-FUNCTIONS) '("-Wl,-dead_strip" "-lm") '("-lm")))
     ((driver-windows?)
      (cons "-lm" (cons "-Wl,-Bstatic"
        (cons "-lpthread"
@@ -772,6 +776,7 @@ Options:
      (if (pair? (cell-get DRIVER-EXTRA-OBJECTS))
          (driver-link-only config)
          (begin (display DRIVER-USAGE (current-error-port)) 2)))
+    ((string=? (driver-get config DRIVER-KIND) "deps") (driver-dependencies config))
     ((string=? (driver-get config DRIVER-KIND) "mir")
      (driver-emit-mir config))
     ((string=? (driver-get config DRIVER-KIND) "nplm")

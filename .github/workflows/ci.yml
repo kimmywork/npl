@@ -64,7 +64,7 @@ jobs:
       - name: Build nplc, npli, and runtime harnesses
         run: |
           cmake -S . -B build -G Ninja
-          ninja -C build nplc npli gc_stress numeric_stress \
+          ninja -C build nplc npli npl gc_stress numeric_stress \
             thread_test safepoint_test thread_object_test thread_lifecycle_test \
             shared_lock_test blocking_io_test virtual_thread_test parameter_test \
             parameter_integrity_test atomic_test io_poller_test diag_test hardening_test pbt_runtime_test handle_pin_test
@@ -97,6 +97,51 @@ jobs:
           path: build-linux.tar.gz
           retention-days: 1
           compression-level: 0
+
+  formal:
+    name: Formal model, witness drift & 3-way differential oracle
+    needs: [build-toolchain]
+    if: needs.build-toolchain.outputs.compiler == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CC: clang
+      NPL_TEST_LC_ALL: C.UTF-8
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install formal dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3
+
+      - name: Download verified toolchain artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+
+      - name: Unpack verified toolchain
+        run: tar -xzf build-linux.tar.gz
+
+      - name: Refresh formal witness and check for drift
+        run: |
+          python3 formal/kernel/refresh.py
+          git diff --exit-code formal/NplFormal/Kernel/Observed.lean
+
+      - name: Build the formal package and npl-oracle
+        uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal
+          build: "true"
+          test: "false"
+
+      - name: Run 3-way differential test
+        run: |
+          python3 tools/diff_formal.py --count 500 \
+            --oracle formal/.lake/build/bin/npl-oracle \
+            --npli build/bin/npli \
+            --nplc build/bin/nplc
 
   libraries:
     name: Libraries & metadata
@@ -257,6 +302,7 @@ jobs:
         run: |
           ./build/bin/npli tools/run-tests.scm --suite compiler
           ./build/bin/npli tools/check-separate-compilation.scm
+          ./build/bin/npli tools/check-driver-deps.scm
           ./build/bin/npli tools/compiler-checks/optimizations.scm p21
           ./build/bin/npli tools/compiler-checks/optimizations.scm p22
           ./build/bin/npli tools/check-phase.scm p23
@@ -461,6 +507,7 @@ jobs:
     name: Linux gate
     needs:
       - build-toolchain
+      - formal
       - libraries
       - runtime
       - sanitizers
@@ -479,6 +526,7 @@ jobs:
       - name: Check job results
         env:
           RES_BUILD: ${{ needs.build-toolchain.result }}
+          RES_FORMAL: ${{ needs.formal.result }}
           RES_LIBRARIES: ${{ needs.libraries.result }}
           RES_RUNTIME: ${{ needs.runtime.result }}
           RES_SANITIZERS: ${{ needs.sanitizers.result }}
@@ -493,6 +541,7 @@ jobs:
           failed=0
           for pair in \
             "build-toolchain:$RES_BUILD" \
+            "formal:$RES_FORMAL" \
             "libraries:$RES_LIBRARIES" \
             "runtime:$RES_RUNTIME" \
             "sanitizers:$RES_SANITIZERS" \

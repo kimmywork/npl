@@ -63,6 +63,30 @@
     (build-ssa ssa (tmp "direct"))
     (with-environment "NPL_GC_NURSERY_BYTES" "65536" (lambda () (checked (list (tmp "direct")) (tmp "out") #f)))
     (run "cmp" (tmp "out") "tests/fixtures/direct-calls/expected.out")))
+
+(define (check-prune-cyclic-literal)
+  (let ((ssa (tmp "prune-cyclic-literal.ssa")))
+    (checked (list (tmp "compiler") "--prune" "--emit-qbe"
+                   "--stdlib-root" "lib"
+                   "tests/compiler-checks/p28/prune-cyclic-literal.scm")
+             ssa #f)
+    (match-check ssa "-E"
+                 "function l \\$_npl_(fn|dfn)_dead_2dfunction\\("
+                 #f)
+    (build-ssa ssa (tmp "prune-cyclic-literal"))
+    (checked (list (tmp "prune-cyclic-literal")) (tmp "out") #f)
+    (expect-text (tmp "out") "42\n")))
+
+(define (check-prune-numeric-argument)
+  (let ((ssa (tmp "prune-numeric-argument.ssa")))
+    (checked (list (tmp "compiler") "--prune" "--emit-qbe"
+                   "--stdlib-root" "lib"
+                   "tests/compiler-checks/p28/prune-numeric-argument.scm")
+             ssa #f)
+    (build-ssa ssa (tmp "prune-numeric-argument"))
+    (checked (list (tmp "prune-numeric-argument")) (tmp "out") #f)
+    (expect-text (tmp "out") "10142\n")))
+
 (define (check-ssa)
   (let ((ssa (emit (string-append test-dir "control-segment/probe.scm") "segment")))
     (require-fixed (function-body ssa "_npl_fn_f") "call $npl_segment_make("))
@@ -72,6 +96,8 @@
   (match-check (tmp "continuations.ssa") "-F" "call $npl_call_cc" #f)
   (check-tail-calls)
   (check-direct-calls)
+  (check-prune-cyclic-literal)
+  (check-prune-numeric-argument)
   (let ((ssa (emit "tests/fixtures/direct-lambdas/native.scm" "lambdas")))
     (match-check ssa "-E" "^function l \\$_lambda_[0-9]+_d\\(l %npl_env, l %npl_p0\\)" #t)
     (require-fixed (function-body ssa "_npl_fn_npl__M6_scheme4_base__map_2done") "call $npl_closure_direct("))

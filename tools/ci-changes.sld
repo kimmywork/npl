@@ -114,7 +114,8 @@
               ((or (string-prefix? "tests/compiler-checks/" path)
                    (string-prefix? "tools/compiler-checks/" path)
                    (ci-any-exact? path '("tools/compiler-acceptance.sld" "tools/check-full-compiler.scm"
-                                         "tools/check-phase.scm" "tools/check-lsp.scm" "tools/check-separate-compilation.scm")))
+                                         "tools/check-phase.scm" "tools/check-lsp.scm" "tools/check-separate-compilation.scm"
+                                         "tools/check-driver-deps.scm")))
                (ci-add-flags '("compiler") enabled))
               ((ci-any-exact? path
                  '("tools/check_relay_scripts.sh"

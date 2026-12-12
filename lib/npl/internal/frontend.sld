@@ -53,9 +53,11 @@
   (include "../../../src/compiler/frontend/numeric-aliases.scm")
   (include "../../../src/compiler/frontend/mangle.scm")
   (include "../../../src/compiler/frontend/library.scm")
+  (include "../../../src/compiler/frontend/library-paths.scm")
   (include "../../../src/compiler/frontend/platform.scm")
   (include "../../../src/compiler/frontend/library-definitions.scm")
   (begin
+    (define (nplm-find-file key) #f)
     (define (nplm-try-load-library name) #f)
     (define (nplm-reset!) 0)
     (define FRONTEND-ERROR-TAG 930)
