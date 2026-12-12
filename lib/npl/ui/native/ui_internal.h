@@ -466,6 +466,9 @@ int npl_ui_scene_animate_spring(int32_t id, int32_t channel, float target,
 int npl_ui_scene_oscillate(int32_t id, int32_t channel, float base,
                            float amp, float freq, float phase);
 int npl_ui_scene_oscillate_stop(int32_t id, int32_t channel);
+int npl_ui_scene_animate_spring_vel(int32_t id, int32_t channel, float pos,
+                                    float vel, float target, float stiffness,
+                                    float damping);
 void npl_ui_scene_set_corner_style(int32_t corner);
 int npl_ui_scene_tick(float dt);
 int npl_ui_scene_active_anims(void);

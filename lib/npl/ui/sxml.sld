@@ -14,7 +14,8 @@
   (import (scheme base)
           (npl control marks)
           (npl ui signal)
-          (npl ui scene))
+          (npl ui scene)
+          (npl ui anim))
   (begin
     (define-syntax define-component
       (syntax-rules ()
@@ -180,6 +181,7 @@
                 (children (vnode-children vnode))
                 (node (make-scene-node tag)))
            (for-each (lambda (kv) (bind-prop! node (car kv) (cdr kv))) props)
+           (apply-motion! node props)
            (if (and (eq? tag 'text) (= (length children) 1))
                (bind-prop! node 'text (car children))
                (for-each

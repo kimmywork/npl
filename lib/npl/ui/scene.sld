@@ -25,7 +25,8 @@
           scene-dispatch-key! scene-dispatch-char! scene-dispatch-ime!
           scene-focus-next! scene-node-count
           scene-dirty? scene-dirty-set! scene-sync-transforms!
-          node-animate-spring! node-oscillate! node-oscillate-stop!
+          node-animate-spring! node-animate-spring-vel!
+          node-oscillate! node-oscillate-stop!
           scene-corner-style!
           window-size-signal
           node-absolute-xy
@@ -39,7 +40,9 @@
           (npl hashtable)
           (npl ui native)
           (npl ui draw)
-          (npl ui signal))
+          (npl ui signal)
+          (npl ui async)
+          (npl thread virtual))
   (begin
     ;; Logical window size (vector width height), updated by the run loop.
     (define window-size-signal (make-signal (vector 0.0 0.0)))
@@ -155,6 +158,11 @@
       (if (ui-native-available?)
           (ui-scene-animate-spring (node-id node) channel target
                                    stiffness damping)))
+
+    (define (node-animate-spring-vel! node channel pos vel target stiffness damping)
+      (if (ui-native-available?)
+          (ui-scene-animate-spring-vel (node-id node) channel pos vel target
+                                       stiffness damping)))
 
     ;; Continuous sine motion owned by C, so it keeps running while the native
     ;; resize loop blocks Scheme (positive base/amp/freq in logical units).
@@ -306,12 +314,31 @@
             (sync-meta! child)))
       (node-mark-dirty! parent DIRTY-LAYOUT))
 
-    (define (node-remove-child! parent child)
+    (define (remove-child-now! parent child)
       (node-parent-set! child #f)
       (node-children-set! parent (delete child (node-children parent) eq?))
       (if (ui-native-available?)
-          (ui-scene-node-remove-child (node-id parent) (node-id child)))
+          (begin
+            (ui-scene-node-remove-child (node-id parent) (node-id child))
+            (ui-scene-node-destroy (node-id child))))
       (node-mark-dirty! parent DIRTY-LAYOUT))
+
+    (define (node-remove-child! parent child)
+      (let ((exit (node-prop-ref child 'exit #f)))
+        (if (and exit (not (node-prop-ref child 'motion-exiting #f)))
+            (begin
+              ;; EXITING: keep the node in the tree while the C spring plays
+              ;; the exit animation, then detach and release the slot.
+              (node-prop-set! child 'motion-exiting #t)
+              (node-animate-spring! child ANIM-OPACITY 0.0 380.0 28.0)
+              (node-animate-spring! child ANIM-SCALE 0.97 380.0 28.0)
+              (ui-spawn-async
+                (lambda ()
+                  (virtual-thread-sleep! 0.25)
+                  (ui-enqueue-main!
+                    (lambda () (remove-child-now! parent child))))
+                #f))
+            (remove-child-now! parent child))))
 
     (define (node-replace-children! parent new-children)
       (let ((old (node-children parent)))
@@ -508,6 +535,50 @@
             (bv-set-f32-le! bv (+ o 92) (inexact px))
             (bv-set-f32-le! bv (+ o 96) (inexact py))))))
 
+    ;; FLIP: layout-id nodes start at their previous rectangle and spring to
+    ;; the new one.  C owns the spring; no Scheme callback runs per frame.
+    (define flip-rect-table (make-hash-table equal?))
+
+    (define (apply-layout-flip! flat n rbuf)
+      (let loop ((i 0))
+        (if (< i n)
+            (let* ((node (car (vector-ref flat i)))
+                   (lid (node-prop-ref node 'layout-id #f)))
+              (if lid
+                  (let* ((ro (* i 16))
+                         (nx (bv-ref-f32-le rbuf ro))
+                         (ny (bv-ref-f32-le rbuf (+ ro 4)))
+                         (nw (bv-ref-f32-le rbuf (+ ro 8)))
+                         (nh (bv-ref-f32-le rbuf (+ ro 12)))
+                         (old (hash-table-ref/default
+                                flip-rect-table (node-id node) #f)))
+                    (if old
+                        (let* ((dx (- (car old) nx))
+                               (dy (- (cadr old) ny))
+                               (sx0 (/ (list-ref old 2) (max 1.0 nw)))
+                               (sy0 (/ (list-ref old 3) (max 1.0 nh)))
+                               (tx (node-translate-x node))
+                               (ty (node-translate-y node))
+                               (sx (node-scale-x node))
+                               (sy (node-scale-y node))
+                               (op (node-opacity node)))
+                          (if (or (not (= dx 0.0)) (not (= dy 0.0))
+                                  (not (= sx0 1.0)) (not (= sy0 1.0)))
+                              (begin
+                                (ui-scene-node-set-transform
+                                  (node-id node) (+ tx dx) (+ ty dy)
+                                  (* sx sx0) (* sy sy0) op)
+                                (node-animate-spring-vel!
+                                  node 0 (+ tx dx) 0.0 tx 380.0 28.0)
+                                (node-animate-spring-vel!
+                                  node 1 (+ ty dy) 0.0 ty 380.0 28.0)
+                                (node-animate-spring-vel!
+                                  node 2 (* sx sx0) 0.0 sx 380.0 28.0)
+                                (set! scene-paint-dirty #t)))))
+                    (hash-table-set! flip-rect-table (node-id node)
+                                     (list nx ny nw nh))))
+              (loop (+ i 1))))))
+
     (define (scene-layout! sr width height)
       (let* ((root (scene-root-node sr))
              (need-layout?
@@ -584,6 +655,7 @@
                             (node-rotate-set! node (bv-ref-f32-le xfb (+ xo 16)))
                             (node-opacity-set! node (bv-ref-f32-le xfb (+ xo 20)))))
                       (loop (+ i 1)))))
+              (if need-layout? (apply-layout-flip! flat n rbuf))
               (if need-layout?
                   (begin
                     (sr-last-w-set! sr width)

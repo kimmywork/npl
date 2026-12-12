@@ -5,6 +5,20 @@
 
 ---
 
+## 0. 执行状态（2026-12-12）
+
+> 图例：✅ 已完成并验证；⚠️ 部分完成；⏳ 未实现。
+
+| Prompt | 状态 | 现状 |
+| --- | --- | --- |
+| **E1** Live Resize + virtual-list + 两大示例 | ✅ 已完成 | macOS/Windows live-resize 回调与 C 端重排提交已落地；`virtual-list` 行内容改为绑定 item signal、长度变化自动 clamp、筛选重置滚动；`log_viewer` / `code_editor` 已重构；`tests/unit/ui_live_resize_vlist_test.scm` 通过 |
+| **E2** SXML 三层动效语法 | ✅ 已完成 | `initial` / `animate` / `exit` / `while-hover` / `while-tap` / `transition`、`layout-id` FLIP、`ui-timeline` / `to` / `stagger` / `parallel`、`node-animate-spring-vel!`（C 端可打断 spring + 初速度注入）；新增 `tests/unit/ui_motion_test.scm` |
+| **E3** 120Hz 综合标杆 Studio | ⚠️ 部分完成 | 已有：右上角 HUD（帧间隔 + 活跃动画数）、LiquidGlass 浮动工具条、100k `virtual-list-lazy` Stream 页、Inspector 内 Live WGSL 热编辑沙盒；未实现：可拖拽玻璃控制岛、可打断弹簧卡片栈、Blender 风格无限数值拖拽控件 |
+
+**验证**：macOS / Linux UI 套件、ast-grep lint、library coverage 均通过；E2 动效测试覆盖可打断、EXITING 保活、FLIP 与并发 spring。
+
+---
+
 ## 一、窗口实时缩放（Live Resize）无变形同步重绘
 
 ### 1.1 根因回顾
@@ -109,7 +123,7 @@
 
 > **前置依赖**：请确保主规范 v3.1 的 **Prompt 0 → A → B1 → B2 → C** 已验收通过后，再按 **E1 → E2 → E3** 顺序执行本补充单（其中 E1 可在 Prompt A 完成后立即执行）。
 
-### Prompt E1 — 窗口实时缩放同步重绘（Live Resize）+ 修复 `virtual-list` 与两大既有示例
+### Prompt E1 — 窗口实时缩放同步重绘（Live Resize）+ 修复 `virtual-list` 与两大既有示例 ✅ 已完成
 
 ```
 基于当前已完成的 C-Owned Retained Scene（ui_scene.c），完成窗口实时缩放同步重绘与既有示例修复（严禁引入任何新第三方依赖）：
@@ -139,7 +153,7 @@
 2. nplc 与 npli 全量单测 100% 通过。
 ```
 
-### Prompt E2 — SXML 三层动效语法（`initial/animate/exit/while-hover/layout-id/ui-timeline`）
+### Prompt E2 — SXML 三层动效语法（`initial/animate/exit/while-hover/layout-id/ui-timeline`） ✅ 已完成
 
 ```
 在 lib/npl/ui/native/ui_anim.c、ui_scene.c 与 Scheme 层（lib/npl/ui/anim.sld、sxml.sld）上实现完整的 SXML 三层声明式与编排式动效体系（全部由 C 端 120Hz 驱动，Scheme 零每帧回调）：
@@ -164,7 +178,7 @@
   4. npli 下 20 并发弹簧动画跑 60 帧，断言平均单帧耗时 < 3ms 且 Scheme 回调触发次数 == 0。
 ```
 
-### Prompt E3 — 构建 120Hz 综合标杆示例 `examples/ui/studio_showcase.scm`
+### Prompt E3 — 构建 120Hz 综合标杆示例 `examples/ui/studio_showcase.scm` ⚠️ 部分完成
 
 ```
 基于全新设计系统、三层 Theme（OKLCH 单主色派生）、(tw ...)、(canvas ...)、LiquidGlass、动态 WGSL 与三层动效语法，创建 examples/ui/studio_showcase.scm：

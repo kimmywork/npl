@@ -484,6 +484,25 @@ NplVal npl_ui_text_missing_glyphs_ffi(NplVal text_v, NplVal family_v)
         (int)npl_fixnum_value(family_v)));
 }
 
+/* (ui-scene-animate-spring-vel id ch pos vel target k d) -> 0 or -1 */
+NplVal npl_ui_scene_animate_spring_vel_ffi(NplVal id_v, NplVal ch_v,
+                                           NplVal pos_v, NplVal vel_v,
+                                           NplVal target_v, NplVal k_v,
+                                           NplVal d_v)
+{
+    int64_t id, ch;
+    if (!npl_is_fixnum(id_v) || !npl_is_fixnum(ch_v)) return npl_fixnum(-1);
+    id = npl_ffi_to_int64(id_v, INT32_MIN, INT32_MAX, "int32_t",
+                          "npl_ui_scene_animate_spring_vel");
+    ch = npl_ffi_to_int64(ch_v, INT32_MIN, INT32_MAX, "int32_t",
+                          "npl_ui_scene_animate_spring_vel");
+    return npl_fixnum(npl_ui_scene_animate_spring_vel(
+        (int32_t)id, (int32_t)ch,
+        (float)npl_real_double(pos_v), (float)npl_real_double(vel_v),
+        (float)npl_real_double(target_v),
+        (float)npl_real_double(k_v), (float)npl_real_double(d_v)));
+}
+
 /* (ui-image-create w h rgba-bv) -> image id or -1.  Pixels are packed RGBA8. */
 NplVal npl_ui_image_create_ffi(NplVal w_v, NplVal h_v, NplVal rgba_v)
 {

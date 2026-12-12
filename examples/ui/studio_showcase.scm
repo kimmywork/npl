@@ -10,10 +10,12 @@
 
 (import (scheme base)
         (scheme file)
+        (scheme time)
         (scheme inexact)
         (scheme process-context)
         (scheme write)
         (npl ui)
+        (npl ui native)
         (npl ui scene)
         (npl ui canvas)
         (npl ui path)
@@ -70,7 +72,9 @@
          (dialog-open (make-signal #f))
          (toast-msg (make-signal ""))
          (wave-t (make-signal 0.0))
+         (hud-sig (make-signal (list 0.0 0)))
          (shader-variant (make-signal 0))
+         (shader-src (make-text-buffer shader-a))
          (name (make-text-buffer "untitled.npl"))
          (code (make-text-buffer
                  "(define (compose f g)\n  (lambda (x) (f (g x))))\n\n(define inc (lambda (x) (+ x 1)))\n(define double (lambda (x) (* x 2)))\n\n((compose inc double) 20) ; => 41"))
@@ -119,6 +123,23 @@
           (painter-text! p "120Hz"
                          10.0 (- h 18.0) 10.0 #x8EF0C2FF 80.0))
         'radius 8.0 'clip #t)))
+
+    ;; 120Hz HUD: last frame interval and live C animation count.
+    (define hud-canvas
+      (canvas 150 30
+        (lambda (p w h)
+          (painter-quad! p 0 0 w h #x101826FF 6.0)
+          (let ((v (signal-get hud-sig)))
+            (painter-text! p
+                           (string-append "anims " (number->string (cadr v)))
+                           8.0 5.0 11.0 #x8EF0C2FF 140.0)
+            (painter-text! p
+                           (string-append
+                             (number->string
+                               (inexact (round (* 10.0 (car v)))))
+                             " ms")
+                           8.0 17.0 10.0 #x9FB0C8FF 140.0)))
+        'radius 6.0 'clip #t))
 
     ;; LiquidGlass floating toolbar, floated by a C oscillator so it keeps
     ;; moving during native window resizes.
@@ -214,13 +235,32 @@
                              (text (font-size 13.0 color ,(lambda () (theme-token 'text)))
                                    "+ (define (compose f g)")
                              (text (font-size 13.0 color ,(lambda () (theme-token 'success)))
-                                   "- old compose helper")))))
-             tab-idx)))
+                                   "- old compose helper"))))
+                  (cons "Stream"
+                        (lambda ()
+                          `(box (flex 1 direction column)
+                             ,(virtual-list-lazy
+                                100000
+                                (lambda (idx)
+                                  (list idx (string-append "row " (number->string idx))))
+                                24.0 380.0
+                                (lambda (idx item)
+                                  `(box (height 24 direction row align center padding (0 12)
+                                         bg ,(lambda ()
+                                               (if (= (modulo idx 2) 0)
+                                                   (theme-token 'surface)
+                                                   (theme-token 'surface-alt))))
+                                     (text (font-size 12.0 wrap none
+                                            color ,(lambda () (theme-token 'text-muted)))
+                                           ,(cadr item))))
+                                (lambda (item) (car item))))))
+             tab-idx))))
     ;; Scheme-side wave clock; the C glass toolbar keeps floating even while
     ;; the native resize loop blocks this timer.  Headless software rasterizers
     ;; skip the async clock and heavy glass/material passes.
     (if (not headless?)
-        (let ((running #t))
+        (let ((running #t)
+          (last-j (current-jiffy)))
       (on-cleanup (lambda () (set! running #f)))
       (ui-spawn-async
         (lambda ()
@@ -230,6 +270,12 @@
                   (virtual-thread-sleep! 0.033)
                   (ui-enqueue-main!
                     (lambda ()
+                      (let ((now (current-jiffy)))
+                        (signal-set!
+                          hud-sig
+                          (list (/ (- now last-j) (inexact (jiffies-per-second)))
+                                (ui-scene-active-anims)))
+                        (set! last-j now))
                       (signal-update! wave-t (lambda (v) (+ v 0.033)))))
                   (loop)))))
             #f)))
@@ -252,6 +298,7 @@
            (text (font-size 11.0 color ,(lambda () (theme-token 'text-muted)))
                  "workspace · compose.npl"))
          (box (flex 1))
+         ,hud-canvas
          (box (width 280)
            ,(ui-tabs
              (list (cons "Design" (lambda () `(box (height 0))))
@@ -331,6 +378,22 @@
                                 (text (font-size 12.0 color ,(lambda () (theme-token 'text-muted)))
                                       "grid overlay")
                                 ,(ui-switch grid)))))
+                  (cons "Shader"
+                        (lambda ()
+                          `(box (direction column gap 6)
+                             (text (font-size 11.0 color ,(lambda () (theme-token 'text-muted)))
+                                   "fn npl_material(in: MaterialIn)")
+                             ,(ui-text-area shader-src "WGSL")
+                             ,(ui-button "Apply shader"
+                                         (lambda (_)
+                                           (let ((r (ui-shader-reload!
+                                                     material-id
+                                                     (text-buffer-text shader-src))))
+                                             (if (string? r)
+                                                 (signal-set! toast-msg
+                                                              (string-append "Shader error: " r))
+                                                 (signal-set! toast-msg "Shader applied"))))
+                                         'primary 'sm))))
                   (cons "Layer"
                         (lambda ()
                           `(box (direction column gap 8)

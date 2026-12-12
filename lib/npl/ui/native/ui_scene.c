@@ -401,6 +401,25 @@ static void channel_store(NplUiSceneNode *n, int channel, float v)
     }
 }
 
+int npl_ui_scene_animate_spring_vel(int32_t id, int32_t channel, float pos,
+                                    float vel, float target, float stiffness,
+                                    float damping)
+{
+    NplUiSceneNode *n = scene_node(id);
+    if (!n || channel < 0 || channel > 3) return -1;
+    n->anim[channel].pos = pos;
+    n->anim[channel].vel = vel;
+    n->anim[channel].target = target;
+    n->anim[channel].stiffness = stiffness > 0.0f ? stiffness : 380.0f;
+    n->anim[channel].damping = damping > 0.0f ? damping : 28.0f;
+    channel_store(n, channel, pos);
+    if (!n->anim[channel].active) {
+        n->anim[channel].active = 1;
+        g_active_anims++;
+    }
+    return 0;
+}
+
 int npl_ui_scene_animate_spring(int32_t id, int32_t channel, float target,
                                 float stiffness, float damping)
 {

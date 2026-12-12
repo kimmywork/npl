@@ -67,6 +67,7 @@
       (ui-scene-layout "npl_ui_scene_layout_ffi" 6)
       (ui-scene-hit-test "npl_ui_scene_hit_test_ffi" 3)
       (ui-scene-animate-spring "npl_ui_scene_animate_spring_ffi" 5)
+      (ui-scene-animate-spring-vel "npl_ui_scene_animate_spring_vel_ffi" 7)
       (ui-scene-oscillate "npl_ui_scene_oscillate_ffi" 6)
       (ui-scene-oscillate-stop "npl_ui_scene_oscillate_stop_ffi" 2)
       (ui-scene-set-corner-style "npl_ui_scene_set_corner_style_ffi" 1)

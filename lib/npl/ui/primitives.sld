@@ -89,9 +89,18 @@
                   ,(ui-for slice
                      (lambda (pair) (key-fn (cdr pair)))
                      (lambda (pair-sig)
-                       (let ((p (untrack (lambda () (signal-get pair-sig)))))
-                         `(box (height ,row-height direction row)
-                            ,(render-row (car p) (cdr p))))))))))
+                       (let ((row (mount-vnode
+                                    `(box (height ,row-height direction row)))))
+                         ;; Row content is bound to the item signal: filtering
+                         ;; or key reuse refreshes the row without scrolling.
+                         (create-effect
+                           (lambda ()
+                             (let ((p (signal-get pair-sig)))
+                               (node-replace-children!
+                                 row
+                                 (list (mount-vnode
+                                         (render-row (car p) (cdr p))))))))
+                         row)))))))
         ;; Clamp when a filter shrinks the data set.
         (create-effect
           (lambda ()

@@ -8,6 +8,7 @@
           with-suspense with-error-boundary make-resource resource-value
           define-component mount-vnode ui-show ui-for
           make-scene-root scene-layout! scene-paint! scene-corner-style!
+          node-animate-spring-vel! ui-timeline to stagger parallel
           dark-theme light-theme theme-token with-theme toggle-theme! set-theme!
           make-theme-from-seed extend-theme theme-contrast
           tw tw-token
@@ -33,6 +34,7 @@
           (npl ui draw)
           (npl ui signal)
           (npl ui scene)
+          (npl ui anim)
           (npl ui sxml)
           (npl ui theme)
           (npl ui tw)

@@ -119,6 +119,7 @@
 | `(canvas ...)` image 纹理 | ✅ 已完成 | `ui-image-create` / `ui-image-destroy` + `painter-image!` + `draw-image!`；persistent packed-RGBA8 texture；ordered image batch；`ui_image_registry.c` + `image.wgsl` + `ui_image_test` |
 | Windows 真机验证 | ⚠️ 待验证 | macOS/Linux 已过；Windows 由用户真机跑 UI 套件 |
 | Studio 2x headless 截图 | ⚠️ 部分 | hello/log/code 自动 2x gate；studio 用 Xvfb 交互截图 |
+| 补充单 E1 / E2 / E3 | ✅ / ✅ / ⚠️ | E1 live-resize + vlist；E2 SXML 动效；E3 Studio 部分模块（详见 addendum） |
 
 **Prompt D 验收状态**
 
