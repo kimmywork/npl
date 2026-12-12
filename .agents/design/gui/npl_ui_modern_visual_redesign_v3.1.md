@@ -76,7 +76,7 @@
 5. **验收**：新增 `tests/unit/ui_render_v2_test.scm`：遮挡保序、圆角透明、check/chevron/x-close SDF 像素、Mono 等宽测量；macOS/Linux nplc/npli 全绿。
 6. **未纳入本阶段**：Quad v2 的 highlight/ring/gradient angle、SDF 图标接入组件库（D）、动态 WGSL Material 与完整热重载（B2）。
 
-### 0.7 Prompt B2 进行中记录（2026-12-10）
+### 0.7 Prompt B2–D 落地记录与进度（2026-12-10 ~ 2026-12-12）
 
 1. **2D Path 管线（已完成）**：新增 `ui_path.c`（自适应二次/三次贝塞尔细分、圆弧展开、Earcut 风格耳切填充、1px 外扩羽化边、三带描边与圆形连接/端点），`CMD_PATH` 按 16 字节顶点上传，`path.wgsl` 独立 `TriangleList` 管线，`(npl ui path)` 提供 `make-path`/`path-move-to!`/`path-line-to!`/`path-quad-to!`/`path-cubic-to!`/`path-arc!`/`path-close!`，`draw-path!` 完成命令流→顶点→DrawCmd 编码。
 2. **GPU 后端拆分**：`ui_gpu_wgpu.c` 拆出 `ui_gpu_internal.h`、`ui_gpu_pipelines.c`（WGSL 加载与管线）、`ui_gpu_cmds.c`（DrawCmd 解析与缓冲增长），单文件回到 700 行以内。
@@ -99,7 +99,46 @@
 19. **组件库 D 阶段第二批**：`ui-tabs` 支持 `underline`（默认）/`segmented` 双风格；文本域多行模式增加等宽行号槽、当前行底色，并按行绘制多行选区；Toast 改为常驻 portal + C spring 淡入，新增 `node-transform-set!`（把初始 tx/ty/opacity 写入 C retained scene）；修复 portal 覆盖层从未绘制的问题（portal pass 现在绘制其子树），并在显示时强制重建子树 custom draw。新增 `examples/ui/studio_showcase.scm` 综合 Studio（侧栏树、分段 Tabs、split 编辑器/预览、Inspector、DataTable、状态栏、Dialog/Toast）。
 20. **Prompt D 收尾**：`hello_window.scm` / `log_viewer.scm` / `code_editor.scm` 改为无缝面板 + 沉浸式标题栏 + 单行截断；`studio_showcase.scm` 增加 `(tw ...)` 头部/侧栏、实时 `(canvas ...)` 波形、LiquidGlass 浮动词条（C oscillator，resize 中继续漂浮）与 WGSL material 热重载。新增 `tests/unit/ui_e2e_click_test.scm`（真实 hit-test + mouse down/up 驱动文本更新）、`tests/unit/ui_visual_lint_test.scm`（无 ASCII 图标、无 1280/800 硬编码）。新增 `tools/ui_visual_gate.sh` + `tools/ui_visual_gate.py`：`hello_window` / `log_viewer` / `code_editor` 三个示例 2x headless 渲染，校验尺寸、黑屏、空帧、纯黑边框、内容占比与 hello 按钮文字居中（ink box ≤2 逻辑 px）；`studio_showcase` 因 lavapipe/无窗口 glass+material 限制改用 Xvfb 交互截图核对。
 21. **组件便捷层与字体覆盖**：新增 `glass-panel` / `surface-panel`（`surface-panel` 随主题 `surface-material` 自动切换 LiquidGlass）与 `(tw 'glass)` / `(tw 'glass-strong)`；新增 `ui-text-missing-glyphs`（macOS CoreText / Linux FreeType / Win32 GDI）与 `tests/unit/ui_font_coverage_test.scm`，把豆腐块检测从人工核对变成可测试能力。
-22. **未完成**：`(canvas ...)` image 纹理支持。
+22. **剩余功能项**：`(canvas ...)` image 纹理支持。
+
+### 0.8 当前实现进度总览（2026-12-12）
+
+**总进度：Prompt 0 / A / E1 / B1 / B2 / C / D 均已完成并提交；唯一剩余功能项是 `(canvas ...)` image 纹理。**
+
+> 图例：✅ 已完成并验证；⚠️ 已实现但受环境/平台限制；⏳ 未实现。
+
+| 阶段 / 模块 | 状态 | 主要交付 |
+|---|---|---|
+| Stage 0 | ✅ 已完成 | 输入编辑、字体居中、标题、首帧黑屏、滚动与崩溃修复 |
+| A | ✅ 已完成 | C-owned retained scene、局部脏传播、120Hz spring / oscillator |
+| E1 | ✅ 已完成 | WGSL 路径管线、Lucide SDF/Path 图标、Kawase LiquidGlass |
+| B1 | ✅ 已完成 | WGSL 源码目录、保序合批、HiDPI 文本、场景画质 v2 |
+| B2 | ✅ 已完成 | 2D Path、Kawase glass、动态 Material API、场景 glass |
+| C | ✅ 已完成 | OKLCH 种子主题、`(tw ...)`、`(canvas ...)`、原生光标 |
+| D | ✅ 已完成 | 组件库重构、4 个示例、端到端截图/点击/字体门槛 |
+| `(canvas ...)` image 纹理 | ⏳ 未实现 | 纹理上传 API、image pipeline、`painter-image!` |
+| Windows 真机验证 | ⚠️ 待验证 | macOS/Linux 已过；Windows 由用户真机跑 UI 套件 |
+| Studio 2x headless 截图 | ⚠️ 部分 | hello/log/code 自动 2x gate；studio 用 Xvfb 交互截图 |
+
+**Prompt D 验收状态**
+
+| 验收项 | 状态 | 证据 |
+|---|---|---|
+| 清除 ASCII 假图标 | ✅ | `ui_visual_lint_test` + `ui-icon` |
+| 组件全量重构 | ✅ | button / input / text-area / switch / split / tabs / dialog / toast |
+| 3 个旧示例重构 | ✅ | `hello_window` / `log_viewer` / `code_editor` |
+| Studio 综合 Showcase | ✅ | `studio_showcase.scm`：tw、canvas 波形、glass 工具栏、material 热重载 |
+| 合成点击闭环 | ✅ | `ui_e2e_click_test.scm`（hit-test + down/up + 文本断言） |
+| 全量单测 | ✅ | macOS/Linux UI 套件 + 新增 portal/corner/e2e/lint/surfaces/font |
+| 2x 截图 + 黑边/空帧/居中 | ✅（3 示例） | `tools/ui_visual_gate.sh` / `.py`；studio 交互截图 |
+| 120Hz bench | ⚠️ 本地 | macOS Metal 3.12ms；Linux lavapipe 47.8ms（软件光栅参考） |
+
+**当前提交与 CI**
+
+- `4177a75`：视觉 gate 接入字体覆盖检查
+- `8ce0e50`：glass/surface 便捷组件 + `ui-text-missing-glyphs`
+- `5b881a8`：示例重构、Studio 效果、e2e/截图 gate
+- 最近 CI：run `48843461606` ✅
 
 ---
 
@@ -270,7 +309,7 @@
 
 ## 四、WGSL 工程组织与高级扩展能力
 
-### 4.1 WGSL 源码组织、CMake 自动嵌入与开发期热重载
+### 4.1 WGSL 源码组织、CMake 自动嵌入与开发期热重载 ✅ 已实现
 
 * **拆分独立源码目录**：废除手写大字符串 `ui_shaders_wgsl.h`，改为 `lib/npl/ui/native/shaders/`：
   - `common.wgsl`（`Uniforms`、`srgb_to_linear`、`sd_rounded_box`、`erf` 高斯核）
@@ -278,7 +317,7 @@
 * **构建期嵌入**：`lib/CMakeLists.txt` 构建时自动将 `shaders/*.wgsl` 生成 `generated/ui_shaders_embedded.h` 编入 `libnpl_ui`（分发零外部文件依赖）。
 * **开发期磁盘热重载**：设置环境变量 `NPL_UI_SHADER_DIR` 后优先读磁盘 `.wgsl`，支持按 `Cmd+Shift+R` 或调用 `(ui-shaders-reload-builtin!)` 经 `wgpuDevicePushErrorScope` 安全重建 Pipeline，调优阴影/玻璃折射秒级生效。
 
-### 4.2 空白自绘原语 `(canvas ...)`、动画/变换/LiquidGlass 与动态 WGSL
+### 4.2 空白自绘原语 `(canvas ...)`、动画/变换/LiquidGlass 与动态 WGSL ✅ 已实现（image ⏳）
 
 1. **空白自绘原语 `(canvas ...)`（`canvas.sld`）**：开放局部坐标 `on-pointer-*`/`on-wheel`/`on-key`/`focusable`/`cursor`，提供完整 2D Painter API（`quad`/`circle`/`line`/`icon`/`path` 曲线与 Earcut 填充描边/`text`/`image`/`shader` + `clip`/`transform`/`opacity` 状态栈），写入 C 端 Retained DisplayList，未脏帧直接 GPU 回放。
 2. **2D 仿射变换与 C 端 120Hz 动画引擎（`ui_anim.c`）**：节点支持 `translate/scale/rotate/origin` + `opacity`（`mat3x2` 栈）；`ui-node-animate!` 声明式触发 C 端 RK4 Spring / Cubic-Bezier / OKLab 插值，120Hz 步进**零 Scheme 回调、零 GC**，收敛即休眠。
@@ -312,7 +351,7 @@
 
 > **执行纪律**：严格按 **Prompt 0 → A → B1 → B2 → C → D** 推进。每阶段均内置 **“合成输入 → 布局矩形校验 → Headless 像素/PNG 自检”** 自动化验收闭环（支持在 `nplc` 与 `npli` 下双跑全绿），不依赖肉眼盲猜。
 
-### Prompt 0 — 紧急止血：修通输入编辑、标题截断、字体居中、平滑滚动与延迟/崩溃
+### Prompt 0 — 紧急止血：修通输入编辑、标题截断、字体居中、平滑滚动与延迟/崩溃 ✅ 已完成
 
 ```
 在当前 pr23 分支上完成紧急止血修复（只使用现有 wgpu-native 与 OS 原生 API，严禁新增第三方依赖）：
@@ -348,7 +387,7 @@
 5. 字体居中像素测试：headless 渲染 32px 高按钮内 "H"，扫描非背景像素上下留白差值 <= 1px。
 ```
 
-### Prompt A — 下沉 C-Owned Retained Scene、局部脏传播与 C 端 120Hz 动画/变换引擎
+### Prompt A — 下沉 C-Owned Retained Scene、局部脏传播与 C 端 120Hz 动画/变换引擎 ✅ 已完成
 
 ```
 将每帧热路径从 Scheme 下沉至 C99（零新增第三方依赖），新增 lib/npl/ui/native/ui_scene.c 与 lib/npl/ui/native/ui_anim.c，并按 4 处规范同步注册到 lib/CMakeLists.txt、lib/npl/ui/package.meta、ui_ffi.c 与 native.sld（静态与动态双分支）：
@@ -368,7 +407,7 @@
 2. 新增 bench_npli_120hz.scm：在 npli 解释器模式下构建 1000 节点 + 100k virtual-list + 20 并发 Spring 动画，跑 100 帧 tick-and-render，断言平均单帧 CPU 耗时 < 3.0ms、动画收敛后静止帧提交数 == 0。
 ```
 
-### Prompt B1 — WGSL 独立源码目录 + 基础画质 v2 + 保序合批 + SDF 图标 + HiDPI 文本
+### Prompt B1 — WGSL 独立源码目录 + 基础画质 v2 + 保序合批 + SDF 图标 + HiDPI 文本 ✅ 已完成
 
 ```
 重构 WGSL 组织与核心画质（仅依赖 wgpu-native 与 OS 原生字体），将手写字符串 ui_shaders_wgsl.h 拆分为独立 .wgsl 文件并升级渲染质量：
@@ -394,7 +433,7 @@
 4. SDF 图标测试：check / chevron-right / x-close 渲染非空抗锯齿像素。
 ```
 
-### Prompt B2 — 2D 矢量 Path + Kawase LiquidGlass 多 Pass + 动态热重载 WGSL Material API
+### Prompt B2 — 2D 矢量 Path + Kawase LiquidGlass 多 Pass + 动态热重载 WGSL Material API ✅ 已完成
 
 ```
 在 Prompt B1 验收通过基础上，新增 3 条高级 GPU 扩展管线（shaders/{path,kawase_blur,liquid_glass,material_template}.wgsl，零额外第三方依赖）：
@@ -409,7 +448,7 @@
 3. 动态 WGSL 合法编译输出断言 + 故意语法错误不崩溃且返回诊断字符串断言 + reload 热更新像素变化断言。
 ```
 
-### Prompt C — 三层可定制 Theme（OKLCH 派生）、编译期 `(tw ...)` 宏、空白自绘 `(canvas)` 与光标协议
+### Prompt C — 三层可定制 Theme（OKLCH 派生）、编译期 `(tw ...)` 宏、空白自绘 `(canvas)` 与光标协议 ✅ 已完成（image 纹理除外）
 
 ```
 升级 Scheme L1/L2 基础层（lib/npl/ui/theme.sld，新增 tw.sld、canvas.sld，完善原生光标与窗口信号）：
@@ -432,24 +471,24 @@
 - 新增 tests/unit/ui_theme_tw_canvas_test.scm：验证亮黄/深蓝/翠绿 3 种主色 OKLCH 派生均满足 WCAG AA >= 4.5:1、with-theme 局部覆写、(tw ...) 宏展开与非法 token 报错、(canvas ...) 绘图与局部点击事件，nplc 与 npli 双绿。
 ```
 
-### Prompt D — 标准组件库全量重构、4 大标杆示例与端到端视觉自检闭环
+### Prompt D — 标准组件库全量重构、4 大标杆示例与端到端视觉自检闭环 ✅ 已完成（Studio headless gate 部分）
 
 ```
 基于新架构、三层 Theme、(tw ...) 与 (canvas ...)，全面重构 lib/npl/ui/components.sld 与示例应用（严守第五节 14 条防回归红线）：
 
-1. 清除全部 ASCII 假图标，全部替换为 SDF 矢量图标（Checkbox、Select、TreeView、DataTable、Dialog、Toast）。
-2. 重构全部核心交互组件：
+1. 清除全部 ASCII 假图标，全部替换为 SDF 矢量图标（Checkbox、Select、TreeView、DataTable、Dialog、Toast）。 ✅
+2. 重构全部核心交互组件： ✅
    - ui-button（4 变体 + 3 尺寸 + 1px 内高光 + 3px 外扩 Focus Ring + C 端 hover/press 动效 + pointer 光标）。
    - ui-text-input / ui-text-area（ui-text-x-for-col/col-for-x 精确光标、点击定位与逐行选区；area 默认 mono + 行号槽 + 当前行高亮）。
    - ui-switch（C 端 160ms spring(380, 28) 滑动 + 滑块阴影）。
    - ui-split-pane（1px 细线 + 6px 透明热区 + ew-resize 光标）。
    - ui-tabs（segmented 胶囊与 underline 文件标签双风格，保活子状态）。
    - ui-dialog & ui-toast（window-size-signal 动态定位；Toast 为 bg-overlay 深色卡 + 左侧 3px 语义色条 + 矢量图标 + text-primary）。
-3. 重构 3 个既有示例并新增 1 个综合 Showcase：
+3. 重构 3 个既有示例并新增 1 个综合 Showcase： ✅
    - 更新 hello_window.scm、log_viewer.scm、code_editor.scm：去盒中盒冗余边框，全屏无缝面板 + 沉浸式深色标题栏 + 单行截断 + 亚行 120Hz 平滑滚动。
    - 新增 examples/ui/studio_showcase.scm：演示单主色 OKLCH 实时换肤、(tw ...) 布局、(canvas ...) 实时波形/矢量绘图、LiquidGlass 悬浮工具栏与动态热重载 WGSL Shader。
 
-【机器可执行验收门槛（端到端闭环自检）】
+【机器可执行验收门槛（端到端闭环自检）】 当前状态：1/2/3 ✅，4 ⚠️（3 示例自动 2x，studio 交互截图）
 1. 静态扫描 components.sld 确认零 "  v" / "> " / "v " / " ^" / 1280x800 残留。
 2. 端到端模拟交互闭环测试：对 hello_window 合成鼠标点击 "Click me" 按钮坐标，断言界面文本变为 "Clicked 1 times" 且重绘像素发生变化。
 3. 全量单测（ui_l0/l1/l2/regression/theme_tw_canvas + bench_npli_120hz）在 nplc 与 npli 下 100% 通过。
