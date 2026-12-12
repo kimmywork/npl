@@ -1,0 +1,17 @@
+id: scheme-no-recursive-quoted-datum-walk
+valid:
+  - |
+    (define (retain-references! node pending)
+      (cond
+        ((not (pair? node)) 0)
+        ((core-literal? node) 0)
+        (else
+          (retain-references! (car node) pending)
+          (retain-references! (cdr node) pending))))
+invalid:
+  - |
+    (define (retain-references! node pending)
+      (if (pair? node)
+          (begin
+            (retain-references! (car node) pending)
+            (retain-references! (cdr node) pending))))

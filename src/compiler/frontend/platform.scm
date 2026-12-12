@@ -26,14 +26,19 @@
       (fatal "library feature requirement needs one name"))
   (let ((library-name (car (cdr requirement))))
     (if (library-primitive-name? library-name)
-        #t
+        (begin
+          (record-library-availability! "npl/internal/primitive" #t)
+          #t)
         (let ((key (library-name-key library-name)))
-          (if (library-standard-key? key)
-              (library-standard-available? key)
-              (if (not (null?
-                    (library-find key (cell-get LIBRARY-REGISTRY))))
-                  #t
-                  (file-exists? (library-path-for-key key))))))))
+          (let ((available
+                  (if (library-standard-key? key)
+                      (library-standard-available? key)
+                      (if (not (null?
+                                (library-find key (cell-get LIBRARY-REGISTRY))))
+                          #t
+                          (file-exists? (library-path-for-key key))))))
+            (record-library-availability! key available)
+            available)))))
 
 ; Feature identifiers advertised by (features) in lib/scheme/text-io.scm.
 ; The fixed names below cover the language; OS, architecture, and width come

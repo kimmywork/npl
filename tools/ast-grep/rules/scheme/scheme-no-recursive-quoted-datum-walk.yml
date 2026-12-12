@@ -1,0 +1,14 @@
+id: scheme-no-recursive-quoted-datum-walk
+language: scheme
+severity: error
+message: "Treat Core literal nodes as leaves before recursively scanning references; quoted datum may be cyclic and is not executable code."
+note: >-
+  Reachability analysis walks Core expressions to retain function references.
+  Core tag 204 and the other literal tags contain source datum graphs, which
+  can be cyclic and must not be traversed as expression lists.
+files:
+  - src/compiler/backend/reachable.scm
+rule:
+  pattern: |
+    (define (retain-references! $NODE $PENDING)
+      (if (pair? $NODE) $$$BODY))

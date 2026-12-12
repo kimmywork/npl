@@ -302,6 +302,7 @@ jobs:
         run: |
           ./build/bin/npli tools/run-tests.scm --suite compiler
           ./build/bin/npli tools/check-separate-compilation.scm
+          ./build/bin/npli tools/check-driver-deps.scm
           ./build/bin/npli tools/compiler-checks/optimizations.scm p21
           ./build/bin/npli tools/compiler-checks/optimizations.scm p22
           ./build/bin/npli tools/check-phase.scm p23

@@ -5,9 +5,29 @@
         (when (fs-file? path) (set! files (cons path files)))))
     (map (lambda (path) (list path (sha256 path))) (list-sort string<? files))))
 
+(define (environment-value name)
+  (let ((value (get-environment-variable name)))
+    (and value (not (string=? value "")) value)))
+
+(define (qbe-external-path)
+  (let ((configured (get-environment-variable "NPL_QBE")))
+    (if (and configured (not (string=? configured "")))
+        configured
+        (let ((installed (sdk-path "libexec/npl/qbe")))
+          (if (fs-exists? installed) installed "qbe")))))
+
+(define (qbe-backend-fingerprint)
+  (let ((configured (get-environment-variable "NPL_QBE"))
+        (external (environment-value "NPL_QBE_EXTERNAL")))
+    (if (or configured (and external (string=? external "1")))
+        (let ((path (qbe-external-path)))
+          (list 'external path
+                (if (fs-file? path) (sha256 path) #f)))
+        (list 'embedded))))
+
 (define (cache-toolchain compiler cc)
   (list (sha256 compiler)
-        (sha256 (sdk-path "libexec/npl/qbe"))
+        (qbe-backend-fingerprint)
         (sha256 (sdk-path "lib/npl/libnpl_runtime.a"))
         (capture (list cc "--version")) (capture (list cc "-dumpmachine"))
         (file-inputs (sdk-path "lib/npl/native"))
@@ -44,16 +64,31 @@
 (define (read-dependencies compiler options source work)
   (let ((file (path-join work "dependencies")))
     (checked (append (list compiler) options (list "--emit=deps" source)) file)
-    (call-with-input-file file read-data)))
+    (let loop ((records (call-with-input-file file read-data))
+               (graph '()) (availability '()))
+      (if (null? records)
+          (cons (reverse graph) availability)
+          (let ((record (car records)))
+            (if (and (list? record) (pair? record)
+                     (eq? (car record) 'npl-cond-expand-availability))
+                (begin
+                  (unless (and (= (length record) 2) (list? (cadr record)))
+                    (error "invalid cond-expand availability report" record))
+                  (loop (cdr records) graph (cadr record)))
+                (loop (cdr records) (cons record graph) availability)))))))
 
 (define (build-with-modules compiler options source output)
   (with-work
     (lambda (work)
       (let* ((cc (environment "NPL_CC" (environment "CC" "cc")))
              (toolchain (cache-toolchain compiler cc))
-             (root (path-join (npl-home) "cache/build" (hash-datum (list 'modules-v1 toolchain options))))
              (interfaces (path-join work "interfaces"))
-             (graph (read-dependencies compiler options source work))
+             (dependencies (read-dependencies compiler options source work))
+             (graph (car dependencies))
+             (availability (cdr dependencies))
+             (root (path-join (npl-home) "cache/build"
+                              (hash-datum
+                                (list 'modules-v2 toolchain options availability))))
              (objects '()) (digests '()))
         (make-directory* interfaces)
         (for-each

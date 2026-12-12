@@ -2,7 +2,7 @@
 ;
 ; Canonical S-expression format:
 ;   (npl-module-interface
-;     (format 1)
+;     (format 3)
 ;     (id "<key>")
 ;     (prefix "<mangle-prefix>")
 ;     (iface-hash "<hex>")
@@ -30,6 +30,9 @@
   (cell-set! NPLM-HIDDEN-EXPORTS ())
   (cell-set! NPLM-MACRO-REFS ()))
 
+; Phase-1 values are captured separately from ordinary compiler bindings.  A
+; procedural transformer can refer to a value introduced by for-syntax even
+; when that value has no runtime binding in the library's value environment.
 (define (nplm-add-search-path! dir)
   (if (> (string-length dir) 0)
       (cell-set! NPLM-SEARCH-PATHS
@@ -203,6 +206,19 @@
         (nplm-collect-literal-syms (cdr lits)
           (if (string-member? name acc) acc (cons name acc))))))
 
+(define (nplm-phase-closure names)
+  (let ((env (cell-get PHASE-VALUE-ENV)))
+    (if (null? env)
+        ()
+        (let loop ((rest names) (out ()))
+          (if (null? rest)
+              (rev out)
+              (let ((entry (syntax-env-lookup (car rest) env)))
+                (loop (cdr rest)
+                      (if (null? entry)
+                          out
+                          (cons (cons (car rest) (cdr entry)) out)))))))))
+
 (define (nplm-build-closures names def-env def-macro-env mod-prefix
                              vals macros visited)
   (if (null? names)
@@ -231,6 +247,24 @@
                             ((core-syntax-value? mval)
                              (cons (cons name (cons 1 (core-syntax-value-name mval)))
                                    macros))
+                            ((procedural-transformer? mval)
+                             (let* ((spec (procedural-transformer-specification mval))
+                                    (hnames (nplm-collect-template-syms spec () ()))
+                                    (hclos
+                                      (nplm-build-closures
+                                        hnames
+                                        (procedural-transformer-definition-env mval)
+                                        (procedural-transformer-definition-macro-env mval)
+                                        mod-prefix () () (cons name visited)))
+                                    (phases (nplm-phase-closure hnames)))
+                               (cons
+                                 (cons name
+                                   (cons 3
+                                     (cons spec
+                                       (cons (car hclos)
+                                         (cons (cdr hclos)
+                                           (cons phases ()))))))
+                                 macros)))
                             ((syntax-transformer? mval)
                              (let ((hnames
                                      (nplm-collect-literal-syms
@@ -335,6 +369,20 @@
           (display ")" port)
           (loop (cdr vs) #f)))))
 
+(define (nplm-write-phase-closure values port)
+  (display "(" port)
+  (let loop ((items values) (first #t))
+    (if (null? items)
+        (display ")" port)
+        (begin
+          (if first 0 (display " " port))
+          (display "(" port)
+          (nplm-write-escaped-string (car (car items)) port)
+          (display " . " port)
+          (nplm-write-datum (cdr (car items)) port)
+          (display ")" port)
+          (loop (cdr items) #f)))))
+
 (define (nplm-write-macro-closure macros port)
   (display "(" port)
   (let loop ((ms macros) (first #t))
@@ -351,7 +399,18 @@
                   (display " . (core " port)
                   (nplm-write-escaped-string (cdr spec) port)
                   (display "))" port))
-                (let ((ps (cdr spec)))
+                (if (= (car spec) 3)
+                    (let ((ps (cdr spec)))
+                      (display " . (procedural " port)
+                      (nplm-write-datum (car ps) port)
+                      (display " " port)
+                      (nplm-write-val-closure (car (cdr ps)) port)
+                      (display " " port)
+                      (nplm-write-macro-closure (car (cdr (cdr ps))) port)
+                      (display " " port)
+                      (nplm-write-phase-closure (car (cdr (cdr (cdr ps)))) port)
+                      (display "))" port))
+                    (let ((ps (cdr spec)))
                   (display " . (syntax-rules " port)
                   (nplm-write-escaped-string (car ps) port)
                   (display " " port)
@@ -362,7 +421,8 @@
                   (nplm-write-val-closure (car (cdr (cdr (cdr ps)))) port)
                   (display " " port)
                   (nplm-write-macro-closure (car (cdr (cdr (cdr (cdr ps))))) port)
-                  (display "))" port)))
+                  (display " " port)
+                  (display "))" port))))
             (loop (cdr ms) #f))))))
 
 (define (nplm-write-sig-fields sig port)
@@ -410,6 +470,9 @@
                                 (procedural-transformer-definition-env mval)
                                 (procedural-transformer-definition-macro-env mval)
                                 mod-prefix () () (cons ext ()))))
+               (let ((phases
+                       (nplm-phase-closure
+                         (nplm-collect-template-syms spec () ()))))
                (display "    (procedural " port)
                (nplm-write-escaped-string ext port)
                (display " " port)
@@ -418,8 +481,10 @@
                (nplm-write-val-closure (car closures) port)
                (display " " port)
                (nplm-write-macro-closure (cdr closures) port)
+               (display " " port)
+               (nplm-write-phase-closure phases port)
                (display ")" port)
-               (newline port)))
+               (newline port))) )
             ((syntax-transformer? mval)
              (let ((names
                      (nplm-collect-literal-syms
@@ -457,7 +522,7 @@
 (define (nplm-write-hidden-exports refs forms port)
   (if (null? refs)
       0
-      (let ((sig (nplm-known-sig (car refs) forms)))
+      (let ((sig (nplm-export-sig (car refs) forms)))
         (if sig
             (begin
               (display "    (val " port)
@@ -494,7 +559,7 @@
     (let ((summary (get-output-string buffer)))
       (close-port buffer)
       (display "(npl-module-interface" port) (newline port)
-      (display "  (format 2)" port) (newline port)
+      (display "  (format 3)" port) (newline port)
       (display "  (iface-hash \"" port)
       (display (library-hash-text summary 0 17) port)
       (display "\")" port) (newline port)
@@ -517,6 +582,16 @@
           (add-value-binding
             (datum-symbol (datum-string-text (car p)))
             (datum-string-text (cdr p))
+            env)))))
+
+(define (nplm-parse-phase-closure items env)
+  (if (null? items)
+      env
+      (let ((p (car items)))
+        (nplm-parse-phase-closure (cdr items)
+          (add-value-binding
+            (datum-symbol (datum-string-text (car p)))
+            (cdr p)
             env)))))
 
 (define (nplm-transformer-cell name fields ancestors)
@@ -549,6 +624,19 @@
              (nplm-parse-macro-closure (cdr items)
                (add-macro-cell-binding (datum-symbol name)
                  (nplm-transformer-cell name (cdr spec) ancestors) env) ancestors))
+            ((raw-form? spec "procedural")
+             (let* ((fields (cdr spec))
+                    (phase-fields (cdr (cdr (cdr fields))))
+                    (phases (if (pair? phase-fields) (car phase-fields) ()))
+                    (values (nplm-parse-phase-closure phases
+                              (nplm-parse-val-closure (car (cdr fields)) ())))
+                    (macros (nplm-parse-macro-closure
+                              (car (cdr (cdr fields))) env ancestors))
+                    (transformer
+                      (parse-syntax-rules (car fields) values macros)))
+               (nplm-parse-macro-closure (cdr items)
+                 (add-macro-cell-binding (datum-symbol name)
+                   (cell transformer) env) ancestors)))
             (else (fatal "nplm: unknown macro closure")))))))
 
 (define (nplm-primitive-types count)
@@ -561,7 +649,10 @@
             (self (cell #f))
             (scope (add-macro-cell-binding (datum-symbol name) self ()))
             (fields (cdr (cdr item)))
-            (values (nplm-parse-val-closure (car (cdr fields)) ()))
+            (phase-fields (cdr (cdr (cdr fields))))
+            (phases (if (pair? phase-fields) (car phase-fields) ()))
+            (values (nplm-parse-phase-closure phases
+                      (nplm-parse-val-closure (car (cdr fields)) ())))
             (macros (nplm-parse-macro-closure (car (cdr (cdr fields))) scope scope)))
        (cell-set! self (parse-syntax-rules (car fields) values macros))
        (library-binding name 2 self)))
@@ -613,7 +704,17 @@
                    (arity (car (cdr (cdr ps))))
                    (rest (datum-true? (car (cdr (cdr (cdr ps))))))
                    (dsafe (datum-true? (car (cdr (cdr (cdr (cdr ps))))))))
-              (nplm-record-external! canon kind arity rest dsafe))
+              (if (string=? kind "c-primitive")
+                  (begin
+                    (if (or (not (mangle-has-prefix? canon "_npl_cprim_"))
+                            (< arity 0))
+                        (fatal "nplm: invalid hidden C primitive"))
+                    (register-c-primitive!
+                      (c-primitive-checked-symbol
+                        (substring canon 11 (string-length canon)))
+                      (nplm-primitive-types arity)
+                      (if rest "values" "any")))
+                  (nplm-record-external! canon kind arity rest dsafe)))
             0)
         (nplm-parse-hidden-exports (cdr items)))))
 
@@ -640,7 +741,8 @@
            (hidden-sec (nplm-find-section "hidden-exports" sections))
            (prefix (if prefix-sec (datum-string-text (car prefix-sec))
                        (mangle-library-prefix key))))
-      (if (not (and version (or (= (car version) 1) (= (car version) 2))
+      (if (not (and version (or (= (car version) 1) (= (car version) 2)
+                                  (= (car version) 3))
                     identity (string=? (datum-string-text (car identity)) key)))
           (fatal (string-append "nplm: incompatible interface: " path)))
       (if (if native-sec (pair? (car native-sec)) #f)

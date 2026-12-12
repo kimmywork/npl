@@ -17,13 +17,16 @@
 (define (reserved-command? name)
   (member (string-downcase name) '("npl" "nplup" "nplc" "npli" "qbe")))
 
+(define (library-name-part value)
+  (cond
+    ((symbol? value) (component value))
+    ((and (exact-integer? value) (not (negative? value)))
+     (number->string value))
+    (else (error "invalid library name component" value))))
+
 (define (library-key name)
   (unless (and (list? name) (pair? name)) (error "invalid library name" name))
-  (string-join (map (lambda (part)
-                     (if (exact-integer? part)
-                         (if (negative? part) (error "negative library name part" part) (number->string part))
-                         (component part)))
-                   name) "/"))
+  (string-join (map library-name-part name) "/"))
 
 (define (manifest-find start)
   (let loop ((dir (absolute start)))

@@ -15,7 +15,10 @@
   (let ((compiler (sdk-tool "nplc"))
         (options (append (list "--native" (environment "NPL_NATIVE_LINK" "static"))
                          (if prune? '("--prune" "--strip-debug") '()))))
-    (when (string=? source output) (error "output would replace source" source))
+    (when (or (string=? source output)
+              (and (fs-exists? output)
+                   (string=? (fs-realpath source) (fs-realpath output))))
+      (error "output would replace source" source output))
     (make-directory* (path-dirname output))
     (if cache?
         (build-with-modules compiler options source output)
@@ -54,11 +57,14 @@
     0))
 
 (define (run-application command args manifest mode prune? cache?)
-  (let* ((name (and (pair? args) (car args)))
+  (let* ((build-output-first? (and (string=? command "build")
+                                   (pair? args)
+                                   (string=? (car args) "-o")))
+         (name (and (pair? args) (not build-output-first?) (car args)))
          (from (if (and name (fs-file? name)) (path-dirname (absolute name)) (fs-current-directory)))
          (project (project-at from manifest mode))
          (source (tool-source name project))
-         (rest (if name (cdr args) '())))
+         (rest (if name (cdr args) (if build-output-first? args '()))))
     (in-project project
       (lambda ()
         (if (string=? command "build")

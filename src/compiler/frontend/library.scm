@@ -6,8 +6,13 @@
 (define LIBRARY-REGISTRY (cell ()))
 (define LIBRARY-OUTPUT (cell ()))
 (define LIBRARY-STRICT-R7RS (cell #f))
+(define LIBRARY-AVAILABILITY-HOOK (cell #f))
 (define (library-set-strict-r7rs! flag)
   (cell-set! LIBRARY-STRICT-R7RS (if flag #t #f)))
+
+(define (record-library-availability! key available)
+  (if (cell-get LIBRARY-AVAILABILITY-HOOK)
+      ((cell-get LIBRARY-AVAILABILITY-HOOK) key available)))
 
 ; Entry: (key form base state exports info); info is set by library-load
 ; (library-record-load!, library-definitions.scm).
@@ -134,7 +139,7 @@
                     (fatal "library file name does not match definition"))
                 entry)))))))
 
-(define (library-read-paths paths base fold-case)
+(define (library-read-paths paths base fold-case owner-key)
   (if (null? paths)
       ()
       (if (not (datum-string? (car paths)))
@@ -142,34 +147,37 @@
           (let ((path
                   (resolve-include-path
                     base (datum-string-text (car paths)))))
-            (record-library-input! (library-loading-key (cell-get LIBRARY-REGISTRY)) path)
+            (record-library-input! owner-key path)
             (append-forms
               (parse-source-file-fold path fold-case)
-              (library-read-paths (cdr paths) base fold-case))))))
+              (library-read-paths (cdr paths) base fold-case owner-key))))))
 
-(define (library-expand-declarations declarations base)
+(define (library-expand-declarations declarations base owner-key)
   (if (null? declarations)
       ()
       (let ((declaration (car declarations)))
         (if (raw-form? declaration "include-library-declarations")
             (append-forms
               (library-expand-declarations
-                (library-read-paths (cdr declaration) base #f) base)
-              (library-expand-declarations (cdr declarations) base))
+                (library-read-paths (cdr declaration) base #f owner-key)
+                base owner-key)
+              (library-expand-declarations (cdr declarations) base owner-key))
             (if (raw-form? declaration "cond-expand")
                 (append-forms
                   (library-expand-declarations
-                    (library-cond-select (cdr declaration)) base)
-                  (library-expand-declarations (cdr declarations) base))
+                    (library-cond-select (cdr declaration)) base owner-key)
+                  (library-expand-declarations (cdr declarations) base owner-key))
                 (cons declaration
                   (library-expand-declarations
-                    (cdr declarations) base)))))))
+                    (cdr declarations) base owner-key)))))))
 
 ; Parts are (exports imports body).
-(define (library-declaration-parts declarations base)
+(define (library-declaration-parts declarations base owner-key)
   (if (null? declarations)
       (cons () (cons () (cons () ())))
-      (let ((rest (library-declaration-parts (cdr declarations) base)))
+      (let ((rest
+              (library-declaration-parts
+                (cdr declarations) base owner-key)))
         (let ((declaration (car declarations)))
           (cond
             ((raw-form? declaration "export")
@@ -192,7 +200,7 @@
                (cons (car (cdr rest))
                  (cons (append-forms
                          (library-read-paths
-                           (cdr declaration) base #f)
+                           (cdr declaration) base #f owner-key)
                          (car (cdr (cdr rest))))
                    ()))))
             ((raw-form? declaration "include-ci")
@@ -200,7 +208,7 @@
                (cons (car (cdr rest))
                  (cons (append-forms
                          (library-read-paths
-                           (cdr declaration) base #t)
+                           (cdr declaration) base #t owner-key)
                          (car (cdr (cdr rest))))
                    ()))))
             (else (fatal "unknown library declaration")))))))
@@ -652,10 +660,15 @@
                 (library-wrap-expressions (cdr forms) prefix (+ seq 1))))))
 
 (define (library-load name)
-  (let ((from-nplm (nplm-try-load-library name)))
-    (if from-nplm
-        from-nplm
-        (let ((entry (library-external-entry name)))
+  (let ((key (library-name-key name)))
+    (let ((from-nplm (nplm-try-load-library name)))
+      (if from-nplm
+          (begin
+            (record-library-input! key (nplm-find-file key))
+            (if (cell-get LIBRARY-LOAD-HOOK)
+                ((cell-get LIBRARY-LOAD-HOOK) key ()))
+            from-nplm)
+          (let ((entry (library-external-entry name)))
     (let ((state (cell-get (library-entry-state entry))))
       (if (= state 1)
           (fatal (string-append "library cycle: "
@@ -667,10 +680,12 @@
             (let ((declarations
                     (library-expand-declarations
                       (cdr (cdr (library-entry-form entry)))
-                      (library-entry-base entry))))
+                      (library-entry-base entry)
+                      (library-entry-key entry))))
               (let ((parts
                       (library-declaration-parts
-                        declarations (library-entry-base entry))))
+                        declarations (library-entry-base entry)
+                        (library-entry-key entry))))
                 (let ((imports
                         (library-import-sets
                           (car (cdr parts))
@@ -704,7 +719,7 @@
                             (library-wrap-expressions (car expanded) prefix 1))
                           (cell-set! (library-entry-exports entry) exports)
                           (cell-set! (library-entry-state entry) 2)
-                          exports)))))))))))))))
+                          exports))))))))))))))))
 
 (define (library-expand-program-conditionals forms)
   (if (null? forms)
