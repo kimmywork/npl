@@ -70,6 +70,24 @@ temporary library map file mapping every declared library key (for example
 `NPL_PROJECT_MAP` before falling back to `NPL_STDLIB_ROOT` or program-relative
 paths (`src/compiler/frontend/library-paths.scm`).
 
+### Library builds and incremental module caching
+
+By default, `npl build` and `npl run` precompile each imported library into
+cached `.nplm` interface files and `.o` object files under
+`$NPL_HOME/cache/build/` (keyed by toolchain version, ABI, and transitive
+source/dependency hashes) so unchanged libraries are reused across builds.
+
+- In a library-only package (no `tools`), `npl build` builds any native
+  components and precompiles all declared `libraries` into the module cache.
+- In a package with both `libraries` and `tools`, pass `npl build --lib` to
+  build native components and precompile all declared libraries without
+  linking a specific tool.
+- For tool/executable builds (`npl build TOOL` or `npl run`), pass
+  `--no-precompile` before `build` or `run` to bypass the module cache and
+  compile whole-program from source. Library builds (`npl build --lib` and
+  bare `npl build` in a library-only package) require precompilation and
+  reject `--no-precompile`.
+
 ---
 
 ## 2. Standalone External Native Packages
@@ -77,16 +95,41 @@ paths (`src/compiler/frontend/library-paths.scm`).
 You do **not** need to modify `npl` or add entries to `lib/CMakeLists.txt` to
 ship a package with C, Objective-C, Rust, or system-library bindings.
 
+### Automatic CMake / Ninja native builds (recommended)
+
+If a schema-3 package (either the root package or any transitive dependency)
+contains a `CMakeLists.txt` at its root, `npl build`, `npl run`, `npl test`,
+and `npl repl` build its native shared library automatically:
+
+1. `npl` configures each native package in dependency order (dependencies
+   before consumers) using `cmake` (selecting `Ninja` automatically when
+   available) into a cached, generator-isolated build directory under
+   `$NPL_HOME/cache/native/`.
+2. `npl` passes `-DNPL_PREFIX=<active-sdk-prefix>` and
+   `-DNPL_NATIVE_OUTPUT_DIR=<output-dir>` to CMake so your `CMakeLists.txt`
+   can locate `<NPL_PREFIX>/include/npl/npl.h` and
+   `<NPL_PREFIX>/lib/npl/libnpl_runtime.{dylib,so}` and emit its shared
+   library into `NPL_NATIVE_OUTPUT_DIR` (required so Git dependencies in the
+   read-only store are discovered).
+3. `npl` automatically prepends each native package's configured output
+   directory (under `$NPL_HOME/cache/native/` for Git dependencies with
+   `CMakeLists.txt`, or `<pkg>/lib/npl/native/` for local packages and
+   prebuilt packages) to `NPL_NATIVE_PATH` when invoking `nplc`, `npli`, or
+   the compiled executable.
+4. Whenever any package in the resolved project graph has native artifacts,
+   `npl build` and `npl run` default to `--native=shared` automatically (so
+   you do not need to set `NPL_NATIVE_LINK=shared` by hand).
+
+### Package layout and `(npl native)` loading
+
 1. **Declare your Scheme libraries in a schema-3 `package.meta`** (for example
    `((my-pkg native) "lib/my-pkg/native.sld")`).
 2. **Build a shared library** (`libmy_pkg.so` on Linux, `libmy_pkg.dylib` on
-   macOS, `my_pkg.dll` on Windows) against the installed NPL SDK headers and
-   shared runtime:
+   macOS) against the installed NPL SDK headers and shared runtime:
    - Headers: `<NPL_PREFIX>/include/npl/npl.h` (plus `npl-value.h`, `npl-gc.h`)
-   - Runtime: link `<NPL_PREFIX>/lib/npl/libnpl_runtime.so` (Linux) /
-     `libnpl_runtime.dll.a` (Windows), or `-Wl,-undefined,dynamic_lookup` (macOS)
-     so the extension shares the host's single runtime instance and never embeds
-     a second GC.
+   - Runtime: link `<NPL_PREFIX>/lib/npl/libnpl_runtime.so` (Linux), or
+     `-Wl,-undefined,dynamic_lookup` (macOS) so the extension shares the host's
+     single runtime instance and never embeds a second GC.
    - If your package bundles a third-party shared library (such as
      `libwgpu_native`), set `BUILD_RPATH` / `INSTALL_RPATH` to `$ORIGIN`
      (Linux) or `@loader_path` (macOS) and stage both libraries together.
@@ -103,27 +146,30 @@ ship a package with C, Objective-C, Rust, or system-library bindings.
 ```
 
 `(npl native)` searches for `lib<name>.dylib`, `lib<name>.so`, `<name>.dylib`,
-`<name>.so` (or `lib<name>.dll` / `<name>.dll` on Windows) in this order:
+and `<name>.so` in this order:
 
-1. `NPL_NATIVE_PATH` (`:`-separated on Unix, `;`-separated on Windows)
-2. `<executable-dir>/` (Windows only)
-3. `<executable-dir>/../lib/npl/native/` (the installed SDK layout)
-4. `<executable-dir>/../lib/npl/`
-5. `./lib/npl/native/` (convenient in-repo staging directory)
+1. `NPL_NATIVE_PATH` (`:`-separated)
+2. `<executable-dir>/../lib/npl/native/` (the installed SDK layout)
+3. `<executable-dir>/../lib/npl/`
+4. `./lib/npl/native/` (convenient in-repo staging directory)
 
-### Runtime linking mode for compiled executables
+### Manual / prebuilt native libraries and runtime linking mode
 
 - `npli` (and `npl test` / `npl repl`) always links `libnpl_runtime` as a
   shared library, so `load-native-library` resolves `npl_*` runtime helpers
   automatically.
-- When compiling executables with `nplc` or `npl build` / `npl run` that load
-  an external `.so`/`.dylib`/`.dll` calling `npl_*` runtime functions, link
-  against the shared runtime:
+- When running `nplc` directly (outside `npl`), or when loading prebuilt
+  native libraries that are not built by a package `CMakeLists.txt`, set
+  `NPL_NATIVE_PATH` and link against the shared runtime explicitly:
 
 ```sh
-NPL_NATIVE_LINK=shared npl --locked run my-app
-# or directly:
-nplc --native=shared app.scm -o app
+NPL_NATIVE_PATH=/path/to/pkg/lib/npl/native \
+NPL_NATIVE_LINK=shared \
+npl --locked run my-app
+
+# or directly with nplc (set NPL_NATIVE_PATH for both compilation and execution):
+NPL_NATIVE_PATH=/path/to/pkg/lib/npl/native nplc --native=shared app.scm -o app
+NPL_NATIVE_PATH=/path/to/pkg/lib/npl/native ./app
 ```
 
 ---

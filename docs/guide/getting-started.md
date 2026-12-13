@@ -13,7 +13,7 @@ This guide walks through installing the NPL toolchain with `nplup`, creating a p
 ### Quick install (macOS / Linux)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kimmywork/npl/master/docs/install.sh | sh
+curl -fsSL https://npl.kimmy.fun/install.sh | sh
 ```
 
 The installer places `nplup` in `$NPL_HOME/bin/nplup` (default `$HOME/.npl`), builds the active toolchain from the verified bootstrap seed, runs a smoke test, and prints the `PATH` line to add to your shell profile:
@@ -42,11 +42,13 @@ nplup show                       # Show the currently active toolchain
 nplup update                     # Rebuild and activate the latest master commit
 nplup install tag/v0.1.1         # Install a specific Git tag
 nplup install branch/my-feature  # Install a specific Git branch
-nplup use tag/v0.1.1             # Switch active toolchain
-nplup uninstall tag/v0.1.1       # Remove an installed toolchain
+nplup dev                        # Build and activate the NPL checkout in the current directory
+nplup dev /path/to/npl           # Build and activate a local NPL checkout at PATH
+nplup use tag/v0.1.1             # Switch active toolchain (also accepts `dev`)
+nplup uninstall tag/v0.1.1       # Remove an installed toolchain (also accepts `dev`)
 ```
 
-Supported selectors are `master` (alias for `branch/master`), `branch/<name>`, and `tag/<name>`.
+Supported selectors are `master` (alias for `branch/master`), `branch/<name>`, `tag/<name>`, and `dev` (for `use` and `uninstall` after running `nplup dev`).
 
 ## 2. Create your first project with `npl`
 
@@ -77,6 +79,8 @@ From any directory inside a package (the `npl` CLI walks upward to find `package
 ```sh
 npl run                              # Compile and run the sole declared tool
 npl run hello-app arg1 arg2          # Run a named tool with arguments
+npl build                            # Build the sole tool, or precompile all libraries in a library-only package
+npl build --lib                      # Build native packages and precompile all declared Scheme libraries
 npl build hello-app                  # Compile to build/hello-app (uses module cache by default)
 npl build hello-app -o bin/hello     # Compile to a custom output path
 npl --no-precompile build hello-app  # Compile without reusing cached .nplm/.o library modules
@@ -129,11 +133,19 @@ Other package subcommands:
 
 ## 5. Using external native packages
 
-External native packages (such as GPU, audio, or C-library bindings) ship a schema-3 `package.meta` for their Scheme libraries alongside a shared library (`lib<name>.so`, `lib<name>.dylib`, or `<name>.dll`) loaded at runtime via `(npl native)`:
+External native packages (such as GPU, audio, or C-library bindings) ship a schema-3 `package.meta` for their Scheme libraries alongside a shared library (`lib<name>.so` or `lib<name>.dylib`) loaded at runtime via `(npl native)`.
 
-1. Build the package's shared library against your NPL prefix (`<NPL_PREFIX>/include/npl/npl.h` and `<NPL_PREFIX>/lib/npl/libnpl_runtime.{so,dylib,dll}`).
-2. Either install it into `<NPL_PREFIX>/lib/npl/native/`, stage it in `./lib/npl/native/`, or point `NPL_NATIVE_PATH` to its directory.
-3. Run tests with `npl --locked test` (`npli` always links the shared runtime), or build native executables with `NPL_NATIVE_LINK=shared`:
+When a package (or any of its dependencies) contains a `CMakeLists.txt` at its root, `npl` handles the native build and runtime wiring automatically:
+
+```sh
+npl build                # Configures/builds native CMake targets (using Ninja when available) and compiles your app or libraries
+npl --locked run my-app  # Automatically sets NPL_NATIVE_PATH and links with --native=shared
+npl --locked test        # Automatically builds native dependencies and sets NPL_NATIVE_PATH for npli
+```
+
+`npl` builds native packages in dependency order into a cached per-package build directory under `$NPL_HOME/cache/native/`, prepends their output directories to `NPL_NATIVE_PATH`, and automatically selects `--native=shared` when linking executables that depend on native packages.
+
+If you are consuming a prebuilt native library that is not built with CMake, you can still stage it in `./lib/npl/native/` (or `<NPL_PREFIX>/lib/npl/native/`) or pass `NPL_NATIVE_PATH` and `NPL_NATIVE_LINK=shared` manually:
 
 ```sh
 NPL_NATIVE_PATH=/path/to/pkg/lib/npl/native \

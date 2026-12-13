@@ -12,7 +12,8 @@
 > original authors.
 
 NPL is a self-hosting R7RS-small Scheme implementation with a native
-compiler (`nplc`) and an evaluator/REPL (`npli`). This primer teaches the
+compiler (`nplc`), an evaluator/REPL (`npli`), a project CLI (`npl`), and
+a toolchain manager (`nplup`). This primer teaches the
 Scheme language through NPL. Unless a section says otherwise, the examples
 are standard R7RS-small and work in both `npli` and compiled `nplc`
 programs.
@@ -55,11 +56,11 @@ about thirty lines.
 
 ## 2. Setting up
 
-Build the toolchain from the repository root:
+Install NPL with `nplup`:
 
 ```sh
-curl -fsSL https://npl.kimmy.fun/install.sh | bash -s
-export PATH="$HOME/.npl/bin:$HOME/.npl/dist/current/bin:$PATH"
+curl -fsSL https://npl.kimmy.fun/install.sh | sh
+export PATH="${NPL_HOME:-$HOME/.npl}/dist/current/bin:${NPL_HOME:-$HOME/.npl}/bin:$PATH"
 ```
 
 Then start the REPL:

@@ -1,28 +1,44 @@
 # NPL
 
 NPL is a self-hosting R7RS-small Scheme implementation with a native
-compiler (`nplc`, through QBE), an evaluator and REPL (`npli`), and one
-shared frontend for both execution paths.
+compiler (`nplc`, through QBE), an evaluator and REPL (`npli`), a project
+and package CLI (`npl`), and a toolchain manager (`nplup`), backed by one
+shared frontend across compiled and evaluated execution paths.
 
 Status: **0.1.1**. The 0.1.0 milestone completed the R7RS-small language
-stage; 0.1.x is release hardening. See the
-[conformance statement](docs/r7rs-conformance.md) for exactly what is
-claimed and how it is checked.
+stage; 0.1.1 adds the `nplup` toolchain manager, schema-3 packages and
+automatic native package builds in `npl`, separate module compilation with
+incremental caching, virtual threads, and async networking/web libraries.
+See the [conformance statement](docs/r7rs-conformance.md) for exactly what
+is claimed and how it is checked.
 
 ## Highlights
 
-- R7RS-small core and all standard libraries; 556/556 exported names, with
-  behavior checked by 41 three-way fixtures and chibi's independent suite.
-- Hygienic `syntax-rules` (ellipsis depth, custom ellipsis, definition-
+- **R7RS-small & macros**: 556/556 exported names across all standard
+  libraries, verified by three-way fixtures and chibi's independent suite;
+  hygienic `syntax-rules` (ellipsis depth, custom ellipsis, definition-
   producing macros), proper tail calls, first-class continuations,
   `dynamic-wind`, exceptions, multiple values, promises, and parameters.
-- Native code: inline fixnum arithmetic, direct self tail calls, direct
-  function entries, flat closures, and a generational non-moving collector.
-- Exact integers (bignums), rationals, inexact and rectangular complex
-  numbers; Unicode 15.1 strings, characters, ports, `read`, and `write`.
-- Records, pattern matching, hash tables as `(npl hashtable)` / `(srfi 125)`, and a C FFI
-  with typed `define-c-function` stubs and `(npl ffi)` resources.
-- The compiler is self-hosting: clean builds fetch the release pinned in
+- **Native compiler & separate compilation**: inline fixnum arithmetic,
+  direct self tail calls, direct function entries, flat closures, a
+  generational non-moving collector, separate module compilation
+  (`nplc --module -c`, `.nplm`/`.o` caching), dead-code pruning (`--prune`),
+  and automatic standard library discovery for compiled `(scheme eval)` /
+  `(scheme load)`.
+- **Numeric tower, Unicode, & data structures**: exact integers (bignums),
+  rationals, inexact and rectangular complex numbers; Unicode 15.1 strings,
+  characters, ports, `read`, and `write`; records, pattern matching, and
+  hash tables as `(npl hashtable)` / `(srfi 125)`.
+- **Concurrency, async I/O, & FFI**: SRFI 18 OS threads, lightweight
+  virtual threads (`(npl thread)`), SRFI 230 atomics, async networking,
+  HTTP/1.1, TLS, JSON, and a C FFI with typed `define-c-function` stubs and
+  `(npl ffi)` resources.
+- **Toolchain & packages**: `nplup` installs and switches versioned
+  toolchains (including `nplup dev` for local checkouts); `npl` manages
+  schema-3 packages (`package.meta` / `package.lock`), GitHub and local path
+  dependencies, automatic CMake/Ninja native package builds, library-only
+  builds (`npl build --lib`), and incremental module caching.
+- **Self-hosting**: clean builds fetch the release pinned in
   `bootstrap/seed.lock` and verify its SHA-256. CI checks the gen1/gen2/gen3
   relay. See [bootstrap recovery and updates](docs/bootstrap.md#publishing-the-current-seed).
 
@@ -32,10 +48,25 @@ See [Library References](./docs/reference/README.md).
 
 ## Quick start
 
-See [Getting Started with NPL](./docs/guide/getting-started.md).
+Install NPL on macOS or Linux with `nplup`:
 
-The installed `nplc` and `npli` locate QBE, the runtime, and the standard
-libraries relative to themselves; see the [toolchain guide](docs/toolchain.md).
+```sh
+curl -fsSL https://npl.kimmy.fun/install.sh | sh
+export PATH="${NPL_HOME:-$HOME/.npl}/dist/current/bin:${NPL_HOME:-$HOME/.npl}/bin:$PATH"
+```
+
+Create and run a project:
+
+```sh
+npl init hello-app
+cd hello-app
+npl run
+```
+
+See [Getting Started with NPL](./docs/guide/getting-started.md) for the full
+walkthrough. Installed `npl`, `nplc`, and `npli` locate QBE, the runtime,
+and the standard libraries relative to themselves; see the
+[toolchain guide](docs/toolchain.md).
 
 ## Platforms
 
@@ -44,24 +75,26 @@ supported, and there is no cross-compilation path at this stage.
 
 ## Documentation
 
+- [Getting Started (`nplup` & `npl`)](docs/guide/getting-started.md)
 - [An NPL Primer](docs/guide/npl-primer.md)
-- [Toolchain and install layout](docs/toolchain.md)
+- [Toolchain, `npl`, `nplup`, and install layout](docs/toolchain.md)
+- [Packages and native packages (`package.meta` schema 3)](docs/native-packages.md)
 - [Verification and the gate](docs/testing.md)
 - [R7RS-small conformance](docs/r7rs-conformance.md)
 - [Extending NPL](docs/extending.md)
 - [C functions and FFI](docs/ffi.md)
-- [Packages and native packages](docs/native-packages.md)
 - [Time and SRFI 19](docs/time.md)
 - [POSIX and SRFI 170](docs/posix.md)
-- [Threads and SRFI 18](docs/thread.md)
+- [Threads: SRFI 18 and virtual threads](docs/thread.md)
+- [Async I/O, networking, filesystem, and web/data libraries](docs/net-and-web.md)
 - [Atomic operations and SRFI 230](docs/atomic.md)
 - [Control features and the SRFI 226 prototype](docs/control.md)
 - [R7RS-small reference](docs/reference/r7rs.html) and
   [SRFI 125 reference](docs/reference/srfi-125.html)
 
-Deliberate omissions (R7RS-large features, record inheritance, and
-separate compilation) and the SRFI 88/89 keyword extensions are listed in
-the [conformance statement](docs/r7rs-conformance.md#deliberately-outside-the-language-stage).
+Deliberate omissions (R7RS-large features and record inheritance) and the
+SRFI 88/89 keyword extensions are listed in the
+[conformance statement](docs/r7rs-conformance.md#deliberately-outside-the-language-stage).
 
 ## Testing
 
