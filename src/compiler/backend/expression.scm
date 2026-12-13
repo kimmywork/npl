@@ -266,7 +266,8 @@
       (string-append "f:" nm)
       (lookup-func nm)
       (lookup-func-arity nm)
-      (library-procedure-display-name nm))))
+      (library-procedure-display-name nm)
+      #f)))
 
 (define (emit-expr e env)
   (if (number? e)

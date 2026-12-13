@@ -29,6 +29,20 @@
                 (if (fs-file? path) (sha256 path) #f)))
         (list 'embedded))))
 
+(define (c-struct-layouts-fingerprint)
+  (let ((configured (environment-value "NPL_C_STRUCT_LAYOUTS")))
+    (if (not configured)
+        '()
+        (let* ((parts (filter-map (lambda (p) (if (string=? p "") #f p))
+                                  (string-split-char configured #\:)))
+               (existing (filter-map (lambda (p) (if (fs-file? p) p #f)) parts))
+               (digests (sha256-many existing))
+               (table (map cons existing digests)))
+          (map (lambda (p)
+                 (let ((hit (assoc p table)))
+                   (list p (if hit (cdr hit) #f))))
+               parts)))))
+
 (define (cache-toolchain compiler cc)
   (let ((core (sha256-many (list compiler (sdk-path "lib/npl/libnpl_runtime.a")))))
     (list (car core)
@@ -36,7 +50,8 @@
           (cadr core)
           (capture (list cc "--version")) (capture (list cc "-dumpmachine"))
           (file-inputs (sdk-path "lib/npl/native"))
-          (file-inputs (sdk-path "include/npl")))))
+          (file-inputs (sdk-path "include/npl"))
+          (c-struct-layouts-fingerprint))))
 
 (define (module-artifacts directory)
   (map (lambda (name) (path-join directory name)) '("unit.o" "unit.nplm")))
@@ -159,6 +174,12 @@
       graph)
     (reverse objects)))
 
+(define (has-inline-availability? availability)
+  (and (find (lambda (entry)
+               (not (and (pair? entry) (eq? (car entry) 'external))))
+             availability)
+       #t))
+
 (define (build-with-modules compiler options source output)
   (with-work
     (lambda (work)
@@ -166,15 +187,30 @@
              (dependencies (read-dependencies compiler options source work))
              (graph (car dependencies))
              (availability (cdr dependencies)))
-        (if (pair? availability)
+        (if (has-inline-availability? availability)
             (checked (append (list compiler) options (list source "-o" output)) #f)
             (let ((objects (compile-module-graph compiler options graph availability interfaces)))
               (checked (append (list compiler) options (list "-I" interfaces source "-o" output)
                                objects) #f)))))))
 
+(define (canonical-nonneg-integer? text)
+  (let ((len (string-length text)))
+    (cond
+      ((= len 0) #f)
+      ((string=? text "0") #t)
+      ((not (char<=? #\1 (string-ref text 0) #\9)) #f)
+      (else
+        (let loop ((i 1))
+          (cond
+            ((>= i len) #t)
+            ((char<=? #\0 (string-ref text i) #\9) (loop (+ i 1)))
+            (else #f)))))))
+
 (define (library-key->import key)
   (map (lambda (part)
-         (or (string->number part) (string->symbol part)))
+         (if (canonical-nonneg-integer? part)
+             (string->number part)
+             (string->symbol part)))
        (string-split-char key #\/)))
 
 (define (build-libraries-cache compiler options libraries)
@@ -188,7 +224,7 @@
           (let* ((dependencies (read-dependencies compiler options entry work))
                  (graph (car dependencies))
                  (availability (cdr dependencies)))
-            (if (pair? availability)
-                (display "note: skipping module precompile due to cond-expand library checks\n"
+            (if (has-inline-availability? availability)
+                (display "note: skipping module precompile due to inline cond-expand library checks\n"
                          (current-error-port))
                 (compile-module-graph compiler options graph availability interfaces))))))))

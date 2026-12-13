@@ -70,7 +70,8 @@ See [Getting Started](guide/getting-started.md) and [Packages and Native Package
 ## Build And Install (From Source)
 
 ```bash
-./tools/build_toolchain.sh               # build/bin/nplc, build/bin/npli, build/bin/npl
+./tools/build_toolchain.sh               # build/bin/nplc, build/bin/npli
+cmake --build build --target npl         # build/bin/npl
 cmake --install build --prefix PREFIX    # install
 ```
 

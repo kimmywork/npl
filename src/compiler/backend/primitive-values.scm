@@ -40,7 +40,8 @@
       (string-append "p:" name)
       (primitive-wrapper-symbol name)
       (primitive-closure-arity (primitive-row name))
-      name)))
+      name
+      #t)))
 
 ; Operand temporaries for argv[0..count-1] as core symbol references.
 (define (primitive-wrapper-operands index count env)

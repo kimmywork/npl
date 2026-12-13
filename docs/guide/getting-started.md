@@ -19,7 +19,7 @@ curl -fsSL https://raw.githubusercontent.com/kimmywork/npl/master/docs/install.s
 The installer places `nplup` in `$NPL_HOME/bin/nplup` (default `$HOME/.npl`), builds the active toolchain from the verified bootstrap seed, runs a smoke test, and prints the `PATH` line to add to your shell profile:
 
 ```sh
-export PATH="$HOME/.npl/dist/current/bin:$HOME/.npl/bin:$PATH"
+export PATH="${NPL_HOME:-$HOME/.npl}/dist/current/bin:${NPL_HOME:-$HOME/.npl}/bin:$PATH"
 ```
 
 Verify the installation:
@@ -81,7 +81,7 @@ npl build hello-app                  # Compile to build/hello-app
 npl build hello-app -o bin/hello     # Compile to a custom output path
 npl --precompile build hello-app     # Reuse cached .nplm/.o library modules
 npl --prune build hello-app          # Prune unreachable procedures and strip debug info
-npl test                             # Run all declared tests under npli
+npl test                             # Run tests declared under (tests ...) in package.meta
 npl repl                             # Start npli with the project's libraries mapped
 ```
 

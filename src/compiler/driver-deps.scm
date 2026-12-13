@@ -62,8 +62,8 @@
                 (npl_hash_table_ref files key ())))))
     (cell-set! LIBRARY-AVAILABILITY-HOOK
       (lambda (key available)
-        (if (string-member? key inline-keys)
-            (set! availability (cons (cons key available) availability)))))
+        (let ((kind (if (string-member? key inline-keys) 'inline 'external)))
+          (set! availability (cons (cons kind (cons key available)) availability)))))
     (cell-set! LIBRARY-LOAD-HOOK
       (lambda (key imports)
         (if (not (string-member? key inline-keys))

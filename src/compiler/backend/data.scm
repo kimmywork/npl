@@ -128,17 +128,18 @@
 ; One static BOX_CLOSURE (tag 4, NPL_FLAG_LITERAL 1) per top-level function
 ; or primitive value so value references allocate zero heap closures and
 ; preserve R7RS eq?/eqv? procedure identity.
-(define (intern-static-closure key fn-symbol arity display-name)
+(define (intern-static-closure key fn-symbol arity display-name primitive?)
   (let ((existing (npl_hash_table_ref (cell-get STATIC-CLOSURES) key "")))
     (if (> (string-length existing) 0)
         existing
         (begin
           (cell-set! DATAN (+ 1 (cell-get DATAN)))
           (let ((lab (string-append "$cl_" (number->string (cell-get DATAN))))
-                (name-lab (intern-sym display-name)))
+                (name-lab (intern-sym display-name))
+                (flags (if primitive? "385" "129")))
             (npl_hash_table_set (cell-get STATIC-CLOSURES) key lab)
             (data-line
-              (string-append lab " = align 8 { w 4, w 129, l $" fn-symbol
+              (string-append lab " = align 8 { w 4, w " flags ", l $" fn-symbol
                              ", l 2, l " (number->string arity)
                              ", l 0, l 0, l " (label-constant name-lab) " }"))
             (record-sym-patch! lab 48 name-lab)

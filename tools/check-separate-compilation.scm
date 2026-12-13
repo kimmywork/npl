@@ -107,10 +107,21 @@
       "             (check-ht eq?)\n"
       "             (check-ht equal?)))\n"
       "(newline)\n"))
+  (write-text (tmp "shadow-eq.scm")
+    (string-append
+      "(import (scheme base) (scheme write) (npl hashtable))\n"
+      "(let ()\n"
+      "  (define (eq? a b) #t)\n"
+      "  (let ((ht (make-hash-table eq? (lambda (_) 0))))\n"
+      "    (hash-table-set! ht 'a 42)\n"
+      "    (write (hash-table-ref ht 'b))\n"
+      "    (newline)))\n"))
   (build "-c" "-I" (tmp "iface") "--nplm-out" (tmp "iface/symid/lib.nplm")
          "-o" (tmp "symid-lib.o") (tmp "symid-lib.sld"))
   (build "-I" (tmp "iface") (tmp "symid-main.scm") (tmp "symid-lib.o")
          "-o" (tmp "symid-app"))
-  (check-output (list (tmp "symid-app")) "((#t #t #t) #t #t #t 42 42)\n"))
+  (check-output (list (tmp "symid-app")) "((#t #t #t) #t #t #t 42 42)\n")
+  (build "-I" (tmp "iface") (tmp "shadow-eq.scm") "-o" (tmp "shadow-eq-app"))
+  (check-output (list (tmp "shadow-eq-app")) "42\n"))
 (dynamic-wind (lambda () #f) (lambda () (diamond) (macro-helper) (packages) (symbol-identity) (display "p13 PASS\n"))
               (lambda () (delete-directory* work)))

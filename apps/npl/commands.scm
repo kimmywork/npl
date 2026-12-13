@@ -2,13 +2,23 @@
   (let ((candidate (or manifest (manifest-find path))))
     (and candidate (or manifest (schema-three? candidate)) (resolve-project candidate mode))))
 
+(define (with-sdk-stdlib thunk)
+  (if (environment "NPL_STDLIB_ROOT" #f)
+      (thunk)
+      (let ((stdlib (sdk-path "share/npl/lib")))
+        (if (fs-exists? (path-join stdlib "scheme/base.sld"))
+            (with-variable "NPL_STDLIB_ROOT" stdlib thunk)
+            (thunk)))))
+
 (define (in-project project thunk)
-  (if project
-      (let ((native-dirs (ensure-project-native! project)))
-        (with-project-map project
-          (lambda ()
-            (with-native-paths native-dirs thunk))))
-      (thunk)))
+  (with-sdk-stdlib
+    (lambda ()
+      (if project
+          (let ((native-dirs (ensure-project-native! project)))
+            (with-project-map project
+              (lambda ()
+                (with-native-paths native-dirs thunk))))
+          (thunk)))))
 
 (define (tool-source name project)
   (if (and name (fs-file? name)) (absolute name)
