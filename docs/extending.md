@@ -1,18 +1,44 @@
 # Extending NPL
 
-The four ways to extend the language and its libraries, in increasing order
-of cost. "Relay needed" means `tools/update_current_ssa.sh` (see
-[testing](testing.md#the-seed-and-relay)).
+The five ways to extend NPL, in increasing order of cost. "Relay needed" means
+regenerating the canonical compiler seed with `tools/update_current_ssa.sh`
+(see [testing](testing.md#the-seed-and-relay)).
 
 | You want to add | Touch | Relay |
 |---|---|---|
-| a library (most SRFIs, helpers) | `lib/` | no |
-| a C primitive used by a library | `lib/` + a C file | no |
-| a binding to an existing C library | program source + C | no |
+| a standalone library, app, or external native package | your own repo (`package.meta` schema 3) | no |
+| a standard library (most SRFIs, helpers) | `lib/` | no |
+| a C primitive used by an in-tree library | `lib/` + a C file | no |
+| a binding to an existing C library | program/package source + C | no |
 | derived syntax available without imports | `src/compiler/frontend/` | yes |
 | a runtime primitive needed by the compiler or `(scheme base)` | `runtime/` + `primitive-table.scm` | yes |
 
-## 1. A library
+## 0. A standalone package (recommended for new libraries & apps)
+
+Most new libraries, tools, and even large native frameworks (such as GPU UI or
+database bindings) do **not** need to live inside the `npl` repository or
+modify the compiler/runtime.
+
+Create a standalone schema-3 package with `npl init --lib my-pkg` (or write a
+schema-3 `package.meta` directly), declare its libraries, tools, tests, and
+dependencies, and distribute it as a Git repository:
+
+```scheme
+(package
+  (schema-version 3)
+  (name my-pkg)
+  (version "0.1.0")
+  (libraries ((my-pkg core) "lib/my-pkg/core.sld"))
+  (tests "tests/core.scm"))
+```
+
+If the package needs C/C++/Objective-C/Rust code, build a shared library
+against `<NPL_PREFIX>/include/npl/npl.h` and load it with `(npl native)`
+(`load-native-library` / `native-procedure`). See
+[Packages and Native Packages](native-packages.md) and
+[Getting Started](guide/getting-started.md).
+
+## 1. An in-tree library
 
 A library is one file, `lib/<prefix>/<name>.sld`, containing exactly one
 `define-library` whose name matches the path:
@@ -27,12 +53,13 @@ A library is one file, `lib/<prefix>/<name>.sld`, containing exactly one
 
 Rules:
 
-- **Prefix chooses the search root.** `(scheme …)`, `(npl …)`, and `(srfi …)`
-  resolve against the standard library root (`--stdlib-root`,
-  `NPL_STDLIB_ROOT`, or the install layout); every other name resolves
-  relative to the importing program's directory
-  (`library-installed-key?`, `library-path-for-key` in
-  `src/compiler/frontend/library.scm`).
+- **Resolution order.** Both `nplc` and `npli` check `NPL_PROJECT_MAP` first
+  (populated automatically by the `npl` CLI from `package.meta` /
+  `package.lock`). Otherwise, `(scheme …)`, `(npl …)`, and `(srfi …)` resolve
+  against the standard library root (`--stdlib-root`, `NPL_STDLIB_ROOT`, or
+  the install layout); every other name resolves relative to the importing
+  program's directory (`library-installed-key?`, `library-path-for-key` in
+  `src/compiler/frontend/library-paths.scm` and `library.scm`).
 - **Exactly one `define-library` per file**, and its name must equal the path
   key (parts joined by `/`): the loader rejects zero or two forms and a
   mismatched name.
@@ -72,7 +99,7 @@ Use the library graph, not directory labels, to keep dependencies acyclic:
 | L0 runtime | `(npl internal primitive)` | nothing |
 | L1 core | `(npl internal frontend)`, `(npl internal repl-io)` | L0 |
 | L2 standard | `(scheme *)` and `(scheme internal *)` | L0, L1, lower `(scheme *)` |
-| L3 extensions | `(npl list)`, `(npl string)`, `(npl string cursor)`, `(npl string immutable)`, `(npl vector)`, `(npl hashtable)`, `(npl comparator)`, `(npl sort)`, `(npl data ...)`, `(npl time)`, `(npl unix)`, `(npl ffi)`, `(npl native)`, `(npl platform)`, `(npl lambda)`, `(npl keyword)`, `(npl format)`, `(npl infix)`, `(npl match)`, `(npl record)`, `(npl process)`, `(npl test)` | L0-L2, lower L3 |
+| L3 extensions | `(npl list)`, `(npl string)`, `(npl string cursor)`, `(npl string immutable)`, `(npl vector)`, `(npl hashtable)`, `(npl comparator)`, `(npl sort)`, `(npl data ...)`, `(npl time)`, `(npl unix)`, `(npl fs)`, `(npl net)`, `(npl tls)`, `(npl ffi)`, `(npl native)`, `(npl platform)`, `(npl lambda)`, `(npl keyword)`, `(npl format)`, `(npl infix)`, `(npl match)`, `(npl record)`, `(npl process)`, `(npl test)` | L0-L2, lower L3 |
 | L4 SRFI aliases | `(srfi *)` | L3 only |
 
 - `(npl internal *)` must not import `(scheme *)`. `(npl internal primitive)`,
@@ -99,7 +126,7 @@ Use the library graph, not directory labels, to keep dependencies acyclic:
 Cover the behavior with a fixture or a compiler suite ([testing](testing.md)).
 A library change needs no relay.
 
-## 2. A C primitive (a new runtime function for a library)
+## 2. A C primitive (a new runtime function for an in-tree library)
 
 ```scheme
 (define-c-primitive (string-trim-left (s string) (chars string)) string)
@@ -132,7 +159,7 @@ records, or hash tables. Those rows are exported by `(npl internal primitive)`,
 participate in control conversion (every row is synchronous), and changing
 them changes the seed, so they need a relay. Everything else — anything a
 user program or an ordinary library can declare — belongs in
-`define-c-primitive`.
+`define-c-primitive` or a standalone `(npl native)` package.
 
 ## 3. A binding to an existing C library
 

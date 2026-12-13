@@ -1,7 +1,8 @@
 # NPL documentation
 
 NPL is a self-hosting R7RS-small Scheme implementation with a native
-compiler (`nplc`, through QBE) and an evaluator and REPL (`npli`).
+compiler (`nplc`, through QBE), an evaluator and REPL (`npli`), a project
+and package CLI (`npl`), and a toolchain manager (`nplup`).
 Status: 0.1.1.
 
 This site mirrors the guides in the repository's `docs/` directory. For the
@@ -10,13 +11,14 @@ project overview, quick start, platform support, and license, see the
 
 ## Guides
 
+- [Getting Started (`nplup` & `npl`)](guide/getting-started.md)
 - [An NPL Primer](guide/npl-primer.md)
-- [Toolchain and install layout](toolchain.md)
-- [Verification and the gate](testing.md)
-- [R7RS-small conformance](r7rs-conformance.md)
+- [Toolchain, `npl`, `nplup`, and install layout](toolchain.md)
+- [Packages and native packages (`package.meta` schema 3)](native-packages.md)
 - [Extending NPL](extending.md)
 - [C functions and FFI](ffi.md)
-- [Packages and native packages](native-packages.md)
+- [Verification and the gate](testing.md)
+- [R7RS-small conformance](r7rs-conformance.md)
 - [Time and SRFI 19](time.md)
 - [POSIX and SRFI 170](posix.md)
 - [Threads: SRFI 18 and virtual threads](thread.md)
