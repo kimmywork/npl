@@ -3,18 +3,28 @@
     (and candidate (or manifest (schema-three? candidate)) (resolve-project candidate mode))))
 
 (define (in-project project thunk)
-  (if project (with-project-map project thunk) (thunk)))
+  (if project
+      (let ((native-dirs (ensure-project-native! project)))
+        (with-project-map project
+          (lambda ()
+            (with-native-paths native-dirs thunk))))
+      (thunk)))
 
 (define (tool-source name project)
   (if (and name (fs-file? name)) (absolute name)
-      (let* ((tools (if project (package-tools (car project)) '()))
+      (let* ((tools (if project (package-tools (project-root project)) '()))
              (entry (if name (assoc name tools) (and (= (length tools) 1) (car tools)))))
         (if entry (cdr entry) (error "specify a source file or declared tool" name)))))
 
-(define (compile-tool source output prune? cache?)
+(define (compiler-options project prune?)
+  (let ((native-mode (or (environment "NPL_NATIVE_LINK" #f)
+                         (if (project-has-native? project) "shared" "static"))))
+    (append (list "--native" native-mode)
+            (if prune? '("--prune" "--strip-debug") '()))))
+
+(define (compile-tool project source output prune? cache?)
   (let ((compiler (sdk-tool "nplc"))
-        (options (append (list "--native" (environment "NPL_NATIVE_LINK" "static"))
-                         (if prune? '("--prune" "--strip-debug") '()))))
+        (options (compiler-options project prune?)))
     (when (or (string=? source output)
               (and (fs-exists? output)
                    (let ((resolved (guard (problem (else #f))
@@ -58,34 +68,61 @@
       (error "schema-3 package.meta not found"))
     0))
 
+(define (build-library-project project prune? cache?)
+  (when cache?
+    (let ((compiler (sdk-tool "nplc"))
+          (options (compiler-options project prune?))
+          (libraries (package-libraries (project-root project))))
+      (build-libraries-cache compiler options libraries)))
+  0)
+
 (define (run-application command args manifest mode prune? cache?)
-  (let* ((build-output-first? (and (string=? command "build")
+  (let* ((lib-only? (and (string=? command "build")
+                         (pair? args)
+                         (string=? (car args) "--lib")))
+         (build-output-first? (and (string=? command "build")
                                    (pair? args)
                                    (string=? (car args) "-o")))
-         (name (and (pair? args) (not build-output-first?) (car args)))
+         (name (and (pair? args) (not lib-only?) (not build-output-first?) (car args)))
          (from (if (and name (fs-file? name)) (path-dirname (absolute name)) (fs-current-directory)))
          (project (project-at from manifest mode))
-         (source (tool-source name project))
-         (rest (if name (cdr args) (if build-output-first? args '()))))
-    (in-project project
-      (lambda ()
-        (if (string=? command "build")
-            (let ((output (cond ((null? rest) (absolute (path-join "build" (path-basename (path-replace-extension source "")))))
-                                ((and (= (length rest) 2) (string=? (car rest) "-o")) (absolute (cadr rest)))
-                                (else (error "usage: npl build [SOURCE|TOOL] [-o OUTPUT]")))))
-              (compile-tool source output prune? cache?)
-              0)
-            (with-work
-              (lambda (dir)
-                (let ((output (path-join dir "program")))
-                  (compile-tool source output prune? cache?)
-                  (run-process (cons output rest) #f)))))))))
+         (tools (if project (package-tools (project-root project)) '()))
+         (libraries (if project (package-libraries (project-root project)) '()))
+         (library-build? (and (string=? command "build")
+                              (or lib-only?
+                                  (and (null? args)
+                                       project
+                                       (not (= (length tools) 1))
+                                       (or (pair? libraries) (project-has-native? project)))))))
+    (if library-build?
+        (begin
+          (unless project (error "schema-3 package.meta not found"))
+          (when (and lib-only? (pair? (cdr args)))
+            (error "usage: npl build --lib"))
+          (in-project project
+            (lambda ()
+              (build-library-project project prune? cache?))))
+        (let* ((source (tool-source name project))
+               (rest (if name (cdr args) (if build-output-first? args '()))))
+          (in-project project
+            (lambda ()
+              (if (string=? command "build")
+                  (let ((output (cond ((null? rest) (absolute (path-join "build" (path-basename (path-replace-extension source "")))))
+                                      ((and (= (length rest) 2) (string=? (car rest) "-o")) (absolute (cadr rest)))
+                                      (else (error "usage: npl build [--lib | SOURCE | TOOL] [-o OUTPUT]")))))
+                    (compile-tool project source output prune? cache?)
+                    0)
+                  (with-work
+                    (lambda (dir)
+                      (let ((output (path-join dir "program")))
+                        (compile-tool project source output prune? cache?)
+                        (run-process (cons output rest) #f)))))))))))
 
 (define (dispatch command args manifest mode prune? cache?)
   (cond
     ((string=? command "--version") (display "npl ") (display NPL-VERSION) (newline) 0)
     ((member command '("help" "--help" "-h"))
-     (display "usage: npl [--manifest PATH] [--locked|--offline] [--prune] [--precompile] COMMAND\ncommands: init, build, run, repl, test, pkg\n") 0)
+     (display "usage: npl [--manifest PATH] [--locked|--offline] [--prune] [--precompile|--no-precompile] COMMAND\ncommands: init, build, run, repl, test, pkg\n") 0)
     ((string=? command "init") (init-project args))
     ((string=? command "pkg") (package-command args manifest mode))
     ((member command '("build" "run")) (run-application command args manifest mode prune? cache?))
@@ -95,10 +132,11 @@
     ((string=? command "test")
      (unless (null? args) (error "test takes no arguments"))
      (let ((project (project-at (fs-current-directory) manifest mode)))
-       (unless (and project (pair? (package-tests (car project)))) (error "project declares no tests"))
+       (unless (and project (pair? (package-tests (project-root project)))) (error "project declares no tests"))
        (in-project project
          (lambda ()
-           (for-each (lambda (path) (checked (list (sdk-tool "npli") path) #f)) (package-tests (car project)))))
+           (for-each (lambda (path) (checked (list (sdk-tool "npli") path) #f))
+                     (package-tests (project-root project)))))
        0))
     (else (error "unknown npl command" command))))
 
@@ -113,4 +151,5 @@
       ((string=? (car remaining) "--offline") (loop (cdr remaining) manifest 'offline prune? cache?))
       ((string=? (car remaining) "--prune") (loop (cdr remaining) manifest mode #t cache?))
       ((string=? (car remaining) "--precompile") (loop (cdr remaining) manifest mode prune? #t))
+      ((string=? (car remaining) "--no-precompile") (loop (cdr remaining) manifest mode prune? #f))
       (else (dispatch (car remaining) (cdr remaining) manifest mode prune? cache?)))))

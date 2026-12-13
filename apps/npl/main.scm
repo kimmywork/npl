@@ -5,7 +5,7 @@
         (only (npl string) string-contains string-join string-prefix? string-suffix? string-trim-both)
         (only (npl unix) delete-environment-variable! set-environment-variable!))
 
-(include "../../src/compiler/common/version.scm" "io.scm" "manifest.scm" "resolve.scm" "cache.scm" "commands.scm")
+(include "../../src/compiler/common/version.scm" "io.scm" "manifest.scm" "resolve.scm" "native.scm" "cache.scm" "commands.scm")
 
 (define (report condition)
   (let ((port (current-error-port)))
