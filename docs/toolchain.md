@@ -13,12 +13,13 @@ The repository stores compiler source and the digests of the released QBE SSA (`
 
 ## `nplup` (Toolchain Manager)
 
-`nplup` is a self-contained CMake script (`tools/nplup`) installed via `docs/install.sh` into `$NPL_HOME/bin/nplup` (default `NPL_HOME=$HOME/.npl`).
+`nplup` is a self-contained CMake script (`tools/nplup`) installed via `https://npl.kimmy.fun/install.sh` (`docs/install.sh`) into `$NPL_HOME/bin/nplup` (default `NPL_HOME=$HOME/.npl`).
 
 ```bash
 nplup init                      # Install and activate master, updating $NPL_HOME/bin/nplup
 nplup doctor                    # Verify C compiler, cmake, git, curl, ninja
 nplup install <selector>        # Build, smoke-test, and install a toolchain under $NPL_HOME/dist/
+nplup dev [PATH]                # Build, smoke-test, and activate a local NPL repo checkout (default: $PWD)
 nplup use <selector>            # Switch $NPL_HOME/dist/current to an installed toolchain
 nplup update                    # Rebuild and activate latest master
 nplup list                      # List installed toolchains
@@ -27,7 +28,9 @@ nplup uninstall <selector>      # Remove an installed toolchain
 nplup self-test                 # Verify selector parsing logic
 ```
 
-Selectors: `master` (alias for `branch/master`), `branch/<name>`, or `tag/<name>`.
+Selectors: `master` (alias for `branch/master`), `branch/<name>`, `tag/<name>`, and `dev` (for `use` and `uninstall` after running `nplup dev`).
+
+`nplup dev [PATH]` lets you test local, unpushed changes to `npl`, `nplc`, `npli`, the runtime, and standard libraries through the exact same installed layout that `nplup` produces. It maintains an incremental Ninja build directory at `$NPL_HOME/dist/.nplup-dev-build`, installs and smoke-tests into `$NPL_HOME/dist/dev-local`, and switches both `dev` and `current` to it. If `<PATH>/build/bootstrap/current.ssa` exists and its SHA-256 matches `current=` in `<PATH>/bootstrap/seed.lock`, `nplup dev` reuses it automatically without downloading a seed.
 
 Environment variables recognized by `nplup`:
 
@@ -43,12 +46,12 @@ Environment variables recognized by `nplup`:
 
 ## `npl` (Project & Package CLI)
 
-`npl` manages schema-3 packages (`package.meta` / `package.lock`), resolves dependencies, generates `NPL_PROJECT_MAP`, and delegates compilation and testing to `nplc` and `npli`.
+`npl` manages schema-3 packages (`package.meta` / `package.lock`), resolves dependencies, builds external native packages, generates `NPL_PROJECT_MAP`, and delegates compilation and testing to `nplc` and `npli`.
 
 ```bash
 npl init [--bin|--lib] [DIR]                    # Scaffold a schema-3 package
 npl pkg resolve|fetch|check|update              # Manage package.lock and Git store
-npl build [SOURCE|TOOL] [-o OUTPUT]             # Compile a tool or source file with nplc
+npl build [--lib | SOURCE | TOOL] [-o OUTPUT]   # Build libraries or compile a tool/source with nplc
 npl run [SOURCE|TOOL] [ARG ...]                 # Compile to a temp dir and execute
 npl test                                        # Run all declared tests with npli
 npl repl [NPLI_ARGS ...]                        # Launch npli with project libraries mapped
@@ -63,7 +66,12 @@ Global flags (placed before the subcommand):
 - `--prune` — pass `--prune --strip-debug` to `nplc`
 - `--precompile` / `--no-precompile` — compile each library into cached `.nplm` / `.o` artifacts and link incrementally (enabled by default; pass `--no-precompile` to disable module caching for tool builds)
 
-See [Getting Started](guide/getting-started.md) and [Packages and Native Packages](native-packages.md) for manifest and lockfile details.
+Automatic native builds and library builds:
+
+- If the root package or any dependency contains a `CMakeLists.txt`, `npl build`, `npl run`, `npl test`, and `npl repl` automatically configure and build it (with Ninja when available) into `$NPL_HOME/cache/native/`, prepend native output directories to `NPL_NATIVE_PATH`, and default to `--native=shared` when linking executables.
+- Running `npl build --lib` (or bare `npl build` in a library-only package with no `tools`) builds native packages and precompiles all declared Scheme libraries into the module cache.
+
+See [Getting Started](guide/getting-started.md) and [Packages and Native Packages](native-packages.md) for manifest, lockfile, and native package details.
 
 ---
 
@@ -92,16 +100,25 @@ PREFIX/include/npl/npl.h         runtime ABI for C functions (docs/ffi.md)
 
 `nplc` resolves each tool and library at run time: an explicit option first, then an environment variable, then this layout relative to its own executable. Nothing host-specific is compiled into the canonical SSA; emitting from a different working directory or from an installed `nplc` gives byte-identical output.
 
+Standalone compiled binaries that use `(scheme eval)` or `(scheme load)` also auto-discover the NPL standard library at run time in this order:
+
+1. `NPL_STDLIB_ROOT`
+2. `<exe-dir>/../share/npl/lib` and `<exe-dir>/../../lib` (installed prefix or in-tree `build/bin/`)
+3. `${NPL_HOME:-$HOME/.npl}/dist/current/share/npl/lib` (active `nplup` toolchain)
+4. `../share/npl/lib` relative to `nplc` on `PATH`
+5. `/opt/homebrew/share/npl/lib` and `/usr/local/share/npl/lib`
+6. `./lib` (working-directory fallback)
+
 | Setting | Option | Environment | Fallback |
 |---|---|---|---|
-| standard library | `--stdlib-root DIR` | `NPL_STDLIB_ROOT` | layout, then `lib/` |
+| standard library | `--stdlib-root DIR` | `NPL_STDLIB_ROOT` | layout, active `nplup`, `PATH` `nplc`, `lib/` |
 | project library map | (set by `npl`) | `NPL_PROJECT_MAP` | none |
 | `.nplm` interface path | `-I DIR` | `NPL_IFACE_PATH` | none |
 | QBE | `--qbe PATH` | `NPL_QBE` | layout, then `qbe` on `PATH` |
 | C compiler/linker | `--cc PATH` | `NPL_CC`, then `CC` | `cc` on `PATH` |
 | runtime archive | `--runtime PATH` | `NPL_RUNTIME` | layout, else error |
 | shared runtime | `--runtime PATH` sibling | `NPL_RUNTIME_SHARED` | layout, else error |
-| native link mode | `--native=static\|shared` | `NPL_NATIVE_LINK` | `static` |
+| native link mode | `--native=static\|shared` | `NPL_NATIVE_LINK` | `static` (`shared` in `npl` when native packages are present) |
 | external native search | (runtime `(npl native)`) | `NPL_NATIVE_PATH` | layout, then `./lib/npl/native` |
 
 ---

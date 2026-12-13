@@ -32,9 +32,11 @@ dependencies, and distribute it as a Git repository:
   (tests "tests/core.scm"))
 ```
 
-If the package needs C/C++/Objective-C/Rust code, build a shared library
-against `<NPL_PREFIX>/include/npl/npl.h` and load it with `(npl native)`
-(`load-native-library` / `native-procedure`). See
+If the package needs C/C++/Objective-C/Rust code, add a `CMakeLists.txt` at
+the package root that builds a shared library against
+`<NPL_PREFIX>/include/npl/npl.h` and load it with `(npl native)`
+(`load-native-library` / `native-procedure`); `npl` automatically runs the
+CMake/Ninja build and wires `NPL_NATIVE_PATH` and `--native=shared`. See
 [Packages and Native Packages](native-packages.md) and
 [Getting Started](guide/getting-started.md).
 
