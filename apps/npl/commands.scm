@@ -78,12 +78,11 @@
       (error "schema-3 package.meta not found"))
     0))
 
-(define (build-library-project project prune? cache?)
-  (when cache?
-    (let ((compiler (sdk-tool "nplc"))
-          (options (compiler-options project prune?))
-          (libraries (package-libraries (project-root project))))
-      (build-libraries-cache compiler options libraries)))
+(define (build-library-project project prune?)
+  (let ((compiler (sdk-tool "nplc"))
+        (options (compiler-options project prune?))
+        (libraries (package-libraries (project-root project))))
+    (build-libraries-cache compiler options libraries))
   0)
 
 (define (run-application command args manifest mode prune? cache?)
@@ -109,9 +108,11 @@
           (unless project (error "schema-3 package.meta not found"))
           (when (and lib-only? (pair? (cdr args)))
             (error "usage: npl build --lib"))
+          (unless cache?
+            (error "library builds require precompilation (omit --no-precompile)"))
           (in-project project
             (lambda ()
-              (build-library-project project prune? cache?))))
+              (build-library-project project prune?))))
         (let* ((source (tool-source name project))
                (rest (if name (cdr args) (if build-output-first? args '()))))
           (in-project project

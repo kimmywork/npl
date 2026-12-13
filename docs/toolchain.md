@@ -61,7 +61,7 @@ Global flags (placed before the subcommand):
 - `--locked` — require `package.lock` to match `package.meta` without re-resolving
 - `--offline` — forbid network access; use only cached checkouts in `$NPL_HOME/store/git/`
 - `--prune` — pass `--prune --strip-debug` to `nplc`
-- `--precompile` — compile each library into cached `.nplm` / `.o` artifacts and link incrementally
+- `--precompile` / `--no-precompile` — compile each library into cached `.nplm` / `.o` artifacts and link incrementally (enabled by default; pass `--no-precompile` to disable module caching for tool builds)
 
 See [Getting Started](guide/getting-started.md) and [Packages and Native Packages](native-packages.md) for manifest and lockfile details.
 

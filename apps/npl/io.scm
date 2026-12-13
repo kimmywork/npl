@@ -96,8 +96,8 @@
   (unless *sha256-cmd*
     (set! *sha256-cmd*
           (cond
-            ((program-available? "sha256sum") '("sha256sum"))
-            ((program-available? "shasum") '("shasum" "-a" "256"))
+            ((program-available? "sha256sum") '("sha256sum" "--"))
+            ((program-available? "shasum") '("shasum" "-a" "256" "--"))
             (else '("cmake" "-E" "sha256sum")))))
   *sha256-cmd*)
 
@@ -111,11 +111,11 @@
         (let ((line (string-trim-both (car lines))))
           (if (string=? line "")
               (loop (cdr lines) acc)
-              (let ((hex (if (and (> (string-length line) 0)
-                                  (char=? (string-ref line 0) #\\))
-                             (substring line 1 65)
-                             (substring line 0 64))))
-                (loop (cdr lines) (cons hex acc))))))))
+              (let* ((start (if (char=? (string-ref line 0) #\\) 1 0))
+                     (end (+ start 64)))
+                (when (< (string-length line) end)
+                  (error "malformed sha256 output line" line))
+                (loop (cdr lines) (cons (substring line start end) acc))))))))
 
 (define (sha256-many paths)
   (if (null? paths)

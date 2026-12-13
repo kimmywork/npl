@@ -77,9 +77,9 @@ From any directory inside a package (the `npl` CLI walks upward to find `package
 ```sh
 npl run                              # Compile and run the sole declared tool
 npl run hello-app arg1 arg2          # Run a named tool with arguments
-npl build hello-app                  # Compile to build/hello-app
+npl build hello-app                  # Compile to build/hello-app (uses module cache by default)
 npl build hello-app -o bin/hello     # Compile to a custom output path
-npl --precompile build hello-app     # Reuse cached .nplm/.o library modules
+npl --no-precompile build hello-app  # Compile without reusing cached .nplm/.o library modules
 npl --prune build hello-app          # Prune unreachable procedures and strip debug info
 npl test                             # Run tests declared under (tests ...) in package.meta
 npl repl                             # Start npli with the project's libraries mapped
@@ -117,7 +117,7 @@ Commit `package.lock` to version control. In CI or reproducible builds, pass `--
 
 ```sh
 npl --locked test
-npl --locked --precompile build hello-app
+npl --locked build hello-app
 npl --offline run hello-app
 ```
 

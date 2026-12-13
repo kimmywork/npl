@@ -82,7 +82,7 @@
   (write-text (tmp "symid-lib.sld")
     (string-append
       "(define-library (symid lib)\n"
-      "  (export check-sym check-list check-vec check-kw check-ht)\n"
+      "  (export check-sym check-list check-vec check-kw check-ht check-ht-general)\n"
       "  (import (scheme base) (npl hashtable))\n"
       "  (begin\n"
       "    (define (check-sym s)\n"
@@ -96,7 +96,11 @@
       "    (define (check-ht pred)\n"
       "      (let ((ht (make-hash-table pred)))\n"
       "        (hash-table-set! ht 'on-click 42)\n"
-      "        (hash-table-ref ht 'on-click)))))\n"))
+      "        (hash-table-ref ht 'on-click)))\n"
+      "    (define (check-ht-general pred hash-fn)\n"
+      "      (let ((ht (make-hash-table pred hash-fn)))\n"
+      "        (hash-table-set! ht 'a 42)\n"
+      "        (hash-table-ref ht 'b)))))\n"))
   (write-text (tmp "symid-main.scm")
     (string-append
       "(import (scheme base) (scheme write) (symid lib))\n"
@@ -109,19 +113,16 @@
       "(newline)\n"))
   (write-text (tmp "shadow-eq.scm")
     (string-append
-      "(import (scheme base) (scheme write) (npl hashtable))\n"
-      "(let ()\n"
-      "  (define (eq? a b) #t)\n"
-      "  (let ((ht (make-hash-table eq? (lambda (_) 0))))\n"
-      "    (hash-table-set! ht 'a 42)\n"
-      "    (write (hash-table-ref ht 'b))\n"
-      "    (newline)))\n"))
+      "(import (except (scheme base) eq?) (scheme write) (symid lib))\n"
+      "(define (eq? a b) #t)\n"
+      "(write (check-ht-general eq? (lambda (_) 0)))\n"
+      "(newline)\n"))
   (build "-c" "-I" (tmp "iface") "--nplm-out" (tmp "iface/symid/lib.nplm")
          "-o" (tmp "symid-lib.o") (tmp "symid-lib.sld"))
   (build "-I" (tmp "iface") (tmp "symid-main.scm") (tmp "symid-lib.o")
          "-o" (tmp "symid-app"))
   (check-output (list (tmp "symid-app")) "((#t #t #t) #t #t #t 42 42)\n")
-  (build "-I" (tmp "iface") (tmp "shadow-eq.scm") "-o" (tmp "shadow-eq-app"))
+  (build "-I" (tmp "iface") (tmp "shadow-eq.scm") (tmp "symid-lib.o") "-o" (tmp "shadow-eq-app"))
   (check-output (list (tmp "shadow-eq-app")) "42\n"))
 (dynamic-wind (lambda () #f) (lambda () (diamond) (macro-helper) (packages) (symbol-identity) (display "p13 PASS\n"))
               (lambda () (delete-directory* work)))

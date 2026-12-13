@@ -7,9 +7,12 @@
 (define (package-in-store? pkg)
   (string-prefix? (path-join (npl-home) "store" "") (package-root pkg)))
 
-(define (package-native-cache-dir pkg)
+(define (native-generator)
+  (if (program-available? "ninja") "ninja" "default"))
+
+(define (package-native-cache-dir pkg generator)
   (let* ((root (package-root pkg))
-         (tag (substring (hash-datum (list 'native-v1 root (sdk-root))) 0 16)))
+         (tag (substring (hash-datum (list 'native-v2 root (sdk-root) generator)) 0 16)))
     (path-join (npl-home) "cache" "native"
                (string-append (package-name pkg) "-" tag))))
 
@@ -17,7 +20,7 @@
   (cond
     ((package-cmake? pkg)
      (if (package-in-store? pkg)
-         (path-join (package-native-cache-dir pkg) "native")
+         (path-join (package-native-cache-dir pkg (native-generator)) "native")
          (path-join (package-root pkg) "lib" "npl" "native")))
     ((fs-directory? (path-join (package-root pkg) "lib" "npl" "native"))
      (path-join (package-root pkg) "lib" "npl" "native"))
@@ -37,11 +40,12 @@
 (define (ensure-native-package! pkg)
   (when (package-cmake? pkg)
     (let* ((src-dir (package-root pkg))
-           (cache-dir (package-native-cache-dir pkg))
+           (generator (native-generator))
+           (use-ninja? (string=? generator "ninja"))
+           (cache-dir (package-native-cache-dir pkg generator))
            (build-dir (path-join cache-dir "build"))
            (out-dir (package-native-out-dir pkg))
            (sentinel (path-join build-dir ".npl-configured"))
-           (use-ninja? (program-available? "ninja"))
            (gen-args (if use-ninja? '("-G" "Ninja") '())))
       (make-directory* build-dir)
       (make-directory* out-dir)
