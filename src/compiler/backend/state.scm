@@ -17,6 +17,7 @@
 (define KEYWORDS (cell ()))
 (define KEYWORDS-TABLE (cell (npl_make_hash_table 3 #f #f 0)))
 (define STATIC-CLOSURES (cell (npl_make_hash_table 3 #f #f 0)))
+(define STATIC-SYM-PATCHES (cell ()))
 
 (define (new-tmp)
   (cell-set! TMPN (+ 1 (cell-get TMPN)))

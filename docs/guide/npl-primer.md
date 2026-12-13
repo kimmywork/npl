@@ -58,19 +58,20 @@ about thirty lines.
 Build the toolchain from the repository root:
 
 ```sh
-./tools/build_toolchain.sh
+curl -fsSL https://npl.kimmy.fun/install.sh | bash -s
+export PATH="$HOME/.npl/bin:$HOME/.npl/dist/current/bin:$PATH"
 ```
 
 Then start the REPL:
 
 ```sh
-./build/bin/npli
+npl repl
 ```
 
 The prompt is `> `. To compile a program to a native executable:
 
 ```sh
-./build/bin/nplc hello.scm -o hello
+npl build hello.scm -o hello
 ./hello
 ```
 

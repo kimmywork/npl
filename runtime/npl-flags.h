@@ -19,5 +19,7 @@
 #define NPL_FLAG_PARAMETER_EXTENT 64
 /* Static (data-segment) immortal object: never on managed heap, skipped by write barriers. */
 #define NPL_FLAG_STATIC 128
+/* Static closure wrapping a built-in primitive (distinct from user procedures of the same name). */
+#define NPL_FLAG_PRIMITIVE 256
 
 #endif /* NPL_FLAGS_H */

@@ -28,87 +28,11 @@ claimed and how it is checked.
 
 ## Libraries
 
-Beyond R7RS-small, extension libraries use canonical `(npl ...)` names and
-keep the SRFI number as a compatibility alias. Import each library
-individually; R7RS import sets do not support grouping inside a library name.
-
-```scheme
-(import (npl list) (npl data box) (npl data range) (npl data maybe))
-;; portable aliases
-(import (srfi 1) (srfi 111) (srfi 196) (srfi 189))
-```
-
-Current extensions include `(npl hashtable)` / `(srfi 125)`,
-`(npl list)` / `(srfi 1)`, `(npl string)` / `(srfi 13)`,
-`(npl string cursor)` / `(srfi 130)`, `(npl string immutable)` / `(srfi 140)`,
-`(npl vector)` / `(srfi 133)`, `(npl data stream)` / `(srfi 41)`,
-`(npl data generator)` / `(srfi 158)`, `(npl data array)` / `(srfi 47)`,
-`(npl comparator)` / `(srfi 128)`, `(npl data set)` and `(npl data bag)` /
-`(srfi 113)`, `(npl sort)` / `(srfi 132)` and `(srfi 95)`,
-`(npl data collection)` / `(srfi 44)`, `(npl data map)` / `(srfi 146)`,
-`(npl data bitvector)` / `(srfi 178)`, `(npl time)` / `(srfi 19)`,
-`(npl unix)` / `(srfi 170)`, `(npl thread)` / `(srfi 18)`,
-`(npl lambda)` (`λ` and `fn`),
-`(npl data unifiable-box)` / `(srfi 161)`,
-`(npl data multiple-value-box)` / `(srfi 195)`, `(npl data box)` / `(srfi 111)`,
-`(npl data range)` / `(srfi 196)`, `(npl format)` / `(srfi 48)`,
-`(npl keyword)` / `(srfi 88)` and SRFI 89 syntax, `(npl infix)` / `(srfi 105)`,
-and the SRFI 189 family:
-`(npl data maybe)` and `(npl data either)` are disjoint subsets, while
-`(npl data option)` or `(srfi 189)` provides the complete surface. Canonical
-libraries re-export shared bindings rather than redefining them, so they can
-be imported together with `(scheme base)` without conflicts. Rank-1 array
-literals such as `#1A(1 2)` read as ordinary vectors. Rank-n literals such as
-`#2A((1 2) (3 4))` read as tagged flat vectors
-`#(npl-array-literal-5f8d shape data)` in both `nplc` and `npli`. The tag
-is reserved for literals: a user vector that exactly matches the
-tag/shape/data layout is treated as an array. Arrays made by `make-array`
-are opaque records and therefore are not `vector?`; use `array-ref` to
-compare their contents with a literal. SRFI 140 is the exception: it deliberately gives the R7RS string names istring-returning
-behavior, so import it with `(except (scheme base) ...)` for the names it
-redefines. SRFI 13 and SRFI 130 also overlap, as do SRFI 13 and
-`(scheme char)` for `string-upcase`/`string-downcase`; import one of the
-overlapping libraries, or select the needed names with `only`/`except`.
-SRFI 44 covers lists, vectors, and strings. Its `list-ref`, `vector-ref`,
-`string-ref`, `list-copy`, `list-set!`, `vector-set!`, `string-set!`, and
-`make-list` add SRFI 44 absence, range, and return-value behavior, so import
-`(srfi 44)` with `only`/`except`/`prefix` when it shares those names with
-`(scheme base)`.
+See [Library References](./docs/reference/README.md).
 
 ## Quick start
 
-Prerequisites: CMake 3.20+, Ninja, a C99 compiler (Apple clang, Clang, or
-GCC), and `make` (for the vendored QBE). Python 3 and Guile 3 are needed for
-parts of the test gate and benchmarks, not for the toolchain itself. QBE is
-vendored under `external/qbe-1.3`.
-
-```bash
-./tools/build_toolchain.sh          # build build/bin/nplc and build/bin/npli
-
-./build/bin/npli                    # interactive REPL
-./build/bin/nplc hello.scm -o hello # compile a program
-./hello
-./build/bin/nplc --version
-```
-
-A program is a sequence of top-level forms; imports are ordinary R7RS
-libraries:
-
-```scheme
-(import (scheme base) (scheme write))
-
-(define (fact n)
-  (if (= n 0) 1 (* n (fact (- n 1)))))
-
-(display (fact 20))
-(newline)
-```
-
-Install to a prefix with:
-
-```bash
-cmake --install build --prefix /path/to/prefix
-```
+See [Getting Started with NPL](./docs/guide/getting-started.md).
 
 The installed `nplc` and `npli` locate QBE, the runtime, and the standard
 libraries relative to themselves; see the [toolchain guide](docs/toolchain.md).

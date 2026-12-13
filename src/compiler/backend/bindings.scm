@@ -51,7 +51,7 @@
 (define (name-closure name value)
   (func-line
     (string-append "call $npl_closure_set_name(l " value ", l "
-                   (label-ref-op (intern-sym (display-name-of name))) ")"))
+                   (sym-ref-op (intern-sym (display-name-of name))) ")"))
   value)
 
 (define (binding-values binds env)

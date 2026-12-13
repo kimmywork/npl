@@ -10,10 +10,34 @@
                 (let ((home (environment "HOME" #f)))
                   (if home (path-join home ".npl") (error "set NPL_HOME or HOME"))))))
 
+(define (sdk-root)
+  (path-dirname (path-dirname (executable-path))))
+
 (define (sdk-path . parts)
-  (apply path-join (path-dirname (path-dirname (executable-path))) parts))
+  (apply path-join (sdk-root) parts))
 
 (define (sdk-tool name) (sdk-path "bin" name))
+
+(define (string-split-char text sep)
+  (let ((len (string-length text)))
+    (let loop ((i 0) (start 0) (acc '()))
+      (cond
+        ((>= i len) (reverse (cons (substring text start len) acc)))
+        ((char=? (string-ref text i) sep)
+         (loop (+ i 1) (+ i 1) (cons (substring text start i) acc)))
+        (else (loop (+ i 1) start acc))))))
+
+(define (program-available? name)
+  (let ((path-env (environment "PATH" #f)))
+    (if (not path-env)
+        #f
+        (let loop ((dirs (string-split-char path-env #\:)))
+          (cond
+            ((null? dirs) #f)
+            ((and (not (string=? (car dirs) ""))
+                  (fs-file? (path-join (car dirs) name)))
+             #t)
+            (else (loop (cdr dirs))))))))
 
 (define (checked args output)
   (let ((status (run-process args output)))
@@ -66,9 +90,50 @@
         (write-datums next (list datum))
         (fs-rename next path)))))
 
+(define *sha256-cmd* #f)
+
+(define (sha256-command)
+  (unless *sha256-cmd*
+    (set! *sha256-cmd*
+          (cond
+            ((program-available? "sha256sum") '("sha256sum" "--"))
+            ((program-available? "shasum") '("shasum" "-a" "256" "--"))
+            (else '("cmake" "-E" "sha256sum")))))
+  *sha256-cmd*)
+
+(define (parse-sha256-lines text expected)
+  (let loop ((lines (string-split-char text #\newline)) (acc '()))
+    (if (null? lines)
+        (let ((result (reverse acc)))
+          (unless (= (length result) expected)
+            (error "unexpected sha256 output count" expected (length result)))
+          result)
+        (let ((line (string-trim-both (car lines))))
+          (if (string=? line "")
+              (loop (cdr lines) acc)
+              (let* ((start (if (char=? (string-ref line 0) #\\) 1 0))
+                     (end (+ start 64)))
+                (when (< (string-length line) end)
+                  (error "malformed sha256 output line" line))
+                (loop (cdr lines) (cons (substring line start end) acc))))))))
+
+(define (sha256-many paths)
+  (if (null? paths)
+      '()
+      (let ((cmd (sha256-command)))
+        (let chunk-loop ((rest paths) (acc '()))
+          (if (null? rest)
+              acc
+              (let take-loop ((xs rest) (n 64) (batch '()))
+                (if (or (null? xs) (= n 0))
+                    (let* ((ordered (reverse batch))
+                           (out (capture (append cmd ordered)))
+                           (digests (parse-sha256-lines out (length ordered))))
+                      (chunk-loop xs (append acc digests)))
+                    (take-loop (cdr xs) (- n 1) (cons (car xs) batch)))))))))
+
 (define (sha256 path)
-  (let ((result (capture (list "cmake" "-E" "sha256sum" path))))
-    (substring result 0 64)))
+  (car (sha256-many (list path))))
 
 (define (hash-datum datum)
   (with-work

@@ -256,6 +256,7 @@
     (print-nplm-dep-inits)
     (print-static-symbols (rev (cell-get SYMS)))
     (print-static-keywords (rev (cell-get KEYWORDS)))
+    (print-static-sym-patches (rev (cell-get STATIC-SYM-PATCHES)))
     (print-module-roots-reg mod-id roots)
     (print-debug-desc-reg mod-id descs)
     (if (= (cell-get HAS-INIT) 7)

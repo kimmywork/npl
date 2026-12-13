@@ -56,6 +56,19 @@
 (define (static-text-data lab tag flags text)
   (string-append "data " (static-text-box lab tag flags text)))
 
+(define (sym-slot-label lab)
+  (string-append lab "_val"))
+
+(define (record-sym-patch! target-lab offset sym-lab)
+  (cell-set! STATIC-SYM-PATCHES
+    (cons (cons target-lab (cons offset (sym-slot-label sym-lab)))
+          (cell-get STATIC-SYM-PATCHES))))
+
+(define (sym-ref-op lab)
+  (let ((val (new-tmp)))
+    (func-line (string-append val " =l loadl " (sym-slot-label lab)))
+    val))
+
 (define (intern-sym nm)
   (let ((found (npl_hash_table_ref (cell-get SYMS-TABLE) nm "")))
     (if (> (string-length found) 0)
@@ -66,6 +79,7 @@
             (npl_hash_table_set (cell-get SYMS-TABLE) nm lab)
             (cell-set! SYMS (cons (cons nm lab) (cell-get SYMS)))
             (data-line (static-text-data lab 3 129 nm))
+            (data-line (string-append (sym-slot-label lab) " = align 8 { l " lab "+5 }"))
             lab)))))
 
 (define (intern-keyword nm)
@@ -78,6 +92,7 @@
             (npl_hash_table_set (cell-get KEYWORDS-TABLE) nm lab)
             (cell-set! KEYWORDS (cons (cons nm lab) (cell-get KEYWORDS)))
             (data-line (static-text-data lab 34 129 nm))
+            (data-line (string-append (sym-slot-label lab) " = align 8 { l " lab "+5 }"))
             lab)))))
 
 (define (fresh-string-label text)
@@ -113,19 +128,21 @@
 ; One static BOX_CLOSURE (tag 4, NPL_FLAG_LITERAL 1) per top-level function
 ; or primitive value so value references allocate zero heap closures and
 ; preserve R7RS eq?/eqv? procedure identity.
-(define (intern-static-closure key fn-symbol arity display-name)
+(define (intern-static-closure key fn-symbol arity display-name primitive?)
   (let ((existing (npl_hash_table_ref (cell-get STATIC-CLOSURES) key "")))
     (if (> (string-length existing) 0)
         existing
         (begin
           (cell-set! DATAN (+ 1 (cell-get DATAN)))
           (let ((lab (string-append "$cl_" (number->string (cell-get DATAN))))
-                (name-lab (intern-sym display-name)))
+                (name-lab (intern-sym display-name))
+                (flags (if primitive? "385" "129")))
             (npl_hash_table_set (cell-get STATIC-CLOSURES) key lab)
             (data-line
-              (string-append lab " = align 8 { w 4, w 129, l $" fn-symbol
+              (string-append lab " = align 8 { w 4, w " flags ", l $" fn-symbol
                              ", l 2, l " (number->string arity)
                              ", l 0, l 0, l " (label-constant name-lab) " }"))
+            (record-sym-patch! lab 48 name-lab)
             lab)))))
 
 (define (datum-object-label table object)
@@ -135,8 +152,8 @@
   (cond
     ((null? d) "2")
     ((number? d) (integer-literal-op d #f))
-    ((datum-symbol? d) (label-ref-op (intern-sym (datum-symbol-name d))))
-    ((datum-keyword? d) (label-ref-op (intern-keyword (datum-keyword-name d))))
+    ((datum-symbol? d) (sym-ref-op (intern-sym (datum-symbol-name d))))
+    ((datum-keyword? d) (sym-ref-op (intern-keyword (datum-keyword-name d))))
     ((datum-string? d) (fresh-string-op (datum-string-text d)))
     ((datum-char? d)
      (number->string (+ (* (datum-char-code d) 256) 14)))
@@ -159,8 +176,8 @@
 
 (define (walk-boxed d)
   (case (car d)
-    ((100) (label-ref-op (intern-sym (cdr d))))
-    ((205) (label-ref-op (intern-keyword (cdr d))))
+    ((100) (sym-ref-op (intern-sym (cdr d))))
+    ((205) (sym-ref-op (intern-keyword (cdr d))))
     ((101) (fresh-string-op (cdr d)))
     ((102) (number->string (+ (* (cdr d) 256) 14)))
     ((103) (label-ref-op (ensure-static-vector d)))
@@ -214,15 +231,25 @@
           (car pieces)
           (join-data-pieces (join-data-pairs pieces)))))
 
-(define (static-vector-items-acc items acc)
+(define (record-datum-sym-patch! lab offset item)
+  (cond
+    ((datum-symbol? item)
+     (record-sym-patch! lab offset (intern-sym (datum-symbol-name item))))
+    ((datum-keyword? item)
+     (record-sym-patch! lab offset (intern-keyword (datum-keyword-name item))))
+    (else 0)))
+
+(define (static-vector-items-acc lab index items acc)
   (if (null? items)
       (join-data-pieces (rev acc))
-      (static-vector-items-acc
-        (cdr items)
-        (cons (string-append ", l " (walk-static-datum (car items))) acc))))
+      (begin
+        (record-datum-sym-patch! lab (+ 16 (* index 8)) (car items))
+        (static-vector-items-acc
+          lab (+ index 1) (cdr items)
+          (cons (string-append ", l " (walk-static-datum (car items))) acc)))))
 
-(define (static-vector-items items)
-  (static-vector-items-acc items ()))
+(define (static-vector-items lab items)
+  (static-vector-items-acc lab 0 items ()))
 
 (define (literal-vector-items datum)
   (if (datum-vector? datum)
@@ -242,7 +269,7 @@
                 (data-line
                   (string-append lab " = align 8 { w 2, w 129, w "
                     (number->string count) ", w " (number->string count)
-                    (static-vector-items items) " }"))
+                    (static-vector-items lab items) " }"))
                 lab)))))))
 
 (define (bytevector-items-acc items acc)
@@ -285,6 +312,8 @@
   (cell-set! DATAN (+ 1 (cell-get DATAN)))
   (let ((lab (string-append "$q_" (number->string (cell-get DATAN)))))
     (npl_hash_table_set (cell-get DATUM-OBJS) datum lab)
+    (record-datum-sym-patch! lab 0 (car datum))
+    (record-datum-sym-patch! lab 8 (cdr datum))
     (let ((car-op (walk-static-datum (car datum))))
       (let ((cdr-op (walk-static-datum (cdr datum))))
         (data-line

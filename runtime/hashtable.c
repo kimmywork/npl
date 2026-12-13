@@ -649,6 +649,21 @@ NplVal npl_hash_table_info(NplVal value, NplVal which)
     }
 }
 
+static int symbol_has_ascii_prefix(NplVal value, const char *prefix)
+{
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_SYMBOL)
+        return 0;
+    const NplString *s = (const NplString *)npl_header(value);
+    size_t n = strlen(prefix);
+    if (npl_string_char_count_internal(s) < n)
+        return 0;
+    for (size_t i = 0; i < n; i++) {
+        if (npl_string_char_at_internal(s, (uint32_t)i) != (uint8_t)prefix[i])
+            return 0;
+    }
+    return 1;
+}
+
 /* (npl_same_procedure_p a b): eq?, or closures over the same code that
  * capture nothing. A primitive used as a value is a fresh closure over one
  * wrapper at each use, so make-hash-table recognizes eq?, equal?, string=?,
@@ -661,7 +676,30 @@ NplVal npl_same_procedure_p(NplVal a, NplVal b)
         return npl_false();
     NplClosure *left = (NplClosure *)npl_header(a);
     NplClosure *right = (NplClosure *)npl_header(b);
-    return left->function == right->function && left->capture_count == 0 &&
-           right->capture_count == 0 && left->environment == right->environment
-        ? npl_true() : npl_false();
+    if (left->capture_count != 0 || right->capture_count != 0 ||
+        left->environment != right->environment)
+        return npl_false();
+    if (left->function == right->function)
+        return npl_true();
+    /* Separately compiled modules emit distinct static closures for
+     * primitives (flagged NPL_FLAG_PRIMITIVE) and for standard library
+     * procedures (such as scheme/base:equal_3f) when a module is compiled
+     * without a precompiled .nplm interface. User-defined procedures in main
+     * or user libraries do not carry NPL_FLAG_PRIMITIVE or a "scheme/"
+     * qualified canonical name, so shadowing eq? never matches the primitive. */
+    if (left->environment == npl_nil() &&
+        left->arity == right->arity &&
+        npl_is_boxed(left->captures[0]) &&
+        npl_header(left->captures[0])->tag == BOX_SYMBOL &&
+        left->captures[0] == right->captures[0]) {
+        if ((left->header.flags & NPL_FLAG_PRIMITIVE) &&
+            (right->header.flags & NPL_FLAG_PRIMITIVE) &&
+            left->direct == NULL && right->direct == NULL)
+            return npl_true();
+        if ((left->header.flags & NPL_FLAG_STATIC) &&
+            (right->header.flags & NPL_FLAG_STATIC) &&
+            symbol_has_ascii_prefix(left->captures[0], "scheme/"))
+            return npl_true();
+    }
+    return npl_false();
 }

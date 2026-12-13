@@ -72,13 +72,17 @@
         (vector-set! table 0 (cons (cons name owner) (vector-ref table 0)))))
     entries))
 
+(define (project-root project) (car project))
+(define (project-libraries project) (cadr project))
+(define (project-packages project) (caddr project))
+
 (define (resolve-project manifest mode)
   (let* ((root (read-package manifest))
          (directory (path-dirname (package-path root)))
          (lock-path (path-join directory "package.lock"))
          (old (if (fs-file? lock-path) (read-datum-file lock-path) #f))
          (old-git (if old (field (cdr old) 'git) '()))
-         (visited '()) (pins '()) (nodes '()) (libraries '())
+         (visited '()) (pins '()) (nodes '()) (libraries '()) (packages '())
          (library-owners (vector '())) (tool-owners (vector '())) (coordinates '()))
     (define (visit path chain)
       (let ((physical (fs-realpath path)))
@@ -98,6 +102,7 @@
             (set! libraries (append (package-libraries package) libraries))
             (set! nodes (cons (list (package-digest package) (package-dependencies package)) nodes))
             (for-each (lambda (spec) (visit-dependency spec physical next)) (package-dependencies package))
+            (set! packages (cons package packages))
             (set! visited (cons physical visited))))))
     (define (visit-dependency spec path chain)
       (cond
@@ -129,11 +134,11 @@
         ((eq? mode 'resolve) (unless (equal? old lock) (write-atomic lock-path lock)))
         ((and (not (equal? old lock)) (or old (pair? (package-dependencies root)) (eq? mode 'locked)))
          (error "missing or stale package.lock; run npl pkg resolve" lock-path))))
-    (cons root libraries)))
+    (list root libraries (reverse packages))))
 
 (define (with-project-map project thunk)
   (with-work
     (lambda (dir)
       (let ((path (path-join dir "libraries")))
-        (write-datums path (map (lambda (entry) (list (car entry) (cdr entry))) (cdr project)))
+        (write-datums path (map (lambda (entry) (list (car entry) (cdr entry))) (project-libraries project)))
         (with-variable "NPL_PROJECT_MAP" path thunk)))))
