@@ -74,7 +74,7 @@ paths (`src/compiler/frontend/library-paths.scm`).
 
 By default, `npl build` and `npl run` precompile each imported library into
 cached `.nplm` interface files and `.o` object files under
-`$NPL_HOME/cache/modules/` (keyed by toolchain version, ABI, and transitive
+`$NPL_HOME/cache/build/` (keyed by toolchain version, ABI, and transitive
 source/dependency hashes) so unchanged libraries are reused across builds.
 
 - In a library-only package (no `tools`), `npl build` builds any native
@@ -82,8 +82,11 @@ source/dependency hashes) so unchanged libraries are reused across builds.
 - In a package with both `libraries` and `tools`, pass `npl build --lib` to
   build native components and precompile all declared libraries without
   linking a specific tool.
-- Pass `--no-precompile` before `build` or `run` to bypass the module cache
-  and compile whole-program from source.
+- For tool/executable builds (`npl build TOOL` or `npl run`), pass
+  `--no-precompile` before `build` or `run` to bypass the module cache and
+  compile whole-program from source. Library builds (`npl build --lib` and
+  bare `npl build` in a library-only package) require precompilation and
+  reject `--no-precompile`.
 
 ---
 
@@ -106,10 +109,13 @@ and `npl repl` build its native shared library automatically:
    `-DNPL_NATIVE_OUTPUT_DIR=<output-dir>` to CMake so your `CMakeLists.txt`
    can locate `<NPL_PREFIX>/include/npl/npl.h` and
    `<NPL_PREFIX>/lib/npl/libnpl_runtime.{dylib,so}` and emit its shared
-   library into `NPL_NATIVE_OUTPUT_DIR` (or `./lib/npl/native/`).
-3. `npl` automatically prepends every package's native output directory (and
-   any `<pkg>/lib/npl/native/` directory) to `NPL_NATIVE_PATH` when invoking
-   `nplc`, `npli`, or the compiled executable.
+   library into `NPL_NATIVE_OUTPUT_DIR` (required so Git dependencies in the
+   read-only store are discovered).
+3. `npl` automatically prepends each native package's configured output
+   directory (under `$NPL_HOME/cache/native/` for Git dependencies with
+   `CMakeLists.txt`, or `<pkg>/lib/npl/native/` for local packages and
+   prebuilt packages) to `NPL_NATIVE_PATH` when invoking `nplc`, `npli`, or
+   the compiled executable.
 4. Whenever any package in the resolved project graph has native artifacts,
    `npl build` and `npl run` default to `--native=shared` automatically (so
    you do not need to set `NPL_NATIVE_LINK=shared` by hand).
@@ -160,8 +166,10 @@ and `<name>.so` in this order:
 NPL_NATIVE_PATH=/path/to/pkg/lib/npl/native \
 NPL_NATIVE_LINK=shared \
 npl --locked run my-app
-# or directly with nplc:
-nplc --native=shared app.scm -o app
+
+# or directly with nplc (set NPL_NATIVE_PATH for both compilation and execution):
+NPL_NATIVE_PATH=/path/to/pkg/lib/npl/native nplc --native=shared app.scm -o app
+NPL_NATIVE_PATH=/path/to/pkg/lib/npl/native ./app
 ```
 
 ---

@@ -30,7 +30,7 @@ nplup self-test                 # Verify selector parsing logic
 
 Selectors: `master` (alias for `branch/master`), `branch/<name>`, `tag/<name>`, and `dev` (for `use` and `uninstall` after running `nplup dev`).
 
-`nplup dev [PATH]` lets you test local, unpushed changes to `npl`, `nplc`, `npli`, the runtime, and standard libraries through the exact same installed layout that `nplup` produces. It maintains an incremental Ninja build directory at `$NPL_HOME/dist/.nplup-dev-build`, installs and smoke-tests into `$NPL_HOME/dist/dev-local`, and switches both `dev` and `current` to it. If `<PATH>/build/bootstrap/current.ssa` exists and its SHA-256 matches `current=` in `<PATH>/bootstrap/seed.lock`, `nplup dev` reuses it automatically without downloading a seed.
+`nplup dev [PATH]` lets you test local, unpushed changes to `npl`, `npli`, the runtime, standard libraries, and frontend sources through the exact same installed layout that `nplup` produces. Because `nplc` itself is built from the seed SSA pinned in `bootstrap/seed.lock`, edits under `src/compiler/` take effect in the installed `nplc` after regenerating and pinning the seed with `./tools/update_current_ssa.sh` (see [Verify And Update The Relay](#verify-and-update-the-relay)); when `<PATH>/build/bootstrap/current.ssa` matches `current=` in `<PATH>/bootstrap/seed.lock`, `nplup dev` reuses it automatically without downloading a seed. It maintains an incremental Ninja build directory at `$NPL_HOME/dist/.nplup-dev-build`, stages and smoke-tests into a fresh `$NPL_HOME/dist/dev-local-*` slot, atomically switches both `dev` and `current`, and cleans up the previous slot afterward.
 
 Environment variables recognized by `nplup`:
 
@@ -111,7 +111,7 @@ Standalone compiled binaries that use `(scheme eval)` or `(scheme load)` also au
 
 | Setting | Option | Environment | Fallback |
 |---|---|---|---|
-| standard library | `--stdlib-root DIR` | `NPL_STDLIB_ROOT` | layout, active `nplup`, `PATH` `nplc`, `lib/` |
+| standard library | `--stdlib-root DIR` | `NPL_STDLIB_ROOT` | layout, then `lib/` |
 | project library map | (set by `npl`) | `NPL_PROJECT_MAP` | none |
 | `.nplm` interface path | `-I DIR` | `NPL_IFACE_PATH` | none |
 | QBE | `--qbe PATH` | `NPL_QBE` | layout, then `qbe` on `PATH` |
