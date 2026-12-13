@@ -77,5 +77,40 @@
       (write `(package (schema-version 2) (native (prebuilt ,@(map (lambda (triple) (list triple (list 'shared lib)))
                   '(darwin-arm64 darwin-x86_64 linux-arm64 linux-x86_64))))) port)))
     (check-output (list (or (get-environment-variable "NPLI") "build/bin/npli") "--package-meta" (tmp "native.meta") (source "eval.scm")) "73\n")))
-(dynamic-wind (lambda () #f) (lambda () (diamond) (macro-helper) (packages) (display "p13 PASS\n"))
+(define (symbol-identity)
+  (make-directory* (tmp "iface/symid"))
+  (write-text (tmp "symid-lib.sld")
+    (string-append
+      "(define-library (symid lib)\n"
+      "  (export check-sym check-list check-vec check-kw check-ht)\n"
+      "  (import (scheme base) (npl hashtable))\n"
+      "  (begin\n"
+      "    (define (check-sym s)\n"
+      "      (list (eq? s 'on-click) (equal? s 'on-click) (and (memq s '(on-click on-mouse-move)) #t)))\n"
+      "    (define (check-list xs)\n"
+      "      (and (eq? (car xs) 'on-click) (eq? (cadr xs) 'on-mouse-move)))\n"
+      "    (define (check-vec v)\n"
+      "      (eq? (vector-ref v 1) 'on-mouse-move))\n"
+      "    (define (check-kw k)\n"
+      "      (eq? k #:alpha))\n"
+      "    (define (check-ht pred)\n"
+      "      (let ((ht (make-hash-table pred)))\n"
+      "        (hash-table-set! ht 'on-click 42)\n"
+      "        (hash-table-ref ht 'on-click)))))\n"))
+  (write-text (tmp "symid-main.scm")
+    (string-append
+      "(import (scheme base) (scheme write) (symid lib))\n"
+      "(write (list (check-sym 'on-click)\n"
+      "             (check-list '(on-click on-mouse-move))\n"
+      "             (check-vec #(foo on-mouse-move))\n"
+      "             (check-kw #:alpha)\n"
+      "             (check-ht eq?)\n"
+      "             (check-ht equal?)))\n"
+      "(newline)\n"))
+  (build "-c" "-I" (tmp "iface") "--nplm-out" (tmp "iface/symid/lib.nplm")
+         "-o" (tmp "symid-lib.o") (tmp "symid-lib.sld"))
+  (build "-I" (tmp "iface") (tmp "symid-main.scm") (tmp "symid-lib.o")
+         "-o" (tmp "symid-app"))
+  (check-output (list (tmp "symid-app")) "((#t #t #t) #t #t #t 42 42)\n"))
+(dynamic-wind (lambda () #f) (lambda () (diamond) (macro-helper) (packages) (symbol-identity) (display "p13 PASS\n"))
               (lambda () (delete-directory* work)))

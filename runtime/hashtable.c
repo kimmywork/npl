@@ -661,7 +661,21 @@ NplVal npl_same_procedure_p(NplVal a, NplVal b)
         return npl_false();
     NplClosure *left = (NplClosure *)npl_header(a);
     NplClosure *right = (NplClosure *)npl_header(b);
-    return left->function == right->function && left->capture_count == 0 &&
-           right->capture_count == 0 && left->environment == right->environment
-        ? npl_true() : npl_false();
+    if (left->capture_count != 0 || right->capture_count != 0 ||
+        left->environment != right->environment)
+        return npl_false();
+    if (left->function == right->function)
+        return npl_true();
+    /* Separately compiled modules emit distinct static primitive wrappers
+     * with identical arity, static literal flags, and canonical name symbol. */
+    if ((left->header.flags & NPL_FLAG_STATIC) &&
+        (right->header.flags & NPL_FLAG_STATIC) &&
+        left->environment == npl_nil() &&
+        left->arity == right->arity &&
+        left->direct == NULL && right->direct == NULL &&
+        npl_is_boxed(left->captures[0]) &&
+        npl_header(left->captures[0])->tag == BOX_SYMBOL &&
+        left->captures[0] == right->captures[0])
+        return npl_true();
+    return npl_false();
 }

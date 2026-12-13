@@ -83,14 +83,13 @@
                                             (number->string (cell-get DATAN))
                                             "+5 }")))
                 (if (sym-atom? init)
-                    (data-line (string-append dpfx slot " = { l "
-                                              (intern-sym (cdr init))
-                                              "+1 }"))
+                    (let ((lab (intern-sym (cdr init))))
+                      (record-sym-patch! slot 0 lab)
+                      (data-line (string-append dpfx slot " = { l " lab "+5 }")))
                     (if (datum-keyword? init)
-                        (data-line
-                          (string-append dpfx slot " = { l "
-                            (intern-keyword (datum-keyword-name init))
-                            "+1 }"))
+                        (let ((lab (intern-keyword (datum-keyword-name init))))
+                          (record-sym-patch! slot 0 lab)
+                          (data-line (string-append dpfx slot " = { l " lab "+5 }")))
                     ; runtime-computed initializer: placeholder slot now,
                     ; real value stored by $npl_global_inits at startup
                     (begin
@@ -445,27 +444,58 @@
 (define (print-static-symbols entries)
   (if (null? entries)
       0
-      (begin
+      (let ((lab (cdr (car entries))))
         ; QBE call operands cannot carry an offset; tag the address first.
         (display "%static_symbol =l add ")
-        (display (cdr (car entries)))
+        (display lab)
         (display ", 5")
         (newline)
-        (display "call $npl_intern_static_symbol(l %static_symbol)")
+        (display "%canon_symbol =l call $npl_intern_static_symbol(l %static_symbol)")
+        (newline)
+        (display "storel %canon_symbol, ")
+        (display (sym-slot-label lab))
         (newline)
         (print-static-symbols (cdr entries)))))
 
 (define (print-static-keywords entries)
   (if (null? entries)
       0
-      (begin
+      (let ((lab (cdr (car entries))))
         (display "%static_keyword =l add ")
-        (display (cdr (car entries)))
+        (display lab)
         (display ", 5")
         (newline)
-        (display "call $npl_intern_static_keyword(l %static_keyword)")
+        (display "%canon_keyword =l call $npl_intern_static_keyword(l %static_keyword)")
+        (newline)
+        (display "storel %canon_keyword, ")
+        (display (sym-slot-label lab))
         (newline)
         (print-static-keywords (cdr entries)))))
+
+(define (print-static-sym-patches entries)
+  (if (null? entries)
+      0
+      (let* ((entry (car entries))
+             (target (car entry))
+             (offset (car (cdr entry)))
+             (slot (cdr (cdr entry))))
+        (display "%patch_val =l loadl ")
+        (display slot)
+        (newline)
+        (if (= offset 0)
+            (begin
+              (display "storel %patch_val, ")
+              (display target)
+              (newline))
+            (begin
+              (display "%patch_ptr =l add ")
+              (display target)
+              (display ", ")
+              (display (number->string offset))
+              (newline)
+              (display "storel %patch_val, %patch_ptr")
+              (newline)))
+        (print-static-sym-patches (cdr entries)))))
 
 (define (dump-and-print)
   ; Top-level forms are flushed incrementally. Only symbol and root
@@ -484,6 +514,7 @@
     (print-nplm-dep-inits)
     (print-static-symbols (rev (cell-get SYMS)))
     (print-static-keywords (rev (cell-get KEYWORDS)))
+    (print-static-sym-patches (rev (cell-get STATIC-SYM-PATCHES)))
     (print-global-roots roots)
     (print-debug-desc-reg "main" descs)
   (if (= (cell-get HAS-INIT) 7)

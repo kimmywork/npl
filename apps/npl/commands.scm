@@ -141,7 +141,7 @@
     (else (error "unknown npl command" command))))
 
 (define (npl-main args)
-  (let loop ((remaining args) (manifest #f) (mode 'normal) (prune? #f) (cache? #f))
+  (let loop ((remaining args) (manifest #f) (mode 'normal) (prune? #f) (cache? #t))
     (cond
       ((null? remaining) (dispatch "help" '() manifest mode prune? cache?))
       ((string=? (car remaining) "--manifest")
