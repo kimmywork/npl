@@ -131,5 +131,54 @@
              #f)
            (string=? (get-output-string out) "")))))
 
+
+(test-equal "json-generator-lookahead-persists"
+  (list 1 #(2) (eof-object))
+  (let* ((text-ref "1[2]") (i 0) (n (string-length text-ref))
+         (g (lambda ()
+              (if (< i n)
+                  (let ((c (string-ref text-ref i)))
+                    (set! i (+ i 1))
+                    c)
+                  (eof-object)))))
+    (list (json-read g) (json-read g) (json-read g))))
+
+(test-equal "json-exponent-leading-zeros"
+  10.0
+  (string->json "1e00001"))
+
+(test-assert "json-write-rejects-exact-rational-before-output"
+  (let ((out (open-output-string)))
+    (and (guard (exn ((json-error? exn) #t) (else #f))
+           (json-write (vector 1 (/ (expt 10 400) 3)) out)
+           #f)
+         (string=? (get-output-string out) ""))))
+
+(test-equal "json-accumulator-custom-eof-result"
+  "[1]"
+  (let* ((pieces '())
+        (acc (json-accumulator
+               (lambda (chunk)
+                 (if (eof-object? chunk)
+                     (apply string-append (reverse pieces))
+                     (begin
+                       (set! pieces
+                             (cons (if (char? chunk) (string chunk) chunk)
+                                   pieces))
+                       #f))))))
+    (acc 'array-start)
+    (acc 1)
+    (acc 'array-end)
+    (acc (eof-object))))
+
+(test-assert "json-accumulator-depth-limit"
+  (guard (exn ((json-error? exn) #t) (else #f))
+    (parameterize ((json-nesting-depth-limit 2))
+      (let ((acc (json-accumulator (open-output-string))))
+        (acc 'array-start)
+        (acc 'array-start)
+        (acc 'array-start)))
+    #f))
+
 (test-end "npl-json")
 (finish-tests "npl-json")

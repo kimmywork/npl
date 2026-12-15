@@ -90,7 +90,7 @@
                       (char=? (string-ref arg 0) #\-)
                       (char=? (string-ref arg 1) #\-))
                  (let ((eq-pos (string-index arg #\= 2)))
-                   (if eq-pos
+                   (if (and eq-pos (> eq-pos 2))
                        (let* ((name (substring arg 2 eq-pos))
                               (val (substring arg (+ eq-pos 1) len))
                               (opt (find-or-temp name)))

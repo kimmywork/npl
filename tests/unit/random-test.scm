@@ -1,6 +1,7 @@
 ;; Unit tests for (npl random)/(srfi 27) and (npl random generator)/(srfi 194).
 (import (scheme base)
         (scheme complex)
+        (scheme inexact)
         (npl test)
         (npl data generator)
         (srfi 27)
@@ -134,5 +135,49 @@
                  (<= r2 1.000001))
                (= (length (generator->list samp)) 4)))))))
 
+
+(test-assert "srfi-27-unit-grids"
+  (let* ((s (make-random-source))
+         (check
+          (lambda (unit exact-wanted? allowed?)
+            (let ((g (random-source-make-reals s unit)))
+              (let loop ((i 0))
+                (if (= i 20)
+                    #t
+                    (let ((v (g)))
+                      (and (allowed? v)
+                           (if exact-wanted? (exact? v) (inexact? v))
+                           (loop (+ i 1))))))))))
+    (random-source-pseudo-randomize! s 11 12)
+    (and (check 2/5 #t (lambda (v) (or (= v 2/5) (= v 4/5))))
+         (check 3/4 #t (lambda (v) (and (< 0 v) (< v 1))))
+         (check 1e-310 #f (lambda (v) (and (< 0 v) (< v 1)))))))
+
+(test-assert "srfi-194-zipf-validation"
+  (and (guard (e (else #t)) (make-zipf-generator 10 1.0 -1.0) #f)
+       (guard (e (else #t)) (make-zipf-generator 10 -1.0 0.0) #f)
+       (guard (e (else #t)) (make-zipf-generator 10 +inf.0 0.0) #f)))
+
+(test-assert "srfi-194-large-parameters-and-extremes"
+  (let ((s (make-random-source)))
+    (random-source-pseudo-randomize! s 13 14)
+    (with-random-source s
+      (lambda ()
+        (let ((g (make-geometric-generator 1e-20))
+              (p (make-poisson-generator 1e12))
+              (b (make-binomial-generator 100000000 0.5))
+              (r (make-random-real-generator -1e308 1e308))
+              (cat (make-categorical-generator #(1e308 1e308 0))))
+          (let ((gv (g)) (pv (p)) (bv (b)) (rv (r)) (cv (cat)))
+            (and (exact-integer? gv) (> gv 0)
+                 (exact-integer? pv) (>= pv 0)
+                 (exact-integer? bv) (<= 0 bv 100000000)
+                 (real? rv) (finite? rv) (<= -1e308 rv 1e308)
+                 (memv cv '(0 1)))))))))
+
+(test-assert "srfi-194-invalid-intervals-and-axes"
+  (and (guard (e (else #t)) (make-random-real-generator 1.0 1.0) #f)
+       (guard (e (else #t)) (make-ellipsoid-generator #(1.0 0.0)) #f)
+       (guard (e (else #t)) (make-ball-generator '#(1.0 -2.0)) #f)))
 (test-end "npl-random")
 (finish-tests "npl-random")

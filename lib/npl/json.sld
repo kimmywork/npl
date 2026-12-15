@@ -10,7 +10,9 @@
   (import (scheme base)
           (scheme char)
           (scheme inexact)
-          (scheme case-lambda))
+          (scheme case-lambda)
+          (only (npl hashtable)
+                make-hash-table hash-table-ref/default hash-table-set!))
   (begin
     (define-record-type <json-error>
       (make-json-error reason)
@@ -29,13 +31,24 @@
 
     ;; ---- Input source abstraction (port or char generator) ----
 
+    ;; One-character lookahead belongs to the generator procedure, not to a
+    ;; single <json-src> wrapper: json-read and a recreated json-generator
+    ;; must see the character already peeked by the previous top-level read.
+    ;; The cache vector is #(has-peek? peeked-char-or-eof).
+    (define generator-caches (make-hash-table eq?))
+
+    (define (generator-cache gen)
+      (or (hash-table-ref/default generator-caches gen #f)
+          (let ((cache (vector #f #f)))
+            (hash-table-set! generator-caches gen cache)
+            cache)))
+
     (define-record-type <json-src>
-      (%make-json-src port gen has-peek peeked count limit)
+      (%make-json-src port gen cache count limit)
       json-src?
       (port src-port)
       (gen src-gen)
-      (has-peek src-has-peek src-has-peek-set!)
-      (peeked src-peeked src-peeked-set!)
+      (cache src-cache)
       (count src-count src-count-set!)
       (limit src-limit))
 
@@ -43,9 +56,9 @@
       (let ((limit (json-number-of-character-limit)))
         (cond
           ((input-port? port-or-gen)
-           (%make-json-src port-or-gen #f #f #f 0 limit))
+           (%make-json-src port-or-gen #f #f 0 limit))
           ((procedure? port-or-gen)
-           (%make-json-src #f port-or-gen #f #f 0 limit))
+           (%make-json-src #f port-or-gen (generator-cache port-or-gen) 0 limit))
           (else
            (json-raise "expected textual input port or character generator")))))
 
@@ -53,27 +66,36 @@
       (let ((p (src-port src)))
         (if p
             (peek-char p)
-            (if (src-has-peek src)
-                (src-peeked src)
-                (let ((ch ((src-gen src))))
-                  (unless (or (eof-object? ch) (char? ch))
-                    (json-raise "character generator must yield char or eof-object"))
-                  (src-peeked-set! src ch)
-                  (src-has-peek-set! src #t)
-                  ch)))))
+            (let ((cache (src-cache src)))
+              (if (vector-ref cache 0)
+                  (vector-ref cache 1)
+                  (let ((ch ((src-gen src))))
+                    (unless (or (eof-object? ch) (char? ch))
+                      (json-raise "character generator must yield char or eof-object"))
+                    (vector-set! cache 0 #t)
+                    (vector-set! cache 1 ch)
+                    ch))))))
 
     (define (src-read-char src)
       (let ((ch (let ((p (src-port src)))
                   (if p
                       (read-char p)
-                      (if (src-has-peek src)
-                          (let ((c (src-peeked src)))
-                            (src-has-peek-set! src #f)
-                            c)
-                          (let ((c ((src-gen src))))
-                            (unless (or (eof-object? c) (char? c))
-                              (json-raise "character generator must yield char or eof-object"))
-                            c))))))
+                      (let* ((cache (src-cache src))
+                             (cached? (vector-ref cache 0)))
+                        (if cached?
+                            (let ((c (vector-ref cache 1)))
+                              ;; Keep a cached eof as the generator's terminal
+                              ;; state; consume cached characters.
+                              (if (eof-object? c)
+                                  c
+                                  (begin
+                                    (vector-set! cache 0 #f)
+                                    (vector-set! cache 1 #f)
+                                    c)))
+                            (let ((c ((src-gen src))))
+                              (unless (or (eof-object? c) (char? c))
+                                (json-raise "character generator must yield char or eof-object"))
+                              c)))))))
         (when (char? ch)
           (let ((next (+ (src-count src) 1))
                 (lim (src-limit src)))
@@ -247,14 +269,19 @@
               (consume!))
             (unless (digit? (src-peek-char src))
               (json-raise "expected digit in exponent"))
-            (let ((digits 0))
+            (let ((significant 0) (seen-nonzero #f))
               (let loop ()
-                (when (digit? (src-peek-char src))
-                  (set! digits (+ digits 1))
-                  (when (> digits 4)
-                    (json-raise "JSON exponent is too large"))
-                  (consume!)
-                  (loop)))))
+                (let ((ch (src-peek-char src)))
+                  (when (digit? ch)
+                    (if (or seen-nonzero (not (char=? ch #\0)))
+                        (begin
+                          (set! seen-nonzero #t)
+                          (set! significant (+ significant 1))
+                          (when (> significant 4)
+                            (json-raise "JSON exponent is too large")))
+                        #f)
+                    (consume!)
+                    (loop))))))
           (let* ((s (get-output-string out))
                  (n (string->number s)))
             (unless n (json-raise "failed to parse JSON number"))
@@ -523,16 +550,28 @@
                     (loop (+ i 1) run-start))))))
       (sink-write-char #\" sink))
 
+    ;; Exact non-integer rationals are serialized through their finite
+    ;; inexact value, preserving the existing NPL behavior; do the conversion
+    ;; during preflight so an overflowing rational is rejected before any
+    ;; output is emitted.  This policy is shared by json-write and
+    ;; json-accumulator/write-json-scalar.
+    (define (json-number-value obj)
+      (unless (and (number? obj) (real? obj))
+        (json-raise "JSON number must be a real number"))
+      (let ((n (if (and (exact? obj) (not (integer? obj)))
+                   (inexact obj)
+                   obj)))
+        (unless (and (real? n) (finite? n))
+          (json-raise "JSON number must convert to a finite real number"))
+        n))
+
     (define (write-json-scalar obj sink null-val)
       (cond
         ((eq? obj null-val) (sink-write-string "null" sink))
         ((eq? obj #t) (sink-write-string "true" sink))
         ((eq? obj #f) (sink-write-string "false" sink))
         ((number? obj)
-         (unless (and (real? obj) (finite? obj)
-                      (or (integer? obj) (inexact? obj)))
-           (json-raise "JSON number must be an integer or finite inexact real"))
-         (sink-write-string (number->string obj) sink))
+         (sink-write-string (number->string (json-number-value obj)) sink))
         ((string? obj) (write-json-string obj sink))
         (else (json-raise "unsupported scalar value in JSON writer"))))
 
@@ -544,8 +583,7 @@
       (cond
         ((or (eq? obj null-val) (boolean? obj) (string? obj)) #t)
         ((number? obj)
-         (unless (and (real? obj) (finite? obj))
-           (json-raise "cannot serialize non-finite or complex number to JSON"))
+         (json-number-value obj)
          #t)
         ((vector? obj)
          (let ((len (vector-length obj)))
@@ -576,10 +614,7 @@
         ((eq? obj #t) (sink-write-string "true" sink))
         ((eq? obj #f) (sink-write-string "false" sink))
         ((number? obj)
-         (let ((n (if (and (exact? obj) (not (integer? obj)))
-                      (inexact obj)
-                      obj)))
-           (sink-write-string (number->string n) sink)))
+         (sink-write-string (number->string (json-number-value obj)) sink))
         ((string? obj) (write-json-string obj sink))
         ((vector? obj)
          (sink-write-char #\[ sink)
@@ -609,13 +644,21 @@
       (let ((sink (validate-sink port-or-acc))
             (null-val (json-null))
             (stack '())
-            (done #f))
+            (done #f)
+            (eof-delivered #f))
+        (define (check-container-depth!)
+          (let ((max-depth (json-nesting-depth-limit)))
+            (when (and (number? max-depth)
+                       (> (+ (length stack) 1) max-depth))
+              (json-raise "JSON nesting depth limit exceeded while writing"))))
         (define (emit-value! obj)
           (cond
             ((eq? obj 'array-start)
+             (check-container-depth!)
              (sink-write-char #\[ sink)
              (set! stack (cons 'array-start stack)))
             ((eq? obj 'object-start)
+             (check-container-depth!)
              (sink-write-char #\{ sink)
              (set! stack (cons 'object-start stack)))
             ((or (eq? obj 'array-end) (eq? obj 'object-end))
@@ -627,7 +670,11 @@
             ((eof-object? obj)
              (unless (and (null? stack) done)
                (json-raise "unexpected EOF in json-accumulator"))
-             (if #f #f))
+             (if (and (procedure? sink) (not eof-delivered))
+                 (begin
+                   (set! eof-delivered #t)
+                   (sink obj))
+                 (if #f #f)))
             (done
              (json-raise "json-accumulator already finished a top-level value"))
             ((null? stack)

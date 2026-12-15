@@ -2,7 +2,8 @@
 (import (scheme base)
         (npl test)
         (srfi 37)
-        (srfi 193))
+        (srfi 193)
+        (npl internal script-path))
 
 (test-begin "npl-cli")
 
@@ -40,6 +41,19 @@
       (lambda (opts ops)
         (append (reverse opts) (list 'operands (reverse ops)))))))
 
+(test-equal "srfi-37-long-option-equals-edge"
+  '((("=x" #f) ("level" "")))
+  (let* ((opt-l (option '("level") #f #t
+                  (lambda (opt name arg opts ops)
+                    (values (cons (list name arg) opts) ops))))
+         (unrec (lambda (opt name arg opts ops)
+                  (values (cons (list name arg) opts) ops)))
+         (oper (lambda (operand opts ops) (values opts ops))))
+    (call-with-values
+      (lambda ()
+        (args-fold '("--=x" "--level=") (list opt-l) unrec oper '() '()))
+      (lambda (opts ops) (list (reverse opts))))))
+
 (test-assert "srfi-193-command-line-and-script"
   (let ((cl (command-line))
         (cn (command-name))
@@ -54,6 +68,22 @@
          (or (eq? sd #f)
              (and (string? sd)
                   (char=? (string-ref sd (- (string-length sd) 1)) #\/))))))
+
+(test-equal "internal-script-path-state"
+  '("/tmp/x.scm" "/tmp/../kept.scm")
+  (let ((previous (current-script-file)))
+    (set-script-file! "/tmp/x.scm")
+    (let ((current (current-script-file)))
+      (set-script-file! previous)
+      (list current (resolve-script-path "/tmp/../kept.scm")))))
+
+(test-assert "internal-script-path-relative"
+  (let ((resolved (resolve-script-path "relative.scm")))
+    (and (string? resolved)
+         (> (string-length resolved) (string-length "relative.scm"))
+         (string=? (substring resolved (- (string-length resolved) 13)
+                              (string-length resolved))
+                   "/relative.scm"))))
 
 (test-end "npl-cli")
 (finish-tests "npl-cli")

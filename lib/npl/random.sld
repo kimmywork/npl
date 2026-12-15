@@ -205,26 +205,56 @@
 
     (define POW53 9007199254740992) ; 2^53
 
+    ;; A grid finer than unit that still produces values of the requested
+    ;; numerical type.  Used when the coarser grid has fewer than two points
+    ;; in the open interval (0, 1).
+    (define (make-fine-reals rand-int exact-type?)
+      (lambda ()
+        (let ((k (+ 1 (rand-int (- POW53 1)))))
+          (if exact-type?
+              (/ k POW53)
+              (/ (inexact k) (inexact POW53))))))
+
     (define random-source-make-reals
       (case-lambda
         ((s)
          (check-source 'random-source-make-reals s)
          (let ((rand-int (random-source-make-integers s)))
-           (lambda ()
-             ;; Strictly in (0, 1): {1, ..., 2^53 - 1} / 2^53
-             (/ (inexact (+ 1 (rand-int (- POW53 1))))
-                (inexact POW53)))))
+           (make-fine-reals rand-int #f)))
         ((s unit)
          (check-source 'random-source-make-reals s)
          (unless (and (real? unit) (< 0 unit 1))
            (error 'random-source-make-reals "expected real unit with 0 < unit < 1" unit))
-         (let* ((n (exact (floor (/ 1 unit))))
+         (let* ((exact-type? (exact? unit))
+                ;; Work with the exact value of an inexact unit so tiny
+                ;; inexact units do not overflow (/ 1 unit).
+                (exact-unit (if exact-type? unit (exact unit)))
+                ;; Number of positive integer multiples of unit strictly
+                ;; below 1: ceil(1/unit) - 1.
+                (steps (- (ceiling (/ 1 exact-unit)) 1))
                 (rand-int (random-source-make-integers s)))
-           (if (<= n 1)
-               (error 'random-source-make-reals "unit too large for open interval (0, 1)" unit)
-               (lambda ()
-                 (let ((k (+ 1 (rand-int (- n 1)))))
-                   (* k unit))))))))
+           (cond
+             ((<= steps 1)
+              (make-fine-reals rand-int exact-type?))
+             ((and (not exact-type?) (> steps POW53))
+              ;; Avoid converting a huge integer k to a flonum before scaling:
+              ;; multiply exactly, then convert the result in (0, 1) back to an
+              ;; inexact real.  Retry if rounding lands on 1.0 or 0.0.
+              (lambda ()
+                (let loop ()
+                  (let* ((k (+ 1 (rand-int steps)))
+                         (v (inexact (* k exact-unit))))
+                    (if (and (< 0 v) (< v 1))
+                        v
+                        (loop))))))
+             (else
+              (lambda ()
+                (let loop ()
+                  (let* ((k (+ 1 (rand-int steps)))
+                         (v (* k unit)))
+                    (if (and (< 0 v) (< v 1))
+                        v
+                        (loop)))))))))))
 
     (define default-random-source (make-random-source))
     (define random-integer (random-source-make-integers default-random-source))
