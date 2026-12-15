@@ -615,6 +615,8 @@ static NplVal require_proper_list_datum(NplVal list, const char *what)
 static NplVal read_hash_datum(NplDatumReader *reader)
 {
     int code = npl_reader_get(reader);
+    NplVal ext_val;
+    if (code != EOF && npl_read_ext_hash_hook(reader, code, &ext_val)) return ext_val;
     if (code >= '0' && code <= '9') {
         int64_t rank = code - '0';
         int next;
@@ -678,6 +680,8 @@ NplVal npl_read_datum_plain(NplDatumReader *reader, int allow_eof)
         if (allow_eof) return npl_port_eof_internal();
         npl_read_error("unexpected EOF");
     }
+    NplVal ext_val;
+    if (npl_read_ext_char_hook(reader, code, &ext_val)) return ext_val;
     if (code == '(' || code == '[') return npl_read_list_datum(reader, code);
     if (code == '{') return npl_read_curly_infix(reader);
     if (code == ')') npl_read_error("unexpected )");
@@ -714,7 +718,8 @@ NplVal npl_read_datum(NplVal port_value_arg)
                               (int)port->read_neoteric,
                               0 };
     npl_gc_root(&reader.labels);
-    NplVal value = npl_read_datum_inner(&reader, 1);
+    NplVal ext_val;
+    NplVal value = npl_read_ext_custom_reader(&reader, &ext_val) ? ext_val : npl_read_datum_inner(&reader, 1);
     npl_gc_unroot(&reader.labels);
     if (reader.has_lookahead && reader.lookahead != EOF) {
         uint8_t bytes[4];
