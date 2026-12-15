@@ -31,4 +31,8 @@ NplVal npl_read_datum_inner(NplDatumReader *reader, int allow_eof);
 NplVal npl_read_curly_infix(NplDatumReader *reader);
 void npl_read_directive(NplDatumReader *reader);
 
+int npl_read_ext_custom_reader(NplDatumReader *reader, NplVal *out);
+int npl_read_ext_char_hook(NplDatumReader *reader, int code, NplVal *out);
+int npl_read_ext_hash_hook(NplDatumReader *reader, int code, NplVal *out);
+
 #endif
