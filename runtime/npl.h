@@ -499,6 +499,11 @@ NplVal npl_port_parameter(NplVal kind); /* current-*-port parameter */
 NplVal npl_port_fileno(NplVal port);
 NplVal npl_port_from_fd(int fd, int input, int output, int textual);
 NplVal npl_port_ready_p(NplVal port);     /* char-ready? (a whole character) */
+NplVal npl_make_custom_port(NplVal mode_val, NplVal callbacks);
+NplVal npl_port_has_position_p(NplVal value);
+NplVal npl_port_position(NplVal value);
+NplVal npl_port_has_set_position_p(NplVal value);
+NplVal npl_set_port_position(NplVal value, NplVal pos_val);
 NplVal npl_byte_ready_p(NplVal port);     /* u8-ready? */
 NplVal npl_jiffies_per_second(void);
 NplVal npl_current_jiffy(void);

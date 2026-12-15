@@ -366,6 +366,7 @@ static NplVal close_port_direction(NplVal value, uint32_t access,
     if ((port->mode & access) == 0)
         npl_primitive_error(who, "wrong port direction", value);
     if ((port->mode & NPL_PORT_CLOSED) != 0) return npl_unspecified();
+    if ((port->mode & NPL_PORT_CUSTOM) != 0) npl_custom_port_close_internal(port);
     if ((port->mode & NPL_PORT_OWNED) != 0 && port->stream) {
         /* fclose can block (e.g. flushing a pipe with no reader). Publish the
          * safe context and park so a concurrent collection neither waits on
@@ -408,6 +409,7 @@ NplVal npl_flush_output_port(NplVal value)
     NPL_PORT_GUARD(value);
     NplPort *port = require_port(value, NPL_PORT_OUTPUT, "flush-output-port");
     int failed = 0;
+    if ((port->mode & NPL_PORT_CUSTOM) != 0) { npl_custom_port_flush_internal(port); return npl_unspecified(); }
     if ((port->mode & NPL_PORT_MEMORY) == 0) {
         int status;
         npl_gc_block_begin();
@@ -438,6 +440,7 @@ static uint8_t *memory_output_data(NplPort *port, const char *who)
 static size_t port_read_bytes(NplPort *port, uint8_t *output, size_t count)
 {
     NPL_PORT_GUARD((NplVal)(uintptr_t)port);
+    if ((port->mode & NPL_PORT_CUSTOM) != 0) return npl_custom_port_read_bytes_internal(port, output, count);
     if ((port->mode & NPL_PORT_MEMORY) == 0) {
         size_t taken = 0;
         while (port->pushed && taken < count) {
@@ -489,6 +492,7 @@ static void port_write_bytes(NplPort *port, const uint8_t *bytes, size_t count,
                              const char *who)
 {
     NPL_PORT_GUARD((NplVal)(uintptr_t)port);
+    if ((port->mode & NPL_PORT_CUSTOM) != 0) { npl_custom_port_write_bytes_internal(port, bytes, count, who); return; }
     if ((port->mode & NPL_PORT_MEMORY) == 0) {
         size_t written = count;
         if (count) {
