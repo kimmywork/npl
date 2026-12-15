@@ -78,12 +78,18 @@
       (list current (resolve-script-path "/tmp/../kept.scm")))))
 
 (test-assert "internal-script-path-relative"
-  (let ((resolved (resolve-script-path "relative.scm")))
+  (let ((resolved (resolve-script-path "relative.scm"))
+        (rel-dotdot (resolve-script-path "../sub/kept.scm")))
     (and (string? resolved)
          (> (string-length resolved) (string-length "relative.scm"))
          (string=? (substring resolved (- (string-length resolved) 13)
                               (string-length resolved))
-                   "/relative.scm"))))
+                   "/relative.scm")
+         (string? rel-dotdot)
+         (> (string-length rel-dotdot) (string-length "../sub/kept.scm"))
+         (string=? (substring rel-dotdot (- (string-length rel-dotdot) 16)
+                              (string-length rel-dotdot))
+                   "/../sub/kept.scm"))))
 
 (test-end "npl-cli")
 (finish-tests "npl-cli")
