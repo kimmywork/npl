@@ -216,6 +216,10 @@ if(NPL_ENABLE_TLS)
     if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")
       list(APPEND _mbedtls_fetch_extra DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     endif()
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
+      list(APPEND _mbedtls_fetch_extra EXCLUDE_FROM_ALL)
+    endif()
+    set(INSTALL_MBEDTLS_HEADERS OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(
       mbedtls
       URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.3/mbedtls-3.6.3.tar.bz2
@@ -279,6 +283,7 @@ if(NPL_ENABLE_TLS)
     add_custom_target(npl_tls_static ALL DEPENDS ${_npl_tls_archive})
     install(TARGETS npl_tls
       RUNTIME DESTINATION bin
+      ARCHIVE DESTINATION lib/npl/native
       LIBRARY DESTINATION lib/npl/native)
     install(FILES ${_npl_tls_archive} DESTINATION lib/npl/native)
     if(WIN32)

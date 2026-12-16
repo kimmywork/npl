@@ -57,8 +57,12 @@ static void *gc_worker(void *argument)
         npl_gc_collect();
         __sync_fetch_and_add(&g_gc_collections, 1);
         /* Leave a window for an idle carrier to clear its blocked state;
- * a tight collect loop would starve npl_gc_block_end. */
+         * a tight collect loop would starve npl_gc_block_end. */
+#ifdef _WIN32
+        Sleep(1);
+#else
         usleep(1000);
+#endif
     }
     npl_thread_detach();
     return NULL;
