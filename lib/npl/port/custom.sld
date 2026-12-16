@@ -58,14 +58,15 @@
         (apply error "file error" objs)))
 
     ;; ---- Custom Port Constructors ----
+    ;; Callback vector layout: #(id read-or-io get-pos set-pos close flush write!)
 
     (define (make-custom-binary-input-port id read! get-pos set-pos close)
       (%make-custom-port (+ MODE-INPUT MODE-BINARY)
-                         (vector id read! get-pos set-pos close #f)))
+                         (vector id read! get-pos set-pos close #f #f)))
 
     (define (make-custom-textual-input-port id read! get-pos set-pos close)
       (%make-custom-port (+ MODE-INPUT MODE-TEXTUAL)
-                         (vector id read! get-pos set-pos close #f)))
+                         (vector id read! get-pos set-pos close #f #f)))
 
     (define make-custom-binary-output-port
       (case-lambda
@@ -73,7 +74,7 @@
          (make-custom-binary-output-port id write! get-pos set-pos close #f))
         ((id write! get-pos set-pos close flush)
          (%make-custom-port (+ MODE-OUTPUT MODE-BINARY)
-                            (vector id write! get-pos set-pos close flush)))))
+                            (vector id write! get-pos set-pos close flush write!)))))
 
     (define make-custom-textual-output-port
       (case-lambda
@@ -81,18 +82,15 @@
          (make-custom-textual-output-port id write! get-pos set-pos close #f))
         ((id write! get-pos set-pos close flush)
          (%make-custom-port (+ MODE-OUTPUT MODE-TEXTUAL)
-                            (vector id write! get-pos set-pos close flush)))))
+                            (vector id write! get-pos set-pos close flush write!)))))
 
     (define make-custom-binary-input/output-port
       (case-lambda
         ((id read! write! get-pos set-pos close)
          (make-custom-binary-input/output-port id read! write! get-pos set-pos close #f))
         ((id read! write! get-pos set-pos close flush)
-         ;; For bidirectional custom ports, expose read! on the slot and provide
-         ;; write! via a dedicated pair or separate binary ports; for input/output
-         ;; stream use, store read! (SRFI 181 allows input/output custom binary ports).
          (%make-custom-port (+ MODE-INPUT MODE-OUTPUT MODE-BINARY)
-                            (vector id read! get-pos set-pos close flush)))))
+                            (vector id read! get-pos set-pos close flush write!)))))
 
     ;; ---- Codecs & Transcoders ----
 
@@ -178,7 +176,7 @@
 
     (define (decode-utf-16 bv mode)
       (let ((n (bytevector-length bv)))
-        (if (and (= n 0))
+        (if (= n 0)
             ""
             (let* ((has-bom (and (>= n 2)
                                  (or (and (= (bytevector-u8-ref bv 0) #xFE)
@@ -341,50 +339,110 @@
             (mode (transcoder-handling-mode transcoder)))
         (cond
           ((input-port? binary-port)
-           (let ((read-one
-                  (lambda ()
-                    (case kind
-                      ((latin-1)
-                       (let ((b (read-u8 binary-port)))
-                         (if (eof-object? b) b (integer->char b))))
-                      ((utf-8)
-                       (let ((b0 (read-u8 binary-port)))
-                         (cond
-                           ((eof-object? b0) b0)
-                           ((< b0 #x80) (integer->char b0))
-                           (else
-                            (let* ((need (cond ((<= #xC2 b0 #xDF) 1)
-                                               ((<= #xE0 b0 #xEF) 2)
-                                               ((<= #xF0 b0 #xF4) 3)
-                                               (else 0)))
-                                   (bv (make-bytevector (+ need 1) 0)))
-                              (if (= need 0)
-                                  (if (eq? mode 'raise)
-                                      (raise (%make-decoding-error "invalid UTF-8 lead byte"))
-                                      (integer->char #xFFFD))
-                                  (begin
-                                    (bytevector-u8-set! bv 0 b0)
-                                    (let loop ((k 1))
-                                      (if (> k need)
-                                          (string-ref (decode-utf-8 bv mode) 0)
-                                          (let ((bk (read-u8 binary-port)))
-                                            (if (eof-object? bk)
-                                                (if (eq? mode 'raise)
-                                                    (raise (%make-decoding-error "truncated UTF-8"))
-                                                    (integer->char #xFFFD))
-                                                (begin
-                                                  (bytevector-u8-set! bv k bk)
-                                                  (loop (+ k 1))))))))))))))
+           (let ((utf16-init? #f)
+                 (utf16-le? #f)
+                 (pending-u16 #f)
+                 (pending-char #f))
+             (define (read-u16-unit)
+               (if pending-u16
+                   (let ((u pending-u16))
+                     (set! pending-u16 #f)
+                     u)
+                   (let ((b0 (read-u8 binary-port)))
+                     (if (eof-object? b0)
+                         b0
+                         (let ((b1 (read-u8 binary-port)))
+                           (if (eof-object? b1)
+                               (if (eq? mode 'raise)
+                                   (raise (%make-decoding-error "truncated UTF-16"))
+                                   'truncated)
+                               (if (not utf16-init?)
+                                   (begin
+                                     (set! utf16-init? #t)
+                                     (cond
+                                       ((and (= b0 #xFE) (= b1 #xFF))
+                                        (set! utf16-le? #f)
+                                        (read-u16-unit))
+                                       ((and (= b0 #xFF) (= b1 #xFE))
+                                        (set! utf16-le? #t)
+                                        (read-u16-unit))
+                                       (else
+                                        (+ (* b0 256) b1))))
+                                   (if utf16-le?
+                                       (+ b0 (* b1 256))
+                                       (+ (* b0 256) b1)))))))))
+             (define (read-raw-char)
+               (case kind
+                 ((latin-1)
+                  (let ((b (read-u8 binary-port)))
+                    (if (eof-object? b) b (integer->char b))))
+                 ((utf-8)
+                  (let ((b0 (read-u8 binary-port)))
+                    (cond
+                      ((eof-object? b0) b0)
+                      ((< b0 #x80) (integer->char b0))
                       (else
-                       (let ((b0 (read-u8 binary-port)))
-                         (if (eof-object? b0)
-                             b0
-                             (let ((b1 (read-u8 binary-port)))
-                               (if (eof-object? b1)
-                                   (if (eq? mode 'raise)
-                                       (raise (%make-decoding-error "truncated UTF-16"))
-                                       (integer->char #xFFFD))
-                                   (integer->char (+ (* b0 256) b1)))))))))))
+                       (let* ((need (cond ((<= #xC2 b0 #xDF) 1)
+                                          ((<= #xE0 b0 #xEF) 2)
+                                          ((<= #xF0 b0 #xF4) 3)
+                                          (else 0)))
+                              (bv (make-bytevector (+ need 1) 0)))
+                         (if (= need 0)
+                             (if (eq? mode 'raise)
+                                 (raise (%make-decoding-error "invalid UTF-8 lead byte"))
+                                 (integer->char #xFFFD))
+                             (begin
+                               (bytevector-u8-set! bv 0 b0)
+                               (let loop ((k 1))
+                                 (if (> k need)
+                                     (string-ref (decode-utf-8 bv mode) 0)
+                                     (let ((bk (read-u8 binary-port)))
+                                       (if (eof-object? bk)
+                                           (if (eq? mode 'raise)
+                                               (raise (%make-decoding-error "truncated UTF-8"))
+                                               (integer->char #xFFFD))
+                                           (begin
+                                             (bytevector-u8-set! bv k bk)
+                                             (loop (+ k 1))))))))))))))
+                 (else
+                  (let ((u (read-u16-unit)))
+                    (cond
+                      ((eof-object? u) u)
+                      ((eq? u 'truncated) (integer->char #xFFFD))
+                      ((<= #xD800 u #xDBFF)
+                       (let ((u2 (read-u16-unit)))
+                         (if (and (integer? u2) (<= #xDC00 u2 #xDFFF))
+                             (integer->char (+ #x10000
+                                               (* (- u #xD800) 1024)
+                                               (- u2 #xDC00)))
+                             (if (eq? mode 'raise)
+                                 (raise (%make-decoding-error "invalid UTF-16 surrogate pair"))
+                                 (begin
+                                   (when (integer? u2)
+                                     (set! pending-u16 u2))
+                                   (integer->char #xFFFD))))))
+                      ((<= #xDC00 u #xDFFF)
+                       (if (eq? mode 'raise)
+                           (raise (%make-decoding-error "unpaired UTF-16 surrogate"))
+                           (integer->char #xFFFD)))
+                      (else (integer->char u)))))))
+             (define (read-one)
+               (if pending-char
+                   (let ((c pending-char))
+                     (set! pending-char #f)
+                     c)
+                   (let ((c (read-raw-char)))
+                     (if (and (not (eq? eol 'none))
+                              (char? c)
+                              (char=? c #\return))
+                         (let ((next (read-raw-char)))
+                           (if (and (char? next) (char=? next #\newline))
+                               #\newline
+                               (begin
+                                 (when (char? next)
+                                   (set! pending-char next))
+                                 #\return)))
+                         c))))
              (make-custom-textual-input-port
                "transcoded-input"
                (lambda (str start count)

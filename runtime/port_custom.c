@@ -1,8 +1,9 @@
 /* Custom ports (SRFI 181) and port positioning (SRFI 192).
  *
  * Custom ports set NPL_PORT_CUSTOM in port->mode and store a GC-traced
- * 6-element Scheme vector in port->buffer:
- *   #(id io-proc get-position set-position! close-proc flush-proc)
+ * 7-element Scheme vector in port->buffer:
+ *   #(id read-or-io-proc get-position set-position! close-proc flush-proc write-proc)
+ * (6-element vectors are also accepted for single-direction ports.)
  */
 
 #include "port.h"
@@ -17,7 +18,8 @@ enum {
     CB_GET_POS = 2,
     CB_SET_POS = 3,
     CB_CLOSE = 4,
-    CB_FLUSH = 5
+    CB_FLUSH = 5,
+    CB_WRITE = 6
 };
 
 static NplVal custom_cb(NplPort *port, int64_t slot)
@@ -41,7 +43,8 @@ NplVal npl_make_custom_port(NplVal mode_val, NplVal callbacks)
 {
     if (!npl_is_fixnum(mode_val))
         npl_primitive_error("make-custom-port", "expected fixnum mode", mode_val);
-    if (!npl_is_boxed(callbacks) || npl_header(callbacks)->tag != BOX_VECTOR)
+    if (!npl_is_boxed(callbacks) || npl_header(callbacks)->tag != BOX_VECTOR ||
+        npl_fixnum_value(npl_vector_length(callbacks)) < 6)
         npl_primitive_error("make-custom-port", "expected callback vector", callbacks);
     uint32_t mode = (uint32_t)npl_fixnum_value(mode_val) | NPL_PORT_CUSTOM;
     NplPort *port = (NplPort *)npl_alloc_object(sizeof(NplPort));
@@ -110,7 +113,10 @@ void npl_custom_port_write_bytes_internal(NplPort *port, const uint8_t *bytes,
                                           size_t count, const char *who)
 {
     if (count == 0) return;
-    NplVal write_proc = custom_cb(port, CB_IO);
+    int64_t cb_len = npl_fixnum_value(npl_vector_length(port->buffer));
+    NplVal write_proc = (cb_len > CB_WRITE)
+        ? custom_cb(port, CB_WRITE)
+        : custom_cb(port, CB_IO);
     if (write_proc == npl_false()) return;
 
     if ((port->mode & NPL_PORT_TEXTUAL) != 0) {
@@ -225,10 +231,14 @@ NplVal npl_set_port_position(NplVal value, NplVal pos_val)
         NplVal fn = custom_cb(port, CB_SET_POS);
         if (fn == npl_false())
             npl_primitive_error("set-port-position!", "port does not support set-port-position!", value);
-        port->pushed = 0;
         NplVal args[1] = { pos_val };
-        npl_apply_sync(fn, 1, args);
-        return npl_unspecified();
+        NplVal res = npl_apply_sync(fn, 1, args);
+        if (res == npl_false())
+            return npl_false();
+        port->pushed = 0;
+        if (npl_is_fixnum(pos_val) && npl_fixnum_value(pos_val) >= 0)
+            port->position = (uint32_t)npl_fixnum_value(pos_val);
+        return npl_true();
     }
     if (!npl_is_fixnum(pos_val) || npl_fixnum_value(pos_val) < 0)
         return npl_false(); /* signaled by Scheme wrapper as i/o-invalid-position-error */

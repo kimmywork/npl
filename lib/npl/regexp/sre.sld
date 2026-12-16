@@ -11,10 +11,13 @@
           (npl char-set))
   (begin
     (define char-set:nonl
-      (char-set-complement (char-set #\newline)))
+      (char-set-complement (char-set #\newline #\return)))
 
     (define char-set:word-constituent
       (char-set-union char-set:letter+digit (char-set #\_)))
+
+    (define (cset-universe ascii?)
+      (if ascii? char-set:ascii char-set:full))
 
     (define (sre-word-char-set ascii?)
       (if ascii?
@@ -42,16 +45,25 @@
                ((hex-digit xdigit) char-set:hex-digit)
                (else #f))))
         (and base
-             (if (and ascii? (not (eq? name 'any)) (not (eq? name 'nonl)))
+             (if ascii?
                  (char-set-intersection base char-set:ascii)
                  base))))
 
-    (define (char-set-case-fold cs)
+    (define (char-set-case-fold cs ascii?)
       (char-set-fold
         (lambda (ch acc)
-          (let ((lo (char-downcase ch))
-                (hi (char-upcase ch)))
-            (char-set-adjoin! acc ch lo hi)))
+          (if ascii?
+              (let ((cp (char->integer ch)))
+                (cond
+                  ((and (>= cp 65) (<= cp 90))
+                   (char-set-adjoin! acc ch (integer->char (+ cp 32))))
+                  ((and (>= cp 97) (<= cp 122))
+                   (char-set-adjoin! acc ch (integer->char (- cp 32))))
+                  (else acc)))
+              (let ((lo (char-downcase ch))
+                    (hi (char-upcase ch))
+                    (fc (char-foldcase ch)))
+                (char-set-adjoin! acc ch lo hi fc))))
         (char-set-copy cs)
         cs))
 
@@ -65,99 +77,144 @@
           (else
            (let ((parts
                   (map (lambda (r)
-                         (if (= (car r) (cdr r))
-                             (string (integer->char (car r)))
-                             (string (integer->char (car r))
-                                     (integer->char (cdr r)))))
+                         (string (integer->char (car r))
+                                 (integer->char (cdr r))))
                        ranges)))
              (cons '/ parts))))))
 
-    (define (parse-range-args args)
-      (let loop ((xs args) (acc (char-set)))
+    (define (proper-list? x)
+      (let loop ((p x))
         (cond
-          ((null? xs) acc)
-          ((string? (car xs))
-           (let ((s (car xs)))
-             (if (odd? (string-length s))
-                 #f
-                 (let iloop ((i 0) (cs acc))
-                   (if (>= i (string-length s))
-                       (loop (cdr xs) cs)
-                       (let ((lo (char->integer (string-ref s i)))
-                             (hi (char->integer (string-ref s (+ i 1)))))
-                         (if (> lo hi)
-                             #f
-                             (iloop (+ i 2)
-                                    (char-set-union cs (ucs-range->char-set lo (+ hi 1)))))))))))
-          ((and (char? (car xs)) (pair? (cdr xs)) (char? (cadr xs)))
-           (let ((lo (char->integer (car xs)))
-                 (hi (char->integer (cadr xs))))
-             (if (> lo hi)
-                 #f
-                 (loop (cddr xs)
-                       (char-set-union acc (ucs-range->char-set lo (+ hi 1)))))))
+          ((null? p) #t)
+          ((pair? p) (loop (cdr p)))
           (else #f))))
 
+    (define (parse-range-args args)
+      (let loop ((xs args) (pending #f) (acc (char-set)))
+        (cond
+          ((null? xs)
+           (if pending #f acc))
+          ((char? (car xs))
+           (if pending
+               (let ((lo (char->integer pending))
+                     (hi (char->integer (car xs))))
+                 (if (> lo hi)
+                     #f
+                     (loop (cdr xs) #f
+                           (char-set-union acc (scalar-range->char-set lo (+ hi 1))))))
+               (loop (cdr xs) (car xs) acc)))
+          ((string? (car xs))
+           (let* ((s (car xs))
+                  (len (string-length s)))
+             (let sloop ((i 0) (pend pending) (cs acc))
+               (if (= i len)
+                   (loop (cdr xs) pend cs)
+                   (let ((ch (string-ref s i)))
+                     (if pend
+                         (let ((lo (char->integer pend))
+                               (hi (char->integer ch)))
+                           (if (> lo hi)
+                               #f
+                               (sloop (+ i 1) #f
+                                      (char-set-union cs (scalar-range->char-set lo (+ hi 1))))))
+                         (sloop (+ i 1) ch cs)))))))
+          (else #f))))
+
+    (define (maybe-fold cs nocase? ascii?)
+      (and cs (if nocase? (char-set-case-fold cs ascii?) cs)))
+
     (define (compile-cset expr nocase? ascii?)
-      (let ((raw
-             (cond
-               ((char? expr) (char-set expr))
-               ((char-set? expr) expr)
-               ((symbol? expr) (sre-named-char-set expr ascii?))
-               ((and (pair? expr) (string? (car expr)) (null? (cdr expr)))
-                (string->char-set (car expr)))
-               ((and (pair? expr) (eq? (car expr) 'char-set)
-                     (pair? (cdr expr)) (string? (cadr expr)) (null? (cddr expr)))
-                (string->char-set (cadr expr)))
-               ((and (pair? expr) (memq (car expr) '(/ char-range)))
-                (parse-range-args (cdr expr)))
-               ((and (pair? expr) (memq (car expr) '(or |\||)))
-                (let loop ((xs (cdr expr)) (acc (char-set)))
-                  (if (null? xs)
-                      acc
-                      (let ((c (compile-cset (car xs) nocase? ascii?)))
-                        (and c (loop (cdr xs) (char-set-union acc c)))))))
-               ((and (pair? expr) (memq (car expr) '(and &)))
-                (if (null? (cdr expr))
-                    char-set:full
-                    (let ((first (compile-cset (cadr expr) nocase? ascii?)))
-                      (and first
-                           (let loop ((xs (cddr expr)) (acc first))
-                             (if (null? xs)
-                                 acc
-                                 (let ((c (compile-cset (car xs) nocase? ascii?)))
-                                   (and c (loop (cdr xs) (char-set-intersection acc c))))))))))
-               ((and (pair? expr) (memq (car expr) '(~ complement)))
-                (let ((u (compile-cset (cons 'or (cdr expr)) nocase? ascii?)))
-                  (and u (char-set-complement u))))
-               ((and (pair? expr) (memq (car expr) '(- difference)))
-                (if (null? (cdr expr))
-                    #f
-                    (let ((first (compile-cset (cadr expr) nocase? ascii?)))
-                      (and first
-                           (let loop ((xs (cddr expr)) (acc first))
-                             (if (null? xs)
-                                 acc
-                                 (let ((c (compile-cset (car xs) nocase? ascii?)))
-                                   (and c (loop (cdr xs) (char-set-difference acc c))))))))))
-               ((and (pair? expr) (eq? (car expr) 'w/nocase))
-                (compile-cset (cons 'or (cdr expr)) #t ascii?))
-               ((and (pair? expr) (eq? (car expr) 'w/case))
-                (compile-cset (cons 'or (cdr expr)) #f ascii?))
-               ((and (pair? expr) (eq? (car expr) 'w/ascii))
-                (compile-cset (cons 'or (cdr expr)) nocase? #t))
-               ((and (pair? expr) (eq? (car expr) 'w/unicode))
-                (compile-cset (cons 'or (cdr expr)) nocase? #f))
-               (else #f))))
-        (and raw
-             (if (and nocase?
-                      (not (and (pair? expr)
-                                (memq (car expr) '(~ complement w/case w/nocase)))))
-                 (char-set-case-fold raw)
-                 raw))))
+      (cond
+        ((char? expr)
+         (maybe-fold (char-set expr) nocase? ascii?))
+        ((and (string? expr) (= (string-length expr) 1))
+         (maybe-fold (char-set (string-ref expr 0)) nocase? ascii?))
+        ((char-set? expr)
+         (maybe-fold expr nocase? ascii?))
+        ((symbol? expr)
+         (maybe-fold (sre-named-char-set expr ascii?) nocase? ascii?))
+        ((not (pair? expr)) #f)
+        ((not (proper-list? expr)) #f)
+        ((and (string? (car expr)) (null? (cdr expr)))
+         (maybe-fold (string->char-set (car expr)) nocase? ascii?))
+        ((and (eq? (car expr) 'char-set)
+              (pair? (cdr expr)) (string? (cadr expr)) (null? (cddr expr)))
+         (maybe-fold (string->char-set (cadr expr)) nocase? ascii?))
+        ((memq (car expr) '(/ char-range))
+         (maybe-fold (parse-range-args (cdr expr)) nocase? ascii?))
+        ((memq (car expr) '(or |\||))
+         (let loop ((xs (cdr expr)) (acc (char-set)))
+           (if (null? xs)
+               acc
+               (let ((c (compile-cset (car xs) nocase? ascii?)))
+                 (and c (loop (cdr xs) (char-set-union acc c)))))))
+        ((memq (car expr) '(and &))
+         (if (null? (cdr expr))
+             (cset-universe ascii?)
+             (let ((first (compile-cset (cadr expr) nocase? ascii?)))
+               (and first
+                    (let loop ((xs (cddr expr)) (acc first))
+                      (if (null? xs)
+                          acc
+                          (let ((c (compile-cset (car xs) nocase? ascii?)))
+                            (and c (loop (cdr xs) (char-set-intersection acc c))))))))))
+        ((memq (car expr) '(~ complement))
+         (let ((u (compile-cset (cons 'or (cdr expr)) nocase? ascii?)))
+           (and u (char-set-difference (cset-universe ascii?) u))))
+        ((memq (car expr) '(- difference))
+         (if (null? (cdr expr))
+             #f
+             (let ((first (compile-cset (cadr expr) nocase? ascii?)))
+               (and first
+                    (let loop ((xs (cddr expr)) (acc first))
+                      (if (null? xs)
+                          acc
+                          (let ((c (compile-cset (car xs) nocase? ascii?)))
+                            (and c (loop (cdr xs) (char-set-difference acc c))))))))))
+        ((eq? (car expr) 'w/nocase)
+         (compile-cset (cons 'or (cdr expr)) #t ascii?))
+        ((eq? (car expr) 'w/case)
+         (compile-cset (cons 'or (cdr expr)) #f ascii?))
+        ((eq? (car expr) 'w/ascii)
+         (compile-cset (cons 'or (cdr expr)) nocase? #t))
+        ((eq? (car expr) 'w/unicode)
+         (compile-cset (cons 'or (cdr expr)) nocase? #f))
+        (else #f)))
 
     (define (non-neg-int? x)
       (and (integer? x) (exact? x) (>= x 0)))
+
+    (define (ast-fixed-width node)
+      (case (car node)
+        ((empty anchor word-anchor look-ahead neg-look-ahead look-behind neg-look-behind) 0)
+        ((cset) 1)
+        ((lit) (string-length (cadr node)))
+        ((sub) (ast-fixed-width (caddr node)))
+        ((seq)
+         (let loop ((xs (cdr node)) (total 0))
+           (if (null? xs)
+               total
+               (let ((w (ast-fixed-width (car xs))))
+                 (and w (loop (cdr xs) (+ total w)))))))
+        ((alt)
+         (let ((xs (cdr node)))
+           (if (null? xs)
+               #f
+               (let ((w0 (ast-fixed-width (car xs))))
+                 (and w0
+                      (let loop ((rest (cdr xs)))
+                        (if (null? rest)
+                            w0
+                            (let ((wi (ast-fixed-width (car rest))))
+                              (and wi (= wi w0) (loop (cdr rest)))))))))))
+        ((rep)
+         (let ((body (cadr node))
+               (lo (caddr node))
+               (hi (cadddr node)))
+           (and hi (= lo hi)
+                (let ((w (ast-fixed-width body)))
+                  (and w (* lo w))))))
+        (else #f)))
 
     (define (sre-compile expr)
       (let ((next-sub 1)
@@ -183,22 +240,29 @@
             ((string? e)
              (if (= (string-length e) 0)
                  '(empty)
-                 (list 'lit e nocase?)))
+                 (list 'lit e nocase? ascii?)))
             ((char? e)
              (list 'cset (compile-cset e nocase? ascii?)))
             ((char-set? e)
-             (list 'cset (if nocase? (char-set-case-fold e) e)))
+             (list 'cset (maybe-fold e nocase? ascii?)))
             ((symbol? e)
              (case e
                ((bos eos bol eol) (list 'anchor e))
                ((bow eow nwb) (list 'word-anchor e ascii?))
-               ((bog eog) (list 'anchor e))
+               ((bog eog)
+                (if ascii?
+                    '(empty)
+                    (list 'anchor e)))
                ((word) (comp '(word+ any) nocase? ascii? capture?))
-               ((grapheme) '(grapheme))
+               ((grapheme)
+                (if ascii?
+                    (list 'cset char-set:ascii)
+                    '(grapheme)))
                (else
                 (let ((cs (compile-cset e nocase? ascii?)))
                   (and cs (list 'cset cs))))))
             ((not (pair? e)) #f)
+            ((not (proper-list? e)) #f)
             (else
              (let ((op (car e))
                    (args (cdr e)))
@@ -271,7 +335,7 @@
                   (and (pair? args) (null? (cdr args))
                        (or (and (integer? (car args)) (>= (car args) 1))
                            (symbol? (car args)))
-                       (list 'backref (car args) nocase?)))
+                       (list 'backref (car args) nocase? ascii?)))
                  ((eq? op 'w/nocase)
                   (compile-seq args #t ascii? capture?))
                  ((eq? op 'w/case)
@@ -285,15 +349,20 @@
                  ((eq? op 'word)
                   (comp `(: bow ,@args eow) nocase? ascii? capture?))
                  ((eq? op 'word+)
-                  (let ((cs (compile-cset (cons 'and (cons (sre-word-char-set ascii?) args))
+                  (let ((cs (compile-cset (list 'and (sre-word-char-set ascii?) (cons 'or args))
                                           nocase? ascii?)))
                     (and cs (list 'seq
                                   (list 'word-anchor 'bow ascii?)
                                   (list 'rep (list 'cset cs) 1 #f #t)
                                   (list 'word-anchor 'eow ascii?)))))
-                 ((memq op '(look-ahead neg-look-ahead look-behind neg-look-behind))
+                 ((memq op '(look-ahead neg-look-ahead))
                   (let ((body (compile-seq args nocase? ascii? capture?)))
                     (and body (list op body))))
+                 ((memq op '(look-behind neg-look-behind))
+                  (let ((body (compile-seq args nocase? ascii? capture?)))
+                    (and body
+                         (let ((w (ast-fixed-width body)))
+                           (and w (list op body w))))))
                  ((memq op '(char-set / char-range & and ~ complement - difference))
                   (let ((cs (compile-cset e nocase? ascii?)))
                     (and cs (list 'cset cs))))

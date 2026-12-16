@@ -46,14 +46,40 @@
     (let ((reply
            (call-with-socket (make-client-socket "127.0.0.1" port-str)
              (lambda (client)
-               (let ((ok-pred (socket? client)))
+               (let ((ok-pred (socket? client))
+                     (bad-send (guard (e (else (error-object? e)))
+                                 (socket-send client #u8(1) *msg-oob*)))
+                     (bad-recv (guard (e (else (error-object? e)))
+                                 (socket-recv client 1 *msg-peek*))))
                  (socket-send client (string->utf8 "hello"))
                  (let ((r (socket-recv client 5)))
-                   (and ok-pred (utf8->string r))))))))
+                   (and ok-pred bad-send bad-recv (utf8->string r))))))))
       (thread-join! vt)
       (socket-close server)
       (and (string=? got "hello")
            (string=? reply "world")))))
+
+(test-assert "udp-client-send-recv"
+  (let* ((srv (make-server-socket "0" *af-inet* *sock-dgram*))
+         (port-str (number->string (udp-local-port srv)))
+         (got #f)
+         (vt (make-thread
+               (lambda ()
+                 (let-values (((bv host port) (udp-receive-from srv 64)))
+                   (set! got (utf8->string bv))
+                   (udp-send-to srv (string->utf8 "pong") host port))))))
+    (thread-start! vt)
+    (let ((reply
+           (call-with-socket (make-client-socket "127.0.0.1" port-str *af-inet* *sock-dgram*)
+             (lambda (cli)
+               (and (socket? cli)
+                    (begin
+                      (socket-send cli (string->utf8 "ping"))
+                      (utf8->string (socket-recv cli 64))))))))
+      (thread-join! vt)
+      (socket-close srv)
+      (and (string=? got "ping")
+           (string=? reply "pong")))))
 
 (test-end "npl-srfi-106")
 (finish-tests "npl-srfi-106")

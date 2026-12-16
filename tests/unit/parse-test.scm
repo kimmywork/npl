@@ -61,6 +61,18 @@
          (= (peg-parse g "(1+2)*3-4") 5)
          (peg-error? (peg-parse g "1+2+")))))
 
+(test-assert "peg-left-recursion-cycle-guard"
+  (let* ((g-direct (make-peg-grammar 'a
+                     (list (cons 'a (peg-alt (peg-seq (peg-ref 'a) (peg-lit "+"))
+                                             (peg-lit "x"))))))
+         (g-indirect (make-peg-grammar 'a
+                       (list (cons 'a (peg-ref 'b))
+                             (cons 'b (peg-ref 'a)))))
+         (r-dir (peg-parse g-direct "x"))
+         (r-ind (peg-parse g-indirect "x")))
+    (and (string=? r-dir "x")
+         (peg-error? r-ind))))
+
 (test-assert "lalr-precedence-and-associativity"
   (let* ((parser
           (make-lalr-parser
