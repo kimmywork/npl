@@ -56,7 +56,7 @@
 (define (integer-literal-op value static)
   (if (npl_integer_p value)
       (if (integer-immediate? value)
-          (npl_tagged_num_to_string value)
+          (number->string (* value 4))
           (let ((label (integer-literal-label value)))
             (if static (label-constant label) (label-ref-op label))))
       (if (npl_complex_p value)
