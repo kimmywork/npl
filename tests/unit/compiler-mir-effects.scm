@@ -91,7 +91,7 @@
   (test-equal "mark-key" 'k (mir-mark-key mk))
   (test-equal "mark-val" 'v (mir-mark-val mk))
   (test-assert "mark-body" (mir-tagged? (mir-mark-body mk) MIR-RET-TAG))
-  (test-equal "seq-simple" (mir-tagged? (mir-seq-simple sq) MIR-SET-TAG))
+  (test-assert "seq-simple" (mir-tagged? (mir-seq-simple sq) MIR-SET-TAG))
   (test-assert "seq-next" (mir-tagged? (mir-seq-next sq) MIR-RET-TAG))
   (test-equal "simple-eff-alloc" MIR-EFF-ALLOC (mir-simple-effects p))
   (test-equal "bindings-eff" MIR-EFF-PURE (mir-bindings-effects (list (cons "x" (mir-return 0)))))
