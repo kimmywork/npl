@@ -91,5 +91,35 @@
                               (string-length rel-dotdot))
                    "/../sub/kept.scm"))))
 
+
+(test-assert "args-fold-short-bundling-and-attached-arg"
+  (let* ((opt-v (option '(#\v "verbose") #f #f
+                        (lambda (o name arg flags ops)
+                          (values (cons 'v flags) ops))))
+         (opt-o (option '(#\o "out") #t #f
+                        (lambda (o name arg flags ops)
+                          (values (cons (cons 'o arg) flags) ops))))
+         (opt-m (option '(#\m "mode") #f #t
+                        (lambda (o name arg flags ops)
+                          (values (cons (cons 'm arg) flags) ops)))))
+    (let-values (((flags ops)
+                  (args-fold '("-vofile.txt" "--out=" "--mode" "--mode=fast" "-" "--" "-v" "--out=x")
+                             (list opt-v opt-o opt-m)
+                             (lambda (o name arg flags ops)
+                               (values (cons (list 'unk name) flags) ops))
+                             (lambda (op flags ops)
+                               (values flags (cons op ops)))
+                             '() '())))
+      (and (equal? (reverse flags)
+                   '(v (o . "file.txt") (o . "") (m . #f) (m . "fast")))
+           (equal? (reverse ops)
+                   '("-" "-v" "--out=x"))))))
+
+(test-assert "args-fold-invalid-option-constructor"
+  (and (guard (e (else (error-object? e)))
+         (option "not-a-list" #f #f (lambda args (apply values args))) #f)
+       (guard (e (else (error-object? e)))
+         (option '(#\a) #f #f "not-a-proc") #f)))
+
 (test-end "npl-cli")
 (finish-tests "npl-cli")

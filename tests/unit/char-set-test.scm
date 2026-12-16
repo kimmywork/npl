@@ -158,5 +158,35 @@
        (ascii-string-ci<=? "abc" "ABC")
        (ascii-string-ci>=? "abc" "ABC")))
 
+
+(test-assert "char-set-surrogate-exclusion-and-identities"
+  (let* ((cs (ucs-range->char-set #xD7FA #xE002))
+         (surr-err (guard (e (else #t)) (ucs-range->char-set #xD7FE #xE002 #t) #f))
+         (a (string->char-set "hello"))
+         (empty-u (char-set-union a char-set:empty))
+         (empty-i (char-set-intersection a char-set:empty))
+         (self-xor (char-set-xor a a)))
+    (and (= (char-set-size cs) 4)
+         (char-set-contains? cs (integer->char #xD7FB))
+         surr-err
+         (char-set-contains? cs (integer->char #xE000))
+         (char-set= empty-u a)
+         (char-set= empty-i char-set:empty)
+         (char-set= self-xor char-set:empty)
+         (char-set= (char-set-complement char-set:empty) char-set:full))))
+
+(test-assert "ascii-boundary-and-invalid-codepoints"
+  (and (not (ascii-codepoint? -1))
+       (not (ascii-codepoint? 128))
+       (not (ascii-codepoint? "A"))
+       (char=? (ascii-control->graphic (integer->char 0)) #\@)
+       (char=? (ascii-control->graphic (integer->char #x7F)) #\?)
+       (char=? (ascii-graphic->control #\?) (integer->char #x7F))
+       (not (ascii-mirror-bracket #\A))
+       (not (ascii-mirror-bracket #\0))
+       (char=? (ascii-mirror-bracket #\() #\))
+       (char=? (ascii-mirror-bracket #\{) #\})
+       (char=? (ascii-mirror-bracket #\<) #\>)))
+
 (test-end "npl-char-set-ascii")
 (finish-tests "npl-char-set-ascii")
