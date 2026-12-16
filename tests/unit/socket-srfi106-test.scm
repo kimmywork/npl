@@ -84,11 +84,21 @@
 
 (test-assert "call-with-socket-closes-on-exception"
   (let* ((srv (make-server-socket "0"))
-         (caught (guard (e (else (error-object? e)))
+         (caught (guard (e ((and (error-object? e)
+                                 (string=? (error-object-message e) "boom-in-socket"))
+                            #t)
+                           (else #f))
                    (call-with-socket srv
                      (lambda (s)
-                       (error "boom-in-socket"))))))
-    caught))
+                       (error "boom-in-socket")))))
+         (closed (guard (e ((and (error-object? e)
+                                 (string=? (error-object-message e)
+                                           "socket-read: socket is closed or invalid"))
+                            #t)
+                           (else #f))
+                   (socket-recv srv 1)
+                   #f)))
+    (and caught closed)))
 
 (test-assert "tcp-multi-kilobyte-payload-fidelity"
   (let* ((payload (make-bytevector 4096))

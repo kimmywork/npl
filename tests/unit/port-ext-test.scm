@@ -217,5 +217,28 @@
          (equal? enc #u8(97 63 98))
          (i/o-invalid-position-error? neg-err))))
 
+(test-assert "utf8-ignore-skips-replace-marks-and-valid-roundtrip"
+  (let* ((t-ign (make-transcoder (utf-8-codec) 'none 'ignore))
+         (t-rep (make-transcoder (utf-8-codec) 'none 'replace))
+         (t-raise (make-transcoder (utf-8-codec) 'none 'raise))
+         (bad #u8(97 #xFF 98))
+         (good (string->utf8 "héllo"))
+         (fffd (integer->char #xFFFD))
+         (port (transcoded-port (open-input-bytevector bad) t-ign))
+         (from-port (read-string 10 port))
+         (latin-ign (string->bytevector "a中b"
+                                        (make-transcoder (latin-1-codec) 'none 'ignore)))
+         (u16-ign (bytevector->string #u8(#xFE #xFF #xD8 #x00)
+                                      (make-transcoder (utf-16-codec) 'none 'ignore))))
+    (close-port port)
+    (and (string=? "ab" (bytevector->string bad t-ign))
+         (string=? (string #\a fffd #\b) (bytevector->string bad t-rep))
+         (string=? "héllo" (bytevector->string good t-raise))
+         (string=? "héllo" (bytevector->string good t-ign))
+         (i/o-decoding-error? (guard (e (else e)) (bytevector->string bad t-raise)))
+         (string=? "ab" from-port)
+         (equal? latin-ign #u8(97 98))
+         (string=? "" u16-ign))))
+
 (test-end "npl-port-ext")
 (finish-tests "npl-port-ext")

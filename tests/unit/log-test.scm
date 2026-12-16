@@ -126,27 +126,35 @@
          (out (open-output-string))
          (l1 (make-logger "l1" 'debug (list (make-port-log-handler out))))
          (l2 (make-logger "l2" 'debug '())))
-    (with-logger l1
-      (lambda ()
-        (log-debug "d")
-        (log-info "i")
-        (log-warn "w")
-        (log-error "e")
-        (log-fatal "f")
-        (test-raises?
-          (lambda ()
-            (with-logger l2
-              (lambda ()
-                (unless (eq? (current-logger) l2) (error "wrong"))
-                (error "boom")))))))
-    (let ((txt (get-output-string out)))
-      (and (eq? orig (current-logger))
-           (test-raises? (lambda () (with-logger "not-logger" (lambda () #t))))
-           (%substr? txt "DEBUG [l1] d")
-           (%substr? txt "INFO [l1] i")
-           (%substr? txt "WARN [l1] w")
-           (%substr? txt "ERROR [l1] e")
-           (%substr? txt "FATAL [l1] f")))))
+    (let ((nested
+           (with-logger l1
+             (lambda ()
+               (log-debug "d")
+               (log-info "i")
+               (log-warn "w")
+               (log-error "e")
+               (log-fatal "f")
+               (let* ((saw-l2 #f)
+                      (boom
+                       (guard (e
+                                ((and (error-object? e)
+                                      (string=? (error-object-message e) "boom"))
+                                 #t)
+                                (else #f))
+                         (with-logger l2
+                           (lambda ()
+                             (set! saw-l2 (eq? (current-logger) l2))
+                             (error "boom"))))))
+                 (and saw-l2 boom (eq? (current-logger) l1)))))))
+      (let ((txt (get-output-string out)))
+        (and nested
+             (eq? orig (current-logger))
+             (test-raises? (lambda () (with-logger "not-logger" (lambda () #t))))
+             (%substr? txt "DEBUG [l1] d")
+             (%substr? txt "INFO [l1] i")
+             (%substr? txt "WARN [l1] w")
+             (%substr? txt "ERROR [l1] e")
+             (%substr? txt "FATAL [l1] f"))))))
 
 ;; ---- 5. Text & JSON formatting edge cases (parsed via (npl json)) ----
 

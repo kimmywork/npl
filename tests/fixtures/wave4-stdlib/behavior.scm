@@ -45,11 +45,20 @@
     (dbi-with-transaction conn
       (lambda (c)
         (dbi-exec c "INSERT INTO t (name, raw) VALUES (?, ?)" (list "beta" #u8()))))
-    (guard (_ (else #f))
-      (dbi-with-transaction conn
-        (lambda (c)
-          (dbi-exec c "INSERT INTO t (name, raw) VALUES (?, ?)" (list "rolled" #u8(9)))
-          (error "abort"))))
+    (unless (guard (e ((and (error-object? e)
+                            (string=? (error-object-message e) "abort"))
+                       #t)
+                      (else (raise e)))
+              (dbi-with-transaction conn
+                (lambda (c)
+                  (dbi-exec c "INSERT INTO t (name, raw) VALUES (?, ?)"
+                            (list "rolled" #u8(9)))
+                  (unless (dbi-query-one c "SELECT name FROM t WHERE name = ?"
+                                         (list "rolled"))
+                    (error "rolled row missing"))
+                  (error "abort")))
+              #f)
+      (error "transaction returned without abort"))
     (report 'dbi (list (sqlite3-available?)
                        (dbi-query-alist conn "SELECT id, name, raw FROM t ORDER BY id")))))
 
