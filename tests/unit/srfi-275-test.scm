@@ -149,5 +149,28 @@
          (char-set? char-set:uri-segment) (char-set? char-set:uri-query)
          (char-set? char-set:uri-fragment))))
 
+
+(test-assert "uri-rfc3986-dot-segments-and-partial-components"
+  (let* ((p1 (remove-dot-segments (string->path "/a/b/c/./../../g")))
+         (p2 (remove-dot-segments (string->path "mid/content=5/../6")))
+         (p3 (remove-dot-segments (string->path "/../../../a")))
+         (q-only (string->uri "?a=1"))
+         (f-only (string->uri "#top"))
+         (u (string->uri "https://example.com/p?k=v#sec"))
+         (u-no-qf (update-uri-fragment (update-uri-query u #f) #f)))
+    (and (string=? (path->string p1) "/a/g")
+         (string=? (path->string p2) "mid/6")
+         (string=? (path->string p3) "/a")
+         (relative-uri? q-only)
+         (string=? (uri-query q-only) "a=1")
+         (relative-uri? f-only)
+         (string=? (uri-fragment f-only) "top")
+         (string=? (uri->string u-no-qf) "https://example.com/p"))))
+
+(test-assert "uri-invalid-percent-decoding-errors"
+  (and (guard (e (else #t)) (decode-string "%") #f)
+       (guard (e (else #t)) (decode-string "%2") #f)
+       (guard (e (else #t)) (decode-string "%ZZ") #f)))
+
 (test-end "npl-srfi-275")
 (finish-tests "npl-srfi-275")

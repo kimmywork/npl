@@ -126,5 +126,34 @@
         (and has-r
              (equal? res '(raw-line "hello custom world")))))))
 
+
+(test-assert "with-readtable-dynamic-unwind-and-nesting"
+  (let ((rt1 (make-readtable))
+        (rt2 (make-readtable))
+        (before (current-readtable)))
+    (set-macro-character! rt1 #\@ (lambda (p c) (list 'outer (read p))))
+    (set-macro-character! rt2 #\@ (lambda (p c) (list 'inner (read p))))
+    (let* ((nested
+             (with-readtable rt1
+               (lambda ()
+                 (let ((a (read (open-input-string "@1")))
+                       (b (with-readtable rt2
+                            (lambda () (read (open-input-string "@2")))))
+                       (c (read (open-input-string "@3"))))
+                   (list a b c)))))
+           (caught
+             (guard (e (else #t))
+               (with-readtable rt1
+                 (lambda () (error "reader-unwind")))
+               #f)))
+      (and (equal? nested '((outer 1) (inner 2) (outer 3)))
+           caught
+           (eq? (current-readtable) before)))))
+
+(test-assert "reader-type-error-guards"
+  (and (guard (e (else #t)) (current-readtable 123) #f)
+       (guard (e (else #t)) (copy-readtable "not-rt") #f)
+       (guard (e (else #t)) (set-macro-character! 'bad #\@ (lambda (p c) c)) #f)))
+
 (test-end "npl-reader-ext")
 (finish-tests "npl-reader-ext")

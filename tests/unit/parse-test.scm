@@ -113,5 +113,49 @@
          (= v3 512)   ; right-associative: 2 ^ (3 ^ 2) = 2 ^ 9 = 512
          (= v4 12))))
 
+
+(test-assert "peg-packrat-memoization-and-empty-input"
+  (let* ((hits 0)
+         (g (make-peg-grammar 's
+              (list
+                (cons 's (peg-alt (peg-seq (peg-ref 'a) (peg-lit "b"))
+                                  (peg-seq (peg-ref 'a) (peg-lit "c"))))
+                (cons 'a (peg-map (lambda (v) (set! hits (+ hits 1)) v)
+                           (peg-alt (peg-seq (peg-lit "x") (peg-ref 'a))
+                                    (peg-empty)))))))
+         (input (string-append (make-string 40 #\x) "c"))
+         (res (peg-parse g input))
+         (e-empty (peg-parse (peg-many1 (peg-lit "a")) ""))
+         (e-trail (peg-parse (peg-lit "ab") "abc")))
+    ;; One success per position 0..40. The second alternative reuses position 0.
+    (and (pair? res)
+         (string=? "c" (cadr res))
+         (= hits 41)
+         (peg-error? e-empty)
+         (= (peg-error-pos e-empty) 0)
+         (peg-error? e-trail))))
+
+(test-assert "lalr-empty-production-and-syntax-error"
+  (let* ((parser
+          (make-lalr-parser
+            '(a b)
+            (list
+              (list 's '(opt b) (lambda (o _) o))
+              (list 'opt '(a) (lambda (_) 'some-a))
+              (list 'opt '() (lambda () 'none)))
+            '()))
+         (run (lambda (toks)
+                (let ((rest toks))
+                  (lalr-parse parser
+                    (lambda ()
+                      (if (null? rest) 'eof
+                          (let ((t (car rest))) (set! rest (cdr rest)) t)))))))
+         (v-empty (run '(b)))
+         (v-some (run '(a b)))
+         (v-err (guard (e (else #t)) (run '(a a)) #f)))
+    (and (eq? v-empty 'none)
+         (eq? v-some 'some-a)
+         v-err)))
+
 (test-end "npl-parse")
 (finish-tests "npl-parse")

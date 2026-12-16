@@ -180,5 +180,92 @@
          (i/o-invalid-position-error? err)
          (i/o-invalid-position-error? err2))))
 
+
+(test-assert "custom-port-eof-idempotency-and-no-position"
+  (let* ((done #f)
+         (p (make-custom-binary-input-port
+              "no-pos-in"
+              (lambda (bv start count)
+                (if done
+                    0
+                    (begin
+                      (set! done #t)
+                      (bytevector-u8-set! bv start 77)
+                      1)))
+              #f #f #f)))
+    (let* ((hp (port-has-port-position? p))
+           (hsp (port-has-set-port-position!? p))
+           (b0 (read-u8 p))
+           (e1 (read-u8 p))
+           (e2 (read-u8 p)))
+      (close-port p)
+      (and (not hp) (not hsp)
+           (= b0 77)
+           (eof-object? e1)
+           (eof-object? e2)))))
+
+(test-assert "transcoder-replace-mode-and-negative-position"
+  (let* ((t-u8-rep (make-transcoder (utf-8-codec) 'none 'replace))
+         (t-l1-rep (make-transcoder (latin-1-codec) 'none 'replace))
+         (dec (bytevector->string #u8(#xFF #x80) t-u8-rep))
+         (enc (string->bytevector "a中b" t-l1-rep))
+         (p (open-input-bytevector #u8(1 2 3)))
+         (neg-err (guard (e (else e)) (set-port-position! p -1))))
+    (close-port p)
+    (and (> (string-length dec) 0)
+         (char=? (string-ref dec 0) (integer->char #xFFFD))
+         (equal? enc #u8(97 63 98))
+         (i/o-invalid-position-error? neg-err))))
+
+(test-assert "utf8-ignore-skips-replace-marks-and-valid-roundtrip"
+  (let* ((t-ign (make-transcoder (utf-8-codec) 'none 'ignore))
+         (t-rep (make-transcoder (utf-8-codec) 'none 'replace))
+         (t-raise (make-transcoder (utf-8-codec) 'none 'raise))
+         (bad #u8(97 #xFF 98))
+         (good (string->utf8 "héllo"))
+         (fffd (integer->char #xFFFD))
+         (port (transcoded-port (open-input-bytevector bad) t-ign))
+         (from-port (read-string 10 port))
+         (latin-ign (string->bytevector "a中b"
+                                        (make-transcoder (latin-1-codec) 'none 'ignore)))
+         (u16-ign (bytevector->string #u8(#xFE #xFF #xD8 #x00)
+                                      (make-transcoder (utf-16-codec) 'none 'ignore))))
+    (close-port port)
+    (and (string=? "ab" (bytevector->string bad t-ign))
+         (string=? (string #\a fffd #\b) (bytevector->string bad t-rep))
+         (string=? "héllo" (bytevector->string good t-raise))
+         (string=? "héllo" (bytevector->string good t-ign))
+         (i/o-decoding-error? (guard (e (else e)) (bytevector->string bad t-raise)))
+         (string=? "ab" from-port)
+         (equal? latin-ign #u8(97 98))
+         (string=? "" u16-ign))))
+
+(define (read-transcoded bv mode)
+  (let* ((p (transcoded-port (open-input-bytevector bv)
+                             (make-transcoder (utf-8-codec) 'none mode)))
+         (s (let loop ((acc '()))
+              (let ((c (read-char p)))
+                (if (eof-object? c)
+                    (list->string (reverse acc))
+                    (loop (cons c acc)))))))
+    (close-port p)
+    s))
+
+(test-assert "utf8-port-recovery-keeps-valid-suffix"
+  (let ((cases (list #u8(#xE4 #x41 #x42)
+                     #u8(#xE4 #x41)
+                     #u8(#xC2 #xC2 #xA2))))
+    (let loop ((rest cases))
+      (if (null? rest)
+          #t
+          (let ((bv (car rest)))
+            (and (string=? (read-transcoded bv 'ignore)
+                           (bytevector->string bv
+                             (make-transcoder (utf-8-codec) 'none 'ignore)))
+                 (string=? (read-transcoded bv 'replace)
+                           (bytevector->string bv
+                             (make-transcoder (utf-8-codec) 'none 'replace)))
+                 (loop (cdr rest))))))))
+
 (test-end "npl-port-ext")
 (finish-tests "npl-port-ext")

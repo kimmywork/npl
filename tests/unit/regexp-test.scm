@@ -158,5 +158,24 @@
        (cond-expand (regexp-backrefs #t) (else #f))
        (cond-expand (regexp-non-greedy #t) (else #f))))
 
+
+(test-assert "regexp-empty-and-zero-width-edge-cases"
+  (and (regexp-matches? "" "")
+       (regexp-matches? '(* any) "")
+       (regexp-matches? '(: bos eos) "")
+       (not (regexp-matches? '(+ any) ""))
+       (equal? (regexp-split "," "") '(""))
+       (equal? (regexp-split "," "a,,b") '("a" "" "b"))
+       (equal? (regexp-extract '(+ numeric) "no-digits") '())))
+
+(test-assert "regexp-named-submatch-nocase-and-invalid-sre"
+  (let* ((re (regexp '(w/nocase (: (-> key (+ alpha)) "=" (-> val (+ numeric))))))
+         (m (regexp-matches re "FoO=42")))
+    (and (regexp-match? m)
+         (string=? (regexp-match-submatch m 'key) "FoO")
+         (string=? (regexp-match-submatch m 'val) "42")
+         (not (valid-sre? '(unknown-sre-op 123)))
+         (valid-sre? re))))
+
 (test-end "npl-regexp")
 (finish-tests "npl-regexp")

@@ -29,5 +29,60 @@
         (delete-file path)
         txt))))
 
+
+(test-assert "open-exclusive-fails-on-existing"
+  (call-with-temporary-filename
+    (lambda (path)
+      (let ((p (open-file path textual-output (+ open/create open/exclusive))))
+        (write-string "first" p)
+        (close-output-port p))
+      (let ((ex-failed
+              (guard (e (else (or (posix-error? e) (error-object? e))))
+                (let ((p2 (open-file path textual-output (+ open/create open/exclusive))))
+                  (close-output-port p2)
+                  #f))))
+        (delete-file path)
+        ex-failed))))
+
+(test-assert "binary-io-and-file-info-metadata"
+  (call-with-temporary-filename
+    (lambda (path)
+      (let ((po (open-file path binary-output (+ open/create open/truncate))))
+        (write-bytevector #u8(1 2 3 4 5) po)
+        (close-output-port po))
+      (let* ((fi (file-info path #t))
+             (pi (open-file path binary-input 0))
+             (bv (read-bytevector 10 pi)))
+        (close-input-port pi)
+        (delete-file path)
+        (and (file-info? fi)
+             (file-info-regular? fi)
+             (not (file-info-directory? fi))
+             (= (file-info:size fi) 5)
+             (equal? bv #u8(1 2 3 4 5)))))))
+
+(test-assert "directory-rename-and-error-path"
+  (let ((ok #f))
+    (call-with-temporary-filename
+      (lambda (base)
+        (let ((d1 (string-append base "-dir-a"))
+              (d2 (string-append base "-dir-b")))
+          (dynamic-wind
+            (lambda () #f)
+            (lambda ()
+              (create-directory d1)
+              (let ((is-dir (file-info-directory? (file-info d1 #t))))
+                (rename-file d1 d2)
+                (let ((exists-d2 (file-exists? d2))
+                      (exists-d1 (file-exists? d1)))
+                  (delete-directory d2)
+                  (let ((del-err (guard (e (else #t)) (delete-directory d2) #f)))
+                    (set! ok (and is-dir exists-d2 (not exists-d1) del-err))))))
+            (lambda ()
+              (when (file-exists? d1) (delete-directory d1))
+              (when (file-exists? d2) (delete-directory d2)))))
+        #t))
+    ok))
+
 (test-end "srfi-170")
 (finish-tests "srfi-170")
