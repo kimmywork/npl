@@ -40,7 +40,9 @@
           (scheme char)
           (scheme file)
           (scheme process-context)
-          (only (npl process) delete-directory)
+          (only (npl process) delete-directory
+                              set-environment-variable!
+                              delete-environment-variable!)
           (npl time)
           (npl data generator))
   (begin
@@ -118,10 +120,6 @@
     (define-c-primitive (npl_unix_group_info (key any)) any
       "npl_unix_group_info")
     (define-c-primitive (npl_unix_time (kind any)) any "npl_unix_time")
-    (define-c-primitive (npl_unix_set_environment (name any) (value any)) any
-      "npl_unix_set_environment")
-    (define-c-primitive (npl_unix_delete_environment (name any)) any
-      "npl_unix_delete_environment")
     (define-c-primitive (npl_unix_open_file
                          (path any) (kind any) (flags any) (mode any)
                          (buffer any)) any
@@ -515,12 +513,6 @@
       (let ((fields (npl_unix_time 1)))
         (make-time 'time-monotonic (vector-ref fields 1)
                    (vector-ref fields 0))))
-
-    (define (set-environment-variable! name value)
-      (npl_unix_set_environment name value))
-
-    (define (delete-environment-variable! name)
-      (npl_unix_delete_environment name))
 
     ; ---- temporary files -------------------------------------------------
 

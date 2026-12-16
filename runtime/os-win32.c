@@ -524,8 +524,26 @@ int npl_win32_dlopen(const char *path, char *error_buffer, size_t error_size)
         snprintf(error_buffer, error_size, "invalid library path");
         return 0;
     }
-    HMODULE mod = LoadLibraryW(wpath);
-    DWORD err = GetLastError();
+    HMODULE mod = NULL;
+    DWORD err = 0;
+    if (strchr(path, '/') != NULL || strchr(path, '\\') != NULL) {
+        DWORD needed = GetFullPathNameW(wpath, 0, NULL, NULL);
+        if (needed > 0) {
+            wchar_t *full = (wchar_t *)malloc((size_t)needed * sizeof(wchar_t));
+            if (full) {
+                DWORD got = GetFullPathNameW(wpath, needed, full, NULL);
+                if (got > 0 && got < needed) {
+                    mod = LoadLibraryExW(full, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+                    err = GetLastError();
+                }
+                free(full);
+            }
+        }
+    }
+    if (!mod) {
+        mod = LoadLibraryW(wpath);
+        if (!mod && err == 0) err = GetLastError();
+    }
     free(wpath);
     if (mod) return 1;
     snprintf(error_buffer, error_size, "LoadLibrary failed (error %lu)",
