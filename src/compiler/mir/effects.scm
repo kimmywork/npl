@@ -1,14 +1,7 @@
 ; Effect analysis over NPL-MIR (P2.1 + call effect classification).
 ;
-; Computes exact MIR-EFF-* bitmasks for primitives, calls (direct, CPS, FFI,
-; and backend-inserted safepoints), simple expressions, MIR terms, and
-; whole-module fixed points. Unknown calls conservatively assume MIR-EFF-ALL.
-
-(define (mir-eff-bit? mask bit)
-  (compiler-bitmask-bit? mask bit))
-
-(define (mir-eff-or a b)
-  (compiler-bitmask-ior a b))
+; Computes exact MIR-EFF-* bitmasks for primitives, simple expressions,
+; and MIR terms, and whole-module fixed points. Unknown calls conservatively assume MIR-EFF-ALL.
 
 (define MIR-EFF-ALL 255)
 (define MIR-EFF-READ-RAISES 10)

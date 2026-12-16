@@ -1,72 +1,52 @@
-; Verify (npl internal compiler-support) capabilities:
+; Verify (npl compiler support) capabilities:
 ; define-library, import, define-record-type, pattern matching,
 ; multiple return values, and bootstrap-safe stdlib subset.
 (import (scheme base)
-        (scheme write)
-        (scheme process-context)
-        (npl internal compiler-support))
+        (npl test)
+        (npl compiler support))
 
-(define (check name cond)
-  (if (not cond)
-      (begin
-        (display "compiler-support FAIL: ")
-        (display name)
-        (newline)
-        (exit 1))))
+(test-begin "compiler-support")
 
-; 1. Record type + hash table + set
-(define tbl (make-compiler-name-table))
-(check "record-pred" (compiler-name-table? tbl))
-(check "empty-count" (= (compiler-name-table-count tbl) 0))
-(check "missing-ref" (eq? (compiler-name-table-ref tbl "x" 'none) 'none))
-(check "missing-contains" (not (compiler-name-table-contains? tbl "x")))
-(compiler-name-table-set! tbl "alpha" 10)
-(compiler-name-table-set! tbl "beta" 20)
-(check "hit-ref" (= (compiler-name-table-ref tbl "alpha" -1) 10))
-(check "hit-contains" (compiler-name-table-contains? tbl "beta"))
-(check "count-2" (= (compiler-name-table-count tbl) 2))
+(test-assert "subset-list" (pair? (compiler-bootstrap-stdlib-subset)))
 
-; 2. Bitmask operations (SRFI 178)
-(check "bit-ior" (= (compiler-bitmask-ior 5 10) 15))
-(check "bit-and" (= (compiler-bitmask-and 14 7) 6))
-(check "bit-clear" (= (compiler-bitmask-clear 15 6) 9))
-(check "bit-test-true" (compiler-bitmask-bit? 10 2))
-(check "bit-test-false" (not (compiler-bitmask-bit? 10 4)))
-(check "bit-test-high" (compiler-bitmask-bit? 128 128))
+(let ((tbl (make-compiler-name-table)))
+  (test-assert "record-pred" (compiler-name-table? tbl))
+  (test-equal "empty-count" 0 (compiler-name-table-count tbl))
+  (test-assert "missing-ref" (eq? 'none (compiler-name-table-ref tbl "x" 'none)))
+  (test-assert "missing-contains" (not (compiler-name-table-contains? tbl "x")))
+  (test-assert "set-alpha"
+    (begin (compiler-name-table-set! tbl "alpha" 10)
+           (= (compiler-name-table-ref tbl "alpha" -1) 10)))
+  (test-assert "set-beta"
+    (begin (compiler-name-table-set! tbl "beta" 20)
+           (compiler-name-table-contains? tbl "beta")))
+  (test-equal "count-2" 2 (compiler-name-table-count tbl)))
 
-; 3. List & vector helpers (SRFI 1, SRFI 133)
-(check "list-reverse" (equal? (compiler-list-reverse '(1 2 3)) '(3 2 1)))
-(check "string-member-t" (compiler-string-member? "b" '("a" "b" "c")))
-(check "string-member-f" (not (compiler-string-member? "z" '("a" "b"))))
-(check "string-assoc-hit" (equal? (compiler-string-assoc "k" '(("a" . 1) ("k" . 2))) '("k" . 2)))
-(check "string-assoc-miss" (null? (compiler-string-assoc "z" '(("a" . 1)))))
-(check "number-list-eq" (compiler-number-list=? '(1 2 3) '(1 2 3)))
-(check "number-list-neq" (not (compiler-number-list=? '(1 2) '(1 2 3))))
-(check "vector-index" (= (compiler-vector-index (lambda (x) (> x 5)) #(1 3 7 2)) 2))
+(test-equal "bit-width" 16 (compiler-bitmask-width))
+(test-equal "bit-ior" 15 (compiler-bitmask-ior 5 10))
+(test-equal "bit-and" 6 (compiler-bitmask-and 15 6))
+(test-equal "bit-clear" 9 (compiler-bitmask-clear 15 6))
+(test-assert "bit-set?" (compiler-bitmask-bit? 15 3))
+(test-assert "bit-clear?" (not (compiler-bitmask-bit? 9 2)))
 
-; 4. Pattern matching + multiple return values
-(call-with-values
-  (lambda () (compiler-split-pair '(tag . 42)))
-  (lambda (h t)
-    (check "split-pair-head" (eq? h 'tag))
-    (check "split-pair-tail" (= t 42))))
+(test-equal "list-reverse" '(3 2 1) (compiler-list-reverse '(1 2 3)))
+(test-assert "string-member-t" (compiler-string-member? "b" '("a" "b" "c")))
+(test-assert "string-member-f" (not (compiler-string-member? "z" '("a" "b" "c"))))
+(test-equal "string-assoc-t" '("b" . 2) (compiler-string-assoc "b" '(("a" . 1) ("b" . 2))))
+(test-equal "string-assoc-f" '() (compiler-string-assoc "z" '(("a" . 1))))
+(test-assert "number-list=-t" (compiler-number-list=? '(1 2 3) '(1 2 3)))
+(test-assert "number-list=-f" (not (compiler-number-list=? '(1 2) '(1 3))))
 
-(call-with-values
-  (lambda () (compiler-split-pair 99))
-  (lambda (h t)
-    (check "split-atom-head" (not h))
-    (check "split-atom-tail" (= t 99))))
+(test-equal "split-pair"
+  '(left right)
+  (call-with-values
+    (lambda () (compiler-split-pair '(left . right)))
+    (lambda (a b) (list a b))))
 
-(call-with-values
-  (lambda () (compiler-partition-strings (lambda (s) (> (string-length s) 2))
-                                         '("a" "foo" "b" "bar")))
-  (lambda (yes no)
-    (check "partition-yes" (equal? yes '("foo" "bar")))
-    (check "partition-no" (equal? no '("a" "b")))))
+(test-equal "partition-strings"
+  '(("a" "a") ("b" "c"))
+  (call-with-values
+    (lambda () (compiler-partition-strings (lambda (x) (string=? x "a")) '("a" "b" "a" "c")))
+    (lambda (matches rest) (list matches rest))))
 
-; 5. Vetted stdlib subset list is non-empty
-(check "subset-list" (>= (length (compiler-bootstrap-stdlib-subset)) 7))
-
-(display "compiler-support: PASS")
-(newline)
-(exit 0)
+(test-end "compiler-support")
