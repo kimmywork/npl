@@ -1,6 +1,6 @@
 (import (npl internal primitive)
-        (npl internal compiler-support)
-        (npl internal compiler-mir-effects))
+        (npl compiler support)
+        (npl compiler mir-effects))
 
 (include
   "common/base.scm"

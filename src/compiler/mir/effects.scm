@@ -4,12 +4,6 @@
 ; and backend-inserted safepoints), simple expressions, MIR terms, and
 ; whole-module fixed points. Unknown calls conservatively assume MIR-EFF-ALL.
 
-(define (mir-eff-bit? mask bit)
-  (compiler-bitmask-bit? mask bit))
-
-(define (mir-eff-or a b)
-  (compiler-bitmask-ior a b))
-
 (define MIR-EFF-ALL 255)
 (define MIR-EFF-READ-RAISES 10)
 (define MIR-EFF-WRITE-RAISES 12)
