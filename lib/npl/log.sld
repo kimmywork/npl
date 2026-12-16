@@ -185,7 +185,7 @@
                    (code (char->integer c)))
               (cond
                 ((char=? c #\") (write-string "\\\"" out))
-                ((char=? c #\\) (write-string "\\\\" out))
+                ((= code #x5c) (write-string "\\\\" out))
                 ((char=? c #\newline) (write-string "\\n" out))
                 ((char=? c #\return) (write-string "\\r" out))
                 ((char=? c #\tab) (write-string "\\t" out))
