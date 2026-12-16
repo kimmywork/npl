@@ -91,6 +91,12 @@ NplVal npl_platform_feature(NplVal name_value)
         return npl_true();
     if (platform_name_is(bytes, length, "virtual-threads"))
         return npl_true();
+    if (platform_name_is(bytes, length, "regexp-look-around"))
+        return npl_true();
+    if (platform_name_is(bytes, length, "regexp-backrefs"))
+        return npl_true();
+    if (platform_name_is(bytes, length, "regexp-non-greedy"))
+        return npl_true();
     return npl_false();
 }
 
