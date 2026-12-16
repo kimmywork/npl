@@ -1,0 +1,10 @@
+cli:((verbose (out . "a.out") (out . "b.out")) ("-v" "file.scm"))
+random:(#t 1.0)
+json:((k . "v") (xs . #(1 #t null)))
+charset:(2 2 #\] #t)
+regexp:("a#b#c" ("x" "9" "y"))
+port:(2 30)
+uri:("http://example.com/a/café" "http://example.com/a/caf%C3%A9")
+parse:(42 42)
+reader:(at ok)
+readline:"aXb"

@@ -7,7 +7,7 @@
   "symbols" "procedure-values" "apply" "lists" "vectors" "strings"
   "definition-macros" "syntax-case" "syntax-case-npl" "ffi-memory"
   "native-packages" "native-zlib" "unix" "time"
-  "thread" "thread-sync" "thread-virtual" "thread-srfi226" "web-data" "wave4-stdlib"
+  "thread" "thread-sync" "thread-virtual" "thread-srfi226" "web-data" "wave1-3-stdlib" "wave4-stdlib"
   "atomic" "control"
   "control-parameters" "control-marks" "control-parameter-kinds"
   "control-fluids" "records-errors"
