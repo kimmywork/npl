@@ -53,7 +53,7 @@
 
     (define-syntax rx
       (syntax-rules ()
-        ((rx sre ...) (regexp `(: ,@(list 'sre ...))))))
+        ((rx sre ...) (regexp `(: sre ...)))))
 
     ;; --- Matcher engine (CPS backtracking) ---
 
@@ -61,7 +61,14 @@
       (and (>= pos start) (< pos end)
            (char-set-contains? (sre-word-char-set ascii?) (string-ref str pos))))
 
-    (define (match-lit str pos end lit nocase?)
+    (define (ascii-char-ci=? c1 c2)
+      (let* ((a (char->integer c1))
+             (b (char->integer c2))
+             (la (if (and (>= a 65) (<= a 90)) (+ a 32) a))
+             (lb (if (and (>= b 65) (<= b 90)) (+ b 32) b)))
+        (= la lb)))
+
+    (define (match-lit str pos end lit nocase? ascii?)
       (let ((len (string-length lit)))
         (and (<= (+ pos len) end)
              (let loop ((i 0))
@@ -69,15 +76,23 @@
                    (+ pos len)
                    (let ((c1 (string-ref str (+ pos i)))
                          (c2 (string-ref lit i)))
-                     (and (if nocase? (char-ci=? c1 c2) (char=? c1 c2))
+                     (and (if nocase?
+                              (if ascii? (ascii-char-ci=? c1 c2) (char-ci=? c1 c2))
+                              (char=? c1 c2))
                           (loop (+ i 1)))))))))
 
-    (define (resolve-sub-idx names field)
+    (define (resolve-sub-idx names starts field)
       (cond
         ((integer? field) field)
         ((symbol? field)
-         (let ((p (assq field names)))
-           (and p (cdr p))))
+         (let loop ((ns names))
+           (cond
+             ((null? ns) #f)
+             ((and (eq? (caar ns) field)
+                   (< (cdar ns) (vector-length starts))
+                   (vector-ref starts (cdar ns)))
+              (cdar ns))
+             (else (loop (cdr ns))))))
         (else #f)))
 
     (define (copy-vec v)
@@ -94,7 +109,7 @@
         ((empty) (k pos starts ends))
         ((fail) #f)
         ((lit)
-         (let ((npos (match-lit str pos end (cadr node) (caddr node))))
+         (let ((npos (match-lit str pos end (cadr node) (caddr node) (cadddr node))))
            (and npos (k npos starts ends))))
         ((cset)
          (and (< pos end)
@@ -113,11 +128,20 @@
                 (case (cadr node)
                   ((bos bog) (= pos start))
                   ((eos eog) (= pos end))
-                  ((bol) (or (= pos start)
-                             (and (> pos start)
-                                  (char=? (string-ref str (- pos 1)) #\newline))))
-                  ((eol) (or (= pos end)
-                             (char=? (string-ref str pos) #\newline)))
+                  ((bol)
+                   (or (= pos start)
+                       (let ((prev (string-ref str (- pos 1))))
+                         (or (char=? prev #\newline)
+                             (and (char=? prev #\return)
+                                  (not (and (< pos end)
+                                            (char=? (string-ref str pos) #\newline))))))))
+                  ((eol)
+                   (or (= pos end)
+                       (let ((curr (string-ref str pos)))
+                         (or (char=? curr #\return)
+                             (and (char=? curr #\newline)
+                                  (not (and (> pos start)
+                                            (char=? (string-ref str (- pos 1)) #\return))))))))
                   (else #f))))
            (and ok (k pos starts ends))))
         ((word-anchor)
@@ -155,15 +179,16 @@
                            (vector-set! e2 idx np)
                            (k np s2 e2))))))
         ((backref)
-         (let* ((idx (resolve-sub-idx names (cadr node)))
-                (nocase? (caddr node)))
+         (let* ((idx (resolve-sub-idx names starts (cadr node)))
+                (nocase? (caddr node))
+                (ascii? (cadddr node)))
            (and idx
                 (< idx (vector-length starts))
                 (let ((bs (vector-ref starts idx))
                       (be (vector-ref ends idx)))
                   (and bs be
                        (let* ((sub (substring str bs be))
-                              (npos (match-lit str pos end sub nocase?)))
+                              (npos (match-lit str pos end sub nocase? ascii?)))
                          (and npos (k npos starts ends))))))))
         ((rep)
          (let ((body (cadr node))
@@ -201,21 +226,21 @@
                                (lambda (np nst nen) #t)))
               (k pos starts ends)))
         ((look-behind)
-         (let loop ((p pos))
-           (if (< p start)
-               #f
-               (if (match-node (cadr node) str start end p starts ends names
-                               (lambda (np nst nen) (= np pos)))
-                   (k pos starts ends)
-                   (loop (- p 1))))))
+         (let* ((body (cadr node))
+                (w (caddr node))
+                (p (- pos w)))
+           (and (>= p start)
+                (match-node body str start end p starts ends names
+                            (lambda (np nst nen) (= np pos)))
+                (k pos starts ends))))
         ((neg-look-behind)
-         (let loop ((p pos))
-           (if (< p start)
-               (k pos starts ends)
-               (if (match-node (cadr node) str start end p starts ends names
-                               (lambda (np nst nen) (= np pos)))
-                   #f
-                   (loop (- p 1))))))
+         (let* ((body (cadr node))
+                (w (caddr node))
+                (p (- pos w)))
+           (and (not (and (>= p start)
+                          (match-node body str start end p starts ends names
+                                      (lambda (np nst nen) (= np pos)))))
+                (k pos starts ends))))
         (else #f)))
 
     (define (run-match-at re str start end pos full?)
@@ -236,7 +261,9 @@
     (define (parse-bounds str rest)
       (let* ((len (string-length str))
              (start (if (pair? rest) (car rest) 0))
-             (end (if (and (pair? rest) (pair? (cdr rest))) (cadr rest) len)))
+             (end (if (and (pair? rest) (pair? (cdr rest)) (cadr rest))
+                      (cadr rest)
+                      len)))
         (values start end)))
 
     ;; --- Public matching procedures ---
@@ -263,12 +290,12 @@
       (- (vector-length (rmatch-starts m)) 1))
 
     (define (regexp-match-submatch-start m field)
-      (let ((idx (resolve-sub-idx (rmatch-names m) field)))
+      (let ((idx (resolve-sub-idx (rmatch-names m) (rmatch-starts m) field)))
         (and idx (>= idx 0) (< idx (vector-length (rmatch-starts m)))
              (vector-ref (rmatch-starts m) idx))))
 
     (define (regexp-match-submatch-end m field)
-      (let ((idx (resolve-sub-idx (rmatch-names m) field)))
+      (let ((idx (resolve-sub-idx (rmatch-names m) (rmatch-starts m) field)))
         (and idx (>= idx 0) (< idx (vector-length (rmatch-ends m)))
              (vector-ref (rmatch-ends m) idx))))
 
@@ -290,7 +317,9 @@
       (let* ((finish (if (and (pair? rest) (car rest)) (car rest) (lambda (i m s acc) acc)))
              (r1 (if (pair? rest) (cdr rest) '()))
              (start (if (pair? r1) (car r1) 0))
-             (end (if (and (pair? r1) (pair? (cdr r1))) (cadr r1) (string-length str)))
+             (end (if (and (pair? r1) (pair? (cdr r1)) (cadr r1))
+                      (cadr r1)
+                      (string-length str)))
              (re (regexp re)))
         (let loop ((i start) (pos start) (acc knil))
           (if (> pos end)
@@ -303,7 +332,7 @@
                            (acc2 (kons i m str acc)))
                       (if (= ms me)
                           (if (>= me end)
-                              (finish me m str acc2)
+                              (finish me #f str acc2)
                               (loop me (+ me 1) acc2))
                           (loop me me acc2)))))))))
 
@@ -331,8 +360,7 @@
                     (if (= ms me)
                         (if (>= me end)
                             (reverse (cons (substring str i end) acc))
-                            (loop (+ me 1) (+ me 1)
-                                  (cons (substring str i (+ me 1)) acc)))
+                            (loop i (+ me 1) acc))
                         (loop me me (cons (substring str i ms) acc))))))))))
 
     (define (regexp-partition re str . rest)
@@ -383,13 +411,13 @@
         (let loop ((n 0) (pos start))
           (let ((m (and (<= pos end) (regexp-search re str pos end))))
             (if (not m)
-                str
+                (substring str start end)
                 (let ((ms (regexp-match-submatch-start m 0))
                       (me (regexp-match-submatch-end m 0)))
                   (if (= n count)
-                      (string-append (substring str 0 ms)
+                      (string-append (substring str start ms)
                                      (eval-subst subst m str start end)
-                                     (substring str me (string-length str)))
+                                     (substring str me end))
                       (loop (+ n 1) (if (= ms me) (+ me 1) me)))))))))
 
     (define (regexp-replace-all re str subst . rest)
@@ -401,10 +429,10 @@
                    (let ((ms (regexp-match-submatch-start m 0)))
                      (cons (eval-subst subst m str start end)
                            (cons (substring str i ms) acc))))
-                 (if (> start 0) (list (substring str 0 start)) '())
+                 '()
                  str
                  (lambda (i m s acc)
-                   (reverse (cons (substring str i (string-length str)) acc)))
+                   (reverse (cons (substring str i end) acc)))
                  start
                  end)))
           (apply string-append parts))))))

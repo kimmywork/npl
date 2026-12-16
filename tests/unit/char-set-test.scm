@@ -2,7 +2,7 @@
 (import (scheme base)
         (scheme char)
         (npl test)
-        (only (npl char-set) char-set-ranges)
+        (only (npl char-set) char-set-ranges scalar-range->char-set)
         (srfi 14)
         (srfi 175))
 
@@ -17,7 +17,8 @@
     (and (char-set? cs1)
          (not (char-set? "abc"))
          (char-set= cs1 cs2 cs3 cs4 cs5)
-         (char-set<= cs1 char-set:lower-case char-set:letter char-set:ascii char-set:full)
+         (char-set<= cs1 char-set:lower-case char-set:letter char-set:full)
+         (char-set<= cs1 char-set:ascii char-set:full)
          (exact-integer? (char-set-hash cs1 1000))
          (= (char-set-size cs1) 3)
          (= (char-set-count char-lower-case? cs1) 3)
@@ -27,7 +28,8 @@
          (not (char-set-contains? cs1 #\z))
          (char-set-every char-alphabetic? cs1)
          (char-set-any (lambda (c) (char=? c #\c)) cs1)
-         (pair? (char-set-ranges cs1)))))
+         (pair? (char-set-ranges cs1))
+         (char-set= (scalar-range->char-set 97 100) cs1))))
 
 (test-assert "srfi-14-cursors-fold-unfold-map-filter"
   (let* ((cs (string->char-set "ab12"))
@@ -43,6 +45,7 @@
          (char=? c0 #\1)
          (not (end-of-char-set? cur1))
          (end-of-char-set? (char-set-cursor char-set:empty))
+         (not (pair? cur0))
          (= (length seen) 4)
          (= (char-set-fold (lambda (_ n) (+ n 1)) 0 cs) 4)
          (char-set= mapped (string->char-set "AB12"))
@@ -58,6 +61,30 @@
                     (string->char-set "ab12y"))
          (char-set= (ucs-range->char-set! 48 50 #t (char-set-copy char-set:empty))
                     (string->char-set "01")))))
+
+(test-assert "srfi-14-unicode-and-edge-cases"
+  (let* ((orig (string->char-set "abc"))
+         (rs (char-set-ranges orig)))
+    ;; Mutating returned ranges must not affect the original char-set
+    (set-car! (car rs) 0)
+    (and (char-set= orig (string->char-set "abc"))
+         ;; Unicode standard character sets
+         (char-set-contains? char-set:letter (integer->char #x4E2D))       ; '中'
+         (char-set-contains? char-set:letter (integer->char #x03B1))       ; 'α'
+         (char-set-contains? char-set:lower-case (integer->char #x03B1))   ; 'α'
+         (char-set-contains? char-set:upper-case (integer->char #x0391))   ; 'Α'
+         (char-set-contains? char-set:title-case (integer->char #x01C5))   ; 'ǅ'
+         (char-set-contains? char-set:digit (integer->char #x0661))        ; '١'
+         (char-set-contains? char-set:blank (integer->char #x00A0))        ; NBSP
+         (char-set-contains? char-set:whitespace (integer->char #x3000))   ; Ideographic space
+         (char-set-contains? char-set:punctuation (integer->char #x2014))  ; Em dash
+         (char-set-contains? char-set:symbol (integer->char #x20AC))       ; Euro sign
+         ;; Empty half-open UCS ranges succeed even at surrogate/upper bounds with error?=#t
+         (char-set= (ucs-range->char-set #xD801 #xD801 #t) char-set:empty)
+         (char-set= (ucs-range->char-set #x110000 #x110000 #t) char-set:empty)
+         ;; Unassigned code points (e.g. U+0378) are omitted from ucs-range->char-set
+         (not (char-set-contains? (ucs-range->char-set #x0370 #x0380) (integer->char #x0378)))
+         (char-set-contains? (ucs-range->char-set #x0370 #x0380) (integer->char #x0370)))))
 
 (test-assert "srfi-14-algebra-and-standard-sets"
   (let* ((a (string->char-set "abcd"))
