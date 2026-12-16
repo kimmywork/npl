@@ -62,6 +62,9 @@
 ; (program.scm emit-direct-function): a tail call other than a self jump is
 ; then a value call followed by ret (tail.scm tail-call-application?).
 (define DIRECT-ENTRY (cell #f))
+; When emitting a direct function with exact GC root slots, holds the QBE
+; temp storing the entry npl_gc_root_count_internal() value; #f otherwise.
+(define DIRECT-SAVED-ROOTS (cell #f))
 
 ; The buffer of the C function being emitted: a lambda's ("X") or a
 ; top-level function's.
