@@ -254,7 +254,8 @@
   (cond
     ((mir-atom? s) #t)
     ((mir-tagged? s MIR-LAMBDA-TAG) #t)
-    ((mir-tagged? s MIR-PRIM-TAG) (mir-prim-pure? (mir-prim-op s)))
+    ((mir-tagged? s MIR-PRIM-TAG)
+     (mir-eff-pure? (mir-prim-effects (mir-prim-op s))))
     (else #f)))
 
 (define (mir-bool-atom b) (if b (cons 108 ()) (cons 109 ())))

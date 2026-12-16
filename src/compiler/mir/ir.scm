@@ -52,6 +52,8 @@
 (define MIR-EFF-RAISES 8)
 (define MIR-EFF-CONT 16)
 (define MIR-EFF-MARKS 32)
+(define MIR-EFF-BLOCKS 64)
+(define MIR-EFF-SAFEPOINT 128)
 
 (define (mir-tagged? node tag)
   (if (pair-shape? node)
