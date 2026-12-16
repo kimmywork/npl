@@ -11,7 +11,8 @@
 ; procedures act on the running evaluator's environments.
 (define EVAL-NATIVE-LIBRARIES
   (%library-definitions
-    (npl internal primitive) (scheme base) (scheme case-lambda) (scheme char)
+    (npl internal primitive) (npl internal script-path)
+    (scheme base) (scheme case-lambda) (scheme char)
     (scheme complex) (scheme cxr) (scheme file) (scheme inexact)
     (scheme lazy) (scheme process-context) (scheme read) (scheme time)
     (scheme write)))
@@ -325,11 +326,19 @@
           (eval-load-forms port environment)))))
 
 (define (eval-load-file filename environment)
-  (let ((port (open-input-file filename)))
+  (let ((port (open-input-file filename))
+        (previous (current-script-file)))
     (dynamic-wind
-      (lambda () #f)
+      (lambda ()
+        (if (not previous)
+            (set-script-file! (resolve-script-path filename))
+            #f))
       (lambda () (eval-load-forms port environment))
-      (lambda () (close-input-port port)))))
+      (lambda ()
+        (close-input-port port)
+        (if (not previous)
+            (set-script-file! previous)
+            #f)))))
 
 ; Text of an uncaught raise, as compiled programs report it
 ; (npl_report_error_object): the message, then ": " and each irritant.

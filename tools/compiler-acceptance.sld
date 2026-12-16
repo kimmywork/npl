@@ -34,7 +34,7 @@
     (define (build-ssa input exe)
       (let ((asm (string-append exe ".s")) (zlib (archive "demo_zlib")))
         (run qbe "-o" asm input)
-        (checked (append (list "cc" "-o" exe asm) (map archive '("time" "unix" "demo_crc32"))
+        (checked (append (list "cc" "-o" exe asm) (map archive '("time" "unix" "fs" "demo_crc32"))
                          (if (file-exists? zlib) (list zlib) '()) (list runtime "-lm")
                          (if (platform-feature? 'linux) '("-rdynamic") '())
                          (if (file-exists? zlib) '("-lz") '())) #f #f)))
@@ -130,7 +130,7 @@
       (unless (equal? (get-environment-variable "NPL_NO_BUILD") "1")
         (run "cmake" "-S" "." "-B" "build" "-G" "Ninja")
         (run "cmake" "--build" "build" "--target" "npli" "qbe_build" "npl_runtime" "npl_runtime_shared"
-             "npl_time" "npl_unix" "npl_demo_crc32" "npl_demo_crc32_static" "npl_c_struct_layouts"))
+             "npl_time" "npl_unix" "npl_fs" "npl_demo_crc32" "npl_demo_crc32_static" "npl_c_struct_layouts"))
       (when runtime-tests?
         (unless (check-runtime-threads (current-directory))
           (error "runtime thread checks failed")))

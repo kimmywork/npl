@@ -13,6 +13,7 @@
                 npl_mark_scope_begin npl_mark_scope_begin_frame
                 npl_mark_scope_end npl_mark_scope_save npl_mark_scope_push
                 npl_mark_scope_procedure)
-          (npl internal frontend))
+          (npl internal frontend)
+          (npl internal script-path))
   (begin (define-c-primitive (%eval-callback (procedure any)) any "npl_eval_callback"))
   (include "../ordered-chain.scm" "evaluator-compile.scm" "evaluator-session.scm"))
