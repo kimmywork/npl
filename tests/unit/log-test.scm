@@ -78,4 +78,20 @@
              (%substr? js "\"ok\":true")
              (%substr? js "boom\\nline2"))))))
 
+;; JSON numeric edge cases (rationals, complex) & eager validation
+(test-assert "json-numbers-and-eager-validation"
+  (let* ((json-out (open-output-string))
+         (lgr (make-logger "num" 'info
+                           (list (make-port-log-handler json-out log-format-json))))
+         (bad-handler (guard (e (else (error-object? e)))
+                        (make-logger "x" 'info (list 123))))
+         (bad-alist (guard (e (else (error-object? e)))
+                      (logger-log lgr 'info "bad" '((a . 1) not-a-pair)))))
+    (logger-log lgr 'info "nums" 'rat 1/2 'cplx 1+2i)
+    (let ((js (get-output-string json-out)))
+      (and bad-handler
+           bad-alist
+           (%substr? js "\"rat\":0.5")
+           (%substr? js "\"cplx\":\"1+2i\"")))))
+
 (test-end)

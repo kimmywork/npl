@@ -43,7 +43,26 @@
              (arena-destroy! a)
              (and after-reset (not (arena-alive? a))))))))
 
-;; 2. Fixed-size (non-growable) arena returns #f on overflow
+;; 2. High alignment (4096-byte page alignment) and stale-slice UAF rejection
+(test-assert "arena-high-align-and-uaf-guard"
+  (let* ((a (make-arena 64 #t))
+         (a2 (make-arena 64 #t))
+         (m2 (arena-mark a2))
+         (s4k (arena-alloc a 64 4096))
+         (aligned? (= 0 (modulo (arena-slice-address s4k) 4096)))
+         ;; Foreign mark must fail without corrupting arena `a`
+         (used-before (arena-used a))
+         (foreign-err (guard (e (else (error-object? e)))
+                        (arena-rewind! a m2)))
+         (still-intact (= used-before (arena-used a))))
+    (arena-reset! a)
+    (let ((stale-err (guard (e (else (error-object? e)))
+                       (arena-u8-ref s4k 0))))
+      (arena-destroy! a)
+      (arena-destroy! a2)
+      (and aligned? foreign-err still-intact stale-err))))
+
+;; 3. Fixed-size (non-growable) arena returns #f on overflow
 (test-assert "fixed-arena-overflow"
   (let ((fixed (make-arena 64 #f)))
     (let ((ok1 (arena-slice? (arena-alloc fixed 48 8)))
@@ -51,7 +70,7 @@
       (arena-destroy! fixed)
       (and ok1 ok2))))
 
-;; 3. Scoped with-arena
+;; 4. Scoped with-arena
 (test-assert "scoped-with-arena"
   (let ((seen-alive #f)
         (captured #f))
@@ -64,7 +83,7 @@
                      (arena-i64-ref s 0))))))
       (and (= 777 res) seen-alive (not (arena-alive? captured))))))
 
-;; 4. Fixed-size unmanaged slab pool
+;; 5. Fixed-size unmanaged slab pool + double-free & UAF rejection
 (test-assert "pool-full-lifecycle"
   (let ((p (make-pool 32 3)))
     (let* ((b1 (pool-alloc p))
@@ -83,15 +102,22 @@
                           (= 3 (pool-used p))
                           (= 424242 (arena-i64-ref b2 0)))))
         (pool-free! p b2)
-        (let* ((used2 (= 2 (pool-used p)))
+        (let* ((uaf-err (guard (e (else (error-object? e)))
+                          (arena-i64-ref b2 0)))
+               (dbl-err (guard (e (else (error-object? e)))
+                          (pool-free! p b2)))
+               (used2 (= 2 (pool-used p)))
                (b2-reused (pool-alloc p))
                (same-addr (= (arena-slice-address b2) (arena-slice-address b2-reused))))
           (pool-reset! p)
-          (let ((reset0 (= 0 (pool-used p))))
+          (let ((reset0 (= 0 (pool-used p)))
+                (post-reset-uaf (guard (e (else (error-object? e)))
+                                  (arena-i64-ref b1 0))))
             (pool-destroy! p)
-            (and ok-init used2 same-addr reset0 (not (pool-alive? p)))))))))
+            (and ok-init uaf-err dbl-err used2 same-addr reset0 post-reset-uaf
+                 (not (pool-alive? p)))))))))
 
-;; 5. Scoped with-pool
+;; 6. Scoped with-pool
 (test-assert "scoped-with-pool"
   (let ((captured #f))
     (let ((v (with-pool 16 2

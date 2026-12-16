@@ -107,11 +107,18 @@
 
     ;; ---- Key/Value Parsing ----
 
+    (define (alist-of-pairs? x)
+      (and (list? x)
+           (let loop ((xs x))
+             (or (null? xs)
+                 (and (pair? (car xs)) (loop (cdr xs)))))))
+
     (define (log-parse-fields args)
       (cond
         ((null? args) '())
-        ((and (null? (cdr args)) (list? (car args))
-              (or (null? (car args)) (pair? (caar args))))
+        ((and (null? (cdr args)) (list? (car args)))
+         (unless (alist-of-pairs? (car args))
+           (error 'logger-log "expected alist of (key . value) pairs" (car args)))
          (car args))
         (else
          (let loop ((xs args) (acc '()))
@@ -203,7 +210,11 @@
         ((not v) (write-string "false" out))
         ((eq? v #t) (write-string "true" out))
         ((eq? v 'null) (write-string "null" out))
-        ((and (number? v) (finite? v)) (write-string (number->string v) out))
+        ((and (real? v) (finite? v))
+         (write-string (number->string (if (and (exact? v) (not (integer? v)))
+                                           (inexact v)
+                                           v))
+                       out))
         ((string? v) (log-write-json-string v out))
         ((symbol? v) (log-write-json-string (symbol->string v) out))
         (else (log-write-json-string (log-value->text v) out))))
@@ -254,6 +265,14 @@
         ((name level handlers fields)
          (unless (string? name) (error 'make-logger "expected logger name string" name))
          (log-level->number level)
+         (unless (list? handlers)
+           (error 'make-logger "expected list of handler procedures" handlers))
+         (for-each (lambda (h)
+                     (unless (procedure? h)
+                       (error 'make-logger "expected handler procedure" h)))
+                   handlers)
+         (unless (alist-of-pairs? fields)
+           (error 'make-logger "expected alist of (key . value) pairs" fields))
          (%make-logger name level handlers fields))))
 
     (define (logger-child parent sub-name . kvs)

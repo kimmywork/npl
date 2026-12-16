@@ -77,23 +77,28 @@
     ;; ---- Records ----
 
     (define-record-type <arena>
-      (%make-arena ptr alive?)
+      (%make-arena ptr alive? gen)
       arena?
       (ptr %arena-ptr %arena-set-ptr!)
-      (alive? arena-alive? %arena-set-alive!))
+      (alive? arena-alive? %arena-set-alive!)
+      (gen %arena-gen %arena-set-gen!))
 
     (define-record-type <arena-slice>
-      (%make-arena-slice ptr size)
+      (%make-arena-slice ptr size owner gen freed?)
       arena-slice?
       (ptr arena-slice-pointer)
-      (size arena-slice-size))
+      (size arena-slice-size)
+      (owner %slice-owner)
+      (gen %slice-gen)
+      (freed? %slice-freed? %slice-set-freed!))
 
     (define-record-type <pool>
-      (%make-pool ptr block-size alive?)
+      (%make-pool ptr block-size alive? gen)
       pool?
       (ptr %pool-ptr %pool-set-ptr!)
       (block-size %pool-bsize)
-      (alive? pool-alive? %pool-set-alive!))
+      (alive? pool-alive? %pool-set-alive!)
+      (gen %pool-gen %pool-set-gen!))
 
     (define (check-arena who a)
       (unless (arena? a) (error who "expected an arena" a))
@@ -102,6 +107,22 @@
 
     (define (check-slice who s)
       (unless (arena-slice? s) (error who "expected an arena-slice" s))
+      s)
+
+    (define (check-slice-live who s)
+      (check-slice who s)
+      (when (%slice-freed? s)
+        (error who "arena-slice has been freed" s))
+      (let ((owner (%slice-owner s)))
+        (cond
+          ((arena? owner)
+           (unless (and (arena-alive? owner)
+                        (= (%slice-gen s) (%arena-gen owner)))
+             (error who "arena-slice is stale (arena reset, rewound, or destroyed)" s)))
+          ((pool? owner)
+           (unless (and (pool-alive? owner)
+                        (= (%slice-gen s) (%pool-gen owner)))
+             (error who "arena-slice is stale (pool reset or destroyed)" s)))))
       s)
 
     (define (check-pool who p)
@@ -116,7 +137,7 @@
         (() (make-arena 4096 #t))
         ((capacity) (make-arena capacity #t))
         ((capacity growable?)
-         (%make-arena (%arena-create capacity growable?) #t))))
+         (%make-arena (%arena-create capacity growable?) #t 0))))
 
     (define arena-alloc
       (case-lambda
@@ -124,21 +145,26 @@
         ((a size align)
          (let* ((ptr (check-arena 'arena-alloc a))
                 (raw (%arena-alloc ptr size align)))
-           (and raw (%make-arena-slice raw size))))))
+           (and raw (%make-arena-slice raw size a (%arena-gen a) #f))))))
 
     (define (arena-mark a)
       (%arena-mark (check-arena 'arena-mark a)))
 
     (define (arena-rewind! a mark)
-      (%arena-rewind (check-arena 'arena-rewind! a) mark))
+      (let ((ptr (check-arena 'arena-rewind! a)))
+        (%arena-rewind ptr mark)
+        (%arena-set-gen! a (+ (%arena-gen a) 1))))
 
     (define (arena-reset! a)
-      (%arena-reset (check-arena 'arena-reset! a)))
+      (let ((ptr (check-arena 'arena-reset! a)))
+        (%arena-reset ptr)
+        (%arena-set-gen! a (+ (%arena-gen a) 1))))
 
     (define (arena-destroy! a)
       (unless (arena? a) (error 'arena-destroy! "expected an arena" a))
       (when (arena-alive? a)
         (%arena-set-alive! a #f)
+        (%arena-set-gen! a (+ (%arena-gen a) 1))
         (%arena-destroy (%arena-ptr a))
         (%arena-set-ptr! a #f)))
 
@@ -165,43 +191,43 @@
       (pointer->integer (arena-slice-pointer s)))
 
     (define (arena-u8-ref s off)
-      (check-slice 'arena-u8-ref s)
+      (check-slice-live 'arena-u8-ref s)
       (%u-u8-ref (arena-slice-pointer s) off (arena-slice-size s)))
 
     (define (arena-u8-set! s off v)
-      (check-slice 'arena-u8-set! s)
+      (check-slice-live 'arena-u8-set! s)
       (%u-u8-set (arena-slice-pointer s) off (arena-slice-size s) v))
 
     (define (arena-i32-ref s off)
-      (check-slice 'arena-i32-ref s)
+      (check-slice-live 'arena-i32-ref s)
       (%u-i32-ref (arena-slice-pointer s) off (arena-slice-size s)))
 
     (define (arena-i32-set! s off v)
-      (check-slice 'arena-i32-set! s)
+      (check-slice-live 'arena-i32-set! s)
       (%u-i32-set (arena-slice-pointer s) off (arena-slice-size s) v))
 
     (define (arena-i64-ref s off)
-      (check-slice 'arena-i64-ref s)
+      (check-slice-live 'arena-i64-ref s)
       (%u-i64-ref (arena-slice-pointer s) off (arena-slice-size s)))
 
     (define (arena-i64-set! s off v)
-      (check-slice 'arena-i64-set! s)
+      (check-slice-live 'arena-i64-set! s)
       (%u-i64-set (arena-slice-pointer s) off (arena-slice-size s) v))
 
     (define (arena-f64-ref s off)
-      (check-slice 'arena-f64-ref s)
+      (check-slice-live 'arena-f64-ref s)
       (%u-f64-ref (arena-slice-pointer s) off (arena-slice-size s)))
 
     (define (arena-f64-set! s off v)
-      (check-slice 'arena-f64-set! s)
+      (check-slice-live 'arena-f64-set! s)
       (%u-f64-set (arena-slice-pointer s) off (arena-slice-size s) v))
 
     (define (arena-copy-in! s off bv)
-      (check-slice 'arena-copy-in! s)
+      (check-slice-live 'arena-copy-in! s)
       (%u-copy-in (arena-slice-pointer s) off (arena-slice-size s) bv))
 
     (define (arena-copy-out s off len)
-      (check-slice 'arena-copy-out s)
+      (check-slice-live 'arena-copy-out s)
       (%u-copy-out (arena-slice-pointer s) off (arena-slice-size s) len))
 
     ;; ---- Fixed-Size Unmanaged Slab Pool API ----
@@ -209,25 +235,31 @@
     (define (make-pool block-size capacity)
       (let* ((ptr (%pool-create block-size capacity))
              (actual-bsize (vector-ref (%pool-stats ptr) 2)))
-        (%make-pool ptr actual-bsize #t)))
+        (%make-pool ptr actual-bsize #t 0)))
 
     (define (pool-alloc p)
       (let* ((ptr (check-pool 'pool-alloc p))
              (raw (%pool-alloc ptr)))
-        (and raw (%make-arena-slice raw (%pool-bsize p)))))
+        (and raw (%make-arena-slice raw (%pool-bsize p) p (%pool-gen p) #f))))
 
     (define (pool-free! p slice)
       (let ((ptr (check-pool 'pool-free! p)))
-        (check-slice 'pool-free! slice)
-        (%pool-free ptr (arena-slice-pointer slice))))
+        (check-slice-live 'pool-free! slice)
+        (unless (eq? (%slice-owner slice) p)
+          (error 'pool-free! "slice does not belong to this pool" slice))
+        (%pool-free ptr (arena-slice-pointer slice))
+        (%slice-set-freed! slice #t)))
 
     (define (pool-reset! p)
-      (%pool-reset (check-pool 'pool-reset! p)))
+      (let ((ptr (check-pool 'pool-reset! p)))
+        (%pool-reset ptr)
+        (%pool-set-gen! p (+ (%pool-gen p) 1))))
 
     (define (pool-destroy! p)
       (unless (pool? p) (error 'pool-destroy! "expected a pool" p))
       (when (pool-alive? p)
         (%pool-set-alive! p #f)
+        (%pool-set-gen! p (+ (%pool-gen p) 1))
         (%pool-destroy (%pool-ptr p))
         (%pool-set-ptr! p #f)))
 

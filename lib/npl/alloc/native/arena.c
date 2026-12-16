@@ -34,6 +34,13 @@ static size_t align_up(size_t n, size_t align)
     return (n + align - 1) & ~(align - 1);
 }
 
+static size_t align_offset_for_ptr(const uint8_t *base, size_t used, size_t align)
+{
+    uintptr_t cur = (uintptr_t)(base + used);
+    uintptr_t aligned = (cur + (uintptr_t)(align - 1)) & ~((uintptr_t)(align - 1));
+    return used + (size_t)(aligned - cur);
+}
+
 static NplArenaChunk *arena_new_chunk(size_t capacity, NplArenaChunk *prev)
 {
     NplArenaChunk *chunk = (NplArenaChunk *)malloc(sizeof(NplArenaChunk));
@@ -89,18 +96,19 @@ NplVal npl_arena_alloc(NplVal arena_val, NplVal size_val, NplVal align_val)
     size_t align = (size_t)al;
 
     NplArenaChunk *c = a->head;
-    size_t aligned_off = align_up(c->used, align);
-    if (aligned_off + size > c->capacity) {
+    size_t aligned_off = align_offset_for_ptr(c->data, c->used, align);
+    if (size > c->capacity || aligned_off > c->capacity - size) {
         if (!a->growable)
             return npl_false();
+        size_t need = size + (align - 1);
         size_t next_cap = a->default_chunk_size;
-        while (next_cap < size + align) next_cap *= 2;
+        while (next_cap < need) next_cap *= 2;
         NplArenaChunk *nc = arena_new_chunk(next_cap, c);
         if (!nc) npl_primitive_error("arena-alloc", "out of memory", size_val);
         a->head = nc;
         a->total_capacity += next_cap;
         c = nc;
-        aligned_off = align_up(c->used, align);
+        aligned_off = align_offset_for_ptr(c->data, c->used, align);
     }
     uint8_t *ptr = c->data + aligned_off;
     size_t delta = (aligned_off + size) - c->used;
@@ -131,16 +139,25 @@ NplVal npl_arena_rewind(NplVal arena_val, NplVal mark_val)
     size_t saved_used = (size_t)npl_ffi_to_int64(v->data[1], 0, 1LL << 30, "int64", "arena-rewind!");
     size_t saved_total = (size_t)npl_ffi_to_int64(v->data[2], 0, 1LL << 40, "int64", "arena-rewind!");
 
-    /* Free any chunks allocated after the mark. */
-    while (a->head && a->head != target) {
+    /* Phase 1: read-only validation before mutating or freeing any chunk. */
+    NplArenaChunk *scan = a->head;
+    while (scan && scan != target) {
+        scan = scan->prev;
+    }
+    if (!scan)
+        npl_primitive_error("arena-rewind!", "mark does not belong to this arena", mark_val);
+    if (saved_used > target->used || saved_used > target->capacity ||
+        saved_total > a->total_used)
+        npl_primitive_error("arena-rewind!", "invalid mark position", mark_val);
+
+    /* Phase 2: free overflow chunks allocated after the mark and rewind. */
+    while (a->head != target) {
         NplArenaChunk *old = a->head;
         a->head = old->prev;
         a->total_capacity -= old->capacity;
         free(old->data);
         free(old);
     }
-    if (!a->head)
-        npl_primitive_error("arena-rewind!", "mark does not belong to this arena", mark_val);
     if (saved_used < a->head->used)
         memset(a->head->data + saved_used, 0, a->head->used - saved_used);
     a->head->used = saved_used;
@@ -300,10 +317,11 @@ NplVal npl_unmanaged_copy_out(NplVal ptr_val, NplVal off_val, NplVal limit_val, 
     return npl_box_bytes_internal((const char *)src, (uint32_t)len, BOX_BYTEVECTOR);
 }
 
-/* ---- Fixed-Size Unmanaged Object Pool (O(1) slab free-list) ---- */
+/* ---- Fixed-Size Unmanaged Object Pool (O(1) slab free-list + bitmap) ---- */
 
 typedef struct {
     uint8_t *buffer;
+    uint8_t *alloc_bitmap;
     void *free_head;
     size_t block_size;
     size_t capacity;
@@ -319,6 +337,7 @@ static void pool_init_freelist(NplPool *p)
         memcpy(slot, &p->free_head, sizeof(void *));
         p->free_head = slot;
     }
+    memset(p->alloc_bitmap, 0, (p->capacity + 7) / 8);
     p->used = 0;
 }
 
@@ -345,6 +364,12 @@ NplVal npl_pool_create(NplVal bsize_val, NplVal cap_val)
         free(p);
         npl_primitive_error("make-pool", "out of memory", cap_val);
     }
+    p->alloc_bitmap = (uint8_t *)calloc(((size_t)cap + 7) / 8, 1);
+    if (!p->alloc_bitmap) {
+        free(p->buffer);
+        free(p);
+        npl_primitive_error("make-pool", "out of memory", cap_val);
+    }
     p->block_size = block_size;
     p->capacity = (size_t)cap;
     p->destroyed = 0;
@@ -361,6 +386,8 @@ NplVal npl_pool_alloc(NplVal pool_val)
     memcpy(&next, slot, sizeof(void *));
     p->free_head = next;
     memset(slot, 0, p->block_size);
+    size_t idx = (size_t)(slot - p->buffer) / p->block_size;
+    p->alloc_bitmap[idx >> 3] |= (uint8_t)(1u << (idx & 7));
     p->used++;
     return npl_pointer(slot);
 }
@@ -375,9 +402,14 @@ NplVal npl_pool_free(NplVal pool_val, NplVal ptr_val)
     uintptr_t addr = (uintptr_t)slot;
     if (addr < base || addr >= end || ((addr - base) % p->block_size) != 0)
         npl_primitive_error("pool-free!", "pointer does not belong to pool", ptr_val);
+    size_t idx = (size_t)((addr - base) / p->block_size);
+    uint8_t mask = (uint8_t)(1u << (idx & 7));
+    if ((p->alloc_bitmap[idx >> 3] & mask) == 0)
+        npl_primitive_error("pool-free!", "double free or unallocated pool block", ptr_val);
+    p->alloc_bitmap[idx >> 3] &= (uint8_t)~mask;
     memcpy(slot, &p->free_head, sizeof(void *));
     p->free_head = slot;
-    if (p->used > 0) p->used--;
+    p->used--;
     return npl_unspecified();
 }
 
@@ -396,7 +428,9 @@ NplVal npl_pool_destroy(NplVal pool_val)
     NplPool *p = (NplPool *)ptr;
     if (p->destroyed) return npl_unspecified();
     free(p->buffer);
+    free(p->alloc_bitmap);
     p->buffer = NULL;
+    p->alloc_bitmap = NULL;
     p->free_head = NULL;
     p->used = 0;
     p->capacity = 0;

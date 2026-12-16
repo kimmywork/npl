@@ -95,6 +95,18 @@
                      (= 3 cnt-commit)
                      (= 3 cnt-rollback))))))))))
 
+;; Parameter validation: improper list and complex number rejection
+(test-assert "sqlite3-bind-validation"
+  (dbi-with-connection 'sqlite3 ":memory:"
+    (lambda (conn)
+      (let* ((stmt (dbi-prepare conn "SELECT ?"))
+             (bad-improper (guard (e (else (error-object? e)))
+                             (dbi-bind! stmt (cons 1 2))))
+             (bad-complex (guard (e (else (error-object? e)))
+                            (dbi-bind! stmt (list 1.0+2.0i)))))
+        (dbi-finalize stmt)
+        (and bad-improper bad-complex)))))
+
 ;; Direct dbi-open / sqlite3-open / dbi-close checks
 (test-assert "direct-open-and-close"
   (let ((c1 (dbi-open 'sqlite3 ":memory:"))

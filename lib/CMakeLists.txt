@@ -426,6 +426,16 @@ else()
   if(WIN32)
     target_link_libraries(npl_sqlite3 PRIVATE npl_runtime_shared)
     target_link_options(npl_sqlite3 PRIVATE -Wl,--export-all-symbols)
+  elseif(APPLE)
+    target_link_libraries(npl_sqlite3 PRIVATE npl_runtime_shared)
+    set_target_properties(npl_sqlite3 PROPERTIES
+      BUILD_RPATH "${CMAKE_BINARY_DIR}/runtime"
+      INSTALL_RPATH "@loader_path/..")
+  else()
+    target_link_libraries(npl_sqlite3 PRIVATE npl_runtime_shared)
+    set_target_properties(npl_sqlite3 PROPERTIES
+      BUILD_RPATH "${CMAKE_BINARY_DIR}/runtime"
+      INSTALL_RPATH "$ORIGIN/..")
   endif()
   install(TARGETS npl_sqlite3 npl_sqlite3_static
     RUNTIME DESTINATION bin

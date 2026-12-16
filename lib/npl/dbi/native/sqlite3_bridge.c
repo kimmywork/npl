@@ -7,6 +7,7 @@
 #include "npl.h"
 #include "sqlite3.h"
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -32,11 +33,13 @@ static void raise_sqlite_error(const char *who, sqlite3 *db, const char *fallbac
 
 NplVal npl_sqlite3_available(NplVal ignored)
 {
+    (void)ignored;
     return npl_true();
 }
 
 NplVal npl_sqlite3_version(NplVal ignored)
 {
+    (void)ignored;
     const char *v = sqlite3_libversion();
     return npl_string_from_utf8((const uint8_t *)v, strlen(v), BOX_STRING);
 }
@@ -114,8 +117,10 @@ NplVal npl_sqlite3_finalize(NplVal stmt_val)
 NplVal npl_sqlite3_reset(NplVal stmt_val)
 {
     sqlite3_stmt *stmt = require_stmt(stmt_val, "sqlite3-reset");
-    sqlite3_reset(stmt);
+    int rc = sqlite3_reset(stmt);
     sqlite3_clear_bindings(stmt);
+    if (rc != SQLITE_OK)
+        raise_sqlite_error("sqlite3-reset", sqlite3_db_handle(stmt), "sqlite3_reset failed");
     return npl_true();
 }
 
@@ -123,16 +128,18 @@ static void bind_one_param(sqlite3_stmt *stmt, int idx, NplVal v)
 {
     int rc = SQLITE_OK;
     if (v == npl_false() ||
-        (npl_is_boxed(v) && npl_header(v)->tag == BOX_SYMBOL &&
-         npl_symbol_to_string(v) != npl_false() &&
-         npl_string_length(npl_symbol_to_string(v)) == 4)) {
+        (npl_is_boxed(v) && npl_header(v)->tag == BOX_SYMBOL)) {
         if (v == npl_false()) {
             rc = sqlite3_bind_null(stmt, idx);
         } else {
+            NplVal sym_str = npl_symbol_to_string(v);
+            if (sym_str == npl_false() || npl_string_length(sym_str) != 4) {
+                npl_primitive_error("sqlite3-bind", "unsupported symbol parameter", v);
+            }
             size_t len = 0;
             int owned = 0;
             const char *s = npl_string_utf8(
-                (const NplString *)npl_header(npl_symbol_to_string(v)), &len, &owned);
+                (const NplString *)npl_header(sym_str), &len, &owned);
             int is_null = (len == 4 && memcmp(s, "null", 4) == 0);
             if (owned) free((void *)s);
             if (is_null) {
@@ -145,7 +152,7 @@ static void bind_one_param(sqlite3_stmt *stmt, int idx, NplVal v)
         rc = sqlite3_bind_int64(stmt, idx, 1);
     } else if (npl_is_fixnum(v)) {
         rc = sqlite3_bind_int64(stmt, idx, npl_fixnum_value(v));
-    } else if (npl_is_inexact(v)) {
+    } else if (npl_is_inexact(v) && !npl_is_complex(v)) {
         rc = sqlite3_bind_double(stmt, idx, npl_real_double(v));
     } else if (npl_integer_p(v) == npl_true()) {
         int64_t n = npl_ffi_to_int64(v, INT64_MIN, INT64_MAX, "int64", "sqlite3-bind");
@@ -174,14 +181,27 @@ NplVal npl_sqlite3_bind(NplVal stmt_val, NplVal params_val)
     if (npl_is_nil(params_val)) return npl_true();
     if (npl_is_pair(params_val)) {
         int idx = 1;
-        for (NplVal cur = params_val; npl_is_pair(cur); cur = npl_cdr(cur), idx++)
+        NplVal cur = params_val;
+        npl_gc_root(&params_val);
+        npl_gc_root(&cur);
+        for (; npl_is_pair(cur); cur = npl_cdr(cur), idx++) {
             bind_one_param(stmt, idx, npl_car(cur));
+        }
+        int proper = npl_is_nil(cur);
+        npl_gc_unroot(&cur);
+        npl_gc_unroot(&params_val);
+        if (!proper)
+            npl_primitive_error("sqlite3-bind", "expected proper list of parameters", params_val);
         return npl_true();
     }
     if (npl_is_boxed(params_val) && npl_header(params_val)->tag == BOX_VECTOR) {
-        NplVector *vec = (NplVector *)npl_header(params_val);
-        for (uint32_t i = 0; i < vec->length; i++)
-            bind_one_param(stmt, (int)(i + 1), vec->data[i]);
+        uint32_t len = ((NplVector *)npl_header(params_val))->length;
+        npl_gc_root(&params_val);
+        for (uint32_t i = 0; i < len; i++) {
+            NplVal item = ((NplVector *)npl_header(params_val))->data[i];
+            bind_one_param(stmt, (int)(i + 1), item);
+        }
+        npl_gc_unroot(&params_val);
         return npl_true();
     }
     npl_primitive_error("sqlite3-bind", "expected list or vector of parameters", params_val);
