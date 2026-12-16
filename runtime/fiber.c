@@ -477,8 +477,6 @@ static void restore_dynamic_state(const NplCapturedStack *cap, intptr_t delta)
     NplSyncFrame **sync = &CTX->sync_frame;
     saved = cap->saved_sync_frame;
     while ((*sync = restore_link(saved, sp, top, delta, f->parent_sync)) != f->parent_sync) {
-        (*sync)->saved_tail_context = restore_link((*sync)->saved_tail_context, sp, top, delta, f->parent_tail);
-        (*sync)->saved_tail_buffers = restore_link((*sync)->saved_tail_buffers, sp, top, delta, f->parent_buffers);
         (*sync)->saved_root_count += root_delta;
         saved = (*sync)->previous;
         sync = &(*sync)->previous;

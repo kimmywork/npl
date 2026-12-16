@@ -49,6 +49,11 @@ static void mark_context_tails(NplThreadContext *owner, void *data)
          buffer = buffer->previous)
         for (int64_t i = 0; i < buffer->argc; i++)
             npl_gc_mark_candidate_internal(buffer->arguments[i]);
+    for (NplSyncFrame *frame = owner->sync_frame; frame;
+         frame = frame->previous) {
+        if (frame->did_raise)
+            npl_gc_mark_candidate_internal(frame->raised);
+    }
 }
 
 void npl_control_mark_roots(void)
@@ -487,6 +492,7 @@ NplVal npl_call_cc(NplVal procedure)
     int saved_cleanup = npl_cleanup_depth();
     size_t saved_roots = npl_gc_root_count_internal();
     int saved_handles = npl_handle_count_internal();
+    NplSyncFrame *saved_sync_frame = CTX->sync_frame;
 
     NplVal result;
     if (setjmp(frame->jump) == 0) {
@@ -495,6 +501,7 @@ NplVal npl_call_cc(NplVal procedure)
         NplVal argv[1] = { continuation };
         result = npl_apply(procedure, 1, argv);
     } else {
+        CTX->sync_frame = saved_sync_frame;
         tail_buffers_release_to(frame->saved_tail_buffers);
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
@@ -537,7 +544,8 @@ static NplVal sync_return(NplVal environment, int64_t argc, NplVal *argv)
     return argv[0];
 }
 
-/* Handler procedure (value, continuation): leave the nested trampoline. */
+/* Handler procedure (value, continuation): record the raised object and let
+ * the nested trampoline exit normally instead of longjmping across it. */
 static NplVal sync_raise_forward(NplVal environment, int64_t argc,
                                  NplVal *argv)
 {
@@ -547,8 +555,9 @@ static NplVal sync_raise_forward(NplVal environment, int64_t argc,
         fprintf(stderr, "npl_call_sync: invalid raise forward\n");
         exit(1);
     }
+    frame->did_raise = 1;
     frame->raised = argv[0];
-    longjmp(frame->jump, 1);
+    return npl_nil();
 }
 
 /* A nonlocal synchronous recovery can unwind nested trampoline frames while
@@ -579,17 +588,13 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     NplSyncFrame frame;
     frame.previous = CTX->sync_frame;
     frame.id = CTX->next_sync_id++;
+    frame.did_raise = 0;
     frame.raised = npl_nil();
-    frame.saved_tail_context = CTX->tail_context;
-    frame.saved_tail_buffers = CTX->tail_buffers;
-    frame.saved_escape_depth = CTX->escape_depth;
     frame.saved_root_count = npl_gc_root_count_internal();
     frame.saved_handle_count = npl_handle_count_internal();
-    frame.saved_stack_bottom = npl_gc_stack_bottom_internal();
-    frame.saved_segment = CTX->current_segment;
 
     /* Allocate before the copy: the malloc'd buffer is not a GC root, but
- * these locals are on the scanned C stack. */
+     * these locals are on the scanned C stack. */
     NplVal continuation = npl_make_closure(sync_return, npl_nil(), 1);
     NplVal sentinel = npl_make_closure(
         sync_raise_forward, npl_fixnum((int64_t)frame.id), 2);
@@ -603,25 +608,20 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
 
     int saved_shared = npl_shared_depth();
     int saved_cleanup = npl_cleanup_depth();
-    if (setjmp(frame.jump) == 0) {
-        NplVal result = run_trampoline(function, environment, argc + 1,
-                                       arguments, 1);
-        CTX->sync_frame = frame.previous;
+    NplVal result = run_trampoline(function, environment, argc + 1,
+                                   arguments, 1);
+    CTX->sync_frame = frame.previous;
+    if (!frame.did_raise) {
         npl_handler_pop(handler);
         return result;
     }
 
-    /* npl_raise already made the sentinel's parent the current handler. */
-    tail_buffers_release_to(frame.saved_tail_buffers);
+    /* npl_raise already made the sentinel's parent the current handler, and
+     * run_trampoline already unwound its own tail context and tail buffer. */
     npl_cleanup_release_to(saved_cleanup);
     npl_shared_release_to(saved_shared);
-    CTX->sync_frame = frame.previous;
-    CTX->tail_context = frame.saved_tail_context;
-    CTX->escape_depth = frame.saved_escape_depth;
-    CTX->current_segment = frame.saved_segment;
     npl_gc_restore_root_count_internal(frame.saved_root_count);
     npl_handle_restore_count_internal(frame.saved_handle_count);
-    (void)npl_gc_swap_stack_bottom(frame.saved_stack_bottom);
     NplVal raised = frame.raised;
     if (!npl_raise_from_primitive(raised)) {
         npl_report_error_object(raised);
