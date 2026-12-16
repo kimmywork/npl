@@ -56,6 +56,10 @@
       (start peg-grammar-start)
       (rules peg-grammar-rules))
 
+    ;; Sentinel placed in memo table while evaluating (rule . pos) to break
+    ;; direct or indirect left-recursion cycles cleanly.
+    (define *peg-in-progress* (list 'peg-in-progress))
+
     ;; ---- Pattern AST Constructors ----
 
     (define (peg-lit str)
@@ -218,14 +222,19 @@
            (let* ((name (vector-ref pat 1))
                   (key (cons name pos))
                   (cached (hash-table-ref/default memo key #f)))
-             (if cached
-                 cached
-                 (let ((rule-pat (and rules (hash-table-ref/default rules name #f))))
-                   (unless rule-pat
-                     (error 'peg-match "undefined PEG rule" name))
-                   (let ((res (peg-eval-pat rule-pat input len pos rules memo)))
-                     (hash-table-set! memo key res)
-                     res)))))
+             (cond
+               ((eq? cached *peg-in-progress*)
+                (%make-peg-error pos (string-append "left-recursive rule "
+                                                    (symbol->string name))))
+               (cached cached)
+               (else
+                (let ((rule-pat (and rules (hash-table-ref/default rules name #f))))
+                  (unless rule-pat
+                    (error 'peg-match "undefined PEG rule" name))
+                  (hash-table-set! memo key *peg-in-progress*)
+                  (let ((res (peg-eval-pat rule-pat input len pos rules memo)))
+                    (hash-table-set! memo key res)
+                    res))))))
           (else
            (error 'peg-match "invalid PEG pattern" pat)))))
 

@@ -9,13 +9,16 @@
 #ifdef _WIN32
 #include <io.h>
 #include <windows.h>
+static SRWLOCK g_rl_lock = SRWLOCK_INIT;
 static DWORD g_orig_in_mode = 0;
 static int g_raw_active = 0;
 #else
 #include <errno.h>
+#include <pthread.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
+static pthread_mutex_t g_rl_mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct termios g_orig_termios;
 static int g_raw_active = 0;
 #endif
@@ -36,39 +39,67 @@ NplVal npl_rl_raw_enter(NplVal fd_val)
     if (!npl_is_fixnum(fd_val)) return npl_false();
     int fd = (int)npl_fixnum_value(fd_val);
 #ifdef _WIN32
+    AcquireSRWLockExclusive(&g_rl_lock);
     HANDLE h = (HANDLE)_get_osfhandle(fd);
-    if (h == INVALID_HANDLE_VALUE) return npl_false();
-    if (!GetConsoleMode(h, &g_orig_in_mode)) return npl_false();
+    if (h == INVALID_HANDLE_VALUE) {
+        ReleaseSRWLockExclusive(&g_rl_lock);
+        return npl_false();
+    }
+    if (!g_raw_active && !GetConsoleMode(h, &g_orig_in_mode)) {
+        ReleaseSRWLockExclusive(&g_rl_lock);
+        return npl_false();
+    }
     DWORD mode = g_orig_in_mode & ~(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT);
-    if (!SetConsoleMode(h, mode)) return npl_false();
+    if (!SetConsoleMode(h, mode)) {
+        ReleaseSRWLockExclusive(&g_rl_lock);
+        return npl_false();
+    }
     g_raw_active = 1;
+    ReleaseSRWLockExclusive(&g_rl_lock);
     return npl_true();
 #else
     if (!isatty(fd)) return npl_false();
-    if (tcgetattr(fd, &g_orig_termios) == -1) return npl_false();
+    pthread_mutex_lock(&g_rl_mutex);
+    if (!g_raw_active && tcgetattr(fd, &g_orig_termios) == -1) {
+        pthread_mutex_unlock(&g_rl_mutex);
+        return npl_false();
+    }
     struct termios raw = g_orig_termios;
     raw.c_iflag &= (tcflag_t)~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
     raw.c_cflag |= (tcflag_t)(CS8);
     raw.c_lflag &= (tcflag_t)~(ECHO | ICANON | IEXTEN | ISIG);
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;
-    if (tcsetattr(fd, TCSAFLUSH, &raw) < 0) return npl_false();
+    if (tcsetattr(fd, TCSAFLUSH, &raw) < 0) {
+        pthread_mutex_unlock(&g_rl_mutex);
+        return npl_false();
+    }
     g_raw_active = 1;
+    pthread_mutex_unlock(&g_rl_mutex);
     return npl_true();
 #endif
 }
 
 NplVal npl_rl_raw_leave(NplVal fd_val)
 {
-    if (!g_raw_active || !npl_is_fixnum(fd_val)) return npl_unspecified();
+    if (!npl_is_fixnum(fd_val)) return npl_unspecified();
     int fd = (int)npl_fixnum_value(fd_val);
 #ifdef _WIN32
-    HANDLE h = (HANDLE)_get_osfhandle(fd);
-    if (h != INVALID_HANDLE_VALUE) SetConsoleMode(h, g_orig_in_mode);
+    AcquireSRWLockExclusive(&g_rl_lock);
+    if (g_raw_active) {
+        HANDLE h = (HANDLE)_get_osfhandle(fd);
+        if (h != INVALID_HANDLE_VALUE) SetConsoleMode(h, g_orig_in_mode);
+        g_raw_active = 0;
+    }
+    ReleaseSRWLockExclusive(&g_rl_lock);
 #else
-    tcsetattr(fd, TCSAFLUSH, &g_orig_termios);
+    pthread_mutex_lock(&g_rl_mutex);
+    if (g_raw_active) {
+        tcsetattr(fd, TCSAFLUSH, &g_orig_termios);
+        g_raw_active = 0;
+    }
+    pthread_mutex_unlock(&g_rl_mutex);
 #endif
-    g_raw_active = 0;
     return npl_unspecified();
 }
 
