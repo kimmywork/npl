@@ -15,8 +15,11 @@
 #include <stdio.h>
 
 void *npl_win32_map_chunk(size_t size);
+void *npl_win32_map_aligned(size_t size, size_t align);
 void npl_win32_write_stderr(const char *msg, size_t len);
 void npl_win32_stack_bounds(uintptr_t *low, uintptr_t *high);
+int npl_win32_set_env(const char *name, const char *value);
+int npl_win32_unset_env(const char *name);
 
 /* Spawn argv[0] with optional stdio file redirections and wait for exit.
  * Returns 0 on success (with *exit_code set), -1 if the process could not be

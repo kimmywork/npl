@@ -83,4 +83,4 @@
       (thunk)
       (let* ((existing (environment "NPL_NATIVE_PATH" #f))
              (parts (if existing (append dirs (list existing)) dirs)))
-        (with-variable "NPL_NATIVE_PATH" (string-join parts ":") thunk))))
+        (with-variable "NPL_NATIVE_PATH" (string-join parts (path-list-separator-string)) thunk))))

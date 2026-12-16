@@ -1,3 +1,18 @@
+(define (windows-host?)
+  (platform-feature? 'windows))
+
+(define (path-list-separator-char)
+  (if (windows-host?) #\; #\:))
+
+(define (path-list-separator-string)
+  (if (windows-host?) ";" ":"))
+
+(define (executable-name name)
+  (if (and (windows-host?)
+           (not (string-suffix? ".exe" (string-downcase name))))
+      (string-append name ".exe")
+      name))
+
 (define (absolute path)
   (path-normalize (if (path-absolute? path) path (path-join (fs-current-directory) path))))
 
@@ -7,7 +22,8 @@
 
 (define (npl-home)
   (absolute (or (environment "NPL_HOME" #f)
-                (let ((home (environment "HOME" #f)))
+                (let ((home (or (environment "HOME" #f)
+                                (and (windows-host?) (environment "USERPROFILE" #f)))))
                   (if home (path-join home ".npl") (error "set NPL_HOME or HOME"))))))
 
 (define (sdk-root)
@@ -16,7 +32,7 @@
 (define (sdk-path . parts)
   (apply path-join (sdk-root) parts))
 
-(define (sdk-tool name) (sdk-path "bin" name))
+(define (sdk-tool name) (sdk-path "bin" (executable-name name)))
 
 (define (string-split-char text sep)
   (let ((len (string-length text)))
@@ -27,15 +43,22 @@
          (loop (+ i 1) (+ i 1) (cons (substring text start i) acc)))
         (else (loop (+ i 1) start acc))))))
 
+(define (program-in-dir? dir name)
+  (or (fs-file? (path-join dir name))
+      (and (windows-host?)
+           (let ((exe (executable-name name)))
+             (and (not (string=? exe name))
+                  (fs-file? (path-join dir exe)))))))
+
 (define (program-available? name)
   (let ((path-env (environment "PATH" #f)))
     (if (not path-env)
         #f
-        (let loop ((dirs (string-split-char path-env #\:)))
+        (let loop ((dirs (string-split-char path-env (path-list-separator-char))))
           (cond
             ((null? dirs) #f)
             ((and (not (string=? (car dirs) ""))
-                  (fs-file? (path-join (car dirs) name)))
+                  (program-in-dir? (car dirs) name))
              #t)
             (else (loop (cdr dirs))))))))
 
@@ -54,9 +77,26 @@
         (checked args file)
         (read-file-string file)))))
 
-(define (with-stage parent proc)
+(define *stage-counter* 0)
+
+(define (create-stage-directory parent)
   (make-directory* parent)
-  (let ((dir (string-trim-both (capture (list "mktemp" "-d" (path-join parent ".stage.XXXXXXXX"))))))
+  (let ((stamp (number->string (current-jiffy))))
+    (let loop ((attempt 0))
+      (when (>= attempt 64)
+        (error "unable to create staging directory" parent))
+      (set! *stage-counter* (+ *stage-counter* 1))
+      (let ((candidate (path-join parent
+                                  (string-append ".stage-" stamp "-"
+                                                 (number->string *stage-counter*)))))
+        (if (guard (exn (else #f))
+              (fs-make-directory candidate)
+              #t)
+            candidate
+            (loop (+ attempt 1)))))))
+
+(define (with-stage parent proc)
+  (let ((dir (create-stage-directory parent)))
     (dynamic-wind (lambda () #f) (lambda () (proc dir)) (lambda () (delete-directory* dir)))))
 
 (define (with-variable name value thunk)

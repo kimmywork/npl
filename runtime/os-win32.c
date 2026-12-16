@@ -62,6 +62,52 @@ void *npl_win32_map_chunk(size_t size)
     return VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 }
 
+void *npl_win32_map_aligned(size_t size, size_t align)
+{
+    if (align == 0 || (align & (align - 1u)) != 0) return NULL;
+    void *raw = VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (raw && (((uintptr_t)raw & (align - 1u)) == 0)) return raw;
+    if (raw) VirtualFree(raw, 0, MEM_RELEASE);
+    size_t total = size + align;
+    void *resv = VirtualAlloc(NULL, total, MEM_RESERVE, PAGE_NOACCESS);
+    if (!resv) return NULL;
+    uintptr_t mask = ~(uintptr_t)(align - 1u);
+    uintptr_t aligned = ((uintptr_t)resv + align - 1u) & mask;
+    raw = VirtualAlloc((void *)aligned, size, MEM_COMMIT, PAGE_READWRITE);
+    if (!raw) {
+        VirtualFree(resv, 0, MEM_RELEASE);
+        return NULL;
+    }
+    return raw;
+}
+
+int npl_win32_set_env(const char *name, const char *value)
+{
+    if (!name || name[0] == '\0' || strchr(name, '=') != NULL || !value) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (value[0] == '\0') {
+        (void)_putenv_s(name, "");
+        return SetEnvironmentVariableA(name, "") ? 0 : -1;
+    }
+    if (_putenv_s(name, value) != 0)
+        return -1;
+    (void)SetEnvironmentVariableA(name, value);
+    return 0;
+}
+
+int npl_win32_unset_env(const char *name)
+{
+    if (!name || name[0] == '\0' || strchr(name, '=') != NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    (void)_putenv_s(name, "");
+    (void)SetEnvironmentVariableA(name, NULL);
+    return 0;
+}
+
 void npl_win32_write_stderr(const char *msg, size_t len)
 {
     HANDLE h = GetStdHandle(STD_ERROR_HANDLE);

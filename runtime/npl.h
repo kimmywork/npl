@@ -490,6 +490,8 @@ NplVal npl_process_run_measured(NplVal arguments, NplVal input, NplVal output,
                                 NplVal error, NplVal timeout);
 NplVal npl_get_environment_variable(NplVal name);
 NplVal npl_get_environment_variables(void);
+NplVal npl_set_environment_variable(NplVal name, NplVal value);
+NplVal npl_delete_environment_variable(NplVal name);
 NplVal npl_file_exists(NplVal path);
 NplVal npl_delete_file(NplVal path);
 NplVal npl_make_temporary_directory(void);

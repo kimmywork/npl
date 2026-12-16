@@ -17,7 +17,7 @@
   (let ((configured (get-environment-variable "NPL_QBE")))
     (if (and configured (not (string=? configured "")))
         configured
-        (let ((installed (sdk-path "libexec/npl/qbe")))
+        (let ((installed (sdk-path "libexec/npl" (executable-name "qbe"))))
           (if (fs-exists? installed) installed "qbe")))))
 
 (define (qbe-backend-fingerprint)
@@ -33,7 +33,7 @@
   (let* ((configured (environment-value "NPL_C_STRUCT_LAYOUTS"))
          (explicit (if configured
                        (filter-map (lambda (p) (if (string=? p "") #f p))
-                                   (string-split-char configured #\:))
+                                   (string-split-char configured (path-list-separator-char)))
                        '()))
          (stdlib (or (environment-value "NPL_STDLIB_ROOT")
                      (let ((installed (sdk-path "share/npl/lib")))
@@ -136,8 +136,13 @@
            (digests (sha256-many ordered)))
       (map cons ordered digests))))
 
+(define (link-or-copy source destination)
+  (if (windows-host?)
+      (copy-file source destination)
+      (fs-symlink source destination)))
+
 (define (compile-module-graph compiler options graph availability interfaces)
-  (let* ((cc (environment "NPL_CC" (environment "CC" "cc")))
+  (let* ((cc (environment "NPL_CC" (environment "CC" (if (windows-host?) "clang" "cc"))))
          (toolchain (cache-toolchain compiler cc))
          (root (path-join (npl-home) "cache/build"
                           (hash-datum
@@ -169,13 +174,13 @@
                          (interface (cadr artifacts))
                          (link (path-join interfaces (string-append name ".nplm"))))
                     (make-directory* (path-dirname link))
-                    (fs-symlink interface link)
+                    (link-or-copy interface link)
                     (set! objects (cons (car artifacts) objects))
                     (set! digests (cons (cons name (sha256 interface)) digests)))
                   (let* ((interface (dependency-input-path (car files)))
                          (link (path-join interfaces (string-append name ".nplm"))))
                     (make-directory* (path-dirname link))
-                    (fs-symlink interface link)
+                    (link-or-copy interface link)
                     (set! digests (cons (cons name (sha256 interface)) digests))))))))
       graph)
     (reverse objects)))
