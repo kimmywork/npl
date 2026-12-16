@@ -433,3 +433,29 @@ void npl_gc_unroot(NplVal *root)
         }
     }
 }
+
+struct RootSlotMatch {
+    uintptr_t address;
+    int found;
+};
+
+static void match_thread_root_slot(NplThreadContext *context, void *data)
+{
+    struct RootSlotMatch *m = (struct RootSlotMatch *)data;
+    if (m->found || !context->attached) return;
+    for (int i = 0; i < context->root_count; i++) {
+        if ((uintptr_t)context->roots[i] == m->address) {
+            m->found = 1;
+            return;
+        }
+    }
+}
+
+int npl_gc_is_exact_root_slot_internal(uintptr_t address)
+{
+    struct RootSlotMatch m;
+    m.address = address;
+    m.found = 0;
+    npl_thread_foreach(match_thread_root_slot, &m);
+    return m.found;
+}

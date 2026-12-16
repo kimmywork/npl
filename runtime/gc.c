@@ -47,6 +47,10 @@ static void mark_words(uintptr_t begin, uintptr_t end)
          address += sizeof(uintptr_t)) {
         uintptr_t candidate;
         memcpy(&candidate, (const void *)address, sizeof(candidate));
+        if (npl_is_pair((NplVal)candidate) &&
+            npl_gc_is_exact_root_slot_internal(address)) {
+            continue;
+        }
         npl_gc_mark_candidate_internal((NplVal)candidate);
     }
 }
