@@ -180,5 +180,42 @@
          (i/o-invalid-position-error? err)
          (i/o-invalid-position-error? err2))))
 
+
+(test-assert "custom-port-eof-idempotency-and-no-position"
+  (let* ((done #f)
+         (p (make-custom-binary-input-port
+              "no-pos-in"
+              (lambda (bv start count)
+                (if done
+                    0
+                    (begin
+                      (set! done #t)
+                      (bytevector-u8-set! bv start 77)
+                      1)))
+              #f #f #f)))
+    (let* ((hp (port-has-port-position? p))
+           (hsp (port-has-set-port-position!? p))
+           (b0 (read-u8 p))
+           (e1 (read-u8 p))
+           (e2 (read-u8 p)))
+      (close-port p)
+      (and (not hp) (not hsp)
+           (= b0 77)
+           (eof-object? e1)
+           (eof-object? e2)))))
+
+(test-assert "transcoder-replace-mode-and-negative-position"
+  (let* ((t-u8-rep (make-transcoder (utf-8-codec) 'none 'replace))
+         (t-l1-rep (make-transcoder (latin-1-codec) 'none 'replace))
+         (dec (bytevector->string #u8(#xFF #x80) t-u8-rep))
+         (enc (string->bytevector "a中b" t-l1-rep))
+         (p (open-input-bytevector #u8(1 2 3)))
+         (neg-err (guard (e (else e)) (set-port-position! p -1))))
+    (close-port p)
+    (and (> (string-length dec) 0)
+         (char=? (string-ref dec 0) (integer->char #xFFFD))
+         (equal? enc #u8(97 63 98))
+         (i/o-invalid-position-error? neg-err))))
+
 (test-end "npl-port-ext")
 (finish-tests "npl-port-ext")

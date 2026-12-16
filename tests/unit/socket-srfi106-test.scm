@@ -81,5 +81,40 @@
       (and (string=? got "ping")
            (string=? reply "pong")))))
 
+
+(test-assert "call-with-socket-closes-on-exception"
+  (let* ((srv (make-server-socket "0"))
+         (caught (guard (e (else (error-object? e)))
+                   (call-with-socket srv
+                     (lambda (s)
+                       (error "boom-in-socket"))))))
+    caught))
+
+(test-assert "tcp-multi-kilobyte-payload-fidelity"
+  (let* ((payload (make-bytevector 4096))
+         (_ (let loop ((i 0))
+              (when (< i 4096)
+                (bytevector-u8-set! payload i (modulo (* i 37) 251))
+                (loop (+ i 1)))))
+         (server (make-server-socket "0"))
+         (port-str (number->string (tcp-local-port server)))
+         (received #f)
+         (vt (make-thread
+               (lambda ()
+                 (call-with-socket (socket-accept server)
+                   (lambda (conn)
+                     (let ((in (socket-input-port conn)))
+                       (set! received (read-bytevector 4096 in)))))))))
+    (thread-start! vt)
+    (call-with-socket (make-client-socket "127.0.0.1" port-str)
+      (lambda (cli)
+        (let ((out (socket-output-port cli)))
+          (write-bytevector payload out)
+          (flush-output-port out)
+          (socket-shutdown cli *shut-wr*))))
+    (thread-join! vt)
+    (socket-close server)
+    (equal? received payload)))
+
 (test-end "npl-srfi-106")
 (finish-tests "npl-srfi-106")

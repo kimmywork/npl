@@ -99,5 +99,36 @@
                (readline "> "))))
     (string=? got "hello repl")))
 
+
+(test-assert "readline-ctrl-u-ctrl-w-delete-and-eof"
+  (let* ((out1 (open-output-string))
+         ;; "hello world" -> Ctrl-W deletes "world" -> "hello " -> Ctrl-U clears -> "ok" + Enter
+         (seq1 (bytevector 104 101 108 108 111 32 119 111 114 108 100
+                           23  ; Ctrl-W
+                           21  ; Ctrl-U
+                           111 107 13))
+         (line1 (readline-edit "> " (make-byte-feeder seq1) out1))
+         ;; "abcd", Left, Left, Delete (ESC[3~) -> "abd", Enter
+         (out2 (open-output-string))
+         (seq2 (bytevector 97 98 99 100 27 91 68 27 91 68 27 91 51 126 13))
+         (line2 (readline-edit "> " (make-byte-feeder seq2) out2))
+         ;; Ctrl-D on empty line -> EOF
+         (out3 (open-output-string))
+         (seq3 (bytevector 4))
+         (line3 (readline-edit "> " (make-byte-feeder seq3) out3)))
+    (and (string=? line1 "ok")
+         (string=? line2 "abd")
+         (eof-object? line3))))
+
+(test-assert "readline-empty-history-navigation"
+  (begin
+    (readline-clear-history!)
+    (let* ((out (open-output-string))
+           ;; Up, Down, Enter on empty history -> ""
+           (seq (bytevector 27 91 65 27 91 66 13))
+           (line (readline-edit "> " (make-byte-feeder seq) out)))
+      (and (null? (readline-history))
+           (string=? line "")))))
+
 (test-end "npl-readline")
 (finish-tests "npl-readline")
