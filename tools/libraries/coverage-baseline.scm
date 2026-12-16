@@ -25,7 +25,7 @@
 (library npl/time time-tai time-type time-duration? time-thread? date? current-julian-day current-modified-julian-day date->modified-julian-day time-utc->julian-day time-utc->modified-julian-day julian-day->date modified-julian-day->time-utc date->time-monotonic date->time-tai time-utc->time-monotonic time-monotonic->date time-monotonic->time-utc time-monotonic->julian-day time-monotonic->modified-julian-day time-tai->date time-tai->time-utc time-tai->julian-day time-tai->modified-julian-day julian-day->time-monotonic julian-day->time-tai modified-julian-day->time-monotonic modified-julian-day->time-tai)
 (library scheme/case-lambda case-lambda)
 (library scheme/repl interaction-environment)
-(library scheme/cxr caaar cadar caddr cdaar cdadr cddar cdddr caaadr caadar caaddr cadaar cadadr caddar cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar)
+(library scheme/cxr caaar caddr cdaar cdadr cddar cdddr caaadr caadar caaddr cadaar cadadr caddar cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar)
 (library scheme/file call-with-output-file open-input-file open-binary-input-file)
 (library scheme/internal/evaluator make-eval-environment make-eval-environment-from-imports eval-in-environment eval-load-file set-eval-standard-root! eval-environment? eval-condition-text)
 (library scheme/internal/eval-runtime load-file)

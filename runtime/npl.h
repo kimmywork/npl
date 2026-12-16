@@ -57,6 +57,7 @@ NplVal npl_write_simple_port(NplVal value, NplVal port);
 NplVal npl_newline_port(NplVal port);
 NplVal npl_read_datum(NplVal port);
 NplVal npl_read_result(NplVal port);
+NplVal npl_current_readtable_param(NplVal ignored);
 
 
 /* Initialize the runtime (call once at startup) */

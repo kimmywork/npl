@@ -48,6 +48,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/read.c
   ${RUNTIME_SRC_DIR}/read-buffer.c
   ${RUNTIME_SRC_DIR}/read-directive.c
+  ${RUNTIME_SRC_DIR}/read-ext.c
   ${RUNTIME_SRC_DIR}/read-neoteric.c
   ${RUNTIME_SRC_DIR}/segment.c
   ${RUNTIME_SRC_DIR}/shared-lock.c
