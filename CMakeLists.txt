@@ -24,7 +24,7 @@ if(NOT CMAKE_C_COMPILER AND NOT WIN32)
   set(CMAKE_C_COMPILER /usr/bin/clang)
 endif()
 
-option(NPL_TARGET "target arch: arm64|amd64|rv64" "arm64")
+set(NPL_TARGET "arm64" CACHE STRING "target arch: arm64|amd64|rv64")
 option(NPL_BOOTSTRAP_STAGE "bootstrap stage to build" 0)
 
 # Sanitizer builds. The conservative stack scan is annotated
@@ -151,6 +151,4 @@ add_subdirectory(tools)
 add_subdirectory(runtime)
 add_subdirectory(lib)
 include(cmake/NplToolchain.cmake)
-if(NOT WIN32)
-  add_subdirectory(apps/npl)
-endif()
+add_subdirectory(apps/npl)

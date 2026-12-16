@@ -173,7 +173,7 @@ static void child_deadline_export(void)
     int length = snprintf(text, sizeof(text), "%d", g_child_deadline_seconds);
     if (length <= 0) return;
 #ifdef _WIN32
-    (void)SetEnvironmentVariableA("NPL_TEST_DEADLINE_SECONDS", text);
+    (void)npl_win32_set_env("NPL_TEST_DEADLINE_SECONDS", text);
 #else
     (void)setenv("NPL_TEST_DEADLINE_SECONDS", text, 1);
     /* setenv may have changed TZ if a caller reused this path; libc caches
@@ -186,7 +186,7 @@ static void child_deadline_clear(void)
 {
     if (g_child_deadline_seconds <= 0) return;
 #ifdef _WIN32
-    (void)SetEnvironmentVariableA("NPL_TEST_DEADLINE_SECONDS", NULL);
+    (void)npl_win32_unset_env("NPL_TEST_DEADLINE_SECONDS");
 #else
     (void)unsetenv("NPL_TEST_DEADLINE_SECONDS");
     tzset();
@@ -382,6 +382,47 @@ NplVal npl_get_environment_variables(void)
     npl_gc_unroot(&name);
     npl_gc_unroot(&variables);
     return variables;
+}
+
+NplVal npl_set_environment_variable(NplVal name_value, NplVal value_value)
+{
+    char *name = npl_c_string_internal(process_string(name_value,
+                                         "set-environment-variable!"));
+    npl_cleanup_push(free, name);
+    char *value = npl_c_string_internal(process_string(value_value,
+                                          "set-environment-variable!"));
+    npl_cleanup_pop();
+#ifdef _WIN32
+    int status = npl_win32_set_env(name, value);
+    int code = errno;
+#else
+    int status = setenv(name, value, 1);
+    int code = errno;
+    if (status == 0 && strcmp(name, "TZ") == 0) tzset();
+#endif
+    free(name);
+    free(value);
+    if (status != 0)
+        npl_primitive_posix_error("set-environment-variable!", code, name_value);
+    return npl_unspecified();
+}
+
+NplVal npl_delete_environment_variable(NplVal name_value)
+{
+    char *name = npl_c_string_internal(process_string(name_value,
+                                         "delete-environment-variable!"));
+#ifdef _WIN32
+    int status = npl_win32_unset_env(name);
+    int code = errno;
+#else
+    int status = unsetenv(name);
+    int code = errno;
+    if (status == 0 && strcmp(name, "TZ") == 0) tzset();
+#endif
+    free(name);
+    if (status != 0)
+        npl_primitive_posix_error("delete-environment-variable!", code, name_value);
+    return npl_unspecified();
 }
 
 NplVal npl_file_exists(NplVal path_value)

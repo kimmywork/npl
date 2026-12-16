@@ -252,8 +252,12 @@ extern NPL_TLS NplThreadContext *npl_tls_current_context;
 NplThreadContext *npl_current_context(void);
 static inline NplThreadContext *npl_ctx(void)
 {
+#if defined(_WIN32) && !defined(NPL_RUNTIME_INTERNAL)
+    return npl_current_context();
+#else
     NplThreadContext *context = npl_tls_current_context;
     return context ? context : npl_current_context();
+#endif
 }
 /* Attach a foreign thread. The default stack bound covers this function's
  * own frame only: a caller holding an unrooted NplVal across a safepoint must
