@@ -68,11 +68,13 @@
           char-set:ascii
           char-set:empty
           char-set:full
-          ;; NPL extension for fast interval access by regexp / URI libraries
-          char-set-ranges)
+          ;; NPL extensions for fast interval access by regexp / URI libraries
+          char-set-ranges
+          scalar-range->char-set)
   (import (scheme base)
           (scheme char)
           (scheme case-lambda))
+  (include "char-set/unicode-data.scm")
   (begin
     (define MAX-CP #x10FFFF)
     (define SURROGATE-LO #xD800)
@@ -80,18 +82,44 @@
     (define FULL-RANGES (list (cons 0 (- SURROGATE-LO 1))
                               (cons (+ SURROGATE-HI 1) MAX-CP)))
 
+    (define (vec->ranges v)
+      (let ((n (vector-length v)))
+        (let loop ((i (- n 2)) (acc '()))
+          (if (< i 0)
+              acc
+              (let ((lo (vector-ref v i))
+                    (hi (vector-ref v (+ i 1))))
+                (if (< lo 0)
+                    (let ((start (- lo)))
+                      (let sloop ((cp hi) (a acc))
+                        (if (< cp start)
+                            (loop (- i 2) a)
+                            (sloop (- cp 2) (cons (cons cp cp) a)))))
+                    (loop (- i 2) (cons (cons lo hi) acc))))))))
+
+    (define ASSIGNED-RANGES (vec->ranges unicode-assigned-vec))
+
     (define-record-type <char-set>
       (%make-char-set ranges)
       char-set?
       (ranges cs-ranges cs-ranges-set!))
 
+    (define-record-type <char-set-cursor>
+      (%make-cursor ranges cp)
+      char-set-cursor?
+      (ranges cursor-ranges)
+      (cp cursor-cp))
+
     (define (check-cs who cs)
       (unless (char-set? cs)
         (error who "expected a char-set" cs)))
 
+    (define (copy-ranges rs)
+      (map (lambda (r) (cons (car r) (cdr r))) rs))
+
     (define (char-set-ranges cs)
       (check-cs 'char-set-ranges cs)
-      (cs-ranges cs))
+      (copy-ranges (cs-ranges cs)))
 
     ;; ---- Normalized interval algebra ----
 
@@ -239,30 +267,30 @@
       (let ((rs (cs-ranges cs)))
         (if (null? rs)
             #f
-            (cons rs (caar rs)))))
+            (%make-cursor rs (caar rs)))))
 
     (define (end-of-char-set? cursor)
       (not cursor))
 
     (define (char-set-ref cs cursor)
       (check-cs 'char-set-ref cs)
-      (unless (pair? cursor)
+      (unless (char-set-cursor? cursor)
         (error 'char-set-ref "invalid or exhausted char-set cursor" cursor))
-      (integer->char (cdr cursor)))
+      (integer->char (cursor-cp cursor)))
 
     (define (char-set-cursor-next cs cursor)
       (check-cs 'char-set-cursor-next cs)
-      (unless (pair? cursor)
+      (unless (char-set-cursor? cursor)
         (error 'char-set-cursor-next "invalid or exhausted char-set cursor" cursor))
-      (let* ((rs (car cursor))
-             (cp (cdr cursor))
+      (let* ((rs (cursor-ranges cursor))
+             (cp (cursor-cp cursor))
              (hi (cdar rs)))
         (if (< cp hi)
-            (cons rs (+ cp 1))
+            (%make-cursor rs (+ cp 1))
             (let ((next (cdr rs)))
               (if (null? next)
                   #f
-                  (cons next (caar next)))))))
+                  (%make-cursor next (caar next)))))))
 
     (define (char-set-fold kons knil cs)
       (check-cs 'char-set-fold cs)
@@ -321,7 +349,7 @@
 
     (define (char-set-copy cs)
       (check-cs 'char-set-copy cs)
-      (%make-char-set (cs-ranges cs)))
+      (%make-char-set (copy-ranges (cs-ranges cs))))
 
     (define (char-set . chars)
       (list->char-set chars))
@@ -387,6 +415,13 @@
         (cs-ranges-set! base-cs (cs-ranges res))
         base-cs))
 
+    (define (scalar-range->char-set lo hi)
+      (unless (and (exact-integer? lo) (exact-integer? hi) (<= 0 lo hi))
+        (error 'scalar-range->char-set "invalid scalar range" lo hi))
+      (if (= lo hi)
+          (%make-char-set '())
+          (%make-char-set (ranges-add-ucs '() lo (- hi 1)))))
+
     (define ucs-range->char-set
       (case-lambda
         ((lo hi) (ucs-range->char-set lo hi #f (%make-char-set '())))
@@ -395,11 +430,16 @@
          (check-cs 'ucs-range->char-set base-cs)
          (unless (and (exact-integer? lo) (exact-integer? hi) (<= 0 lo hi))
            (error 'ucs-range->char-set "invalid UCS range" lo hi))
-         (when (and error?
-                    (or (> hi (+ MAX-CP 1))
-                        (and (< lo (+ SURROGATE-HI 1)) (> hi SURROGATE-LO))))
-           (error 'ucs-range->char-set "UCS range contains invalid scalar values" lo hi))
-         (%make-char-set (ranges-add-ucs (cs-ranges base-cs) lo (- hi 1))))))
+         (if (= lo hi)
+             (%make-char-set (copy-ranges (cs-ranges base-cs)))
+             (begin
+               (when (and error?
+                          (or (> hi (+ MAX-CP 1))
+                              (and (< lo (+ SURROGATE-HI 1)) (> hi SURROGATE-LO))))
+                 (error 'ucs-range->char-set "UCS range contains invalid scalar values" lo hi))
+               (let ((new-rs (ranges-intersection (ranges-add-ucs '() lo (- hi 1))
+                                                  ASSIGNED-RANGES)))
+                 (%make-char-set (ranges-union (cs-ranges base-cs) new-rs))))))))
 
     (define (ucs-range->char-set! lo hi error? base-cs)
       (check-cs 'ucs-range->char-set! base-cs)
@@ -573,29 +613,25 @@
           (cs-ranges-set! cs2 (cs-ranges inter))
           (values cs1 cs2))))
 
-    ;; ---- Standard character sets ----
+    ;; ---- Standard character sets (Unicode-defined per SRFI 14) ----
 
     (define char-set:empty (%make-char-set '()))
     (define char-set:full (%make-char-set FULL-RANGES))
     (define char-set:ascii (%make-char-set (list (cons 0 127))))
-    (define char-set:lower-case (%make-char-set (list (cons #x61 #x7A))))
-    (define char-set:upper-case (%make-char-set (list (cons #x41 #x5A))))
-    (define char-set:title-case char-set:empty)
-    (define char-set:letter (char-set-union char-set:lower-case char-set:upper-case))
-    (define char-set:digit (%make-char-set (list (cons #x30 #x39))))
+    (define char-set:lower-case (%make-char-set (vec->ranges unicode-lower-vec)))
+    (define char-set:upper-case (%make-char-set (vec->ranges unicode-upper-vec)))
+    (define char-set:title-case (%make-char-set (vec->ranges unicode-title-vec)))
+    (define char-set:letter (%make-char-set (vec->ranges unicode-letter-vec)))
+    (define char-set:digit (%make-char-set (vec->ranges unicode-digit-vec)))
     (define char-set:letter+digit (char-set-union char-set:letter char-set:digit))
     (define char-set:hex-digit
       (%make-char-set (list (cons #x30 #x39) (cons #x41 #x46) (cons #x61 #x66))))
     (define char-set:iso-control
       (%make-char-set (list (cons #x00 #x1F) (cons #x7F #x9F))))
-    (define char-set:blank
-      (%make-char-set (list (cons #x09 #x09) (cons #x20 #x20))))
-    (define char-set:whitespace
-      (%make-char-set (list (cons #x09 #x0D) (cons #x20 #x20))))
-    (define char-set:punctuation
-      (string->char-set "!\"#%&'()*,-./:;?@[\\]_{}"))
-    (define char-set:symbol
-      (string->char-set "$+<=>^`|~"))
+    (define char-set:blank (%make-char-set (vec->ranges unicode-blank-vec)))
+    (define char-set:whitespace (%make-char-set (vec->ranges unicode-whitespace-vec)))
+    (define char-set:punctuation (%make-char-set (vec->ranges unicode-punct-vec)))
+    (define char-set:symbol (%make-char-set (vec->ranges unicode-symbol-vec)))
     (define char-set:graphic
       (char-set-union char-set:letter+digit char-set:punctuation char-set:symbol))
     (define char-set:printing
