@@ -40,19 +40,36 @@
           shutdown-method)
   (import (scheme base)
           (scheme case-lambda)
-          (rename (npl net)
-                  (socket-close %net-socket-close)
-                  (socket-shutdown %net-socket-shutdown))
-          (npl port custom))
+          (npl net)
+          (npl port custom)
+          (npl thread))
   (begin
-    ;; Connected-peer wrapper for UDP client sockets so make-client-socket
-    ;; honors node/service in socket-send/socket-recv.
-    (define-record-type <dgram-client-socket>
-      (%make-dgram-client-socket udp host port)
-      dgram-client-socket?
-      (udp dgram-client-socket-udp)
-      (host dgram-client-socket-host)
-      (port dgram-client-socket-port))
+    ;; Track default peer (host . port) for UDP client sockets created via
+    ;; make-client-socket so socket-close / socket-shutdown stay directly
+    ;; re-exported from (npl net) without export-origin overlap.
+    (define *dgram-peers-mu* (make-mutex))
+    (define *dgram-peers* '())
+
+    (define (dgram-peer-set! sock host port)
+      (mutex-lock! *dgram-peers-mu*)
+      (set! *dgram-peers* (cons (cons sock (cons host port)) *dgram-peers*))
+      (mutex-unlock! *dgram-peers-mu*))
+
+    (define (dgram-peer-ref sock)
+      (mutex-lock! *dgram-peers-mu*)
+      (let ((p (assq sock *dgram-peers*)))
+        (mutex-unlock! *dgram-peers-mu*)
+        (and p (cdr p))))
+
+    (define (dgram-peer-delete! sock)
+      (mutex-lock! *dgram-peers-mu*)
+      (set! *dgram-peers*
+            (let loop ((xs *dgram-peers*) (acc '()))
+              (cond
+                ((null? xs) (reverse acc))
+                ((eq? (caar xs) sock) (loop (cdr xs) acc))
+                (else (loop (cdr xs) (cons (car xs) acc))))))
+      (mutex-unlock! *dgram-peers-mu*))
 
     (define (flag-ior a b)
       (let loop ((x a) (y b) (bit 1) (acc 0))
@@ -168,7 +185,7 @@
         (else (error 'parse-service "expected service string or port integer" service))))
 
     (define (socket? x)
-      (or (tcp-socket? x) (tcp-listener? x) (udp-socket? x) (dgram-client-socket? x)))
+      (or (tcp-socket? x) (tcp-listener? x) (udp-socket? x)))
 
     (define make-client-socket
       (case-lambda
@@ -191,8 +208,9 @@
            (error 'make-client-socket "expected node hostname string" node))
          (let ((port (parse-service service)))
            (if (= ai-socktype *sock-dgram*)
-               (%make-dgram-client-socket (udp-open (= ai-family *af-inet6*))
-                                          node port)
+               (let ((u (udp-open (= ai-family *af-inet6*))))
+                 (dgram-peer-set! u node port)
+                 u)
                (tcp-connect node port))))))
 
     (define make-server-socket
@@ -215,28 +233,16 @@
     (define (socket-accept sock)
       (tcp-accept sock))
 
-    (define (socket-close sock)
-      (if (dgram-client-socket? sock)
-          (udp-close (dgram-client-socket-udp sock))
-          (%net-socket-close sock)))
-
-    (define (socket-shutdown sock how)
-      (if (dgram-client-socket? sock)
-          (%net-socket-shutdown (dgram-client-socket-udp sock) how)
-          (%net-socket-shutdown sock how)))
-
     (define socket-send
       (case-lambda
         ((sock bv) (socket-send sock bv 0))
         ((sock bv flags)
          (unless (and (exact-integer? flags) (= flags 0))
            (error 'socket-send "non-zero flags are not supported" flags))
-         (if (dgram-client-socket? sock)
-             (udp-send-to (dgram-client-socket-udp sock)
-                          bv
-                          (dgram-client-socket-host sock)
-                          (dgram-client-socket-port sock))
-             (socket-write sock bv 0 (bytevector-length bv))))))
+         (let ((peer (and (udp-socket? sock) (dgram-peer-ref sock))))
+           (if peer
+               (udp-send-to sock bv (car peer) (cdr peer))
+               (socket-write sock bv 0 (bytevector-length bv)))))))
 
     (define socket-recv
       (case-lambda
@@ -244,25 +250,25 @@
         ((sock size flags)
          (unless (and (exact-integer? flags) (= flags 0))
            (error 'socket-recv "non-zero flags are not supported" flags))
-         (if (dgram-client-socket? sock)
-             (let-values (((bv _host _port)
-                           (udp-receive-from (dgram-client-socket-udp sock) size)))
-               bv)
-             (let ((res (socket-read sock size)))
-               (if (eof-object? res) #u8() res))))))
+         (let ((peer (and (udp-socket? sock) (dgram-peer-ref sock))))
+           (if peer
+               (let-values (((bv _host _port) (udp-receive-from sock size)))
+                 bv)
+               (let ((res (socket-read sock size)))
+                 (if (eof-object? res) #u8() res)))))))
 
     (define (socket-input-port sock)
       (make-custom-binary-input-port
         "socket-input-port"
         (lambda (bv start count)
-          (if (dgram-client-socket? sock)
-              (let-values (((chunk _host _port)
-                            (udp-receive-from (dgram-client-socket-udp sock) count)))
-                (let ((n (min count (bytevector-length chunk))))
-                  (bytevector-copy! bv start chunk 0 n)
-                  n))
-              (let ((n (socket-read sock bv start count)))
-                (if (eof-object? n) 0 n))))
+          (let ((peer (and (udp-socket? sock) (dgram-peer-ref sock))))
+            (if peer
+                (let-values (((chunk _host _port) (udp-receive-from sock count)))
+                  (let ((n (min count (bytevector-length chunk))))
+                    (bytevector-copy! bv start chunk 0 n)
+                    n))
+                (let ((n (socket-read sock bv start count)))
+                  (if (eof-object? n) 0 n)))))
         #f
         #f
         #f))
@@ -271,12 +277,11 @@
       (make-custom-binary-output-port
         "socket-output-port"
         (lambda (bv start count)
-          (if (dgram-client-socket? sock)
-              (udp-send-to (dgram-client-socket-udp sock)
-                           (bytevector-copy bv start (+ start count))
-                           (dgram-client-socket-host sock)
-                           (dgram-client-socket-port sock))
-              (socket-write sock bv start count)))
+          (let ((peer (and (udp-socket? sock) (dgram-peer-ref sock))))
+            (if peer
+                (udp-send-to sock (bytevector-copy bv start (+ start count))
+                             (car peer) (cdr peer))
+                (socket-write sock bv start count))))
         #f
         #f
         #f
@@ -286,4 +291,6 @@
       (dynamic-wind
         (lambda () #f)
         (lambda () (proc sock))
-        (lambda () (socket-close sock))))))
+        (lambda ()
+          (dgram-peer-delete! sock)
+          (socket-close sock))))))
