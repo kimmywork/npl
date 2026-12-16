@@ -78,16 +78,11 @@ typedef struct NplEscapeFrame {
 
 typedef struct NplSyncFrame {
     struct NplSyncFrame *previous;
-    jmp_buf jump;
     uint64_t id;
+    int did_raise;
     NplVal raised;
-    NplTailContext *saved_tail_context;
-    NplTailBuffer *saved_tail_buffers;
-    int saved_escape_depth;
     int saved_root_count;
     int saved_handle_count;
-    uintptr_t saved_stack_bottom;
-    NplVal saved_segment;
 } NplSyncFrame;
 
 /* ---- Per-thread context ----
