@@ -81,6 +81,7 @@ supported, and there is no cross-compilation path at this stage.
 - [Packages and native packages (`package.meta` schema 3)](docs/native-packages.md)
 - [Verification and the gate](docs/testing.md)
 - [R7RS-small conformance](docs/r7rs-conformance.md)
+- [TSPL4 capability gaps and R7RS ports](examples/tspl4/tspl4.md)
 - [Extending NPL](docs/extending.md)
 - [C functions and FFI](docs/ffi.md)
 - [Time and SRFI 19](docs/time.md)

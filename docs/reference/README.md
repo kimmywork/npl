@@ -25,6 +25,8 @@
 | **13** | ✅ [String Libraries](srfi-13.html) | `(npl string)`（`lib/npl/string.sld`） | 字符串库 |
 | **18** | ✅ [Multithreading support](srfi-18.html) | `(npl thread)`（`lib/npl/thread.sld`） | 1:1 pthread 线程、互斥量、条件变量 |
 | **19** | ✅ [Time Data Types and Procedures](srfi-19.html) | `(npl time)`（`lib/npl/time.sld`） | 时间与日期 |
+| **27** | ✅ [Sources of Random Bits](srfi-27.html) | `(npl random)`（`lib/npl/random.sld`） | MRG32k3a 线程安全随机源 |
+| **37** | ✅ [args-fold: a program argument processor](srfi-37.html) | `(npl cli args-fold)`（`lib/npl/cli/args-fold.sld`） | 命令行选项解析器 |
 | **41** | ✅ [Streams](srfi-41.html) | `(npl data stream)`（`lib/npl/data/stream.sld`） | 惰性流 |
 | **44** | ✅ [Collections](srfi-44.html) | `(npl data collection)`（`lib/npl/data/collection.sld`） | 集合协议 |
 | **47** | ✅ [Array](srfi-47.html) | `(npl data array)`（`lib/npl/data/array.sld`） | 数组，含 `#nA` 字面量 |
@@ -44,7 +46,10 @@
 | **161** | ✅ [Unifiable Boxes](srfi-161.html) | `(npl data unifiable-box)`（`lib/npl/data/unifiable-box.sld`） | 可合一箱 |
 | **170** | ✅ [POSIX API](srfi-170.html) | `(npl unix)`（`lib/npl/unix.sld`） | POSIX 接口 |
 | **178** | ✅ [Bitvector library](srfi-178.html) | `(npl data bitvector)`（`lib/npl/data/bitvector.sld`） | 位向量 |
+| **180** | ✅ [JSON](srfi-180.html) | `(npl json)`（`lib/npl/json.sld`） | RFC 8259 / SRFI 180 JSON 流式与对象读写 |
 | **189** | ✅ [Maybe and Either](srfi-189.html) | `(npl data option)`（`lib/npl/data/option.sld`） | 完整接口；`(npl data maybe)` / `(npl data either)` 是两个子集 |
+| **193** | ✅ [Command line](srfi-193.html) | `(npl cli command-line)`（`lib/npl/cli/command-line.sld`） | 命令行参数与脚本路径 |
+| **194** | ✅ [Random data generators](srfi-194.html) | `(npl random generator)`（`lib/npl/random/generator.sld`） | 均匀/非均匀/几何随机生成器 |
 | **195** | ✅ [Multiple-value boxes](srfi-195.html) | `(npl data multiple-value-box)`（`lib/npl/data/multiple-value-box.sld`） | 多值箱 |
 | **196** | ✅ [Range Objects](srfi-196.html) | `(npl data range)`（`lib/npl/data/range.sld`） | 区间对象 |
 | **230** | ✅ [Atomic Operations](srfi-230.html) | `(npl atomic)`（`lib/npl/atomic.sld`） | 原子标志、箱、定长数箱与原子对；T3 锁定基线 |
@@ -96,7 +101,6 @@ SRFI 149 的模板扩展同样在语言核心中实现，并提供 `srfi-149`、
 - [SRFI 48: Intermediate Format Strings](srfi-48.html)
 - [SRFI 173: Hooks](srfi-173.html)
 - [SRFI 175: ASCII character library](srfi-175.html)
-- [SRFI 180: JSON](srfi-180.html)
 - [SRFI 207: String-notated bytevectors](srfi-207.html)
 - [SRFI 209: Enums and Enum Sets](srfi-209.html)
 - [SRFI 214: Flexvectors](srfi-214.html)
@@ -117,9 +121,7 @@ SRFI 149 的模板扩展同样在语言核心中实现，并提供 `srfi-149`、
 
 ### CLI / 配置 / 应用
 
-- [SRFI 37: args-fold: a program argument processor](srfi-37.html)
 - [SRFI 177: Portable keyword arguments](srfi-177.html)
-- [SRFI 193: Command line](srfi-193.html)
 - [SRFI 233: INI files](srfi-233.html)
 
 ### 独立新标准
@@ -136,12 +138,10 @@ SRFI 149 的模板扩展同样在语言核心中实现，并提供 `srfi-149`、
 | SRFI | 规范 | 现状 |
 |---:|---|---|
 | **23** | [Error reporting mechanism](srfi-23.html) | 未提供 `(srfi 23)`；`error`、`error-object?` 等已在 `(scheme base)` 中 |
-| **27** | [Sources of Random Bits](srfi-27.html) | 未提供；`(npl test property)` 内部的随机源不是 SRFI 27 公共 API |
 | **42** | [Eager Comprehensions](srfi-42.html) | 未提供 |
 | **78** | [Lightweight testing](srfi-78.html) | 未提供；测试请使用 `(npl test)` / `(srfi 64)` |
 | **121** | [Generators](srfi-121.html) | 未提供 `(srfi 121)` 别名；生成器 API 由 SRFI 158 扩展覆盖，见 `(npl data generator)` / `(srfi 158)` |
 | **145** | [Assumptions](srfi-145.html) | 未提供公开库；部分实现内部使用私有的 `assume` 辅助函数 |
-| **194** | [Random data generators](srfi-194.html) | 未提供 |
 | **226** | [Control Features](srfi-226.html) | 部分实现：`(npl control)` 及 `(srfi 226 prompt)` / `(srfi 226 continuation)` / `(srfi 226 shift-reset)` / `(srfi 226 inspection)` / `(srfi 226 continuation-mark)` / `(srfi 226 parameter)` / `(srfi 226 fluid)` / `(srfi 226 thread-local)`；普通共享 cell 参数、thread parameter、parameterization、`temporarily`、fluids 与 thread local 已提供，`(scheme base)` 参数保持 SRFI 18/SRFI 39 兼容语义；promises、threads/interrupts、conditions 和 composite `(srfi 226)` 尚未实现；continuation barrier、root abort 展开与 composable 调用方 prompt 链已实现 |
 | **269** | [Portable Test Definitions](srfi-269.html) | 未提供；测试使用 SRFI 64 / SRFI 252 对应的 `(npl test ...)` 库 |
 
