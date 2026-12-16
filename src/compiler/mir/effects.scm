@@ -1,19 +1,29 @@
-; Effect analysis over NPL-MIR (P2.1).
+; Effect analysis over NPL-MIR (P2.1 + call effect classification).
 ;
 ; Computes exact MIR-EFF-* bitmasks for primitives, simple expressions,
-; and MIR terms so cp0 and downstream passes can safely eliminate dead code
-; and track side effects.
+; and MIR terms, and whole-module fixed points. Unknown calls conservatively assume MIR-EFF-ALL.
 
-(define (mir-eff-bit? mask bit)
-  (compiler-bitmask-bit? mask bit))
-
-(define (mir-eff-or a b)
-  (compiler-bitmask-ior a b))
-
-(define MIR-EFF-ALL 63)
+(define MIR-EFF-ALL 255)
 (define MIR-EFF-READ-RAISES 10)
 (define MIR-EFF-WRITE-RAISES 12)
-(define MIR-EFF-ALLOC-RAISES 9)
+(define MIR-EFF-ALLOC-SAFEPOINT 129)
+(define MIR-EFF-ALLOC-RAISES 137)
+(define MIR-EFF-SAFEPOINT-POLL 192)
+(define MIR-EFF-BLOCKS-SAFEPOINT-RAISES 200)
+(define MIR-EFF-CALL-UNKNOWN MIR-EFF-ALL)
+(define MIR-EFF-CALL-CPS MIR-EFF-ALL)
+(define MIR-EFF-CALL-FFI MIR-EFF-ALL)
+
+; Effect query predicates.
+(define (mir-eff-pure? mask) (= mask MIR-EFF-PURE))
+(define (mir-eff-may-alloc? mask) (mir-eff-bit? mask MIR-EFF-ALLOC))
+(define (mir-eff-may-read? mask) (mir-eff-bit? mask MIR-EFF-READ))
+(define (mir-eff-may-write? mask) (mir-eff-bit? mask MIR-EFF-WRITE))
+(define (mir-eff-may-raise? mask) (mir-eff-bit? mask MIR-EFF-RAISES))
+(define (mir-eff-may-capture-cont? mask) (mir-eff-bit? mask MIR-EFF-CONT))
+(define (mir-eff-may-touch-marks? mask) (mir-eff-bit? mask MIR-EFF-MARKS))
+(define (mir-eff-may-block? mask) (mir-eff-bit? mask MIR-EFF-BLOCKS))
+(define (mir-eff-may-safepoint? mask) (mir-eff-bit? mask MIR-EFF-SAFEPOINT))
 
 (define (mir-prim-pure? op)
   (cond
@@ -46,22 +56,46 @@
 (define (mir-prim-effects op)
   (cond
     ((mir-prim-pure? op) MIR-EFF-PURE)
-    ((cond ((string=? op "+") #t)
-           ((string=? op "-") #t)
-           ((string=? op "*") #t)
-           ((string=? op "=") #t)
+    ; Backend-inserted GC/preemption safepoint poll.
+    ((string=? op "npl_safepoint_poll") MIR-EFF-SAFEPOINT-POLL)
+    ; Cooperative yield / blocking synchronization primitives.
+    ((cond ((string=? op "virtual-thread-yield!") #t)
+           ((string=? op "npl_vt_yield") #t)
+           ((string=? op "thread-sleep!") #t)
+           ((string=? op "mutex-lock!") #t)
+           ((string=? op "condition-variable-wait!") #t)
+           (else #f))
+     MIR-EFF-BLOCKS-SAFEPOINT-RAISES)
+    ; Continuation capture / abort primitives.
+    ((cond ((string=? op "call/cc") #t)
+           ((string=? op "call-with-current-continuation") #t)
+           ((string=? op "call-with-composable-continuation") #t)
+           ((string=? op "abort-current-continuation") #t)
+           ((string=? op "npl_call_cc") #t)
+           ((string=? op "npl_abort_prompt") #t)
+           (else #f))
+     MIR-EFF-ALL)
+    ; Comparisons & char conversions: may raise on bad type/domain, never allocate.
+    ((cond ((string=? op "=") #t)
            ((string=? op "<") #t)
            ((string=? op "<=") #t)
            ((string=? op ">") #t)
            ((string=? op ">=") #t)
-           ((string=? op "npl_number_div") #t)
-           ((string=? op "npl_number_quotient") #t)
-           ((string=? op "npl_number_remainder") #t)
-           ((string=? op "npl_number_gcd") #t)
            ((string=? op "char->integer") #t)
            ((string=? op "integer->char") #t)
            (else #f))
      MIR-EFF-RAISES)
+    ; Arithmetic: may raise on bad type/div-by-zero and may allocate bignum/float
+    ; on overflow, triggering a nursery GC safepoint.
+    ((cond ((string=? op "+") #t)
+           ((string=? op "-") #t)
+           ((string=? op "*") #t)
+           ((string=? op "npl_number_div") #t)
+           ((string=? op "npl_number_quotient") #t)
+           ((string=? op "npl_number_remainder") #t)
+           ((string=? op "npl_number_gcd") #t)
+           (else #f))
+     MIR-EFF-ALLOC-RAISES)
     ((cond ((string=? op "car") #t)
            ((string=? op "cdr") #t)
            ((string=? op "vector-ref") #t)
@@ -79,7 +113,7 @@
            ((string=? op "vector") #t)
            ((string=? op "list") #t)
            (else #f))
-     MIR-EFF-ALLOC)
+     MIR-EFF-ALLOC-SAFEPOINT)
     ((cond ((string=? op "make-vector") #t)
            ((string=? op "make-bytevector") #t)
            ((string=? op "make-string") #t)
@@ -95,42 +129,106 @@
      MIR-EFF-WRITE-RAISES)
     (else MIR-EFF-ALL)))
 
-(define (mir-simple-effects s)
+; Classify the effect mask of a call site given its callee atom, an alist of
+; known function effects ((name . mask) ...), and call-kind:
+;   'direct    -- known direct-entry call (always includes entry safepoint poll)
+;   'cps       -- CPS / continuation-passing call (conservatively MIR-EFF-ALL)
+;   'ffi       -- foreign C call (conservatively MIR-EFF-ALL)
+;   'safepoint -- backend-inserted safepoint poll (BLOCKS | SAFEPOINT)
+;   'unknown   -- indirect/unknown call (conservatively MIR-EFF-ALL)
+(define (mir-call-effects fn-atom known-effects call-kind)
+  (cond
+    ((eq? call-kind 'safepoint) MIR-EFF-SAFEPOINT-POLL)
+    ((eq? call-kind 'ffi) MIR-EFF-CALL-FFI)
+    ((eq? call-kind 'cps) MIR-EFF-CALL-CPS)
+    ((eq? call-kind 'direct)
+     (if (mir-tagged? fn-atom 100)
+         (let ((entry (compiler-string-assoc (cdr fn-atom) known-effects)))
+           (if (null? entry)
+               MIR-EFF-CALL-UNKNOWN
+               (mir-eff-or (cdr entry) MIR-EFF-SAFEPOINT)))
+         MIR-EFF-CALL-UNKNOWN))
+    (else MIR-EFF-CALL-UNKNOWN)))
+
+(define (mir-simple-effects-with s known-effects)
   (cond
     ((mir-atom? s) MIR-EFF-PURE)
-    ((mir-tagged? s MIR-LAMBDA-TAG) MIR-EFF-ALLOC)
+    ((mir-tagged? s MIR-LAMBDA-TAG) MIR-EFF-ALLOC-SAFEPOINT)
     ((mir-tagged? s MIR-PRIM-TAG) (mir-prim-effects (mir-prim-op s)))
     ((mir-tagged? s MIR-SET-TAG) MIR-EFF-WRITE)
-    ((mir-tagged? s MIR-CALL-VAL-TAG) MIR-EFF-ALL)
+    ((mir-tagged? s MIR-CALL-VAL-TAG)
+     (mir-call-effects (mir-call-val-fn s) known-effects 'direct))
     (else MIR-EFF-ALL)))
 
-(define (mir-bindings-effects bs)
+(define (mir-simple-effects s)
+  (mir-simple-effects-with s '()))
+
+(define (mir-bindings-effects-with bs known-effects)
   (if (null? bs)
       MIR-EFF-PURE
-      (mir-eff-or (mir-compute-effects (cdr (car bs)))
-                  (mir-bindings-effects (cdr bs)))))
+      (mir-eff-or (mir-compute-effects-with (cdr (car bs)) known-effects)
+                  (mir-bindings-effects-with (cdr bs) known-effects))))
 
-(define (mir-compute-effects term)
+(define (mir-bindings-effects bs)
+  (mir-bindings-effects-with bs '()))
+
+(define (mir-compute-effects-with term known-effects)
   (cond
     ((mir-tagged? term MIR-RET-TAG) MIR-EFF-PURE)
     ((mir-tagged? term MIR-JUMP-TAG) MIR-EFF-PURE)
     ((mir-tagged? term MIR-LET-TAG)
-     (mir-eff-or (mir-simple-effects (mir-let-rhs term))
-                 (mir-compute-effects (mir-let-body term))))
+     (mir-eff-or (mir-simple-effects-with (mir-let-rhs term) known-effects)
+                 (mir-compute-effects-with (mir-let-body term) known-effects)))
     ((mir-tagged? term MIR-JOIN-TAG)
-     (mir-eff-or (mir-compute-effects (mir-join-jbody term))
-                 (mir-compute-effects (mir-join-body term))))
+     (mir-eff-or (mir-compute-effects-with (mir-join-jbody term) known-effects)
+                 (mir-compute-effects-with (mir-join-body term) known-effects)))
     ((mir-tagged? term MIR-IF-TAG)
-     (mir-eff-or (mir-compute-effects (mir-if-then term))
-                 (mir-compute-effects (mir-if-else term))))
-    ((mir-tagged? term MIR-CALL-TAG) MIR-EFF-ALL)
+     (mir-eff-or (mir-compute-effects-with (mir-if-then term) known-effects)
+                 (mir-compute-effects-with (mir-if-else term) known-effects)))
+    ((mir-tagged? term MIR-CALL-TAG)
+     (mir-call-effects (mir-call-fn term) known-effects 'direct))
     ((mir-tagged? term MIR-LETREC-TAG)
-     (mir-eff-or (mir-bindings-effects (mir-letrec-bindings term))
-                 (mir-compute-effects (mir-letrec-body term))))
+     (mir-eff-or (mir-bindings-effects-with (mir-letrec-bindings term) known-effects)
+                 (mir-compute-effects-with (mir-letrec-body term) known-effects)))
     ((mir-tagged? term MIR-MARK-TAG)
      (mir-eff-or MIR-EFF-MARKS
-                 (mir-compute-effects (mir-mark-body term))))
+                 (mir-compute-effects-with (mir-mark-body term) known-effects)))
     ((mir-tagged? term MIR-SEQ-TAG)
-     (mir-eff-or (mir-simple-effects (mir-seq-simple term))
-                 (mir-compute-effects (mir-seq-next term))))
+     (mir-eff-or (mir-simple-effects-with (mir-seq-simple term) known-effects)
+                 (mir-compute-effects-with (mir-seq-next term) known-effects)))
     (else MIR-EFF-ALL)))
+
+(define (mir-compute-effects term)
+  (mir-compute-effects-with term '()))
+
+; Fixed-point effect computation across all functions in a MIR module.
+; Every direct function entry executes a safepoint poll, so each function starts
+; with MIR-EFF-SAFEPOINT and iterates until no function's effect mask grows.
+(define (mir-init-fn-effects fns)
+  (if (null? fns)
+      '()
+      (cons (cons (mir-fn-name (car fns)) MIR-EFF-SAFEPOINT)
+            (mir-init-fn-effects (cdr fns)))))
+
+(define (mir-step-fn-effects fns known changed acc)
+  (if (null? fns)
+      (cons changed (compiler-list-reverse acc))
+      (let* ((fn (car fns))
+             (name (mir-fn-name fn))
+             (old (cdr (compiler-string-assoc name known)))
+             (next (mir-eff-or old
+                     (mir-eff-or MIR-EFF-SAFEPOINT
+                       (mir-compute-effects-with (mir-fn-body fn) known)))))
+        (mir-step-fn-effects (cdr fns) known
+          (if (= next old) changed #t)
+          (cons (cons name next) acc)))))
+
+(define (mir-fixpoint-fn-effects fns known)
+  (let ((step (mir-step-fn-effects fns known #f '())))
+    (if (car step)
+        (mir-fixpoint-fn-effects fns (cdr step))
+        (cdr step))))
+
+(define (mir-compute-module-effects mod)
+  (let ((fns (mir-module-functions mod)))
+    (mir-fixpoint-fn-effects fns (mir-init-fn-effects fns))))

@@ -25,10 +25,18 @@
     MIR-EFF-RAISES
     MIR-EFF-CONT
     MIR-EFF-MARKS
+    MIR-EFF-BLOCKS
+    MIR-EFF-SAFEPOINT
     MIR-EFF-ALL
     MIR-EFF-READ-RAISES
     MIR-EFF-WRITE-RAISES
+    MIR-EFF-ALLOC-SAFEPOINT
     MIR-EFF-ALLOC-RAISES
+    MIR-EFF-SAFEPOINT-POLL
+    MIR-EFF-BLOCKS-SAFEPOINT-RAISES
+    MIR-EFF-CALL-UNKNOWN
+    MIR-EFF-CALL-CPS
+    MIR-EFF-CALL-FFI
     mir-tagged?
     mir-atom?
     mir-const-false?
@@ -94,14 +102,30 @@
     mir-simple?
     mir-eff-bit?
     mir-eff-or
+    mir-eff-pure?
+    mir-eff-may-alloc?
+    mir-eff-may-read?
+    mir-eff-may-write?
+    mir-eff-may-raise?
+    mir-eff-may-capture-cont?
+    mir-eff-may-touch-marks?
+    mir-eff-may-block?
+    mir-eff-may-safepoint?
     mir-prim-pure?
     mir-prim-effects
+    mir-call-effects
+    mir-simple-effects-with
     mir-simple-effects
+    mir-bindings-effects-with
     mir-bindings-effects
-    mir-compute-effects)
+    mir-compute-effects-with
+    mir-compute-effects
+    mir-compute-module-effects)
   (import
     (npl internal primitive)
-    (only (npl compiler support) compiler-bitmask-ior compiler-bitmask-bit?))
+    (rename (only (npl compiler support) compiler-bitmask-ior compiler-bitmask-bit? compiler-string-assoc compiler-list-reverse compiler-string-member?)
+            (compiler-bitmask-ior mir-eff-or)
+            (compiler-bitmask-bit? mir-eff-bit?)))
   (begin
     (define (pair-shape? x) (pair? x))
     (define DATUM-FALSE-TAG '(_datum_false_tag_)))
