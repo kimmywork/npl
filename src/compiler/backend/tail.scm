@@ -162,9 +162,18 @@
 ; jmp is the only back edge a self call creates: T1.3 puts a safepoint poll
 ; here, so an unbounded fixnum loop still reaches a world-stop poll. The
 ; common path is one global load plus a branch, emitted at the back edge.
+(define (store-params-to-slots slots ops)
+  (if (null? slots)
+      0
+      (begin
+        (func-line (string-append "storel " (car ops) ", " (car slots)))
+        (store-params-to-slots (cdr slots) (cdr ops)))))
+
 (define (emit-self-jump ops)
   (let ((self (cell-get SELF-FUNCTION)))
-    (assign-params (self-params self) (map-cons copy-op ops))
+    (if (if (cell-get DIRECT-SAVED-ROOTS) (not (self-entry self)) #f)
+        (store-params-to-slots (self-params self) (map-cons copy-op ops))
+        (assign-params (self-params self) (map-cons copy-op ops)))
     (let ((stop (new-tmp)) (poll (new-label)) (resume (new-label)))
       (func-line (string-append stop " =l loadl $npl_gc_stop_requested"))
       (func-line (string-append "jnz " stop ", " poll ", " resume))
@@ -353,13 +362,21 @@
         ((222) (emit-tail-let expression env 3))
         (else
           (let ((result (emit-expr expression env)))
-            (func-line (string-append "ret " result)))))
+            (emit-direct-return result))))
       (if (if (pair-shape? expression)
               (tail-call-application? expression env)
               #f)
           (emit-tail-request expression env)
           (let ((result (emit-expr expression env)))
-            (func-line (string-append "ret " result)))))))))))))
+            (emit-direct-return result))))))))))))
+
+(define (emit-direct-return result)
+  (let ((saved (cell-get DIRECT-SAVED-ROOTS)))
+    (if (if saved (cell-get DIRECT-ENTRY) #f)
+        (func-line
+          (string-append "call $npl_gc_restore_root_count_internal(w " saved ")"))
+        0)
+    (func-line (string-append "ret " result))))
 
 (define (emit-tail-sequence body env)
   (if (null? body)
