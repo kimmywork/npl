@@ -1,0 +1,4 @@
+(arena (#t 42 -12345 9876543210 #u8(1 2 3 4) #t #t))
+(pool (2 #t #t #t))
+(dbi (#t ((("id" . 1) ("name" . "alpha") ("raw" . #u8(0 255))) (("id" . 2) ("name" . "beta") ("raw" . #u8())))))
+(log ("error" "app.db" "failed\nline2" "staging" 500 #f))

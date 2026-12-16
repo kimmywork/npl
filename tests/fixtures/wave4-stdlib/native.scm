@@ -1,0 +1,8 @@
+(import (scheme base)
+        (scheme write)
+        (npl alloc arena)
+        (npl dbi)
+        (npl dbi sqlite3)
+        (npl log)
+        (npl json))
+(include "behavior.scm")
