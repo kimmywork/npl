@@ -240,5 +240,32 @@
          (equal? latin-ign #u8(97 98))
          (string=? "" u16-ign))))
 
+(define (read-transcoded bv mode)
+  (let* ((p (transcoded-port (open-input-bytevector bv)
+                             (make-transcoder (utf-8-codec) 'none mode)))
+         (s (let loop ((acc '()))
+              (let ((c (read-char p)))
+                (if (eof-object? c)
+                    (list->string (reverse acc))
+                    (loop (cons c acc)))))))
+    (close-port p)
+    s))
+
+(test-assert "utf8-port-recovery-keeps-valid-suffix"
+  (let ((cases (list #u8(#xE4 #x41 #x42)
+                     #u8(#xE4 #x41)
+                     #u8(#xC2 #xC2 #xA2))))
+    (let loop ((rest cases))
+      (if (null? rest)
+          #t
+          (let ((bv (car rest)))
+            (and (string=? (read-transcoded bv 'ignore)
+                           (bytevector->string bv
+                             (make-transcoder (utf-8-codec) 'none 'ignore)))
+                 (string=? (read-transcoded bv 'replace)
+                           (bytevector->string bv
+                             (make-transcoder (utf-8-codec) 'none 'replace)))
+                 (loop (cdr rest))))))))
+
 (test-end "npl-port-ext")
 (finish-tests "npl-port-ext")
