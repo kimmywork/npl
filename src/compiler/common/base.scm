@@ -25,36 +25,22 @@
 (define (and2 a b) (if a b #f))
 (define (or2 a b) (if a #t b))
 
-(define (rev lst) (rev-into lst ()))
+(define (rev lst) (compiler-list-reverse lst))
 
 (define (rev-into lst acc)
   (if (null? lst) acc (rev-into (cdr lst) (cons (car lst) acc))))
 
-; Shared list lookups for the frontend's string-keyed tables; one copy keeps
-; the many registries (structs, macros, syntax environments) consistent.
+; Shared list lookups for the frontend's string-keyed tables; delegated to
+; (npl compiler support) (SRFI 1) so registries stay consistent.
 (define (string-member? name names)
-  (if (null? names)
-      #f
-      (if (string=? name (car names))
-          #t
-          (string-member? name (cdr names)))))
+  (compiler-string-member? name names))
 
 ; The (key . value) entry for KEY, or () when absent.
 (define (string-assoc key entries)
-  (if (null? entries)
-      ()
-      (if (string=? key (car (car entries)))
-          (car entries)
-          (string-assoc key (cdr entries)))))
+  (compiler-string-assoc key entries))
 
 (define (number-list=? left right)
-  (if (null? left)
-      (null? right)
-      (if (null? right)
-          #f
-          (if (= (car left) (car right))
-              (number-list=? (cdr left) (cdr right))
-              #f))))
+  (compiler-number-list=? left right))
 
 (define DATUM-SYMBOL-TAG '(_datum_symbol_tag_))
 
@@ -91,12 +77,8 @@
   emitted)
 
 (define (display-name-of emitted)
-  (let loop ((entries (cell-get DISPLAY-NAMES)))
-    (if (null? entries)
-        emitted
-        (if (string=? emitted (car (car entries)))
-            (cdr (car entries))
-            (loop (cdr entries))))))
+  (let ((hit (string-assoc emitted (cell-get DISPLAY-NAMES))))
+    (if (null? hit) emitted (cdr hit))))
 
 (define (datum-symbol name) (cons DATUM-SYMBOL-TAG name))
 (define (datum-keyword name) (cons DATUM-KEYWORD-TAG name))
