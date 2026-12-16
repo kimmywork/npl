@@ -11,7 +11,7 @@
           path?
           path-string?
           relative-path?
-          absolute-path?
+          (rename uri-path-absolute? absolute-path?)
           empty-path?
           rfc3987-path-rootless?
           rfc3987-path-noscheme?
@@ -120,7 +120,7 @@
     (define (relative-path? p)
       (and (path? p) (not (path-abs? p))))
 
-    (define (absolute-path? p)
+    (define (uri-path-absolute? p)
       (and (path? p) (path-abs? p)))
 
     (define (empty-path? p)
