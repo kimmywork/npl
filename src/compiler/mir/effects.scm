@@ -5,17 +5,10 @@
 ; and track side effects.
 
 (define (mir-eff-bit? mask bit)
-  (= (npl_number_remainder (npl_number_quotient mask bit) 2) 1))
+  (compiler-bitmask-bit? mask bit))
 
 (define (mir-eff-or a b)
-  (if (= a b)
-      a
-      (+ (if (if (mir-eff-bit? a 1) #t (mir-eff-bit? b 1)) 1 0)
-         (+ (if (if (mir-eff-bit? a 2) #t (mir-eff-bit? b 2)) 2 0)
-            (+ (if (if (mir-eff-bit? a 4) #t (mir-eff-bit? b 4)) 4 0)
-               (+ (if (if (mir-eff-bit? a 8) #t (mir-eff-bit? b 8)) 8 0)
-                  (+ (if (if (mir-eff-bit? a 16) #t (mir-eff-bit? b 16)) 16 0)
-                     (if (if (mir-eff-bit? a 32) #t (mir-eff-bit? b 32)) 32 0))))))))
+  (compiler-bitmask-ior a b))
 
 (define MIR-EFF-ALL 63)
 (define MIR-EFF-READ-RAISES 10)

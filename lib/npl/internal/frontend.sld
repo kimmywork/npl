@@ -20,7 +20,8 @@
           frontend-numeric-alias-suffixes
           (rename primitive-row frontend-primitive-row)
           display-name-of)
-  (import (npl internal primitive))
+  (import (npl internal primitive)
+          (npl internal compiler-support))
   (include "../../../src/compiler/common/base.scm")
   (include "../../../src/compiler/reader/lexer.scm")
   (include "../../../src/compiler/reader/datum.scm")
