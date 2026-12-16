@@ -217,9 +217,9 @@
         ((sock) (socket-shutdown sock 'both))
         ((sock how)
          (let ((code (cond
-                       ((eq? how 'read) 0)
-                       ((eq? how 'write) 1)
-                       ((eq? how 'both) 2)
+                       ((or (eq? how 'read) (eqv? how 0)) 0)
+                       ((or (eq? how 'write) (eqv? how 1)) 1)
+                       ((or (eq? how 'both) (eqv? how 2)) 2)
                        (else (error "socket-shutdown: invalid mode" how)))))
            (%net-shutdown (socket-id-of sock "socket-shutdown") code)))))
 

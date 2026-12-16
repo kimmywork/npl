@@ -18,6 +18,7 @@
 #define NPL_PORT_TEXTUAL 16u
 #define NPL_PORT_BINARY  32u
 #define NPL_PORT_MEMORY  64u
+#define NPL_PORT_CUSTOM  128u
 
 NplPort *npl_port_value_internal(NplVal value, const char *who);
 NplPort *npl_port_require_mode_internal(NplVal value, uint32_t access,
@@ -33,6 +34,10 @@ int npl_port_read_char_internal(NplPort *port);
 /* Write one character as UTF-8. */
 void npl_port_write_char_internal(NplPort *port, uint32_t code);
 NplVal npl_port_eof_internal(void);
+size_t npl_custom_port_read_bytes_internal(NplPort *port, uint8_t *output, size_t count);
+void npl_custom_port_write_bytes_internal(NplPort *port, const uint8_t *bytes, size_t count, const char *who);
+void npl_custom_port_flush_internal(NplPort *port);
+void npl_custom_port_close_internal(NplPort *port);
 
 /* C text (UTF-8) <-> strings, for C APIs. c_string results are malloc'd. */
 char *npl_c_string_internal(const NplString *string);
