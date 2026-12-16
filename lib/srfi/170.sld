@@ -4,6 +4,7 @@
           binary-input textual-input binary-output textual-output
           binary-input/output buffer-none buffer-block buffer-line
           open-file fd->port
+          open/append open/create open/exclusive open/nofollow open/truncate
           create-directory create-fifo create-hard-link create-symlink
           read-symlink rename-file delete-directory
           set-file-owner set-file-times truncate-file

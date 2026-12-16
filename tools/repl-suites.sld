@@ -207,6 +207,44 @@
                            (string-contains (read-file (path-join work "npli.out"))
                                       "(arguments (\"7\" \"two words\"))"))))
 
+        ;; SRFI 193 script identity is recorded before the script runs and
+        ;; stays absolute even after the script changes directories.
+        (let ((source (path-join work "script-info.scm"))
+              (out (path-join work "script-info.out")))
+          (write-text source
+            (string-append
+              "(import (scheme base) (scheme write) (npl fs) (only (npl string) string-contains) (srfi 193))\n"
+              "(fs-change-directory! \"/\")\n"
+              "(write (list (string? (script-file))\n"
+              "             (if (string-contains (script-file) \"script-info.scm\") #t #f)\n"
+              "             (char=? (string-ref (script-directory)\n"
+              "                                (- (string-length (script-directory)) 1)) #\\/)\n"
+              "             (equal? (command-line) (quote (\"script-info.scm\" \"arg\")))))\n"
+              "(newline)\n"))
+          (let ((status (with-directory work
+                          (lambda ()
+                            (run-process* (list npli "script-info.scm" "arg")
+                                          #f out #f)))))
+            (set! ok (expect ok "script identity after chdir"
+                             (and (= status 0)
+                                  (string=? (read-file out)
+                                            "(#t #t #t #t)\n"))))))
+
+        ;; A standalone compiled program has no source script identity.
+        (let ((source (path-join work "standalone-script.scm"))
+              (binary (path-join work "standalone-script"))
+              (out (path-join work "standalone-script.out")))
+          (write-text source
+            (string-append
+              "(import (scheme base) (scheme write) (srfi 193))\n"
+              "(write (script-file)) (newline)\n"))
+          (set! ok (expect ok "standalone script compile"
+                           (run-ok? (list nplc source "-o" binary) #f #f #f)))
+          (set! ok (expect ok "standalone script-file #f"
+                           (if (run-ok? (list binary) #f out #f)
+                               (string=? (read-file out) "#f\n")
+                               #f))))
+
         (let ((source (path-join work "shebang.scm"))
               (out (path-join work "shebang.out")))
           (write-text source
