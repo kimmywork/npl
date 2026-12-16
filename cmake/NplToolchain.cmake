@@ -119,9 +119,10 @@ if(WIN32)
            ${CMAKE_BINARY_DIR}/bin/libnpl_net.dll
            ${CMAKE_BINARY_DIR}/bin/libnpl_fs.dll
            ${CMAKE_BINARY_DIR}/bin/libnpl_readline.dll
+           ${CMAKE_BINARY_DIR}/bin/libnpl_arena.dll
     DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES} ${NPLI_WRAPPER}
             npl_runtime_shared npl_runtime_win_slots
-            npl_time_shared npl_net_shared npl_fs_shared npl_readline_shared
+            npl_time_shared npl_net_shared npl_fs_shared npl_readline_shared npl_arena_shared
     COMMAND ${NPLC_BIN} --native=shared -c ${NPLI_WRAPPER}
             -o ${CMAKE_BINARY_DIR}/repl-win.o
     COMMAND ${CMAKE_C_COMPILER} -o ${NPLI_BIN} ${CMAKE_BINARY_DIR}/repl-win.o
@@ -135,6 +136,8 @@ if(WIN32)
             ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_fs.dll.a
             -Wl,-u,npl_rl_isatty
             ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_readline.dll.a
+            -Wl,-u,npl_arena_create
+            ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_arena.dll.a
             ${NPLC_LINK_LIBS}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_time.dll
@@ -148,6 +151,9 @@ if(WIN32)
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_readline.dll
             ${CMAKE_BINARY_DIR}/bin/libnpl_readline.dll
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_arena.dll
+            ${CMAKE_BINARY_DIR}/bin/libnpl_arena.dll
     COMMENT "npli: nplc src/repl/main.scm (Windows shared DLL runtime)"
     VERBATIM)
   # Build-time define-c-struct layouts for core Windows native packages so
@@ -173,9 +179,10 @@ add_dependencies(npl_c_struct_layouts nplc)
                     ${CMAKE_BINARY_DIR}/bin/libnpl_time.dll
                     ${CMAKE_BINARY_DIR}/bin/libnpl_net.dll
                     ${CMAKE_BINARY_DIR}/bin/libnpl_fs.dll
-                    ${CMAKE_BINARY_DIR}/bin/libnpl_readline.dll)
+                    ${CMAKE_BINARY_DIR}/bin/libnpl_readline.dll
+                    ${CMAKE_BINARY_DIR}/bin/libnpl_arena.dll)
   add_dependencies(npli nplc npl_time npl_time_shared
-                   npl_net npl_net_shared npl_fs npl_fs_shared npl_readline npl_readline_shared
+                   npl_net npl_net_shared npl_fs npl_fs_shared npl_readline npl_readline_shared npl_arena npl_arena_shared
                    npl_runtime_shared
                    npl_c_struct_layouts
                    npl_demo_crc32 npl_demo_crc32_static)
@@ -184,6 +191,9 @@ add_dependencies(npl_c_struct_layouts nplc)
   endif()
   if(TARGET npl_tls)
     add_dependencies(npli npl_tls npl_tls_static)
+  endif()
+  if(TARGET npl_sqlite3)
+    add_dependencies(npli npl_sqlite3 npl_sqlite3_static)
   endif()
 
   install(PROGRAMS ${NPLC_BIN} ${NPLI_BIN} DESTINATION bin)
@@ -262,16 +272,16 @@ add_custom_target(npl_tree_layout ALL DEPENDS ${NPL_TREE_LINKS})
 add_dependencies(nplc npl_tree_layout)
 
 if(APPLE)
-  set(npli_core_libs -lnpl_time -lnpl_unix -lnpl_net -lnpl_fs -lnpl_readline)
+  set(npli_core_libs -lnpl_time -lnpl_unix -lnpl_net -lnpl_fs -lnpl_readline -lnpl_arena)
   set(npli_loader_path "@loader_path")
 else()
-  set(npli_core_libs -Wl,--no-as-needed -lnpl_time -lnpl_unix -lnpl_net -lnpl_fs -lnpl_readline -Wl,--as-needed -ldl -rdynamic)
+  set(npli_core_libs -Wl,--no-as-needed -lnpl_time -lnpl_unix -lnpl_net -lnpl_fs -lnpl_readline -lnpl_arena -Wl,--as-needed -ldl -rdynamic)
   set(npli_loader_path "$ORIGIN")
 endif()
 add_custom_command(
   OUTPUT ${NPLI_BIN}
   DEPENDS ${NPLC_BIN} ${NPL_TREE_LINKS} ${NPLI_SOURCES} ${NPLI_WRAPPER}
-          npl_runtime_shared npl_c_struct_layouts npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared npl_readline_shared
+          npl_runtime_shared npl_c_struct_layouts npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared npl_readline_shared npl_arena_shared
   COMMAND ${NPLC_BIN} --native=shared -c ${NPLI_WRAPPER} -o ${CMAKE_BINARY_DIR}/repl.o
   COMMAND ${CMAKE_C_COMPILER} -o ${NPLI_BIN} ${CMAKE_BINARY_DIR}/repl.o
           -L${CMAKE_BINARY_DIR}/lib/npl -lnpl_runtime -L${CMAKE_BINARY_DIR}/lib/npl/native
@@ -282,8 +292,8 @@ add_custom_command(
 add_custom_target(npli ALL DEPENDS ${NPLI_BIN})
 # The gate builds only nplc and npli, so npli also pulls in every native
 # artifact that nplc's static or shared link modes need at test time.
-add_dependencies(npli nplc npl_time npl_unix npl_net npl_fs npl_readline
-                 npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared npl_readline_shared
+add_dependencies(npli nplc npl_time npl_unix npl_net npl_fs npl_readline npl_arena
+                 npl_time_shared npl_unix_shared npl_net_shared npl_fs_shared npl_readline_shared npl_arena_shared
                  npl_runtime_shared npl_c_struct_layouts
                  npl_demo_crc32 npl_demo_crc32_static)
 if(TARGET npl_demo_zlib)
@@ -291,6 +301,9 @@ if(TARGET npl_demo_zlib)
 endif()
 if(TARGET npl_tls)
   add_dependencies(npli npl_tls npl_tls_static)
+endif()
+if(TARGET npl_sqlite3)
+  add_dependencies(npli npl_sqlite3 npl_sqlite3_static)
 endif()
 
 install(PROGRAMS ${NPLC_BIN} ${NPLI_BIN} DESTINATION bin)

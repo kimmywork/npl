@@ -11,9 +11,9 @@ set(NPL_NATIVE_DIR ${CMAKE_BINARY_DIR}/lib/npl/native)
 file(MAKE_DIRECTORY ${NPL_NATIVE_DIR})
 
 if(WIN32)
-  set(NPL_CORE_NATIVE_LIBS npl_time npl_net npl_fs npl_readline)
+  set(NPL_CORE_NATIVE_LIBS npl_time npl_net npl_fs npl_readline npl_arena)
 else()
-  set(NPL_CORE_NATIVE_LIBS npl_time npl_unix npl_net npl_fs npl_readline)
+  set(NPL_CORE_NATIVE_LIBS npl_time npl_unix npl_net npl_fs npl_readline npl_arena)
 endif()
 
 file(WRITE ${NPL_NATIVE_DIR}/native.meta "(native-packages\n")
@@ -106,6 +106,19 @@ set_target_properties(npl_readline PROPERTIES
 add_library(npl_readline_shared SHARED $<TARGET_OBJECTS:npl_readline_objects>)
 npl_core_shared(npl_readline)
 npl_native_meta(npl_readline core)
+
+add_library(npl_arena_objects OBJECT
+  ${CMAKE_CURRENT_SOURCE_DIR}/npl/alloc/native/arena.c
+)
+target_include_directories(npl_arena_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+set_target_properties(npl_arena_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(npl_arena STATIC $<TARGET_OBJECTS:npl_arena_objects>)
+set_target_properties(npl_arena PROPERTIES
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+add_library(npl_arena_shared SHARED $<TARGET_OBJECTS:npl_arena_objects>)
+npl_core_shared(npl_arena)
+npl_native_meta(npl_arena core)
 
 if(NOT WIN32)
   add_library(npl_unix_objects OBJECT
@@ -320,22 +333,133 @@ else()
   npl_native_meta(npl_tls external)
 endif()
 
+
+# External SQLite3 DBI package backed by bundled SQLite3 amalgamation
+# (zero external runtime dependencies; or stub when NPL_ENABLE_SQLITE3=OFF).
+if(NPL_ENABLE_SQLITE3)
+  include(FetchContent)
+  set(_sqlite3_fetch_extra)
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")
+    list(APPEND _sqlite3_fetch_extra DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  endif()
+  FetchContent_Declare(
+    sqlite3_amalgamation
+    URL https://www.sqlite.org/2025/sqlite-amalgamation-3490100.zip
+    URL_HASH SHA256=6cebd1d8403fc58c30e93939b246f3e6e58d0765a5cd50546f16c00fd805d2c3
+    ${_sqlite3_fetch_extra}
+  )
+  FetchContent_MakeAvailable(sqlite3_amalgamation)
+
+  set(_sqlite3_c ${sqlite3_amalgamation_SOURCE_DIR}/sqlite3.c)
+  set_source_files_properties(${_sqlite3_c} PROPERTIES COMPILE_OPTIONS "-w")
+
+  add_library(npl_sqlite3_objects OBJECT
+    ${_sqlite3_c}
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/dbi/native/sqlite3_bridge.c
+  )
+  target_include_directories(npl_sqlite3_objects PRIVATE
+    ${CMAKE_SOURCE_DIR}/runtime
+    ${sqlite3_amalgamation_SOURCE_DIR}
+  )
+  target_compile_definitions(npl_sqlite3_objects PRIVATE
+    SQLITE_THREADSAFE=1
+    SQLITE_OMIT_LOAD_EXTENSION=1
+    SQLITE_DEFAULT_FOREIGN_KEYS=1
+  )
+  set_target_properties(npl_sqlite3_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+  add_library(npl_sqlite3_static STATIC $<TARGET_OBJECTS:npl_sqlite3_objects>)
+  set_target_properties(npl_sqlite3_static PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_sqlite3
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+
+  add_library(npl_sqlite3 SHARED $<TARGET_OBJECTS:npl_sqlite3_objects>)
+  set_target_properties(npl_sqlite3 PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_sqlite3
+    LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+  if(WIN32)
+    target_link_libraries(npl_sqlite3 PRIVATE npl_runtime_shared)
+    target_link_options(npl_sqlite3 PRIVATE -Wl,--export-all-symbols)
+  elseif(APPLE)
+    target_link_libraries(npl_sqlite3 PRIVATE pthread m npl_runtime_shared)
+    set_target_properties(npl_sqlite3 PROPERTIES
+      BUILD_RPATH "${CMAKE_BINARY_DIR}/runtime"
+      INSTALL_RPATH "@loader_path/..")
+  else()
+    target_link_libraries(npl_sqlite3 PRIVATE pthread m npl_runtime_shared)
+    set_target_properties(npl_sqlite3 PROPERTIES
+      BUILD_RPATH "${CMAKE_BINARY_DIR}/runtime"
+      INSTALL_RPATH "$ORIGIN/..")
+  endif()
+  install(TARGETS npl_sqlite3 npl_sqlite3_static
+    RUNTIME DESTINATION bin
+    ARCHIVE DESTINATION lib/npl/native
+    LIBRARY DESTINATION lib/npl/native)
+  if(WIN32)
+    npl_native_meta(npl_sqlite3 external)
+  else()
+    npl_native_meta(npl_sqlite3 external pthread)
+  endif()
+else()
+  add_library(npl_sqlite3_objects OBJECT
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/dbi/native/sqlite3_stub.c
+  )
+  target_include_directories(npl_sqlite3_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+  set_target_properties(npl_sqlite3_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+  add_library(npl_sqlite3_static STATIC $<TARGET_OBJECTS:npl_sqlite3_objects>)
+  set_target_properties(npl_sqlite3_static PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_sqlite3
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+  add_library(npl_sqlite3 SHARED $<TARGET_OBJECTS:npl_sqlite3_objects>)
+  set_target_properties(npl_sqlite3 PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_sqlite3
+    LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+  if(WIN32)
+    target_link_libraries(npl_sqlite3 PRIVATE npl_runtime_shared)
+    target_link_options(npl_sqlite3 PRIVATE -Wl,--export-all-symbols)
+  elseif(APPLE)
+    target_link_libraries(npl_sqlite3 PRIVATE npl_runtime_shared)
+    set_target_properties(npl_sqlite3 PROPERTIES
+      BUILD_RPATH "${CMAKE_BINARY_DIR}/runtime"
+      INSTALL_RPATH "@loader_path/..")
+  else()
+    target_link_libraries(npl_sqlite3 PRIVATE npl_runtime_shared)
+    set_target_properties(npl_sqlite3 PROPERTIES
+      BUILD_RPATH "${CMAKE_BINARY_DIR}/runtime"
+      INSTALL_RPATH "$ORIGIN/..")
+  endif()
+  install(TARGETS npl_sqlite3 npl_sqlite3_static
+    RUNTIME DESTINATION bin
+    ARCHIVE DESTINATION lib/npl/native
+    LIBRARY DESTINATION lib/npl/native)
+  npl_native_meta(npl_sqlite3 external)
+endif()
+
 file(APPEND ${NPL_NATIVE_DIR}/native.meta ")\n")
 
 # nplc reads these beside libnpl_runtime.a.
 if(WIN32)
   file(WRITE ${NPL_NATIVE_DIR}/core.meta
-    "(core-native \"npl_time\")\n(core-native \"npl_net\")\n(core-native \"npl_fs\")\n(core-native \"npl_readline\")\n")
-  install(TARGETS npl_time npl_time_shared npl_net npl_net_shared npl_fs npl_fs_shared npl_readline npl_readline_shared
+    "(core-native \"npl_time\")\n(core-native \"npl_net\")\n(core-native \"npl_fs\")\n(core-native \"npl_readline\")\n(core-native \"npl_arena\")\n")
+  install(TARGETS npl_time npl_time_shared npl_net npl_net_shared npl_fs npl_fs_shared npl_readline npl_readline_shared npl_arena npl_arena_shared
           npl_demo_crc32 npl_demo_crc32_static
     RUNTIME DESTINATION bin
     ARCHIVE DESTINATION lib/npl/native
     LIBRARY DESTINATION lib/npl/native)
 else()
   file(WRITE ${NPL_NATIVE_DIR}/core.meta
-    "(core-native \"npl_time\")\n(core-native \"npl_unix\")\n(core-native \"npl_net\")\n(core-native \"npl_fs\")\n(core-native \"npl_readline\")\n")
+    "(core-native \"npl_time\")\n(core-native \"npl_unix\")\n(core-native \"npl_net\")\n(core-native \"npl_fs\")\n(core-native \"npl_readline\")\n(core-native \"npl_arena\")\n")
   install(TARGETS npl_time npl_time_shared npl_unix npl_unix_shared
-          npl_net npl_net_shared npl_fs npl_fs_shared npl_readline npl_readline_shared
+          npl_net npl_net_shared npl_fs npl_fs_shared npl_readline npl_readline_shared npl_arena npl_arena_shared
           npl_demo_crc32 npl_demo_crc32_static
     ARCHIVE DESTINATION lib/npl/native
     LIBRARY DESTINATION lib/npl/native)
