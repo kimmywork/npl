@@ -9,6 +9,7 @@
         (scheme internal evaluator)
         (only (npl internal frontend) package-meta-shared-files)
         (npl internal repl-io)
+        (npl internal script-path)
         (only (npl internal primitive) read-file))
 (define REPL-STDLIB "@NPL_SOURCE_LITERAL@/lib")
 (include "@NPL_SOURCE_LITERAL@/src/repl/main.scm")
