@@ -1,3 +1,6 @@
+(import (npl internal primitive)
+        (npl internal compiler-support))
+
 (include
   "common/base.scm"
   "common/version.scm"
