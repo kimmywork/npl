@@ -505,7 +505,7 @@ static void restore_dynamic_state(const NplCapturedStack *cap, intptr_t delta)
     CTX->prompt_splices = cap->prompt_splices;
     CTX->current_parameterization = cap->parameterization;
     CTX->parameter_cells = cap->parameter_cells;
-    CTX->thread_local_cells = cap->thread_local_cells;
+    CTX->thread_local_cells = cap->thread_cells;
     CTX->default_prompt = cap->default_prompt;
     CTX->marks = cap->marks;
 }

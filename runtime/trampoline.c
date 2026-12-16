@@ -492,6 +492,7 @@ NplVal npl_call_cc(NplVal procedure)
     int saved_cleanup = npl_cleanup_depth();
     size_t saved_roots = npl_gc_root_count_internal();
     int saved_handles = npl_handle_count_internal();
+    NplSyncFrame *saved_sync_frame = CTX->sync_frame;
 
     NplVal result;
     if (setjmp(frame->jump) == 0) {
@@ -500,6 +501,7 @@ NplVal npl_call_cc(NplVal procedure)
         NplVal argv[1] = { continuation };
         result = npl_apply(procedure, 1, argv);
     } else {
+        CTX->sync_frame = saved_sync_frame;
         tail_buffers_release_to(frame->saved_tail_buffers);
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
