@@ -1,7 +1,8 @@
 (define-library (npl process)
   (export delete-directory executable-path make-temporary-directory
           run-process run-process* set-command-line!
-          child-process-deadline!)
+          child-process-deadline!
+          set-environment-variable! delete-environment-variable!)
   (cond-expand
     ((or linux darwin)
      (export run-process/measured)
@@ -24,4 +25,8 @@
     ;; Set the cooperative deadline for spawned NPL programs; a child that overruns exits
     ;; with status 124 and a message instead of stalling the caller.
     (define-c-primitive (child-process-deadline! (seconds any)) any
-      "npl_process_set_deadline_prim")))
+      "npl_process_set_deadline_prim")
+    (define-c-primitive (set-environment-variable! (name any) (value any)) any
+      "npl_set_environment_variable")
+    (define-c-primitive (delete-environment-variable! (name any)) any
+      "npl_delete_environment_variable")))

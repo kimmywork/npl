@@ -118,14 +118,16 @@
           (in-project project
             (lambda ()
               (if (string=? command "build")
-                  (let ((output (cond ((null? rest) (absolute (path-join "build" (path-basename (path-replace-extension source "")))))
+                  (let ((output (cond ((null? rest)
+                                       (absolute (path-join "build"
+                                                   (executable-name (path-basename (path-replace-extension source ""))))))
                                       ((and (= (length rest) 2) (string=? (car rest) "-o")) (absolute (cadr rest)))
                                       (else (error "usage: npl build [--lib | SOURCE | TOOL] [-o OUTPUT]")))))
                     (compile-tool project source output prune? cache?)
                     0)
                   (with-work
                     (lambda (dir)
-                      (let ((output (path-join dir "program")))
+                      (let ((output (path-join dir (executable-name "program"))))
                         (compile-tool project source output prune? cache?)
                         (run-process (cons output rest) #f)))))))))))
 

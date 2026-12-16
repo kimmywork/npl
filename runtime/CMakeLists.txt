@@ -80,7 +80,10 @@ if(WIN32)
   target_sources(npl_runtime_objects PRIVATE ${RUNTIME_SRC_DIR}/os-win32.c)
   # QBE amd64_win frames do not emit PE .pdata/.xdata unwind tables, so
   # longjmp across compiled frames must use non-SEH _setjmp(buf, NULL).
-  target_compile_definitions(npl_runtime_objects PRIVATE __USE_MINGW_SETJMP_NON_SEH)
+  target_compile_definitions(npl_runtime_objects PRIVATE
+    NPL_RUNTIME_INTERNAL
+    __USE_MINGW_SETJMP_NON_SEH
+  )
 endif()
 
 target_include_directories(npl_runtime_objects PUBLIC ${RUNTIME_SRC_DIR})
@@ -114,6 +117,7 @@ add_library(npl_runtime_shared_objects OBJECT ${NPL_RUNTIME_SOURCES})
 if(WIN32)
   target_sources(npl_runtime_shared_objects PRIVATE ${RUNTIME_SRC_DIR}/os-win32.c)
   target_compile_definitions(npl_runtime_shared_objects PRIVATE
+    NPL_RUNTIME_INTERNAL
     NPL_RUNTIME_SHARED_DLL
     __USE_MINGW_SETJMP_NON_SEH
   )

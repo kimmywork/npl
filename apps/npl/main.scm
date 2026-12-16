@@ -1,9 +1,8 @@
 (import (scheme base) (scheme char) (scheme cxr) (scheme file) (scheme process-context)
-        (scheme read) (scheme write) (npl fs) (npl process)
+        (scheme read) (scheme time) (scheme write) (npl fs) (npl platform) (npl process)
         (only (npl list) every filter-map find)
         (only (npl sort) list-sort)
-        (only (npl string) string-contains string-join string-prefix? string-suffix? string-trim-both)
-        (only (npl unix) delete-environment-variable! set-environment-variable!))
+        (only (npl string) string-contains string-join string-prefix? string-suffix? string-trim-both))
 
 (include "../../src/compiler/common/version.scm" "io.scm" "manifest.scm" "resolve.scm" "native.scm" "cache.scm" "commands.scm")
 
