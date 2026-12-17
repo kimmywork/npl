@@ -721,6 +721,7 @@ static void *carrier_entry(void *argument)
         int saved_root_count = npl_gc_root_count_internal();
         int saved_handle_count = npl_handle_count_internal();
         uintptr_t saved_stack_bottom = npl_gc_stack_bottom_internal();
+        NplSyncFrame *volatile saved_sync_frame = CTX->sync_frame;
         CTX->mount_jump = &mount_jump;
         if (setjmp(mount_jump) == 0) {
             NplVal argv[1];
@@ -742,6 +743,7 @@ static void *carrier_entry(void *argument)
         } else {
             npl_shared_release_all();
             npl_trampoline_release_abandoned();
+            CTX->sync_frame = saved_sync_frame;
             npl_gc_restore_root_count_internal(saved_root_count);
             npl_handle_restore_count_internal(saved_handle_count);
             (void)npl_gc_swap_stack_bottom(saved_stack_bottom);
