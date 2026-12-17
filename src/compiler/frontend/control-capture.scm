@@ -78,7 +78,7 @@
 ; override (if any) and then either deliver the packet's values to the saved
 ; successor or call its procedure with the successor as the continuation.
 (define (control-graft-branch continuation dynamic-context target-handler
-                               graft-expression)
+                              graft-expression)
   (let ((procedure-name (control-fresh-name "_npl_graft_procedure_")))
     (let ((arguments-name (control-fresh-name "_npl_graft_arguments_")))
       (let ((prompt-name (control-fresh-name "_npl_graft_prompt_")))
@@ -193,10 +193,264 @@
                   (cons formals
                     (cons (cons graft-test ()) ())))))))))))
 
+
+; ---- Local escape continuation direct-jump optimization (Issue #41) ----
+;
+; When `(call/cc (lambda (k) body ...))` uses `k` strictly as a 1-argument
+; direct call `(k expr)` within the same dynamic extent (no dynamic-wind,
+; exception handler, prompt, continuation mark, nested call/cc, yield/block,
+; or capture of `k` by a nested lambda), we skip dynamic-context capture,
+; segment allocation, and `_npl_wind_transfer` and lower `k` directly to a
+; local CPS jump closure `(lambda (v _ignored) (ek v))`.
+
+(define (control-escape-unsafe-head? name)
+  (cond
+    ((string=? name "dynamic-wind") #t)
+    ((string=? name "with-exception-handler") #t)
+    ((string=? name "call/cc") #t)
+    ((string=? name "call-with-current-continuation") #t)
+    ((string=? name "call-with-continuation-prompt") #t)
+    ((string=? name "abort-current-continuation") #t)
+    ((string=? name "virtual-thread-yield!") #t)
+    ((string=? name "virtual-thread-block!") #t)
+    ((string=? name "npl_push_parameterization") #t)
+    ((string=? name "npl_with_parameterization") #t)
+    ((string=? name "npl_call_with_prompt") #t)
+    ((string=? name "npl_with_continuation_mark") #t)
+    ((string=? name "apply") #t)
+    (else #f)))
+
+(define (control-escape-bindings-shadow? k bindings)
+  (if (null? bindings)
+      #f
+      (if (string=? k (cdr (car (car bindings))))
+          #t
+          (control-escape-bindings-shadow? k (cdr bindings)))))
+
+(define (control-escape-check-list k exprs)
+  (if (null? exprs)
+      #t
+      (if (control-escape-check-expr k (car exprs))
+          (control-escape-check-list k (cdr exprs))
+          #f)))
+
+(define (control-escape-check-bindings k bindings)
+  (if (null? bindings)
+      #t
+      (if (control-escape-check-expr k (cdr (car bindings)))
+          (control-escape-check-bindings k (cdr bindings))
+          #f)))
+
+(define (control-escape-check-letstar k bindings body)
+  (if (null? bindings)
+      (control-escape-check-list k body)
+      (let ((b (car bindings)))
+        (if (control-escape-check-expr k (cdr b))
+            (if (string=? k (cdr (car b)))
+                #t
+                (control-escape-check-letstar k (cdr bindings) body))
+            #f))))
+
+; Check that `expr` never lets `k` escape, never mutates `k`, never captures
+; `k` in a nested lambda, and contains no dynamic-extent boundary forms.
+(define (control-escape-check-expr k expr)
+  (if (not (pair-shape? expr))
+      #t
+      (if (number? (car expr))
+          (let ((tag (car expr)))
+            (cond
+              ((= tag 100) (not (string=? k (cdr expr))))
+              ((or (= tag 101) (= tag 102) (= tag 103) (= tag 104)
+                   (= tag 108) (= tag 109) (= tag 110) (= tag 204) (= tag 205))
+               #t)
+              ((= tag 212)
+               ; Reject any nested lambda that references k (could escape)
+               ; or uses dynamic-extent forms.
+               (let ((params (car (cdr expr)))
+                     (lbody (car (cdr (cdr expr)))))
+                 (if (control-formals-has? k params)
+                     #t
+                     (control-escape-check-no-ref k lbody))))
+              ((= tag 213)
+               (control-escape-check-list k (cdr expr)))
+              ((= tag 216)
+               (control-escape-check-list k (cdr expr)))
+              ((= tag 217)
+               (let ((sym (car (cdr expr)))
+                     (val (car (cdr (cdr expr)))))
+                 (if (if (sym-atom? sym) (string=? k (cdr sym)) #f)
+                     #f
+                     (control-escape-check-expr k val))))
+              ((= tag 214)
+               (let ((bs (car (cdr expr)))
+                     (body (car (cdr (cdr expr)))))
+                 (if (control-escape-check-bindings k bs)
+                     (if (control-escape-bindings-shadow? k bs)
+                         #t
+                         (control-escape-check-list k body))
+                     #f)))
+              ((= tag 220)
+               (control-escape-check-letstar k (car (cdr expr))
+                 (car (cdr (cdr expr)))))
+              ((or (= tag 221) (= tag 222))
+               (let ((bs (car (cdr expr)))
+                     (body (car (cdr (cdr expr)))))
+                 (if (control-escape-bindings-shadow? k bs)
+                     #t
+                     (if (control-escape-check-bindings k bs)
+                         (control-escape-check-list k body)
+                         #f))))
+              ((= tag 225) #f)
+              (else #f)))
+          ; Application `(head arg ...)`
+          (let ((head (car expr))
+                (args (cdr expr)))
+            (if (sym-atom? head)
+                (let ((hname (cdr head)))
+                  (cond
+                    ((string=? hname k)
+                     ; Direct 1-arg escape call `(k arg)` is allowed as long
+                     ; as `arg` itself doesn't escape `k`.
+                     (if (= (count-up args 0) 1)
+                         (control-escape-check-expr k (car args))
+                         #f))
+                    ((control-escape-unsafe-head? hname) #f)
+                    (else (control-escape-check-list k args))))
+                (if (control-escape-check-expr k head)
+                    (control-escape-check-list k args)
+                    #f))))))
+
+(define (control-formals-has? k params)
+  (cond
+    ((null? params) #f)
+    ((pair-shape? params)
+     (if (if (number? (car params)) (= (car params) 230) #f)
+         (if (control-formals-has? k (car (cdr params)))
+             #t
+             (string=? k (cdr (car (cdr (cdr params))))))
+         (if (if (sym-atom? (car params)) (string=? k (cdr (car params))) #f)
+             #t
+             (control-formals-has? k (cdr params)))))
+    (else #f)))
+
+; Verify `k` is not referenced at all inside a nested lambda body.
+(define (control-escape-check-no-ref k exprs)
+  (if (null? exprs)
+      #t
+      (if (control-escape-no-ref-expr k (car exprs))
+          (control-escape-check-no-ref k (cdr exprs))
+          #f)))
+
+(define (control-escape-no-ref-expr k expr)
+  (if (not (pair-shape? expr))
+      #t
+      (if (number? (car expr))
+          (let ((tag (car expr)))
+            (cond
+              ((= tag 100) (not (string=? k (cdr expr))))
+              ((or (= tag 101) (= tag 102) (= tag 103) (= tag 104)
+                   (= tag 108) (= tag 109) (= tag 110) (= tag 204) (= tag 205))
+               #t)
+              ((= tag 212)
+               (if (control-formals-has? k (car (cdr expr)))
+                   #t
+                   (control-escape-check-no-ref k (car (cdr (cdr expr))))))
+              ((= tag 213) (control-escape-check-no-ref k (cdr expr)))
+              ((= tag 216) (control-escape-check-no-ref k (cdr expr)))
+              ((= tag 217)
+               (if (if (sym-atom? (car (cdr expr)))
+                       (string=? k (cdr (car (cdr expr))))
+                       #f)
+                   #f
+                   (control-escape-no-ref-expr k (car (cdr (cdr expr))))))
+              ((= tag 214)
+               (let ((bs (car (cdr expr)))
+                     (body (car (cdr (cdr expr)))))
+                 (if (control-escape-no-ref-bindings k bs)
+                     (if (control-escape-bindings-shadow? k bs)
+                         #t
+                         (control-escape-check-no-ref k body))
+                     #f)))
+              ((= tag 220)
+               (control-escape-no-ref-letstar k (car (cdr expr))
+                 (car (cdr (cdr expr)))))
+              ((or (= tag 221) (= tag 222))
+               (let ((bs (car (cdr expr)))
+                     (body (car (cdr (cdr expr)))))
+                 (if (control-escape-bindings-shadow? k bs)
+                     #t
+                     (if (control-escape-no-ref-bindings k bs)
+                         (control-escape-check-no-ref k body)
+                         #f))))
+              ((= tag 225)
+               (if (control-escape-no-ref-expr k (car (cdr expr)))
+                   (if (control-escape-no-ref-expr k (car (cdr (cdr expr))))
+                       (control-escape-no-ref-expr k (car (cdr (cdr (cdr expr)))))
+                       #f)
+                   #f))
+              (else #f)))
+          (control-escape-check-no-ref k expr))))
+
+(define (control-escape-no-ref-bindings k bs)
+  (if (null? bs)
+      #t
+      (if (control-escape-no-ref-expr k (cdr (car bs)))
+          (control-escape-no-ref-bindings k (cdr bs))
+          #f)))
+
+(define (control-escape-no-ref-letstar k bs body)
+  (if (null? bs)
+      (control-escape-check-no-ref k body)
+      (let ((b (car bs)))
+        (if (control-escape-no-ref-expr k (cdr b))
+            (if (string=? k (cdr (car b)))
+                #t
+                (control-escape-no-ref-letstar k (cdr bs) body))
+            #f))))
+
+; Returns `(k-name . body-forms)` if `proc` is a proven local escape lambda
+; `(lambda (k) body ...)`, or #f otherwise.
+(define (control-escape-cc-candidate proc)
+  (if (if (pair-shape? proc) (= (car proc) 212) #f)
+      (let ((params (car (cdr proc)))
+            (body (car (cdr (cdr proc)))))
+        (if (if (pair-shape? params)
+                (if (null? (cdr params))
+                    (sym-atom? (car params))
+                    #f)
+                #f)
+            (let ((k (cdr (car params))))
+              (if (control-escape-check-list k body)
+                  (cons k body)
+                  #f))
+            #f))
+      #f))
+
+(define (control-cps-escape-call-cc k-name body continuation)
+  (let ((ek-name (control-fresh-name "_npl_ek_"))
+        (val-name (control-fresh-name "_npl_ev_"))
+        (ign-name (control-fresh-name "_npl_eign_")))
+    (let ((jump-closure
+            (cons 212
+              (cons (cons (control-symbol val-name)
+                          (cons (control-symbol ign-name) ()))
+                    (cons (cons (cons (control-symbol ek-name)
+                                      (cons (control-symbol val-name) ()))
+                                ())
+                          ())))))
+      (core-single-let
+        (cons (control-symbol ek-name) continuation)
+        (core-single-let
+          (cons (control-symbol k-name) jump-closure)
+          (control-cps-body body (control-symbol ek-name)))))))
+
 (define (control-cps-call-cc application continuation)
   (if (not (= (count-up (cdr application) 0) 1))
       (fatal "call/cc needs one procedure"))
-  (control-evaluate-list
+  (let ((esc (control-escape-cc-candidate (car (cdr application)))))
+    (if esc
+        (control-cps-escape-call-cc (car esc) (cdr esc) continuation)
+        (control-evaluate-list
     (cdr application) ()
     (lambda (procedures)
       (let ((segment-name (control-fresh-name "_npl_segment_")))
@@ -219,4 +473,4 @@
                         (control-symbol segment-name)
                         (control-symbol target-name)
                         (control-symbol handler-name))
-                      (cons (control-symbol segment-name) ()))))))))))))
+                      (cons (control-symbol segment-name) ()))))))))))))))
