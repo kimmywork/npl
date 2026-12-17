@@ -153,6 +153,12 @@ void npl_diag_dump(int fd, const char *reason)
                  (uint64_t)npl_gc_minor_collections());
     write_metric(fd, "gc.stw_micros_total", c->stw_micros_total);
     write_metric(fd, "gc.stw_micros_max", c->stw_micros_max);
+    write_metric(fd, "gc.stw_park_micros_total", c->stw_park_micros_total);
+    write_metric(fd, "gc.stw_park_micros_max", c->stw_park_micros_max);
+    write_metric(fd, "gc.block_parks", npl_gc_block_parks());
+    write_metric(fd, "sched.cancel_requests", c->cancel_requests);
+    write_metric(fd, "sched.cancel_latency_micros_max",
+                 c->cancel_latency_micros_max);
     write_metric(fd, "gc.stack_scan_bytes_total", c->stack_scan_bytes_total);
     write_metric(fd, "gc.stack_scan_bytes_max", c->stack_scan_bytes_max);
     write_metric(fd, "gc.remembered_peak", c->remembered_peak);
@@ -317,8 +323,7 @@ static void profile_report(void)
 #ifdef _WIN32
 static void diag_profile_report(void) { }
 #else
-static void diag_profile_report(void) { profile_report(); }
-#endif
+static void diag_profile_report(void) { profile_report(); }\n#endif
 
 static void diag_atexit(void)
 {
