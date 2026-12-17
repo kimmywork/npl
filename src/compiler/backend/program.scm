@@ -3,7 +3,7 @@
 ; ---------------- top-level ----------------
 
 (define (fun-def? f)
-  (if (pair-shape? f) (= (car f) 211) #f))
+  (control-tagged? f 211))
 
 (define (defined-name e) (cdr (car (car (cdr e)))))
 
@@ -220,7 +220,7 @@
 ; bounded on the C stack.
 
 (define (direct-def? f)
-  (if (pair-shape? f) (= (car f) 218) #f))
+  (control-tagged? f 218))
 
 ; A variadic entry's formals are (230 fixed rest): its last C parameter is
 ; the rest list.
@@ -328,10 +328,9 @@
 (define (direct-root-slot-eligible? params rest)
   (if rest
       #f
-      (let ((n (count-up params 0)))
-        (if (if (>= n 1) (<= n 4) #f)
-            (direct-params-plain? params)
-            #f))))
+      (if (>= (count-up params 0) 1)
+          (direct-params-plain? params)
+          #f)))
 
 (define (direct-root-alloc-lines slots)
   (if (null? slots)
@@ -437,7 +436,7 @@
   (func-line "}"))
 
 (define (var-def? f)
-  (if (pair-shape? f) (= (car f) 200) #f))
+  (control-tagged? f 200))
 
 (define (emit-top-level f)
   (cell-set! ASSIGNED-NAMES (collect-assigned f ()))
@@ -670,20 +669,44 @@
       (string-append slot " =l alloc8 "
         (number->string (* 8 (if (null? ops) 1 (count-up ops 0))))))
     (let ((capture-env (bind-captures captures 0 ()))
-          (temps (direct-param-temps ops)))
-      (let ((prologue (cell-get LOCAL-BUF)))
-        (cell-set! LOCAL-BUF ())
-        (emit-stack-guard (string-append "$" name) "%npl_env" ops slot #f)
-        (let ((guard (cell-get LOCAL-BUF)))
-          (cell-set! LOCAL-BUF prologue)
-          (cell-set! DIRECT-ENTRY #t)
-          ; Nested direct lambdas do not emit exact GC root slots yet;
-          ; clear DIRECT-SAVED-ROOTS so returns do not touch the enclosing frame.
-          (cell-set! DIRECT-SAVED-ROOTS #f)
-          (emit-lambda-direct-body params body temps capture-env
-            (lambda (jumps)
-              (append-list (direct-param-lines temps ops #f) guard)))
-          (func-line "}"))))
+          (temps (direct-param-temps ops))
+          ; A nested direct lambda with neither parameters nor captures holds
+          ; nothing but %npl_env, which is #f there: registering a root slot
+          ; for it would cost an alloc8 and three runtime calls per entry.
+          (rooted (if (if (null? params) (null? captures) #f)
+                      #f
+                      (direct-params-plain? params))))
+      (let ((env-slot (if rooted (new-tmp) #f))
+            (saved-lam-roots (if rooted (new-tmp) #f)))
+        (if rooted
+            (begin
+              (func-line (string-append env-slot " =l alloc8 8"))
+              (direct-root-alloc-lines temps))
+            0)
+        (let ((prologue (cell-get LOCAL-BUF)))
+          (cell-set! LOCAL-BUF ())
+          (emit-stack-guard (string-append "$" name) "%npl_env" ops slot #f)
+          (let ((guard (cell-get LOCAL-BUF)))
+            (cell-set! LOCAL-BUF prologue)
+            (cell-set! DIRECT-ENTRY #t)
+            (if rooted
+                (begin
+                  (cell-set! DIRECT-SAVED-ROOTS saved-lam-roots)
+                  (let ((env (bind-direct-root-slots params temps capture-env)))
+                    (emit-hoisted-body #f params #f body env
+                      (lambda (jumps)
+                        (direct-root-init-lines
+                          (cons env-slot temps)
+                          (cons "%npl_env" ops)
+                          saved-lam-roots guard))
+                      #t))
+                  (cell-set! DIRECT-SAVED-ROOTS #f))
+                (begin
+                  (cell-set! DIRECT-SAVED-ROOTS #f)
+                  (emit-lambda-direct-body params body temps capture-env
+                    (lambda (jumps)
+                      (append-list (direct-param-lines temps ops #f) guard)))))
+            (func-line "}")))))
     (print-lines (rev (cell-get DATA-BUF)))
     (cell-set! DATA-BUF ())
     (print-lines (rev (cell-get LOCAL-BUF)))

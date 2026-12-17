@@ -223,6 +223,7 @@
     ((if (string=? name "raise") (= argc 1) #f) 0)
     ((control-transfer-name? name) (direct-unsafe! entry "control"))
     ((string=? name "apply") (direct-unsafe! entry "control"))
+    ((control-stack-intrinsic-name? name) 0)
     ((primitive-row name) (direct-primitive-call (primitive-row name) entry))
     ((> (string-length (numeric-alias-primitive-name name)) 0) 0)
     (else

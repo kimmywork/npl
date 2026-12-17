@@ -98,6 +98,14 @@
         (set-current-buffer! (cons (cons #t line) (current-buffer)))
         (func-line line))))
 
+(define (emit-alloc16 slot bytes)
+  (let ((line (string-append slot " =l alloc16 " bytes)))
+    (if (if (if (cell-get SELF-FUNCTION) #t (cell-get DIRECT-ENTRY))
+            (not (string=? (cell-get CURBUF) "I"))
+            #f)
+        (set-current-buffer! (cons (cons #t line) (current-buffer)))
+        (func-line line))))
+
 (define (append-list left right)
   (if (null? left) right (cons (car left) (append-list (cdr left) right))))
 

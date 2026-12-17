@@ -37,6 +37,7 @@
 #include "thread-sched.h"
 #include <pthread.h>
 #include <setjmp.h>
+#include <time.h>
 
 static pthread_mutex_t g_coord_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_parked_cond = PTHREAD_COND_INITIALIZER;
@@ -54,6 +55,13 @@ static int g_cancel_pending = 0;
  * test can prove a thread actually reached a blocking call instead of relying
  * on elapsed time. Mirrors g_shared_lock_retries in shared-lock.c. */
 static uint64_t g_gc_block_parks;
+
+static uint64_t coord_now_micros(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000L);
+}
 
 uint64_t npl_gc_block_parks(void)
 {
@@ -109,6 +117,7 @@ void npl_coordinator_detach_internal(NplThreadContext *context)
  * process and every poll takes the slow path forever. */
     if (context->cancel_owed) {
         context->cancel_owed = 0;
+        context->cancel_req_micros = 0;
         if (g_cancel_pending > 0) g_cancel_pending--;
         refresh_stop_flag();
     }
@@ -206,6 +215,7 @@ void npl_safepoint_poll(void)
 
 void npl_gc_stop_world(void)
 {
+    uint64_t park_start = npl_diag_stats ? coord_now_micros() : 0;
     pthread_mutex_lock(&g_coord_lock);
     g_epoch++;
     g_parked_for_epoch = 0;
@@ -233,6 +243,11 @@ void npl_gc_stop_world(void)
     }
     NPL_MODEL_TRACE_EVENT("gc_stw", npl_ctx()->id, "stw_achieved", "stopping", "stw");
     pthread_mutex_unlock(&g_coord_lock);
+    if (npl_diag_stats) {
+        uint64_t park_elapsed = coord_now_micros() - park_start;
+        NPL_DIAG_ADD(stw_park_micros_total, park_elapsed);
+        NPL_DIAG_MAX(stw_park_micros_max, park_elapsed);
+    }
 }
 
 void npl_gc_start_world(void)
@@ -414,11 +429,19 @@ void npl_thread_request_cancel(void *target)
     if (!context) return;
     pthread_mutex_lock(&g_coord_lock);
     __atomic_store_n(&context->cancellation_requested, 1, __ATOMIC_RELEASE);
+    if (npl_diag_stats)
+        NPL_DIAG_ADD(cancel_requests, 1);
     /* Only one contribution per context: duplicate termination requests must
  * not leak g_cancel_pending increments. A fresh context owes nothing, so
- * an unrelated uncaught raise cannot consume another thread's sweep. */
+ * an unrelated uncaught raise cannot consume another thread's sweep. The
+ * latency measurement belongs to the target that consumes it, so its
+ * timestamp is stamped once per pending request: a duplicate request never
+ * restarts a measurement that is still running, and a request for another
+ * thread never overwrites it. */
     if (!context->cancel_owed) {
         context->cancel_owed = 1;
+        if (npl_diag_stats)
+            context->cancel_req_micros = coord_now_micros();
         g_cancel_pending++;
     }
     refresh_stop_flag();
@@ -435,6 +458,15 @@ void npl_cancel_consumed(void)
     pthread_mutex_lock(&g_coord_lock);
     if (context->cancel_owed) {
         context->cancel_owed = 0;
+        if (npl_diag_stats) {
+            uint64_t req_us = context->cancel_req_micros;
+            if (req_us > 0) {
+                uint64_t now_us = coord_now_micros();
+                if (now_us >= req_us)
+                    NPL_DIAG_MAX(cancel_latency_micros_max, now_us - req_us);
+            }
+        }
+        context->cancel_req_micros = 0;
         if (g_cancel_pending > 0) g_cancel_pending--;
         refresh_stop_flag();
     }

@@ -566,6 +566,16 @@ NplVal npl_char_full_case(NplVal character, NplVal kind);
 NplVal npl_string_full_case(NplVal string, NplVal kind);
 NplVal npl_little_endian_p(void);
 void npl_raise_record(NplVal object);
+NplVal npl_make_error_object_internal(const char *kind, const char *who,
+                                      const char *message, NplVal irritant);
+/* Status-code primitive error propagation (Issue #41): return 0 on success
+ * with result in *out, or non-zero on error with the R7RS error record in *out
+ * without longjmping. */
+int npl_car_status(NplVal v, NplVal *out);
+int npl_cdr_status(NplVal v, NplVal *out);
+int npl_vector_length_status(NplVal value, NplVal *out);
+int npl_vector_ref_status(NplVal value, NplVal index, NplVal *out);
+int npl_record_ref_status(NplVal value, NplVal type, NplVal index, NplVal *out);
 /* SRFI 230 (atomic.c). Orders are 0=relaxed, 1=acquire, 2=release,
  * 3=acquire-release, 4=sequentially-consistent; the NPL wrapper validates
  * and maps the public symbols. Nevertheless every entry validates its order

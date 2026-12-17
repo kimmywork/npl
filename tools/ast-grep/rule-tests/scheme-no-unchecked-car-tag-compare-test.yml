@@ -1,0 +1,17 @@
+id: scheme-no-unchecked-car-tag-compare
+valid:
+  - |
+    (if (control-tagged? proc 212)
+        (car (cdr proc))
+        #f)
+  - |
+    (if (pair-shape? x)
+        (if (number? (car x)) (= (car x) 100) #f)
+        #f)
+invalid:
+  - |
+    (if (pair-shape? proc) (= (car proc) 212) #f)
+  - |
+    (if (if (pair-shape? f) (= (car f) 211) #f)
+        (emit f)
+        0)

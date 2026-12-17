@@ -41,6 +41,10 @@ typedef struct {
     /* collector */
     uint64_t stw_micros_total;
     uint64_t stw_micros_max;
+    uint64_t stw_park_micros_total;
+    uint64_t stw_park_micros_max;
+    uint64_t cancel_requests;
+    uint64_t cancel_latency_micros_max;
     uint64_t stack_scan_bytes_total;
     uint64_t stack_scan_bytes_max;
     uint64_t remembered_peak;

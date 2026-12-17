@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static NplVal make_error_object(const char *kind, const char *who,
+NplVal npl_make_error_object_internal(const char *kind, const char *who,
                                 const char *message, NplVal irritant)
 {
     npl_gc_root(&irritant);
@@ -100,7 +100,7 @@ NplVal npl_raise_direct(NplVal object)
 void npl_primitive_error(const char *who, const char *message,
                          NplVal irritant)
 {
-    raise_error_object(make_error_object("error", who, message, irritant));
+    raise_error_object(npl_make_error_object_internal("error", who, message, irritant));
 }
 
 /* Raise an already constructed error record.  Core native packages use this
@@ -131,7 +131,7 @@ void npl_primitive_read_error(const char *message)
 void npl_primitive_file_error(const char *who, const char *message,
                               NplVal irritant)
 {
-    raise_error_object(make_error_object("file", who, message, irritant));
+    raise_error_object(npl_make_error_object_internal("file", who, message, irritant));
 }
 
 /* The symbolic name of an errno value, for posix error objects.  The list is

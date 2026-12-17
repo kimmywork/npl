@@ -67,7 +67,7 @@ jobs:
           ninja -C build nplc npli npl gc_stress numeric_stress \
             thread_test safepoint_test thread_object_test thread_lifecycle_test \
             shared_lock_test blocking_io_test virtual_thread_test parameter_test \
-            parameter_integrity_test atomic_test io_poller_test diag_test hardening_test pbt_runtime_test handle_pin_test
+            parameter_integrity_test atomic_test io_poller_test diag_test hardening_test pbt_runtime_test handle_pin_test qbe_precise_gc_roots_test
 
       - name: Classify changed files with npli
         id: classify
@@ -311,6 +311,7 @@ jobs:
           ./tools/check_p3_dap.sh
           ./build/bin/npli tools/check-lsp.scm
           ./build/runtime/handle_pin_test
+          ./build/runtime/qbe_precise_gc_roots_test
 
   fixtures:
     name: Expect fixtures (shard ${{ matrix.shard }}/2)

@@ -91,10 +91,38 @@ static int64_t record_field_index(NplVector *record, NplVal index,
     return field;
 }
 
+int npl_record_ref_status(NplVal value, NplVal type, NplVal index, NplVal *out)
+{
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_RECORD ||
+        ((NplVector *)npl_header(value))->data[0] != type) {
+        *out = npl_make_error_object_internal("error", "record accessor",
+                                              "wrong record type", value);
+        return 1;
+    }
+    NplVector *record = (NplVector *)npl_header(value);
+    if (!npl_is_fixnum(index)) {
+        *out = npl_make_error_object_internal("error", "record accessor",
+                                              "expected an exact integer index",
+                                              index);
+        return 1;
+    }
+    int64_t field = npl_fixnum_value(index);
+    if (field < 1 || (uint64_t)field >= (uint64_t)record->length) {
+        *out = npl_make_error_object_internal("error", "record accessor",
+                                              "record index out of bounds",
+                                              index);
+        return 1;
+    }
+    *out = record->data[field];
+    return 0;
+}
+
 NplVal npl_record_ref(NplVal value, NplVal type, NplVal index)
 {
-    NplVector *record = require_record(value, type, "record accessor");
-    return record->data[record_field_index(record, index, "record accessor")];
+    NplVal out = npl_nil();
+    if (npl_record_ref_status(value, type, index, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_record_set(NplVal value, NplVal type, NplVal index, NplVal field)
@@ -194,21 +222,55 @@ NplVal npl_make_vector(int64_t argc, NplVal *argv)
     return (NplVal)(uintptr_t)vector | TAG_BOXED;
 }
 
+int npl_vector_length_status(NplVal value, NplVal *out)
+{
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_VECTOR) {
+        *out = npl_make_error_object_internal("error", "vector-length",
+                                              "expected a vector", value);
+        return 1;
+    }
+    *out = npl_fixnum(((NplVector *)npl_header(value))->length);
+    return 0;
+}
+
 NplVal npl_vector_length(NplVal value)
 {
-    return npl_fixnum(require_vector(value, "vector-length")->length);
+    NplVal out = npl_nil();
+    if (npl_vector_length_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_vector_ref_status(NplVal value, NplVal index, NplVal *out)
+{
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_VECTOR) {
+        *out = npl_make_error_object_internal("error", "vector-ref",
+                                              "expected a vector", value);
+        return 1;
+    }
+    NplVector *vector = (NplVector *)npl_header(value);
+    if (!npl_is_fixnum(index)) {
+        *out = npl_make_error_object_internal("error", "vector-ref",
+                                              "expected an exact integer index",
+                                              index);
+        return 1;
+    }
+    int64_t i = npl_fixnum_value(index);
+    if (i < 0 || (uint64_t)i >= vector->length) {
+        *out = npl_make_error_object_internal("error", "vector-ref",
+                                              "index out of range", index);
+        return 1;
+    }
+    *out = vector->data[i];
+    return 0;
 }
 
 NplVal npl_vector_ref(NplVal value, NplVal index)
 {
-    NplVector *vector = require_vector(value, "vector-ref");
-    if (!npl_is_fixnum(index))
-        npl_primitive_error("vector-ref", "expected an exact integer index",
-                            index);
-    int64_t i = npl_fixnum_value(index);
-    if (i < 0 || (uint64_t)i >= vector->length)
-        npl_primitive_error("vector-ref", "index out of range", index);
-    return vector->data[i];
+    NplVal out = npl_nil();
+    if (npl_vector_ref_status(value, index, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_vector_set(NplVal value, NplVal index, NplVal element)
@@ -464,16 +526,42 @@ NplVal npl_box_identity(NplVal value) { return value; }
 
 /* ---- Value accessors ---- */
 
-NplVal npl_car(NplVal v) {
-    if (!npl_is_pair(v))
-        npl_primitive_error("car", "expected a pair", v);
-    return npl_pair_ptr(v)->car;
+int npl_car_status(NplVal v, NplVal *out)
+{
+    if (!npl_is_pair(v)) {
+        *out = npl_make_error_object_internal("error", "car",
+                                              "expected a pair", v);
+        return 1;
+    }
+    *out = npl_pair_ptr(v)->car;
+    return 0;
 }
 
-NplVal npl_cdr(NplVal v) {
-    if (!npl_is_pair(v))
-        npl_primitive_error("cdr", "expected a pair", v);
-    return npl_pair_ptr(v)->cdr;
+NplVal npl_car(NplVal v)
+{
+    NplVal out = npl_nil();
+    if (npl_car_status(v, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_cdr_status(NplVal v, NplVal *out)
+{
+    if (!npl_is_pair(v)) {
+        *out = npl_make_error_object_internal("error", "cdr",
+                                              "expected a pair", v);
+        return 1;
+    }
+    *out = npl_pair_ptr(v)->cdr;
+    return 0;
+}
+
+NplVal npl_cdr(NplVal v)
+{
+    NplVal out = npl_nil();
+    if (npl_cdr_status(v, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* (npl_freeze_literal value): mark a constant the evaluator built from a

@@ -11,6 +11,12 @@ extern NplVal _npl_dfn_direct_2dloop_2dpair(NplVal p, NplVal n);
 extern NplVal _npl_fn_call_2ddirect_2draise_2dcaught(NplVal env, int64_t argc, NplVal *argv);
 extern NplVal _npl_dfn_direct_2dswap4_2dloop(NplVal a, NplVal b, NplVal c, NplVal d);
 extern NplVal _npl_fn_direct_2dcall_2dnested_2dcps(NplVal env, int64_t argc, NplVal *argv);
+extern NplVal _npl_dfn_stack_2dalloc_2dloop(NplVal n, NplVal acc);
+extern NplVal _npl_fn_call_2ddirect_2dbad_2dcar_2dcaught(NplVal env, int64_t argc, NplVal *argv);
+extern NplVal _npl_fn_escape_2dk_2ddirect(NplVal env, int64_t argc, NplVal *argv);
+extern NplVal _npl_fn_escape_2dk_2ddynamic_2dwind(NplVal env, int64_t argc, NplVal *argv);
+extern NplVal _npl_dfn_direct_2dhold6(NplVal a, NplVal b, NplVal c, NplVal d, NplVal e, NplVal f);
+extern NplVal _npl_fn_direct_2dnested_2dlambda_2dgc(NplVal env, int64_t argc, NplVal *argv);
 extern int64_t npl_helper_init(int64_t argc, char **argv);
 
 #define XOR_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
@@ -296,6 +302,129 @@ int main(void) {
     }
     printf("PASS test6 (multi-threaded STW GC stress): 3 threads x 5 iters clean, roots %d -> %d\n",
            roots_before, roots_after);
+
+    /* Test 7: Pillar 1 - Stack allocation + Gojo last-use release in 50,000-iter loop */
+    uint64_t epoch_t7_before = npl_bibop_move_epoch;
+    NplVal r7 = _npl_dfn_stack_2dalloc_2dloop(npl_fixnum(50000), npl_fixnum(0));
+    uint64_t epoch_t7_after = npl_bibop_move_epoch;
+    /* Each iter adds ((n + n + 1) - (n + n + 2) + 3) = 2 -> 50000 * 2 = 100000 */
+    if (!npl_is_fixnum(r7) || npl_fixnum_value(r7) != 100000) {
+        fprintf(stderr, "FAIL test7: expected 100000, got %lld\n",
+                (long long)(npl_is_fixnum(r7) ? npl_fixnum_value(r7) : -1));
+        return 1;
+    }
+    if (epoch_t7_after != epoch_t7_before) {
+        fprintf(stderr, "FAIL test7: stack-alloc loop triggered GC (%llu -> %llu)\n",
+                (unsigned long long)epoch_t7_before, (unsigned long long)epoch_t7_after);
+        return 1;
+    }
+    printf("PASS test7 (stack alloc + last-use free): 50,000 iters = 100000, 0 GCs\n");
+
+    /* Test 8: Pillar 2 - Status-code primitive error propagation + exact root restoration */
+    {
+        NplVal out = npl_nil();
+        NplVal p = npl_cons(npl_fixnum(42), npl_fixnum(99));
+        if (npl_car_status(p, &out) != 0 || npl_fixnum_value(out) != 42) {
+            fprintf(stderr, "FAIL test8: npl_car_status ok path failed\n");
+            return 1;
+        }
+        if (npl_cdr_status(p, &out) != 0 || npl_fixnum_value(out) != 99) {
+            fprintf(stderr, "FAIL test8: npl_cdr_status ok path failed\n");
+            return 1;
+        }
+        if (npl_car_status(npl_fixnum(7), &out) == 0 ||
+            !npl_is_boxed(out)) {
+            fprintf(stderr, "FAIL test8: npl_car_status error path failed\n");
+            return 1;
+        }
+        NplVal vargs[2] = { npl_fixnum(3), npl_fixnum(11) };
+        NplVal v = npl_make_vector(2, vargs);
+        if (npl_vector_length_status(v, &out) != 0 || npl_fixnum_value(out) != 2) {
+            fprintf(stderr, "FAIL test8: npl_vector_length_status ok path failed\n");
+            return 1;
+        }
+        if (npl_vector_ref_status(v, npl_fixnum(5), &out) == 0 ||
+            !npl_is_boxed(out)) {
+            fprintf(stderr, "FAIL test8: npl_vector_ref_status OOB error path failed\n");
+            return 1;
+        }
+        roots_before = npl_gc_root_count_internal();
+        g_max_roots_inside = 0;
+        NplVal bad_arg = npl_fixnum(123);
+        NplVal r8 = npl_call_sync(_npl_fn_call_2ddirect_2dbad_2dcar_2dcaught, npl_false(), 1, &bad_arg);
+        roots_after = npl_gc_root_count_internal();
+        if (r8 != npl_symbol("error-ok", 8) ||
+            roots_after != roots_before ||
+            (int)g_max_roots_inside <= roots_before) {
+            fprintf(stderr, "FAIL test8: compiled bad-car guard failed (roots %d -> max %zu -> %d)\n",
+                    roots_before, g_max_roots_inside, roots_after);
+            return 1;
+        }
+        printf("PASS test8 (status-code error propagation): C API + compiled direct-entry car error clean, roots %d -> max %zu -> %d\n",
+               roots_before, g_max_roots_inside, roots_after);
+    }
+
+    /* Test 9: Pillar 3 - Escape continuation direct jump + dynamic-wind full call/cc */
+    {
+        NplVal neg7 = npl_fixnum(-7);
+        NplVal pos5 = npl_fixnum(5);
+        NplVal r9a = npl_call_sync(_npl_fn_escape_2dk_2ddirect, npl_false(), 1, &neg7);
+        NplVal r9b = npl_call_sync(_npl_fn_escape_2dk_2ddirect, npl_false(), 1, &pos5);
+        NplVal neg4 = npl_fixnum(-4);
+        NplVal r9c = npl_call_sync(_npl_fn_escape_2dk_2ddynamic_2dwind, npl_false(), 1, &neg4);
+        /* escape-k-direct(-7)=70, escape-k-direct(5)=6, escape-k-dynamic-wind(-4)=20+1+10=31 */
+        if (!npl_is_fixnum(r9a) || npl_fixnum_value(r9a) != 70 ||
+            !npl_is_fixnum(r9b) || npl_fixnum_value(r9b) != 6 ||
+            !npl_is_fixnum(r9c) || npl_fixnum_value(r9c) != 31) {
+            fprintf(stderr, "FAIL test9: escape-k results wrong (%lld, %lld, %lld)\n",
+                    (long long)npl_fixnum_value(r9a),
+                    (long long)npl_fixnum_value(r9b),
+                    (long long)npl_fixnum_value(r9c));
+            return 1;
+        }
+        printf("PASS test9 (escape continuation direct jump): early=70, normal=6, dynamic-wind=31\n");
+    }
+
+    /* Test 10: Pillar 4 - >4 params (6 params) + nested direct-safe lambda exact GC roots */
+    {
+        roots_before = npl_gc_root_count_internal();
+        g_max_roots_inside = 0;
+        NplVal a = npl_cons(npl_fixnum(101), npl_fixnum(102));
+        NplVal b = npl_cons(npl_fixnum(201), npl_fixnum(202));
+        NplVal c = npl_cons(npl_fixnum(301), npl_fixnum(302));
+        NplVal d = npl_cons(npl_fixnum(401), npl_fixnum(402));
+        NplVal e = npl_cons(npl_fixnum(501), npl_fixnum(502));
+        NplVal f = npl_cons(npl_fixnum(601), npl_fixnum(602));
+        NplVal r10a = _npl_dfn_direct_2dhold6(a, b, c, d, e, f);
+        roots_after = npl_gc_root_count_internal();
+        if (!npl_is_pair(r10a) ||
+            npl_fixnum_value(npl_car(npl_car(npl_car(r10a)))) != 101 ||
+            npl_fixnum_value(npl_cdr(npl_cdr(npl_cdr(npl_cdr(r10a))))) != 602 ||
+            (int)g_max_roots_inside < roots_before + 6 ||
+            roots_after != roots_before) {
+            fprintf(stderr, "FAIL test10a: 6-param direct entry failed (roots %d -> max %zu -> %d)\n",
+                    roots_before, g_max_roots_inside, roots_after);
+            return 1;
+        }
+        roots_before = npl_gc_root_count_internal();
+        g_max_roots_inside = 0;
+        NplVal args10[2] = {
+            npl_cons(npl_fixnum(701), npl_fixnum(702)),
+            npl_cons(npl_fixnum(801), npl_fixnum(802))
+        };
+        NplVal r10b = npl_call_sync(_npl_fn_direct_2dnested_2dlambda_2dgc, npl_false(), 2, args10);
+        roots_after = npl_gc_root_count_internal();
+        if (!npl_is_pair(r10b) ||
+            npl_fixnum_value(npl_car(npl_car(r10b))) != 701 ||
+            npl_fixnum_value(npl_cdr(npl_cdr(r10b))) != 802 ||
+            roots_after != roots_before) {
+            fprintf(stderr, "FAIL test10b: nested direct-safe lambda GC failed (roots %d -> %d)\n",
+                    roots_before, roots_after);
+            return 1;
+        }
+        printf("PASS test10 (extended precise GC roots): 6-param (max roots +%zu) + nested direct lambda clean\n",
+               g_max_roots_inside - (size_t)roots_before);
+    }
 
     printf("ALL QBE PRECISE GC ROOT TESTS PASSED\n");
     return 0;

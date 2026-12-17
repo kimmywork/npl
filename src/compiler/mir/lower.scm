@@ -292,13 +292,29 @@
            (mir-lower-forms (cdr forms) globals fns
              (cons (make-mir-init-expr (mir-lower-expr form #f)) inits)))))))
 
+; A unit that defines or references a stack-allocation intrinsic name keeps
+; its own source binding: MIR-STACK-OPS-ACTIVE goes false, mir/escape.scm
+; leaves every allocation on the heap, and the generated ops that the other
+; passes classify by name (control.scm, direct-calls.scm, the backend) can
+; never be confused with a source call.
+(define (mir-stack-op-name-used? names)
+  (if (null? names)
+      #f
+      (if (stack-op-name? (car names))
+          #t
+          (mir-stack-op-name-used? (cdr names)))))
+
 (define (mir-lower-program module-id forms)
   (mir-reset-counters!)
-  (cell-set! MIR-SHADOWED-PRIMS (mir-collect-defined-names forms ()))
-  (cell-set! MIR-DEFINED (npl_make_hash_table 3 #f #f 0))
-  (mir-record-names! (cell-get MIR-DEFINED) (cell-get MIR-SHADOWED-PRIMS))
-  (cell-set! MIR-ASSIGNED (npl_make_hash_table 3 #f #f 0))
-  (mir-record-names! (cell-get MIR-ASSIGNED) (core-names-list forms #f ()))
+  (let ((defined (mir-collect-defined-names forms ())))
+    (cell-set! MIR-SHADOWED-PRIMS defined)
+    (cell-set! MIR-STACK-OPS-ACTIVE
+      (not (mir-stack-op-name-used?
+             (append-list defined (core-names-list forms #t ())))))
+    (cell-set! MIR-DEFINED (npl_make_hash_table 3 #f #f 0))
+    (mir-record-names! (cell-get MIR-DEFINED) (cell-get MIR-SHADOWED-PRIMS))
+    (cell-set! MIR-ASSIGNED (npl_make_hash_table 3 #f #f 0))
+    (mir-record-names! (cell-get MIR-ASSIGNED) (core-names-list forms #f ())))
   (let ((parts (mir-lower-forms forms () () ())))
     (make-mir-module module-id "program"
       (car parts)
