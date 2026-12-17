@@ -199,6 +199,7 @@
     (cons "%eval-evaluate" eval-in-environment)
     (cons "%frontend-source-bindings" frontend-source-bindings)
     (cons "%frontend-error?" frontend-error?)
+    (cons "%nplm-init-search-paths!" nplm-init-search-paths!)
     (cons "%eval-load-file"
           (lambda (filename) (eval-load-file filename environment)))
     (cons "%eval-bind-native"
@@ -211,9 +212,10 @@
     (frontend-register-runtime-library!
       session "scheme/internal/eval-runtime" EVAL-RUNTIME-LIBRARY-EXPORTS)
     (frontend-register-runtime-library!
-      session "npl/internal/source-bindings"
+      session "scheme/internal/frontend-runtime"
       (list (cons "frontend-source-bindings" "%frontend-source-bindings")
-            (cons "frontend-error?" "%frontend-error?")))
+            (cons "frontend-error?" "%frontend-error?")
+            (cons "nplm-init-search-paths!" "%nplm-init-search-paths!")))
     (let ((environment
             (make-eval-environment-record (eval-make-table) #t session)))
       (eval-install-bindings! environment EVAL-PRIMITIVE-BINDINGS)

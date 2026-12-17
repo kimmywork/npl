@@ -11,6 +11,7 @@ files:
   - lib/**/*.sld
   - lib/**/*.scm
 ignores:
+  - lib/npl/repl.sld
   - src/compiler/reader/lexer.scm
   - src/compiler/backend/c-stubs.scm
   - src/compiler/tests/**

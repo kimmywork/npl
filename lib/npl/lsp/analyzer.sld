@@ -17,7 +17,7 @@
           (scheme write)
           (scheme process-context)
           (only (npl string) string-contains string-trim)
-          (only (scheme internal frontend) frontend-source-bindings frontend-error?)
+          (only (scheme internal frontend-runtime) frontend-source-bindings frontend-error?)
           (only (npl sort) list-sort)
           (npl list))
   (include "rename.scm")

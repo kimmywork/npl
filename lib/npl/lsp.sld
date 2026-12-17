@@ -3,7 +3,7 @@
   (import (scheme base)
           (scheme write)
           (scheme process-context)
-          (only (scheme internal frontend) nplm-init-search-paths!)
+          (only (scheme internal frontend-runtime) nplm-init-search-paths!)
           (npl lsp transport)
           (npl lsp analyzer))
   (begin

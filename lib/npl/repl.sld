@@ -148,7 +148,8 @@
           ((string? override)
            (if (> (string-length override) 0) override #f))
           (else
-           (let ((home (get-environment-variable "HOME")))
+           (let ((home (or (get-environment-variable "HOME")
+                           (get-environment-variable "USERPROFILE"))))
              (if (and (string? home) (> (string-length home) 0))
                  (string-append home "/.npli_history")
                  #f))))))))
