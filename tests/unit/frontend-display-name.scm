@@ -6,7 +6,9 @@
         (only (npl process) make-temporary-directory)
         (only (npl test util) remove-tree write-text)
         (only (npl util) path-join)
-        (rename (npl internal frontend) (frontend-primitive-row primitive-row)))
+        (only (scheme internal frontend) primitive-row display-name-of
+              package-meta-shared-files frontend-set-strict-r7rs!
+              frontend-source-bindings))
 
 (test-begin "frontend")
 (test-equal "unchanged display name" (lambda () (display-name-of "plain")) "plain")

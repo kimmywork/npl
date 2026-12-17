@@ -773,3 +773,8 @@
         #f
         (let ((path (nplm-find-file key)))
           (if path (nplm-load-interface key path) #f)))))
+
+; Install the module interface behind library.scm's hooks (frontend/library.scm).
+(cell-set! NPLM-TRY-LOAD-HOOK nplm-try-load-library)
+(cell-set! NPLM-FIND-FILE-HOOK nplm-find-file)
+(cell-set! NPLM-RESET-HOOK nplm-reset!)

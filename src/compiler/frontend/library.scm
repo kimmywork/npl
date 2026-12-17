@@ -7,6 +7,13 @@
 (define LIBRARY-OUTPUT (cell ()))
 (define LIBRARY-STRICT-R7RS (cell #f))
 (define LIBRARY-AVAILABILITY-HOOK (cell #f))
+
+; The .nplm module interface is a compiler-only facility: nplc installs these
+; hooks from frontend/nplm.scm, and a host without a module search path (the
+; evaluator, the LSP analyzer) keeps the defaults, which report "no interface".
+(define NPLM-TRY-LOAD-HOOK (cell (lambda (name) #f)))
+(define NPLM-FIND-FILE-HOOK (cell (lambda (key) #f)))
+(define NPLM-RESET-HOOK (cell (lambda () 0)))
 (define (library-set-strict-r7rs! flag)
   (cell-set! LIBRARY-STRICT-R7RS (if flag #t #f)))
 
@@ -661,10 +668,11 @@
 
 (define (library-load name)
   (let ((key (library-name-key name)))
-    (let ((from-nplm (nplm-try-load-library name)))
+    (let ((from-nplm ((cell-get NPLM-TRY-LOAD-HOOK) name)))
       (if from-nplm
           (begin
-            (record-library-input! key (nplm-find-file key))
+            (record-library-input! key
+              ((cell-get NPLM-FIND-FILE-HOOK) key))
             (if (cell-get LIBRARY-LOAD-HOOK)
                 ((cell-get LIBRARY-LOAD-HOOK) key ()))
             from-nplm)
@@ -775,7 +783,7 @@
   (cell-set! LIBRARY-STANDARD-INDEX ())
   (cell-set! LIBRARY-OUTPUT ())
   (native-package-reset!)
-  (nplm-reset!)
+  ((cell-get NPLM-RESET-HOOK))
   (library-register-inline forms root)
   (cell-set! LIBRARY-PRIMITIVE-MACROS
     (expand-derived-syntax

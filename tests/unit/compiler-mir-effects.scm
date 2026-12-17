@@ -5,7 +5,7 @@
         (npl test)
         (npl compiler support)
         (npl compiler mir-effects)
-        (only (npl internal frontend) display-name-of))
+        (only (scheme internal frontend) display-name-of))
 
 (test-begin "compiler-mir-effects")
 

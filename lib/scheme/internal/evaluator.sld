@@ -13,7 +13,28 @@
                 npl_mark_scope_begin npl_mark_scope_begin_frame
                 npl_mark_scope_end npl_mark_scope_save npl_mark_scope_push
                 npl_mark_scope_procedure)
-          (npl internal frontend)
+          (only (scheme internal frontend)
+                make-frontend-session
+                frontend-source-bindings
+                package-meta-shared-files
+                frontend-expand-datum
+                frontend-register-runtime-library!
+                frontend-reset-interaction-bindings!
+                frontend-require-bound!
+                frontend-head-value-bound?
+                frontend-error?
+                frontend-error-message
+                frontend-set-standard-root!
+                frontend-datum->runtime
+                core-expand-letstar
+                core-body-expression
+                frontend-bytevector-items->runtime
+                frontend-set-native-hook!
+                frontend-set-strict-r7rs!
+                frontend-set-c-primitive-hook!
+                frontend-numeric-alias-suffixes
+                primitive-row
+                display-name-of)
           (npl internal script-path))
   (begin (define-c-primitive (%eval-callback (procedure any)) any "npl_eval_callback"))
   (include "../ordered-chain.scm" "evaluator-compile.scm" "evaluator-session.scm"))

@@ -7,7 +7,7 @@
         (only (npl util) path-directory)
         (scheme repl)
         (scheme internal evaluator)
-        (only (npl internal frontend) package-meta-shared-files)
+        (only (scheme internal frontend) package-meta-shared-files)
         (npl internal repl-io)
         (npl internal script-path)
         (only (npl internal primitive) read-file))

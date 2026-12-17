@@ -35,7 +35,7 @@
 (define (path-dir path)
   (path-dir-at path (- (string-length path) 1)))
 
-(define (absolute-path? path)
+(define (source-absolute-path? path)
   (let ((len (string-length path)))
     (if (= len 0)
         #f
@@ -50,7 +50,7 @@
                 #f)))))
 
 (define (resolve-include-path base path)
-  (if (absolute-path? path) path (string-append base path)))
+  (if (source-absolute-path? path) path (string-append base path)))
 
 (define (parse-source-text-with-fold source fold-case)
   ; Reader feature directives are per source file, not per compiler process.

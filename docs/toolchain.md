@@ -94,7 +94,7 @@ PREFIX/lib/npl/libnpl_runtime.a
 PREFIX/lib/npl/libnpl_runtime.dylib (or .so)
 PREFIX/lib/npl/native/          in-tree native package archives, shared objects, metadata
 PREFIX/share/npl/lib/            (scheme ...) and (npl ...) libraries
-PREFIX/share/npl/src/compiler/   frontend sources included by (npl internal frontend)
+PREFIX/share/npl/src/compiler/   frontend sources included by (scheme internal frontend)
 PREFIX/include/npl/npl.h         runtime ABI for C functions (docs/ffi.md)
 ```
 

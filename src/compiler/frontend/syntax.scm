@@ -3,7 +3,7 @@
 ; A syntax-rules transformer: the optional ellipsis identifier (else
 ; "..."), the literal identifiers, the annotated rules, and the value and
 ; macro environments of its definition site. Defined before its first use:
-; in a library body ((npl internal frontend)) a name defined by macro output is not
+; in a library body ((scheme internal frontend)) a name defined by macro output is not
 ; bound before the macro use.
 (define-record-type syntax-transformer
   (make-syntax-transformer ellipsis literals rules definition-env
@@ -164,8 +164,8 @@
       (cons index ())
       (cons (car path) (path-append-index (cdr path) index))))
 
-(define (path-length path)
-  (if (null? path) 0 (+ 1 (path-length (cdr path)))))
+(define (syntax-path-length path)
+  (if (null? path) 0 (+ 1 (syntax-path-length (cdr path)))))
 
 (define (path-take path count)
   (if (= count 0)
@@ -303,7 +303,7 @@
 (define (template-repeat-count template transformer captures path)
   (let ((driver-depth
           (template-repeat-driver-depth
-            template transformer (path-length path) NO-REPEAT-COUNT)))
+            template transformer (syntax-path-length path) NO-REPEAT-COUNT)))
     (cell-set! CURRENT-REPEAT-DRIVER-DEPTH driver-depth)
     (template-repeat-count-in template transformer captures
                               path NO-REPEAT-COUNT)))
@@ -404,7 +404,7 @@
                (set-identifier-mark! copy mark)
                (set-identifier-source-mark! copy (identifier-mark template))
                copy))
-           (if (> (cdr descriptor) (path-length path))
+           (if (> (cdr descriptor) (syntax-path-length path))
                (fatal "pattern variable used at wrong ellipsis depth")
                (let ((capture
                        (capture-exact
@@ -438,7 +438,7 @@
       (cons (clone-template template transformer captures mark path enabled) ())
       (let ((count (template-repeat-count template transformer captures path)))
         (let ((count (if (= count NO-REPEAT-COUNT)
-                         (if (> (path-length path) 0)
+                         (if (> (syntax-path-length path) 0)
                              1
                              (fatal "ellipsis template has no repeated pattern variable"))
                          count)))
