@@ -4,7 +4,8 @@
         (scheme internal evaluator)
         (npl test)
         (npl readline)
-        (npl repl))
+        (npl repl)
+        (npl repl main))
 
 (test-begin "npli-readline")
 
@@ -101,5 +102,11 @@
 (test-assert "history-path-valid-type"
   (let ((hp (repl-default-history-path)))
     (or (not hp) (string? hp))))
+
+;; npli-main --version returns 0 without exiting
+(test-equal "npli-main-version"
+  0
+  (parameterize ((current-output-port (open-output-string)))
+    (npli-main '("--version") "lib")))
 
 (test-end "npli-readline")

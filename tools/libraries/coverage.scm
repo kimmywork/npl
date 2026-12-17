@@ -114,7 +114,7 @@
         (coverage-source-files (path-join root "tests/unit"))
         (coverage-compiler-source-files
           (path-join root "src/compiler/tests"))
-        (list (path-join root "src/evaluator/core-tests.scm")
+        (list (path-join root "tests/evaluator/core-tests.scm")
               (path-join root "tools/libraries-tests.scm")
               (path-join root "tools/ci-changes-tests.scm")
               (path-join root "tools/run-tests.scm"))))

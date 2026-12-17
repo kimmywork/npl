@@ -98,7 +98,7 @@
             (work (make-temporary-directory))
             (tests (path-join root "src/compiler/tests"))
             (extension (path-join root "src/compiler/tests/c-extension"))
-            (repl-tests (path-join root "src/repl/tests"))
+            (repl-tests (path-join root "tests/repl"))
             (ok #t))
         (let* ((out (path-join work "version.out"))
                (status (run-process* (list npli "--version") #f out #f))
@@ -111,7 +111,7 @@
                                             (trim-newline
                                               (read-file (path-join root "VERSION")))))))))
         (set! ok (expect ok "evaluator core compile"
-                         (run-ok? (list nplc (path-join root "src/evaluator/core-tests.scm")
+                         (run-ok? (list nplc (path-join root "tests/evaluator/core-tests.scm")
                                         "-o" (path-join work "evaluator-core"))
                                   #f #f #f)))
         (let ((out (path-join work "evaluator.out")))
@@ -123,12 +123,12 @@
                                #f))))
         (set! ok (expect ok "differential native compile"
                          (run-ok? (list nplc
-                                        (path-join root "src/repl/differential-native.scm")
+                                        (path-join root "tests/repl/differential-native.scm")
                                         "-o" (path-join work "differential-native"))
                                   #f #f #f)))
         (set! ok (expect ok "differential evaluator compile"
                          (run-ok? (list nplc
-                                        (path-join root "src/repl/differential-evaluator.scm")
+                                        (path-join root "tests/repl/differential-evaluator.scm")
                                         "-o" (path-join work "differential-evaluator"))
                                   #f #f #f)))
         (let ((native-out (path-join work "differential-native.out"))
@@ -141,7 +141,7 @@
           (set! ok (expect ok "differential evaluator run"
                            (run-ok? (list (path-join work "differential-evaluator")
                                           (path-join root
-                                                "src/repl/tests/differential-fixture.scm"))
+                                                "tests/repl/differential-fixture.scm"))
                                     #f eval-out eval-err)))
           (set! ok (expect ok "differential stdout"
                            (file-equal? native-out eval-out)))
@@ -186,7 +186,7 @@
                                #f)))
           (set! ok (expect ok "prompt stderr" (file-empty? err))))
 
-        (let ((script (path-join root "src/repl/tests/script"))
+        (let ((script (path-join root "tests/repl/script"))
               (native (path-join work "script-native")))
           (set! ok (expect ok "script native compile"
                            (run-ok? (list nplc (path-join script "native.scm")

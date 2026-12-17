@@ -15,7 +15,7 @@ note: >-
   separate change. New suites should use (npl test).
 files:
   - src/compiler/tests/**/*.scm
-  - src/evaluator/**/*.scm
+  - tests/evaluator/**/*.scm
   - tests/unit/**/*.scm
 rule:
   kind: list

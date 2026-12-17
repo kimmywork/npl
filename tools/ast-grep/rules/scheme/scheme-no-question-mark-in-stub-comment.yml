@@ -11,7 +11,7 @@ note: >-
   tools/check-full-compiler.scm). c-stub-literal-byte keeps the exact name for the
   diagnostic string and is intentionally not covered.
 files:
-  - src/compiler/backend/c-stubs.scm
+  - lib/npl/compiler/backend/c-stubs.scm
 rule:
   kind: string
   regex: '\?'

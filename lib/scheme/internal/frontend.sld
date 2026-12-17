@@ -22,15 +22,13 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1006 names; regenerate with tools/gen_frontend_exports.py
+    ; 1003 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
     FRONTEND-ERROR-HANDLER
     with-frontend-error-handler
     fatal
-    and2
-    or2
     rev
     rev-into
     string-member?
@@ -38,10 +36,10 @@
     string-assoc-value
     assoc-string?
     number-list=?
+    DISPLAY-NAMES
+    record-display-name
+    display-name-of
     DATUM-SYMBOL-TAG
-    pair-shape?
-    sym-atom?
-    str-atom?
     DATUM-KEYWORD-TAG
     DATUM-STRING-TAG
     DATUM-CHAR-TAG
@@ -50,9 +48,8 @@
     DATUM-TRUE-TAG
     DATUM-FALSE-TAG
     datum-tagged?
-    DISPLAY-NAMES
-    record-display-name
-    display-name-of
+    sym-atom?
+    str-atom?
     datum-symbol
     datum-keyword
     datum-string
@@ -75,12 +72,6 @@
     datum-char-code
     datum-vector-items
     datum-bytevector-items
-    ascii-digit?
-    ascii-upper?
-    ascii-lower?
-    sanitize
-    sanitize-hex-digits
-    sanitize-escape
     lex-cls?
     lex-skip-ws
     scan-comment-end
@@ -826,6 +817,12 @@
     register-numeric-alias!
     numeric-alias-in
     numeric-alias-primitive-name
+    ascii-digit?
+    ascii-upper?
+    ascii-lower?
+    sanitize-hex-digits
+    sanitize-escape
+    sanitize
     MANGLE-LIB-PREFIX
     mangle-has-prefix?
     mangle-library-symbol?
@@ -1035,42 +1032,43 @@
           (only (scheme base) assoc equal? length member reverse)
           (rename (only (scheme base) number->string)
                   (number->string number->radix-string)))
-  (include "../../../src/compiler/common/base.scm")
-  (include "../../../src/compiler/reader/lexer.scm")
-  (include "../../../src/compiler/reader/datum.scm")
-  (include "../../../src/compiler/frontend/derived.scm")
-  (include "../../../src/compiler/frontend/derived-match.scm")
-  (include "../../../src/compiler/frontend/syntax-bindings.scm")
-  (include "../../../src/compiler/frontend/syntax-validation.scm")
-  (include "../../../src/compiler/frontend/syntax.scm")
-  (include "../../../src/compiler/frontend/syntax-eval.scm")
-  (include "../../../src/compiler/frontend/syntax-eval-syntax.scm")
-  (include "../../../src/compiler/frontend/syntax-primitives.scm")
-  (include "../../../src/compiler/frontend/expand.scm")
-  (include "../../../src/compiler/frontend/application.scm")
-  (include "../../../src/compiler/frontend/expand-marks.scm")
-  (include "../../../src/compiler/frontend/keyword-args.scm")
-  (include "../../../src/compiler/frontend/expand-values.scm")
-  (include "../../../src/compiler/frontend/expand-record.scm")
-  (include "../../../src/compiler/frontend/expand-match.scm")
-  (include "../../../src/compiler/frontend/transcription.scm")
-  (include "../../../src/compiler/frontend/toplevel.scm")
-  (include "../../../src/compiler/frontend/forms.scm")
-  (include "../../../src/compiler/frontend/source.scm")
-  (include "../../../src/compiler/frontend/primitive-table.scm")
-  (include "../../../src/compiler/frontend/library-primitives.scm")
-  (include "../../../src/compiler/frontend/c-structs.scm")
-  (include "../../../src/compiler/frontend/c-primitives.scm")
-  (include "../../../src/compiler/frontend/c-functions.scm")
-  (include "../../../src/compiler/frontend/native-packages.scm")
-  (include "../../../src/compiler/frontend/package-meta.scm")
-  (include "../../../src/compiler/frontend/numeric-aliases.scm")
-  (include "../../../src/compiler/frontend/mangle.scm")
-  (include "../../../src/compiler/frontend/library.scm")
-  (include "../../../src/compiler/frontend/library-paths.scm")
-  (include "../../../src/compiler/frontend/platform.scm")
-  (include "../../../src/compiler/frontend/library-definitions.scm")
-  (include "../../../src/compiler/frontend/nplm-load.scm")
+  (include "frontend/state.scm")
+  (include "frontend/datum-types.scm")
+  (include "frontend/lexer.scm")
+  (include "frontend/datum.scm")
+  (include "frontend/derived.scm")
+  (include "frontend/derived-match.scm")
+  (include "frontend/syntax-bindings.scm")
+  (include "frontend/syntax-validation.scm")
+  (include "frontend/syntax.scm")
+  (include "frontend/syntax-eval.scm")
+  (include "frontend/syntax-eval-syntax.scm")
+  (include "frontend/syntax-primitives.scm")
+  (include "frontend/expand.scm")
+  (include "frontend/application.scm")
+  (include "frontend/expand-marks.scm")
+  (include "frontend/keyword-args.scm")
+  (include "frontend/expand-values.scm")
+  (include "frontend/expand-record.scm")
+  (include "frontend/expand-match.scm")
+  (include "frontend/transcription.scm")
+  (include "frontend/toplevel.scm")
+  (include "frontend/forms.scm")
+  (include "frontend/source.scm")
+  (include "frontend/primitive-table.scm")
+  (include "frontend/library-primitives.scm")
+  (include "frontend/c-structs.scm")
+  (include "frontend/c-primitives.scm")
+  (include "frontend/c-functions.scm")
+  (include "frontend/native-packages.scm")
+  (include "frontend/package-meta.scm")
+  (include "frontend/numeric-aliases.scm")
+  (include "frontend/mangle.scm")
+  (include "frontend/library.scm")
+  (include "frontend/library-paths.scm")
+  (include "frontend/platform.scm")
+  (include "frontend/library-definitions.scm")
+  (include "frontend/nplm-load.scm")
   (begin
     (define FRONTEND-ERROR-TAG 930)
     (define FRONTEND-SESSION-TAG 931)

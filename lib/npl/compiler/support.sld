@@ -23,6 +23,8 @@
     (rename string-member? compiler-string-member?)
     (rename string-assoc compiler-string-assoc)
     (rename number-list=? compiler-number-list=?)
+    ;; Shared numeric-tag AST node predicate
+    compiler-tagged-node?
     ;; Shared path helpers for backend/driver
     compiler-path-base-name
     compiler-path-stem
@@ -151,6 +153,12 @@
       (if (or (= mask 0) (= bit 0))
           #f
           (= (compiler-bitmask-and mask bit) bit)))
+
+    ;; Shared numeric-tag AST node predicate (Core AST and MIR nodes).
+    (define (compiler-tagged-node? node tag)
+      (and (pair? node)
+           (number? (car node))
+           (= (car node) tag)))
 
     ;; Shared path helpers for backend/driver.
     (define (compiler-path-base-name path)

@@ -25,7 +25,7 @@ ignores:
   - lib/npl/test/util.sld
   # The bootstrap frontend cannot import (npl util); its low-level path helpers
   # are a documented exception and must keep distinct names (path-separator-byte?).
-  - src/compiler/frontend/source.scm
+  - lib/scheme/internal/frontend/source.scm
   - src/compiler/tests/**
   - tests/**
 rule:

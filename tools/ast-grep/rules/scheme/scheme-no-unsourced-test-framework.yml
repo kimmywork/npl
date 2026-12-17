@@ -16,7 +16,8 @@ note: >-
   NPL's.
 files:
   - src/compiler/tests/**/*.scm
-  - src/evaluator/**/*.scm
+  - tests/evaluator/**/*.scm
+  - tests/repl/**/*.scm
   - src/repl/**/*.scm
   - tests/**/*.scm
   - tests/**/*.sld

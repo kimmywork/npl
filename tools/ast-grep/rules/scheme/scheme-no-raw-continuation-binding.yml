@@ -9,10 +9,10 @@ note: >-
   the segment boundary under an active delimited-continuation prompt (PR #15
   src/compiler/frontend/control.scm:511, P1).
 files:
-  - src/compiler/frontend/control.scm
-  - src/compiler/frontend/control-capture.scm
-  - src/compiler/frontend/control-handlers.scm
-  - src/compiler/frontend/control-program.scm
+  - lib/npl/compiler/control/control.scm
+  - lib/npl/compiler/control/control-capture.scm
+  - lib/npl/compiler/control/control-handlers.scm
+  - lib/npl/compiler/control/control-program.scm
 rule:
   any:
     - pattern: (cons (control-symbol $NAME) continuation)

@@ -7,7 +7,7 @@ note: >-
   Core tag 204 and the other literal tags contain source datum graphs, which
   can be cyclic and must not be traversed as expression lists.
 files:
-  - src/compiler/backend/reachable.scm
+  - lib/npl/compiler/backend/reachable.scm
 rule:
   all:
     - pattern: |
