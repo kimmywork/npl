@@ -61,7 +61,7 @@
           (func-line
             (string-append "call $npl_tail_request_closure(l " closure
               ", l " (number->string count) ", l " argv ")"))))
-    (func-line "ret 2")))
+    (emit-direct-return "2")))
 
 ; ---------------- closure calls with an inline continuation ----------------
 ;
@@ -95,7 +95,7 @@
           (string-append "call $npl_tail_request_closure(l " closure
             ", l " (number->string (count-up all 0))
             ", l " (argv-op all) ")"))
-        (func-line "ret 2")))))
+        (emit-direct-return "2")))))
 
 ; ---------------- direct self tail calls ----------------
 ;
@@ -162,9 +162,18 @@
 ; jmp is the only back edge a self call creates: T1.3 puts a safepoint poll
 ; here, so an unbounded fixnum loop still reaches a world-stop poll. The
 ; common path is one global load plus a branch, emitted at the back edge.
+(define (store-params-to-slots slots ops)
+  (if (null? slots)
+      0
+      (begin
+        (func-line (string-append "storel " (car ops) ", " (car slots)))
+        (store-params-to-slots (cdr slots) (cdr ops)))))
+
 (define (emit-self-jump ops)
   (let ((self (cell-get SELF-FUNCTION)))
-    (assign-params (self-params self) (map-cons copy-op ops))
+    (if (if (cell-get DIRECT-SAVED-ROOTS) (not (self-entry self)) #f)
+        (store-params-to-slots (self-params self) (map-cons copy-op ops))
+        (assign-params (self-params self) (map-cons copy-op ops)))
     (let ((stop (new-tmp)) (poll (new-label)) (resume (new-label)))
       (func-line (string-append stop " =l loadl $npl_gc_stop_requested"))
       (func-line (string-append "jnz " stop ", " poll ", " resume))
@@ -228,7 +237,7 @@
         (string-append "call $npl_values_dispatch(l " (car ops)
           ", l " (car (cdr ops))
           ", l " (car (cdr (cdr ops))) ")"))
-      (func-line "ret 2"))))
+      (emit-direct-return "2"))))
 
 (define (apply-application? expression)
   (if (not (pair-shape? expression))
@@ -247,7 +256,7 @@
           (func-line
             (string-append "call $npl_apply_tail(l "
                            (number->string count) ", l " argv ")"))
-          (func-line "ret 2"))))))
+          (emit-direct-return "2"))))))
 
 (define (wind-transfer-application? expression)
   (if (not (pair-shape? expression))
@@ -266,7 +275,7 @@
           ", l " (car (cdr ops))
           ", l " (car (cdr (cdr ops)))
           ", l " (car (cdr (cdr (cdr ops)))) ")"))
-      (func-line "ret 2"))))
+      (emit-direct-return "2"))))
 
 ; T2b: park the raw CPS continuation. No tail request follows: `ret 2`
 ; ends the current trampoline and returns control to the carrier loop.
@@ -284,7 +293,7 @@
     (let ((ops (eval-args-fixed args env 1 ())))
       (func-line
         (string-append "call $npl_vthread_park(l " (car ops) ")"))
-      (func-line "ret 2"))))
+      (emit-direct-return "2"))))
 
 ; T2b: submit a synchronous blocking thunk to the helper-worker pool and park
 ; the virtual thread. No tail request follows (`ret 2` ends the trampoline).
@@ -303,7 +312,7 @@
       (func-line
         (string-append "call $npl_vthread_await(l " (car ops)
           ", l " (car (cdr ops)) ")"))
-      (func-line "ret 2"))))
+      (emit-direct-return "2"))))
 
 (define (raise-application-mode expression)
   (if (not (pair-shape? expression))
@@ -325,7 +334,7 @@
         (string-append "call $npl_raise(l " (car ops)
           ", l " (car (cdr ops)) ", l "
           (if (= mode 2) "1" "0") ")"))
-      (func-line "ret 2"))))
+      (emit-direct-return "2"))))
 
 (define (emit-tail-expr expression env)
   (if (values-dispatch-application? expression)
@@ -353,17 +362,25 @@
         ((222) (emit-tail-let expression env 3))
         (else
           (let ((result (emit-expr expression env)))
-            (func-line (string-append "ret " result)))))
+            (emit-direct-return result))))
       (if (if (pair-shape? expression)
               (tail-call-application? expression env)
               #f)
           (emit-tail-request expression env)
           (let ((result (emit-expr expression env)))
-            (func-line (string-append "ret " result)))))))))))))
+            (emit-direct-return result))))))))))))
+
+(define (emit-direct-return result)
+  (let ((saved (cell-get DIRECT-SAVED-ROOTS)))
+    (if (if saved (cell-get DIRECT-ENTRY) #f)
+        (func-line
+          (string-append "call $npl_gc_restore_root_count_internal(w " saved ")"))
+        0)
+    (func-line (string-append "ret " result))))
 
 (define (emit-tail-sequence body env)
   (if (null? body)
-      (func-line "ret 2")
+      (emit-direct-return "2")
       (if (null? (cdr body))
           (emit-tail-expr (car body) env)
           (begin

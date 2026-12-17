@@ -315,12 +315,65 @@
     (func-line (string-append "ret " result))
     (func-line body)))
 
+(define (direct-params-plain? params)
+  (if (null? params)
+      #t
+      (let ((nm (cdr (car params))))
+        (if (assigned-name? nm (cell-get ASSIGNED-NAMES))
+            #f
+            (if (assigned-name? nm (cell-get CAPTURED-NAMES))
+                #f
+                (direct-params-plain? (cdr params)))))))
+
+(define (direct-root-slot-eligible? params rest)
+  (if rest
+      #f
+      (let ((n (count-up params 0)))
+        (if (if (>= n 1) (<= n 4) #f)
+            (direct-params-plain? params)
+            #f))))
+
+(define (direct-root-alloc-lines slots)
+  (if (null? slots)
+      0
+      (begin
+        (func-line (string-append (car slots) " =l alloc8 8"))
+        (direct-root-alloc-lines (cdr slots)))))
+
+(define (direct-root-register-lines slots ops acc)
+  (if (null? slots)
+      acc
+      (direct-root-register-lines (cdr slots) (cdr ops)
+        (cons (string-append "call $npl_gc_root(l " (car slots) ")")
+              (cons (string-append "storel " (car ops) ", " (car slots))
+                    acc)))))
+
+(define (direct-root-init-lines slots ops saved guard)
+  (direct-root-register-lines slots ops
+    (cons (string-append saved " =w call $npl_gc_root_count_internal()")
+          guard)))
+
+(define (bind-direct-root-slots params slots env)
+  (if (null? params)
+      env
+      (bind-direct-root-slots (cdr params) (cdr slots)
+        (env-extend-slot env (cdr (car params)) (car slots)))))
+
+(define (emit-direct-body-rooted name signature params body slots guard)
+  (let ((env (bind-direct-root-slots params slots ())))
+    (emit-hoisted-body
+      (if (self-loop-eligible? name signature) name #f)
+      params #f body env
+      (lambda (jumps) guard)
+      #t)))
+
 (define (emit-direct-function name signature body)
   (let ((params (direct-formals signature))
         (rest (variadic-parameters? signature)))
   (let ((before (cell-get FUNC-BUF))
         (ops (direct-param-ops params 0))
-        (slot (new-tmp)))
+        (slot (new-tmp))
+        (rooted (direct-root-slot-eligible? params rest)))
     (cell-set! FUNC-BUF ())
     (func-line
       (string-append (backend-export-prefix name) "function l $"
@@ -331,17 +384,25 @@
       (string-append slot " =l alloc8 "
         (number->string (* 8 (if (null? ops) 1 (count-up ops 0))))))
     (let ((temps (direct-param-temps ops))
-          (prologue (append-list (cell-get FUNC-BUF) before)))
-      (cell-set! FUNC-BUF ())
-      (emit-direct-guard name ops slot rest)
-      (let ((guard (cell-get FUNC-BUF)))
-        (cell-set! FUNC-BUF prologue)
-        (cell-set! DIRECT-ENTRY #t)
-        (emit-direct-body name (if rest signature params) params body temps
-          (lambda (jumps)
-            (append-list (direct-param-lines temps ops jumps) guard)))
-        (cell-set! DIRECT-ENTRY #f)
-        (func-line "}"))))))
+          (saved-roots (if rooted (new-tmp) #f)))
+      (if rooted (direct-root-alloc-lines temps) 0)
+      (let ((prologue (append-list (cell-get FUNC-BUF) before)))
+        (cell-set! FUNC-BUF ())
+        (emit-direct-guard name ops slot rest)
+        (let ((guard (cell-get FUNC-BUF)))
+          (cell-set! FUNC-BUF prologue)
+          (cell-set! DIRECT-ENTRY #t)
+          (if rooted
+              (begin
+                (cell-set! DIRECT-SAVED-ROOTS saved-roots)
+                (emit-direct-body-rooted name params params body temps
+                  (direct-root-init-lines temps ops saved-roots guard))
+                (cell-set! DIRECT-SAVED-ROOTS #f))
+              (emit-direct-body name (if rest signature params) params body temps
+                (lambda (jumps)
+                  (append-list (direct-param-lines temps ops jumps) guard))))
+          (cell-set! DIRECT-ENTRY #f)
+          (func-line "}")))))))
 
 ; The body buffer starts empty, so a cell made for an assigned parameter
 ; comes after the copies and the stack check.
@@ -592,6 +653,7 @@
         (saved-self (cell-get SELF-FUNCTION))
         (saved-cells (cell-get LOCAL-LOOP-CELLS))
         (saved-direct (cell-get DIRECT-ENTRY))
+        (saved-roots (cell-get DIRECT-SAVED-ROOTS))
         (saved-captured (cell-get CAPTURED-NAMES))
         (ops (direct-param-ops params 0)) (slot (new-tmp)))
     (cell-set! LOCAL-BUF ())
@@ -615,6 +677,9 @@
         (let ((guard (cell-get LOCAL-BUF)))
           (cell-set! LOCAL-BUF prologue)
           (cell-set! DIRECT-ENTRY #t)
+          ; Nested direct lambdas do not emit exact GC root slots yet;
+          ; clear DIRECT-SAVED-ROOTS so returns do not touch the enclosing frame.
+          (cell-set! DIRECT-SAVED-ROOTS #f)
           (emit-lambda-direct-body params body temps capture-env
             (lambda (jumps)
               (append-list (direct-param-lines temps ops #f) guard)))
@@ -626,6 +691,7 @@
     (cell-set! LOCAL-LOOP-CELLS saved-cells)
     (cell-set! SELF-FUNCTION saved-self)
     (cell-set! DIRECT-ENTRY saved-direct)
+    (cell-set! DIRECT-SAVED-ROOTS saved-roots)
     (cell-set! CAPTURED-NAMES saved-captured)
     (cell-set! CURBUF saved-mode)))
 
