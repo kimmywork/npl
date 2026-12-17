@@ -50,13 +50,7 @@
           (string-append dir stem ".nplm")))))
 
 (define (driver-init-iface-paths!)
-  (nplm-init-env-paths!)
-  (let loop ((dirs (rev (cell-get DRIVER-IFACE-PATHS))))
-    (if (null? dirs)
-        0
-        (begin
-          (nplm-add-search-path! (car dirs))
-          (loop (cdr dirs))))))
+  (nplm-init-search-paths! (rev (cell-get DRIVER-IFACE-PATHS))))
 
 ; Handle P1.3 CLI options. Returns (matched? . remaining-args).
 (define (driver-parse-module-arg! config argument rest)

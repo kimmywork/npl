@@ -16,7 +16,7 @@
                          (path-join prefix "lib/npl/native/native.meta")
                          (path-join prefix "lib/npl/native/c-struct-layouts.meta")
                          (path-join prefix "share/npl/lib/scheme/base.sld")
-                         (path-join prefix "share/npl/lib/npl/internal/frontend.sld")
+                         (path-join prefix "share/npl/lib/scheme/internal/frontend.sld")
                          (path-join prefix "share/npl/src/compiler/main.scm")
                          (path-join prefix "include/npl/npl.h"))))
         (cond

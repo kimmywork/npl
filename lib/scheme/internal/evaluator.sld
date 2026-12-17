@@ -34,7 +34,8 @@
                 frontend-set-c-primitive-hook!
                 frontend-numeric-alias-suffixes
                 primitive-row
-                display-name-of)
+                display-name-of
+                nplm-init-search-paths!)
           (npl internal script-path))
   (begin (define-c-primitive (%eval-callback (procedure any)) any "npl_eval_callback"))
   (include "../ordered-chain.scm" "evaluator-compile.scm" "evaluator-session.scm"))

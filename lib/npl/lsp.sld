@@ -3,6 +3,7 @@
   (import (scheme base)
           (scheme write)
           (scheme process-context)
+          (only (scheme internal frontend) nplm-init-search-paths!)
           (npl lsp transport)
           (npl lsp analyzer))
   (begin
@@ -87,6 +88,10 @@
 
                     ((string=? method "initialize")
                      (let ((new-root (extract-root params)))
+                       ; The workspace joins the shared interface search paths,
+                       ; so a library the editor analyzes resolves its
+                       ; precompiled .nplm exactly as nplc and npli do.
+                       (nplm-init-search-paths! (list new-root))
                        (when id (lsp-reply out id (server-capabilities)))
                        (loop docs new-root shutdown?)))
 

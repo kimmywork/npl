@@ -193,7 +193,9 @@
         (map eval-primitive-binding (eval-native-definitions "npl/internal/primitive"))))
 
 (define (set-eval-standard-root! root)
-  (frontend-set-standard-root! root))
+  (frontend-set-standard-root! root)
+  ; Precompiled module interfaces resolve exactly as they do in nplc.
+  (nplm-init-search-paths! ()))
 
 ; (scheme internal eval-runtime) inside npli: (scheme eval) and (scheme load) reach the
 ; evaluator through these names, bound per environment.

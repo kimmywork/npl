@@ -5,7 +5,7 @@
 
 (include
   "common/version.scm"
-  "frontend/nplm.scm"
+  "frontend/nplm-write.scm"
   "backend/primitives.scm"
   "frontend/control.scm"
   "frontend/control-handlers.scm"
