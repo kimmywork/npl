@@ -33,10 +33,7 @@
     (only (npl hashtable) make-hash-table hash-table-ref/default hash-table-set!
                           hash-table-size)
     (only (npl comparator) make-default-comparator)
-    (only (npl data set) set set-adjoin! set-contains?)
-    (only (npl data bitvector) integer->bitvector bitvector->integer
-                               bitvector-ior bitvector-and bitvector-andc2
-                               bitvector-ref/bool))
+    (only (npl data set) set set-adjoin! set-contains?))
   (begin
     (define COMPILER-BITMASK-WIDTH 16)
 
@@ -83,41 +80,69 @@
     (define (compiler-name-table-count table)
       (hash-table-size (compiler-name-table-entries table)))
 
-    ;; Bitmask helpers implemented via SRFI 178 bitvectors.
+    ;; Zero-allocation bitwise helpers over non-negative integer bitmasks
+    ;; (no heap-allocated bitvectors, no fixed-width truncation).
+    (define (bitmask-check-nonneg who n)
+      (when (< n 0)
+        (error (string-append who ": negative bitmask not supported") n)))
+
     (define (compiler-bitmask-ior a b)
+      (bitmask-check-nonneg "compiler-bitmask-ior" a)
+      (bitmask-check-nonneg "compiler-bitmask-ior" b)
       (cond
         ((= a b) a)
         ((= a 0) b)
         ((= b 0) a)
         (else
-          (bitvector->integer
-            (bitvector-ior
-              (integer->bitvector a COMPILER-BITMASK-WIDTH)
-              (integer->bitvector b COMPILER-BITMASK-WIDTH))))))
+          (let loop ((x a) (y b) (bit 1) (acc 0))
+            (if (and (= x 0) (= y 0))
+                acc
+                (let ((xb (remainder x 2))
+                      (yb (remainder y 2)))
+                  (loop (quotient x 2)
+                        (quotient y 2)
+                        (* bit 2)
+                        (if (or (= xb 1) (= yb 1)) (+ acc bit) acc))))))))
 
     (define (compiler-bitmask-and a b)
+      (bitmask-check-nonneg "compiler-bitmask-and" a)
+      (bitmask-check-nonneg "compiler-bitmask-and" b)
       (cond
         ((= a b) a)
         ((or (= a 0) (= b 0)) 0)
         (else
-          (bitvector->integer
-            (bitvector-and
-              (integer->bitvector a COMPILER-BITMASK-WIDTH)
-              (integer->bitvector b COMPILER-BITMASK-WIDTH))))))
+          (let loop ((x a) (y b) (bit 1) (acc 0))
+            (if (or (= x 0) (= y 0))
+                acc
+                (let ((xb (remainder x 2))
+                      (yb (remainder y 2)))
+                  (loop (quotient x 2)
+                        (quotient y 2)
+                        (* bit 2)
+                        (if (and (= xb 1) (= yb 1)) (+ acc bit) acc))))))))
 
     (define (compiler-bitmask-clear a b)
+      (bitmask-check-nonneg "compiler-bitmask-clear" a)
+      (bitmask-check-nonneg "compiler-bitmask-clear" b)
       (cond
         ((or (= a 0) (= b 0)) a)
         ((= a b) 0)
         (else
-          (bitvector->integer
-            (bitvector-andc2
-              (integer->bitvector a COMPILER-BITMASK-WIDTH)
-              (integer->bitvector b COMPILER-BITMASK-WIDTH))))))
+          (let loop ((x a) (y b) (bit 1) (acc 0))
+            (if (= x 0)
+                acc
+                (let ((xb (remainder x 2))
+                      (yb (remainder y 2)))
+                  (loop (quotient x 2)
+                        (quotient y 2)
+                        (* bit 2)
+                        (if (and (= xb 1) (= yb 0)) (+ acc bit) acc))))))))
 
-    ;; Test whether all bits in `bit` (a power-of-two mask, e.g. 1, 2, 4, ...)
-    ;; are set in `mask`.
+    ;; Test whether all bits in non-zero `bit` (a power-of-two flag or
+    ;; composite mask) are set in `mask`. Returns #f when `bit` is 0.
     (define (compiler-bitmask-bit? mask bit)
+      (bitmask-check-nonneg "compiler-bitmask-bit?" mask)
+      (bitmask-check-nonneg "compiler-bitmask-bit?" bit)
       (if (or (= mask 0) (= bit 0))
           #f
           (= (compiler-bitmask-and mask bit) bit)))
