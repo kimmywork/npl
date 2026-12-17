@@ -24,12 +24,22 @@
 ; library is synchronous: it never receives a continuation, so it may be
 ; evaluated in place. Aliases keep the library procedure for operand sets the
 ; inline fixnum operation does not cover; see numeric.scm.
+(define (control-stack-intrinsic-name? name)
+  (cond
+    ((string=? name "%stack-cons") #t)
+    ((string=? name "%stack-vector") #t)
+    ((string=? name "%stack-record") #t)
+    ((string=? name "%stack-free") #t)
+    (else #f)))
+
 (define (control-primitive-name? name)
   (if (string=? name "apply")
       #f
-      (if (primitive-row name)
+      (if (control-stack-intrinsic-name? name)
           #t
-          (> (string-length (numeric-alias-primitive-name name)) 0))))
+          (if (primitive-row name)
+              #t
+              (> (string-length (numeric-alias-primitive-name name)) 0)))))
 
 (define (control-primitive-head? head)
   (if (sym-atom? head)
