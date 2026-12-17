@@ -457,7 +457,8 @@
       (mir-module-inits mod))))
 
 (define (mir-optimize-module mod)
-  (mir-cp0-module
-    (mir-types-module
-      (mir-contify-module
-        (mir-cp0-module mod)))))
+  (mir-annotate-module-effects
+    (mir-cp0-module
+      (mir-types-module
+        (mir-contify-module
+          (mir-cp0-module mod))))))
