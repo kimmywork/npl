@@ -64,6 +64,7 @@ npl_native_meta(npl_time core)
 
 add_library(npl_net_objects OBJECT
   ${CMAKE_CURRENT_SOURCE_DIR}/npl/net/native/net.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/npl/net/native/poll_set.c
 )
 target_include_directories(npl_net_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
 set_target_properties(npl_net_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
