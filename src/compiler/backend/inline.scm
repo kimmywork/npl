@@ -35,6 +35,25 @@
                             (args-join ops) ")"))
   (func-line (string-append "jmp " done)))
 
+; Status-code error propagation (Issue #41): call fn_status(..., &out) without
+; longjmping, restore exact GC root count if inside a direct entry, then raise
+; the returned R7RS error record through npl_raise_record.
+(define (emit-failing-call-status result fn-status ops done)
+  (let ((out-slot (new-tmp)) (status (new-tmp)) (err-obj (new-tmp))
+        (saved (cell-get DIRECT-SAVED-ROOTS)))
+    (emit-alloc8 out-slot "8")
+    (func-line (string-append status " =w call $" fn-status "("
+                              (args-join (append-list ops (cons out-slot ())))
+                              ")"))
+    (func-line (string-append err-obj " =l loadl " out-slot))
+    (if saved
+        (func-line (string-append "call $npl_gc_restore_root_count_internal(w "
+                                  saved ")"))
+        0)
+    (func-line (string-append "call $npl_raise_record(l " err-obj ")"))
+    (func-line (string-append result " =l copy 2"))
+    (func-line (string-append "jmp " done))))
+
 (define (inline-pair-field fn offset args env)
   (check-arity args 1 1)
   (let ((op (emit-expr (car args) env)) (result (new-tmp))
@@ -50,7 +69,7 @@
       (func-line (string-append result " =l loadl " addr)))
     (func-line (string-append "jmp " done))
     (func-line fail)
-    (emit-failing-call result fn (cons op ()) done)
+    (emit-failing-call-status result (string-append fn "_status") (cons op ()) done)
     (func-line done)
     result))
 
@@ -96,7 +115,7 @@
                                 (element-address vector index)))
       (func-line (string-append "jmp " done))
       (func-line fail)
-      (emit-failing-call result "npl_vector_ref" ops done)
+      (emit-failing-call-status result "npl_vector_ref_status" ops done)
       (func-line done)
       result)))
 
@@ -112,7 +131,7 @@
       (func-line (string-append result " =l shl " length ", 2")))
     (func-line (string-append "jmp " done))
     (func-line fail)
-    (emit-failing-call result "npl_vector_length" (cons vector ()) done)
+    (emit-failing-call-status result "npl_vector_length_status" (cons vector ()) done)
     (func-line done)
     result))
 
@@ -210,7 +229,7 @@
                                 (element-address record index)))
       (func-line (string-append "jmp " done))
       (func-line fail)
-      (emit-failing-call result "npl_record_ref" ops done)
+      (emit-failing-call-status result "npl_record_ref_status" ops done)
       (func-line done)
       result)))
 

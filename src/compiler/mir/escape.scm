@@ -1,0 +1,369 @@
+; Compile-time escape analysis, stack allocation, and last-use release (MIR).
+;
+; Layered hybrid memory management for Scheme:
+;   1. Escape analysis classifies local `cons`, small fixed-size `vector`
+;      (<= 8 elements), and small fixed-size `npl_make_record` (<= 8 fields)
+;      bindings as either escaping (heap/GC) or non-escaping (stack-allocated).
+;   2. A binding is eligible for stack allocation only when:
+;        - It never escapes via return, join jump, closure capture, mutation
+;          (set!/set-car!/set-cdr!/vector-set!/npl_record_set), or general
+;          function/primitive calls.
+;        - It is only observed by non-escaping read-only primitives (car, cdr,
+;          pair?, null?, vector-ref, vector-length, vector?, npl_record_ref,
+;          npl_record_p, eq?, eqv?, equal?, boolean?, not) or `if` tests.
+;        - Its live range crosses no non-tail call (`mir-call-val`) and no
+;          continuation-mark frame (`mir-with-mark`), guaranteeing soundness
+;          across both direct-safe and CPS functions, first-class `call/cc`,
+;          and R7RS proper tail recursion (hoisted stack slots reuse O(1)
+;          space across tail loops).
+;   3. Gojo-style last-use release inserts `%stack-free` immediately after the
+;      final use along every control-flow path, clearing child NplVal slots to
+;      nil so dead heap references are released before subsequent allocations
+;      or GC safepoints.
+
+(define (mir-escape-var-atom? var atom)
+  (if (mir-tagged? atom 100)
+      (string=? var (cdr atom))
+      #f))
+
+(define (mir-escape-var-in-atoms? var atoms)
+  (if (null? atoms)
+      #f
+      (if (mir-escape-var-atom? var (car atoms))
+          #t
+          (mir-escape-var-in-atoms? var (cdr atoms)))))
+
+; Read-only observer primitives that neither retain nor mutate their arguments
+; and never invoke user code or capture continuations.
+(define (mir-escape-safe-observer? op)
+  (cond
+    ((string=? op "car") #t)
+    ((string=? op "cdr") #t)
+    ((string=? op "pair?") #t)
+    ((string=? op "null?") #t)
+    ((string=? op "vector-ref") #t)
+    ((string=? op "vector-length") #t)
+    ((string=? op "vector?") #t)
+    ((string=? op "npl_record_ref") #t)
+    ((string=? op "npl_record_p") #t)
+    ((string=? op "eq?") #t)
+    ((string=? op "eqv?") #t)
+    ((string=? op "equal?") #t)
+    ((string=? op "boolean?") #t)
+    ((string=? op "not") #t)
+    (else #f)))
+
+; Check whether `var` is referenced anywhere in `simple` (respecting shadowing).
+(define (mir-escape-used-in-simple? var s)
+  (cond
+    ((mir-atom? s) (mir-escape-var-atom? var s))
+    ((mir-tagged? s MIR-PRIM-TAG)
+     (mir-escape-var-in-atoms? var (mir-prim-args s)))
+    ((mir-tagged? s MIR-LAMBDA-TAG)
+     (if (mir-param-has? var (mir-lambda-params s))
+         #f
+         (mir-escape-used-in-term? var (mir-lambda-body s))))
+    ((mir-tagged? s MIR-SET-TAG)
+     (if (mir-escape-var-atom? var (mir-set-sym s))
+         #t
+         (mir-escape-var-atom? var (mir-set-val s))))
+    ((mir-tagged? s MIR-CALL-VAL-TAG)
+     (if (mir-escape-var-atom? var (mir-call-val-fn s))
+         #t
+         (mir-escape-var-in-atoms? var (mir-call-val-args s))))
+    (else #f)))
+
+(define (mir-escape-used-in-bindings? var bs)
+  (if (null? bs)
+      #f
+      (if (mir-escape-used-in-term? var (cdr (car bs)))
+          #t
+          (mir-escape-used-in-bindings? var (cdr bs)))))
+
+(define (mir-escape-bindings-shadow? var bs)
+  (if (null? bs)
+      #f
+      (if (string=? var (car (car bs)))
+          #t
+          (mir-escape-bindings-shadow? var (cdr bs)))))
+
+(define (mir-escape-used-in-term? var term)
+  (cond
+    ((mir-tagged? term MIR-RET-TAG)
+     (mir-escape-var-atom? var (mir-return-atom term)))
+    ((mir-tagged? term MIR-LET-TAG)
+     (if (mir-escape-used-in-simple? var (mir-let-rhs term))
+         #t
+         (if (string=? var (mir-let-var term))
+             #f
+             (mir-escape-used-in-term? var (mir-let-body term)))))
+    ((mir-tagged? term MIR-JOIN-TAG)
+     (if (if (string=? var (mir-join-param term))
+             #f
+             (mir-escape-used-in-term? var (mir-join-jbody term)))
+         #t
+         (mir-escape-used-in-term? var (mir-join-body term))))
+    ((mir-tagged? term MIR-JUMP-TAG)
+     (mir-escape-var-atom? var (mir-jump-arg term)))
+    ((mir-tagged? term MIR-IF-TAG)
+     (if (mir-escape-var-atom? var (mir-if-test term))
+         #t
+         (if (mir-escape-used-in-term? var (mir-if-then term))
+             #t
+             (mir-escape-used-in-term? var (mir-if-else term)))))
+    ((mir-tagged? term MIR-CALL-TAG)
+     (if (mir-escape-var-atom? var (mir-call-fn term))
+         #t
+         (mir-escape-var-in-atoms? var (mir-call-args term))))
+    ((mir-tagged? term MIR-LETREC-TAG)
+     (if (mir-escape-bindings-shadow? var (mir-letrec-bindings term))
+         #f
+         (if (mir-escape-used-in-bindings? var (mir-letrec-bindings term))
+             #t
+             (mir-escape-used-in-term? var (mir-letrec-body term)))))
+    ((mir-tagged? term MIR-MARK-TAG)
+     (if (mir-escape-var-atom? var (mir-mark-key term))
+         #t
+         (if (mir-escape-var-atom? var (mir-mark-val term))
+             #t
+             (mir-escape-used-in-term? var (mir-mark-body term)))))
+    ((mir-tagged? term MIR-SEQ-TAG)
+     (if (mir-escape-used-in-simple? var (mir-seq-simple term))
+         #t
+         (mir-escape-used-in-term? var (mir-seq-next term))))
+    (else #f)))
+
+; Does `simple` let `var` escape (or forbid stack allocation while `var` is live)?
+; Note: if `s` is a `mir-call-val`, `var` must NOT be live after it (checked by
+; the caller) and must NOT be passed into it.
+(define (mir-escape-simple-escapes? var s live-after)
+  (cond
+    ((mir-atom? s)
+     ; Aliasing `(let ((y var)) ...)` would require alias tracking; treat as escape.
+     (mir-escape-var-atom? var s))
+    ((mir-tagged? s MIR-PRIM-TAG)
+     (if (mir-escape-var-in-atoms? var (mir-prim-args s))
+         (not (mir-escape-safe-observer? (mir-prim-op s)))
+         #f))
+    ((mir-tagged? s MIR-LAMBDA-TAG)
+     ; Captured by a closure -> escapes.
+     (mir-escape-used-in-simple? var s))
+    ((mir-tagged? s MIR-SET-TAG)
+     ; Assigned to a cell/global or mutated -> escapes.
+     (mir-escape-used-in-simple? var s))
+    ((mir-tagged? s MIR-CALL-VAL-TAG)
+     ; Non-tail call: escapes if passed in OR if `var` stays live across the call
+     ; (CPS trampoline return pops the C stack frame; call may also capture k).
+     (if live-after
+         #t
+         (mir-escape-used-in-simple? var s)))
+    (else #t)))
+
+; Returns #t if `var` may escape or cross an unsafe boundary in `term`.
+(define (mir-escape-term-escapes? var term)
+  (cond
+    ((mir-tagged? term MIR-RET-TAG)
+     (mir-escape-var-atom? var (mir-return-atom term)))
+    ((mir-tagged? term MIR-LET-TAG)
+     (let ((lvar (mir-let-var term))
+           (rhs (mir-let-rhs term))
+           (body (mir-let-body term)))
+       (let ((shadowed (string=? var lvar)))
+         (let ((live-after
+                 (if shadowed #f (mir-escape-used-in-term? var body))))
+           (if (if (not live-after) (mir-escape-var-atom? var rhs) #f)
+               ; Single-use ANF alias `(let ((lvar var)) body)`: transfer ownership to lvar.
+               (if (mir-escape-used-in-term? lvar body)
+                   (mir-escape-term-escapes? lvar body)
+                   #f)
+               (if (mir-escape-simple-escapes? var rhs live-after)
+                   #t
+                   (if live-after
+                       (mir-escape-term-escapes? var body)
+                       #f)))))))
+    ((mir-tagged? term MIR-JOIN-TAG)
+     ; Conservative: if `var` is referenced in `jbody`, treat as escaping so
+     ; last-use free placement across join targets stays simple and sound.
+     (let ((used-in-jbody
+             (if (string=? var (mir-join-param term))
+                 #f
+                 (mir-escape-used-in-term? var (mir-join-jbody term)))))
+       (if used-in-jbody
+           #t
+           (mir-escape-term-escapes? var (mir-join-body term)))))
+    ((mir-tagged? term MIR-JUMP-TAG)
+     (mir-escape-var-atom? var (mir-jump-arg term)))
+    ((mir-tagged? term MIR-IF-TAG)
+     (if (mir-escape-term-escapes? var (mir-if-then term))
+         #t
+         (mir-escape-term-escapes? var (mir-if-else term))))
+    ((mir-tagged? term MIR-CALL-TAG)
+     (if (mir-escape-var-atom? var (mir-call-fn term))
+         #t
+         (mir-escape-var-in-atoms? var (mir-call-args term))))
+    ((mir-tagged? term MIR-LETREC-TAG)
+     (if (mir-escape-bindings-shadow? var (mir-letrec-bindings term))
+         #f
+         (if (mir-escape-used-in-bindings? var (mir-letrec-bindings term))
+             #t
+             (if (mir-escape-used-in-term? var (mir-letrec-body term))
+                 #t
+                 #f))))
+    ((mir-tagged? term MIR-MARK-TAG)
+     ; Crossing a continuation-mark frame is treated conservatively as escaping.
+     (mir-escape-used-in-term? var term))
+    ((mir-tagged? term MIR-SEQ-TAG)
+     (let ((live-after (mir-escape-used-in-term? var (mir-seq-next term))))
+       (if (mir-escape-simple-escapes? var (mir-seq-simple term) live-after)
+           #t
+           (if live-after
+               (mir-escape-term-escapes? var (mir-seq-next term))
+               #f))))
+    (else #t)))
+
+; ---- Last-use `%stack-free` insertion ----
+
+(define (mir-make-stack-free var kind count)
+  (mir-prim "%stack-free"
+    (cons (cons 100 var) (cons kind (cons count ())))))
+
+; Insert `(mir-seq (%stack-free var kind count) ...)` immediately after the
+; final use of `var` along every control-flow path in `term`.
+; Precondition: `var` does not escape in `term`.
+(define (mir-insert-last-use-free var kind count term)
+  (if (not (mir-escape-used-in-term? var term))
+      (mir-seq (mir-make-stack-free var kind count) term)
+      (cond
+        ((mir-tagged? term MIR-LET-TAG)
+         (let ((lvar (mir-let-var term))
+               (rhs (mir-let-rhs term))
+               (body (mir-let-body term)))
+           (let ((live-after
+                   (if (string=? var lvar)
+                       #f
+                       (mir-escape-used-in-term? var body))))
+             (if (if (not live-after) (mir-escape-var-atom? var rhs) #f)
+                 (mir-let lvar rhs
+                   (mir-insert-last-use-free lvar kind count body))
+                 (if live-after
+                     (mir-let lvar rhs
+                       (mir-insert-last-use-free var kind count body))
+                     (mir-let lvar rhs
+                       (mir-seq (mir-make-stack-free var kind count) body)))))))
+        ((mir-tagged? term MIR-SEQ-TAG)
+         (let ((s (mir-seq-simple term))
+               (next (mir-seq-next term)))
+           (if (mir-escape-used-in-term? var next)
+               (mir-seq s (mir-insert-last-use-free var kind count next))
+               (mir-seq s
+                 (mir-seq (mir-make-stack-free var kind count) next)))))
+        ((mir-tagged? term MIR-IF-TAG)
+         (mir-if (mir-if-test term)
+           (mir-insert-last-use-free var kind count (mir-if-then term))
+           (mir-insert-last-use-free var kind count (mir-if-else term))))
+        ((mir-tagged? term MIR-JOIN-TAG)
+         (mir-let-join (mir-join-id term) (mir-join-param term)
+           (mir-join-jbody term)
+           (mir-insert-last-use-free var kind count (mir-join-body term))))
+        (else term))))
+
+; ---- Allocation candidate recognition ----
+; Returns `(new-op kind count)` or #f.
+;   kind = 0: NplPair (count = 2)
+;   kind = 1: NplVector / BOX_RECORD (count = number of elements/fields)
+(define (mir-stack-alloc-candidate rhs)
+  (if (mir-tagged? rhs MIR-PRIM-TAG)
+      (let ((op (mir-prim-op rhs))
+            (args (mir-prim-args rhs)))
+        (let ((n (count-up args 0)))
+          (cond
+            ((if (string=? op "cons") (= n 2) #f)
+             (cons "%stack-cons" (cons 0 (cons 2 ()))))
+            ((if (string=? op "vector") (<= n 8) #f)
+             (cons "%stack-vector" (cons 1 (cons n ()))))
+            ((if (string=? op "npl_make_record")
+                 (if (>= n 1) (<= n 8) #f)
+                 #f)
+             (cons "%stack-record" (cons 1 (cons n ()))))
+            (else #f))))
+      #f))
+
+; ---- Recursive MIR rewrite ----
+
+(define (mir-escape-simple s)
+  (if (mir-tagged? s MIR-LAMBDA-TAG)
+      (mir-lambda (mir-lambda-params s)
+        (mir-escape-term (mir-lambda-body s)))
+      s))
+
+(define (mir-escape-bindings bs)
+  (if (null? bs)
+      ()
+      (cons (cons (car (car bs)) (mir-escape-term (cdr (car bs))))
+            (mir-escape-bindings (cdr bs)))))
+
+(define (mir-escape-term term)
+  (cond
+    ((mir-tagged? term MIR-LET-TAG)
+     (let ((var (mir-let-var term))
+           (rhs (mir-escape-simple (mir-let-rhs term)))
+           (body (mir-escape-term (mir-let-body term))))
+       (let ((cand (mir-stack-alloc-candidate rhs)))
+         (if (if cand
+                 (if (mir-escape-used-in-term? var body)
+                     (not (mir-escape-term-escapes? var body))
+                     #f)
+                 #f)
+             (let ((new-op (car cand))
+                   (kind (car (cdr cand)))
+                   (cnt (car (cdr (cdr cand)))))
+               (mir-let var
+                 (mir-prim new-op (mir-prim-args rhs))
+                 (mir-insert-last-use-free var kind cnt body)))
+             (mir-let var rhs body)))))
+    ((mir-tagged? term MIR-JOIN-TAG)
+     (mir-let-join (mir-join-id term) (mir-join-param term)
+       (mir-escape-term (mir-join-jbody term))
+       (mir-escape-term (mir-join-body term))))
+    ((mir-tagged? term MIR-IF-TAG)
+     (mir-if (mir-if-test term)
+       (mir-escape-term (mir-if-then term))
+       (mir-escape-term (mir-if-else term))))
+    ((mir-tagged? term MIR-LETREC-TAG)
+     (mir-letrec (mir-letrec-kind term)
+       (mir-escape-bindings (mir-letrec-bindings term))
+       (mir-escape-term (mir-letrec-body term))))
+    ((mir-tagged? term MIR-MARK-TAG)
+     (mir-with-mark (mir-mark-key term) (mir-mark-val term)
+       (mir-escape-term (mir-mark-body term))))
+    ((mir-tagged? term MIR-SEQ-TAG)
+     (mir-seq (mir-escape-simple (mir-seq-simple term))
+       (mir-escape-term (mir-seq-next term))))
+    (else term)))
+
+(define (mir-escape-fns fns)
+  (if (null? fns)
+      ()
+      (let ((fn (car fns)))
+        (let ((body (mir-escape-term (mir-fn-body fn))))
+          (cons (make-mir-fn (mir-fn-name fn) (mir-fn-params fn)
+                             (mir-fn-vis fn) (mir-fn-effects fn) body)
+                (mir-escape-fns (cdr fns)))))))
+
+(define (mir-escape-inits inits)
+  (if (null? inits)
+      ()
+      (let ((item (car inits)))
+        (cons (if (mir-tagged? item MIR-INIT-GLOBAL-TAG)
+                  (make-mir-init-global (car (cdr item))
+                    (mir-escape-term (car (cdr (cdr item)))))
+                  (make-mir-init-expr (mir-escape-term (car (cdr item)))))
+              (mir-escape-inits (cdr inits))))))
+
+(define (mir-escape-module mod)
+  (make-mir-module
+    (mir-module-id mod)
+    (mir-module-kind mod)
+    (mir-module-globals mod)
+    (mir-escape-fns (mir-module-functions mod))
+    (mir-escape-inits (mir-module-inits mod))))

@@ -271,3 +271,81 @@
   (check-arity args 2 2)
   (let ((ops (eval-args-fixed args env 2 ())))
     (emit-inline-set-pair (car ops) (car (cdr ops)) 8 "npl_set_cdr")))
+
+
+; ---- Non-escaping stack allocation & Gojo-style last-use release ----
+;
+; Stack-allocated NplPair (alloc16 16, TAG_PAIR = 1) and NplVector/BOX_RECORD
+; (alloc8 16+8*N, TAG_BOXED = 5) live in hoisted frame slots (O(1) stack space
+; across tail loops). GC's npl_bibop_find_page / npl_heap_find_managed_meta
+; return NULL for stack addresses, while conservative stack scanning traces
+; live child NplVal slots until %stack-free zeroes them to nil (2).
+
+(define (inline-stack-cons args env)
+  (check-arity args 2 2)
+  (let ((ops (eval-args-fixed args env 2 ())))
+    (let ((slot (new-tmp)) (cdr-ptr (new-tmp)) (result (new-tmp)))
+      (emit-alloc16 slot "16")
+      (func-line (string-append "storel " (car ops) ", " slot))
+      (func-line (string-append cdr-ptr " =l add " slot ", 8"))
+      (func-line (string-append "storel " (car (cdr ops)) ", " cdr-ptr))
+      (func-line (string-append result " =l or " slot ", 1"))
+      result)))
+
+(define (emit-stack-store-elems slot ops index)
+  (if (null? ops)
+      0
+      (let ((elem-ptr (new-tmp)))
+        (func-line (string-append elem-ptr " =l add " slot ", "
+                                  (number->string (+ 16 (* index 8)))))
+        (func-line (string-append "storel " (car ops) ", " elem-ptr))
+        (emit-stack-store-elems slot (cdr ops) (+ index 1)))))
+
+(define (emit-stack-boxed-seq tag args env)
+  (let ((n (count-up args 0)))
+    (let ((ops (eval-args-fixed args env n ()))
+          (slot (new-tmp)) (flags-ptr (new-tmp))
+          (len-ptr (new-tmp)) (cap-ptr (new-tmp)) (result (new-tmp)))
+      (emit-alloc8 slot (number->string (+ 16 (* n 8))))
+      (func-line (string-append "storew " (number->string tag) ", " slot))
+      (func-line (string-append flags-ptr " =l add " slot ", 4"))
+      (func-line (string-append "storew 0, " flags-ptr))
+      (func-line (string-append len-ptr " =l add " slot ", 8"))
+      (func-line (string-append "storew " (number->string n) ", " len-ptr))
+      (func-line (string-append cap-ptr " =l add " slot ", 12"))
+      (func-line (string-append "storew " (number->string n) ", " cap-ptr))
+      (emit-stack-store-elems slot ops 0)
+      (func-line (string-append result " =l or " slot ", 5"))
+      result)))
+
+(define (inline-stack-vector args env)
+  (emit-stack-boxed-seq 2 args env))
+
+(define (inline-stack-record args env)
+  (emit-stack-boxed-seq 22 args env))
+
+(define (emit-stack-zero-slots base offset count)
+  (if (<= count 0)
+      0
+      (let ((ptr (new-tmp)))
+        (func-line (string-append ptr " =l add " base ", " (number->string offset)))
+        (func-line (string-append "storel 2, " ptr))
+        (emit-stack-zero-slots base (+ offset 8) (- count 1)))))
+
+(define (inline-stack-free args env)
+  (check-arity args 3 3)
+  (let ((val-op (emit-expr (car args) env))
+        (kind (car (cdr args)))
+        (cnt (car (cdr (cdr args)))))
+    (if (if (number? kind) (number? cnt) #f)
+        (if (= kind 0)
+            (let ((ptr (new-tmp)) (p8 (new-tmp)))
+              (func-line (string-append ptr " =l sub " val-op ", 1"))
+              (func-line (string-append "storel 2, " ptr))
+              (func-line (string-append p8 " =l add " ptr ", 8"))
+              (func-line (string-append "storel 2, " p8)))
+            (let ((ptr (new-tmp)))
+              (func-line (string-append ptr " =l sub " val-op ", 5"))
+              (emit-stack-zero-slots ptr 16 cnt)))
+        0)
+    "18"))
