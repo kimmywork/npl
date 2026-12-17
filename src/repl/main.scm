@@ -55,7 +55,60 @@ Options:
       (lambda () (eval-in-environment expression environment))
       (lambda values (repl-print-values values)))))
 
-(define (repl-loop environment prompt?)
+(define (repl-report-read-error message)
+  (display "read error: " (current-error-port))
+  (display message (current-error-port))
+  (newline (current-error-port)))
+
+; Evaluate every datum read from PORT until EOF, (exit), or a read error.
+; Returns #t when the user evaluated (exit), #f to continue the REPL loop.
+(define (repl-eval-port port environment)
+  (let loop ()
+    (let ((result (read-result port)))
+      (if (not (vector-ref result 0))
+          (begin
+            (repl-report-read-error (vector-ref result 1))
+            #f)
+          (let ((expression (vector-ref result 1)))
+            (cond
+              ((eof-object? expression) #f)
+              ((repl-exit-form? expression) #t)
+              (else
+               (repl-evaluate expression environment)
+               (loop))))))))
+
+; Interactive TTY REPL powered by (npl readline) and (npl repl):
+; line editing, multiline S-expression continuation, Tab completion over
+; live environment bindings, and history persistence.
+(define (repl-readline-loop environment)
+  (let ((history-path (repl-default-history-path)))
+    (when history-path
+      (guard (condition (#t #f))
+        (readline-load-history! history-path)))
+    (readline-set-completer!
+      (repl-make-completer (lambda () (eval-environment-names environment))))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda ()
+        (let loop ()
+          (let ((entry (repl-read-entry readline "> " "... ")))
+            (cond
+              ((eof-object? entry) 0)
+              ((repl-blank-or-comment? entry) (loop))
+              (else
+               (readline-add-history! entry)
+               (if (repl-eval-port (open-input-string entry) environment)
+                   0
+                   (loop)))))))
+      (lambda ()
+        (readline-set-completer! #f)
+        (when history-path
+          (guard (condition (#t #f))
+            (readline-save-history! history-path)))))))
+
+; Non-TTY / --no-prompt stream loop: reads directly from current-input-port so
+; reader directives (e.g. #!fold-case) persist across lines in piped input.
+(define (repl-stream-loop environment prompt?)
   (if prompt?
       (begin
         (display "> ")
@@ -63,10 +116,8 @@ Options:
   (let ((result (read-result)))
     (if (not (vector-ref result 0))
         (begin
-          (display "read error: " (current-error-port))
-          (display (vector-ref result 1) (current-error-port))
-          (newline (current-error-port))
-          (repl-loop environment prompt?))
+          (repl-report-read-error (vector-ref result 1))
+          (repl-stream-loop environment prompt?))
         (let ((expression (vector-ref result 1)))
           (if (eof-object? expression)
               0
@@ -74,7 +125,12 @@ Options:
                   0
                   (begin
                     (repl-evaluate expression environment)
-                    (repl-loop environment prompt?))))))))
+                    (repl-stream-loop environment prompt?))))))))
+
+(define (repl-loop environment prompt?)
+  (if (and prompt? (readline-tty?))
+      (repl-readline-loop environment)
+      (repl-stream-loop environment prompt?)))
 
 ; ---------------- program runner ----------------
 

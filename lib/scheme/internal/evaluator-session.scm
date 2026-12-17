@@ -17,14 +17,8 @@
     (scheme lazy) (scheme process-context) (scheme read) (scheme time)
     (scheme write)))
 
-(define (eval-native-library key libraries)
-  (cond
-    ((null? libraries) #f)
-    ((string=? key (car (car libraries))) (car libraries))
-    (else (eval-native-library key (cdr libraries)))))
-
 (define (eval-native-definitions key)
-  (cdr (cdr (eval-native-library key EVAL-NATIVE-LIBRARIES))))
+  (cdr (cdr (assoc key EVAL-NATIVE-LIBRARIES string=?))))
 
 (define (eval-native-names-match? definitions natives)
   (cond
@@ -43,7 +37,7 @@
 ; loaded from source is bound natively when npli was compiled from the same
 ; source, so its definitions and checksum agree.
 (define (eval-native-match? key checksum definitions)
-  (let ((library (eval-native-library key EVAL-NATIVE-LIBRARIES)))
+  (let ((library (assoc key EVAL-NATIVE-LIBRARIES string=?)))
     (if library
         (eval-native-library-match? library checksum definitions)
         #f)))
@@ -120,16 +114,10 @@
       index
       (eval-operator-opcode name (cdr names) (+ index 1))))
 
-(define (eval-native-value suffix definitions)
-  (cond
-    ((null? definitions) #f)
-    ((string=? suffix (car (car definitions))) (cdr (car definitions)))
-    (else (eval-native-value suffix (cdr definitions)))))
-
 (define (eval-fast-operators aliases definitions)
   (if (null? aliases)
       '()
-      (let ((value (eval-native-value (car (car aliases)) definitions)))
+      (let ((value (string-assoc-value (car (car aliases)) definitions)))
         (if value
             (cons (cons value (eval-operator-opcode
                                 (cdr (car aliases)) EVAL-FAST-OPERATOR-NAMES 0))
@@ -358,3 +346,28 @@
         (display (error-object-message condition) port)
         (eval-irritants-text (error-object-irritants condition) port))
       "uncaught exception"))
+
+; All visible binding names (globals, imported values, and macros) in
+; ENVIRONMENT, as strings, for interactive REPL completion.
+(define (eval-environment-names environment)
+  (let ((names '())
+        (table (eval-environment-table environment))
+        (session (eval-environment-frontend-session environment)))
+    (let ((add! (lambda (name)
+                  (when (and (string? name)
+                             (> (string-length name) 0)
+                             (not (char=? (string-ref name 0) #\%))
+                             (not (member name names string=?)))
+                    (set! names (cons name names))))))
+      (let loop ((i 0))
+        (when (< i (vector-length table))
+          (for-each (lambda (cell)
+                      (when (not (eq? (car cell) EVAL-UNBOUND))
+                        (add! (cdr cell))))
+                    (vector-ref table i))
+          (loop (+ i 1))))
+      (for-each (lambda (entry) (add! (car entry)))
+                (frontend-session-value-environment session))
+      (for-each (lambda (entry) (add! (car entry)))
+                (frontend-session-macro-environment session))
+      names)))

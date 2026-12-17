@@ -4,6 +4,8 @@
         (scheme process-context)
         (scheme file)
         (npl process)
+        (npl readline)
+        (npl repl)
         (only (npl util) path-directory)
         (scheme repl)
         (scheme internal evaluator)

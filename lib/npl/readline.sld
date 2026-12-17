@@ -115,9 +115,22 @@
                   (skip-w (- j 1))
                   j)))))
 
+    (define (rl-completion-delimiter? ch)
+      (or (char=? ch #\space)
+          (char=? ch #\tab)
+          (char=? ch #\()
+          (char=? ch #\))
+          (char=? ch #\[)
+          (char=? ch #\])
+          (char=? ch #\')
+          (char=? ch #\`)
+          (char=? ch #\,)
+          (char=? ch #\")))
+
     (define (rl-completion-word-start buf pos)
       (let loop ((i pos))
-        (if (and (> i 0) (not (char=? (string-ref buf (- i 1)) #\space)))
+        (if (and (> i 0)
+                 (not (rl-completion-delimiter? (string-ref buf (- i 1)))))
             (loop (- i 1))
             i)))
 
