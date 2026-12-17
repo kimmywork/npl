@@ -54,6 +54,55 @@
                r))))
     (f p)))
 
+
+; Test 7: Non-escaping cons & vector inside a tight 50k tail loop -> stack-allocated
+(define (stack-alloc-loop n acc)
+  (if (= n 0)
+      acc
+      (let ((p (cons n (+ n 1)))
+            (v (vector n (+ n 2) 3)))
+        (stack-alloc-loop (- n 1)
+                          (+ acc (- (+ (car p) (cdr p))
+                                    (+ (vector-ref v 0) (vector-ref v 1)))
+                             (vector-ref v 2))))))
+
+; Test 8: Primitive error propagation inside a direct entry with exact GC roots
+(define (direct-bad-car x)
+  (trigger-minor-gc)
+  (car x))
+
+(define (call-direct-bad-car-caught x)
+  (guard (exn (else (if (error-object? exn) 'error-ok 'bad)))
+    (direct-bad-car x)))
+
+; Test 9: Local escape continuation direct jump + full dynamic-wind call/cc
+(define (escape-k-direct x)
+  (call/cc (lambda (k)
+             (if (< x 0)
+                 (k (* x -10))
+                 (+ x 1)))))
+
+(define (escape-k-dynamic-wind x)
+  (let ((log 0))
+    (let ((res (call/cc
+                 (lambda (k)
+                   (dynamic-wind
+                     (lambda () (set! log (+ log 1)))
+                     (lambda () (if (< x 0) (k (* x -5)) (+ x 2)))
+                     (lambda () (set! log (+ log 10))))))))
+      (+ res log))))
+
+; Test 10: >4 params (6 params) + nested direct-safe lambda with captures across minor GC
+(define (direct-hold6 a b c d e f)
+  (trigger-minor-gc)
+  (cons (cons a b) (cons (cons c d) (cons e f))))
+
+(define (direct-nested-lambda-gc cap p)
+  (let ((f (lambda (x)
+             (trigger-minor-gc)
+             (cons cap x))))
+    (f p)))
+
 (if (null? (command-line))
     (list (direct-hold-pair (cons (cons 1 2) 0))
           (direct-loop-pair (cons (cons 3 4) 0) 1)
@@ -61,5 +110,12 @@
           (direct-swap4-step (cons 1 0) (cons 2 0) (cons 3 0) (cons 4 0))
           (direct-swap4-loop (cons (cons 1 2) 1) (cons (cons 3 4) 0)
                              (cons (cons 5 6) 0) (cons (cons 7 8) 0))
-          (direct-call-nested-cps (cons (cons 9 10) 0)))
+          (direct-call-nested-cps (cons (cons 9 10) 0))
+          (stack-alloc-loop 10 0)
+          (call-direct-bad-car-caught 42)
+          (escape-k-direct -3)
+          (escape-k-dynamic-wind -2)
+          (direct-hold6 (cons 1 2) (cons 3 4) (cons 5 6)
+                        (cons 7 8) (cons 9 10) (cons 11 12))
+          (direct-nested-lambda-gc (cons 1 2) (cons 3 4)))
     #t)

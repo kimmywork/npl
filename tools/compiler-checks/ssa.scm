@@ -109,7 +109,7 @@
                 (match-check (function-body ssa (string-append "_npl_dfn_" (car entry)))
                              (cadr entry) (list-ref entry 2) #t))
               '(("sum_2dlist" "-E" "=l add %t[0-9]+, -1$") ("sum_2dlist" "-E" "=l add %t[0-9]+, 7$")
-                ("sum_2dlist" "-F" "call $npl_car(l ") ("sum_2dvec" "-E" "=l add %t[0-9]+, 11$")
+                ("sum_2dlist" "-F" "call $npl_car_status(l ") ("sum_2dvec" "-E" "=l add %t[0-9]+, 11$")
                 ("sum_2dvec" "-F" "cultl") ("fill_21" "-F" "call $npl_gc_write_barrier_value(l ")
                 ("point_2dx" "-E" "=w ceqw %t[0-9]+, 22$") ("point_2dx" "-F" "loadl $gv_point")
                 ("set_2dpoint_2dx_21" "-F" "call $npl_gc_write_barrier_value(l ")))
