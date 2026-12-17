@@ -4,7 +4,7 @@
         (only (npl sort) list-sort)
         (only (npl string) string-contains string-join string-prefix? string-suffix? string-trim-both))
 
-(include "../../src/compiler/common/version.scm" "io.scm" "manifest.scm" "resolve.scm" "native.scm" "cache.scm" "commands.scm")
+(include "../../lib/npl/compiler/version.scm" "io.scm" "manifest.scm" "resolve.scm" "native.scm" "cache.scm" "commands.scm")
 
 (define (report condition)
   (let ((port (current-error-port)))
