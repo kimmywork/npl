@@ -1,5 +1,6 @@
 (import (npl internal primitive)
-        (npl compiler support))
+        (npl compiler support)
+        (npl compiler mir-effects))
 
 (include
   "common/base.scm"
@@ -45,8 +46,6 @@
   "frontend/control-capture.scm"
   "frontend/control-program.scm"
   "frontend/arity-specialize.scm"
-  "mir/ir.scm"
-  "mir/effects.scm"
   "mir/lower.scm"
   "mir/verify.scm"
   "mir/cp0.scm"

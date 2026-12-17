@@ -54,7 +54,7 @@
 (define MIR-EFF-MARKS 32)
 
 (define (mir-tagged? node tag)
-  (if (pair-shape? node)
+  (if (pair? node)
       (if (number? (car node)) (= (car node) tag) #f)
       #f))
 
@@ -64,7 +64,7 @@
   (cond
     ((number? node) #t)
     ((null? node) #t)
-    ((pair-shape? node)
+    ((pair? node)
      (if (number? (car node))
          (let ((t (car node)))
            (cond

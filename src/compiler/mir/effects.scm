@@ -4,18 +4,9 @@
 ; and MIR terms so cp0 and downstream passes can safely eliminate dead code
 ; and track side effects.
 
-(define (mir-eff-bit? mask bit)
-  (= (npl_number_remainder (npl_number_quotient mask bit) 2) 1))
-
-(define (mir-eff-or a b)
-  (if (= a b)
-      a
-      (+ (if (if (mir-eff-bit? a 1) #t (mir-eff-bit? b 1)) 1 0)
-         (+ (if (if (mir-eff-bit? a 2) #t (mir-eff-bit? b 2)) 2 0)
-            (+ (if (if (mir-eff-bit? a 4) #t (mir-eff-bit? b 4)) 4 0)
-               (+ (if (if (mir-eff-bit? a 8) #t (mir-eff-bit? b 8)) 8 0)
-                  (+ (if (if (mir-eff-bit? a 16) #t (mir-eff-bit? b 16)) 16 0)
-                     (if (if (mir-eff-bit? a 32) #t (mir-eff-bit? b 32)) 32 0))))))))
+; mir-eff-or and mir-eff-bit? are imported directly (renamed) from
+; (npl compiler support). `bit` passed to mir-eff-bit? must be a non-zero
+; non-negative bitmask (bit = 0 / MIR-EFF-PURE always returns #f).
 
 (define MIR-EFF-ALL 63)
 (define MIR-EFF-READ-RAISES 10)
