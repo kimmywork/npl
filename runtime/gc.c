@@ -35,7 +35,7 @@ __attribute__((noinline, no_sanitize("address", "thread")))
 #elif defined(__GNUC__)
 __attribute__((noinline, no_sanitize_address))
 #endif
-static void mark_words(uintptr_t begin, uintptr_t end)
+static void mark_words_impl(uintptr_t begin, uintptr_t end, int check_exact_roots)
 {
     if (begin > end) {
         uintptr_t tmp = begin;
@@ -47,15 +47,31 @@ static void mark_words(uintptr_t begin, uintptr_t end)
          address += sizeof(uintptr_t)) {
         uintptr_t candidate;
         memcpy(&candidate, (const void *)address, sizeof(candidate));
+        if (check_exact_roots &&
+            npl_is_pair((NplVal)candidate) &&
+            npl_gc_is_exact_root_slot_internal(address)) {
+            continue;
+        }
         npl_gc_mark_candidate_internal((NplVal)candidate);
     }
+}
+
+static void mark_words(uintptr_t begin, uintptr_t end)
+{
+    mark_words_impl(begin, end, 1);
 }
 
 /* The T1.3 coordinator uses this to scan a parked mutator's C stack and
  * register snapshot with the collector's own conservative word scan. */
 void npl_gc_mark_words_internal(uintptr_t begin, uintptr_t end)
 {
-    mark_words(begin, end);
+    mark_words_impl(begin, end, 1);
+}
+
+/* Scan heap-copied captured stacks without checking C-stack exact root slots. */
+void npl_gc_mark_heap_words_internal(uintptr_t begin, uintptr_t end)
+{
+    mark_words_impl(begin, end, 0);
 }
 
 typedef void (*NplSlotVisitor)(NplVal *slot);
@@ -475,6 +491,7 @@ static void collect(int minor)
         if (missed != 0) verify_failed(missed, "missed write barriers");
     }
     npl_gc_begin_internal(minor);
+    npl_gc_prepare_exact_root_slots_internal();
     npl_gc_mark_roots_internal();
     /* Every other mutator is parked with a published stack pointer and
  * callee-saved register snapshot; scan those before draining. */

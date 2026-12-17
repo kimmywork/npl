@@ -109,11 +109,11 @@ static void mark_children(NplHeader *object)
     if (object->tag != BOX_CAPTURED_STACK) return;
     NplCapturedStack *cap = (NplCapturedStack *)object;
     uintptr_t registers = (uintptr_t)&cap->regs;
-    npl_gc_mark_words_internal(registers, registers + sizeof(cap->regs));
+    npl_gc_mark_heap_words_internal(registers, registers + sizeof(cap->regs));
     if (!npl_is_nil(cap->stack_bv)) {
         NplBytevector *stack = (NplBytevector *)npl_header(cap->stack_bv);
         uintptr_t begin = (uintptr_t)stack->data;
-        npl_gc_mark_words_internal(begin, begin + cap->used_bytes);
+        npl_gc_mark_heap_words_internal(begin, begin + cap->used_bytes);
     }
 }
 

@@ -40,6 +40,7 @@ void npl_gc_block_end(void);
 int npl_try_collect_lock(void);
 void npl_collect_unlock(void);
 void npl_gc_mark_words_internal(uintptr_t begin, uintptr_t end);
+void npl_gc_mark_heap_words_internal(uintptr_t begin, uintptr_t end);
 /* Subsystem and per-port locks (runtime/shared-lock.c, P1a/P1b).
  * Ports use striped per-port locks; symbol interning and FFI/directory
  * lifetimes each use their own domain lock. Every acquisition pushes onto

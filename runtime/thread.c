@@ -433,3 +433,63 @@ void npl_gc_unroot(NplVal *root)
         }
     }
 }
+
+/* Pre-sorted snapshot of registered exact root slot addresses built once per
+ * STW collection so mark_words can skip exact stack slots in O(log R) without
+ * taking g_registry_lock per scanned word. */
+static uintptr_t *g_exact_root_slots = NULL;
+static size_t g_exact_root_slot_count = 0;
+static size_t g_exact_root_slot_capacity = 0;
+
+static void collect_thread_root_slots(NplThreadContext *context, void *data)
+{
+    (void)data;
+    if (!context->attached || context->root_count <= 0) return;
+    size_t needed = g_exact_root_slot_count + (size_t)context->root_count;
+    if (needed > g_exact_root_slot_capacity) {
+        size_t cap = g_exact_root_slot_capacity ? g_exact_root_slot_capacity * 2 : 256;
+        while (cap < needed) cap *= 2;
+        uintptr_t *grown = (uintptr_t *)realloc(g_exact_root_slots, cap * sizeof(uintptr_t));
+        if (!grown) npl_runtime_oom_internal();
+        g_exact_root_slots = grown;
+        g_exact_root_slot_capacity = cap;
+    }
+    for (int i = 0; i < context->root_count; i++) {
+        g_exact_root_slots[g_exact_root_slot_count++] = (uintptr_t)context->roots[i];
+    }
+}
+
+static int compare_uintptr(const void *a, const void *b)
+{
+    uintptr_t ua = *(const uintptr_t *)a;
+    uintptr_t ub = *(const uintptr_t *)b;
+    return (ua > ub) - (ua < ub);
+}
+
+void npl_gc_prepare_exact_root_slots_internal(void)
+{
+    g_exact_root_slot_count = 0;
+    npl_thread_foreach(collect_thread_root_slots, NULL);
+    if (g_exact_root_slot_count > 1) {
+        qsort(g_exact_root_slots, g_exact_root_slot_count,
+              sizeof(uintptr_t), compare_uintptr);
+    }
+}
+
+int npl_gc_is_exact_root_slot_internal(uintptr_t address)
+{
+    size_t n = g_exact_root_slot_count;
+    if (n == 0) return 0;
+    if (address < g_exact_root_slots[0] || address > g_exact_root_slots[n - 1])
+        return 0;
+    size_t lo = 0;
+    size_t hi = n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        uintptr_t v = g_exact_root_slots[mid];
+        if (v == address) return 1;
+        if (v < address) lo = mid + 1;
+        else hi = mid;
+    }
+    return 0;
+}
