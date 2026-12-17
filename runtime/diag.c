@@ -323,7 +323,8 @@ static void profile_report(void)
 #ifdef _WIN32
 static void diag_profile_report(void) { }
 #else
-static void diag_profile_report(void) { profile_report(); }\n#endif
+static void diag_profile_report(void) { profile_report(); }
+#endif
 
 static void diag_atexit(void)
 {

@@ -84,7 +84,8 @@ static void refresh_stop_flag(void)
 static pthread_mutex_t g_heap_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_collect_lock = PTHREAD_MUTEX_INITIALIZER;
 
-void npl_heap_lock(void) { pthread_mutex_lock(&g_heap_lock); }\nvoid npl_heap_unlock(void) { pthread_mutex_unlock(&g_heap_lock); }
+void npl_heap_lock(void) { pthread_mutex_lock(&g_heap_lock); }
+void npl_heap_unlock(void) { pthread_mutex_unlock(&g_heap_lock); }
 
 /* A second collector must not block on the collect mutex while the first is
  * waiting for mutators to park: a blocked (unparked) collector would deadlock

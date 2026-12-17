@@ -61,7 +61,8 @@ if(WIN32)
     ${CMAKE_BINARY_DIR}/libexec/npl/qbe${CMAKE_EXECUTABLE_SUFFIX}
     ${CMAKE_BINARY_DIR}/lib/npl/libnpl_runtime.a
     ${NPL_RUNTIME_SHARED}
-    ${NPL_RUNTIME_IMPLIB}\n    ${NPL_RUNTIME_SLOTS}
+    ${NPL_RUNTIME_IMPLIB}
+    ${NPL_RUNTIME_SLOTS}
     ${CMAKE_BINARY_DIR}/bin/libnpl_runtime.dll
     ${CMAKE_BINARY_DIR}/include/npl/npl.h
     ${CMAKE_BINARY_DIR}/include/npl/npl-flags.h
@@ -125,7 +126,8 @@ if(WIN32)
     COMMAND ${NPLC_BIN} --native=shared -c ${NPLI_WRAPPER}
             -o ${CMAKE_BINARY_DIR}/repl-win.o
     COMMAND ${CMAKE_C_COMPILER} -o ${NPLI_BIN} ${CMAKE_BINARY_DIR}/repl-win.o
-            ${NPL_RUNTIME_SLOTS}\n            ${NPL_RUNTIME_IMPLIB}
+            ${NPL_RUNTIME_SLOTS}
+            ${NPL_RUNTIME_IMPLIB}
             -Wl,-u,npl_time_now_prim
             ${CMAKE_BINARY_DIR}/lib/npl/native/libnpl_time.dll.a
             -Wl,-u,npl_net_tcp_listen
@@ -252,7 +254,8 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -E create_symlink
           ${CMAKE_BINARY_DIR}/runtime/libnpl_runtime${CMAKE_SHARED_LIBRARY_SUFFIX}
           ${NPL_RUNTIME_SHARED}
-  COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/lib\n          ${CMAKE_BINARY_DIR}/share/npl/lib
+  COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/lib
+          ${CMAKE_BINARY_DIR}/share/npl/lib
   COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/src
           ${CMAKE_BINARY_DIR}/share/npl/src
   COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/runtime/npl.h
