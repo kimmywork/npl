@@ -1,4 +1,6 @@
 ; Shared compiler state, list helpers, and QBE name sanitization.
+; Uses (scheme base) procedures (reverse, member, assoc, equal?,
+; number->radix-string) imported by (scheme internal frontend).
 
 (define (cell v) (cons v ()))
 (define (cell-get c) (car c))
@@ -25,36 +27,29 @@
 (define (and2 a b) (if a b #f))
 (define (or2 a b) (if a #t b))
 
-(define (rev lst) (rev-into lst ()))
+(define (rev lst) (reverse lst))
 
-(define (rev-into lst acc)
-  (if (null? lst) acc (rev-into (cdr lst) (cons (car lst) acc))))
+(define (rev-into lst acc) (append (reverse lst) acc))
 
 ; Shared list lookups for the frontend's string-keyed tables; one copy keeps
 ; the many registries (structs, macros, syntax environments) consistent.
 (define (string-member? name names)
-  (if (null? names)
-      #f
-      (if (string=? name (car names))
-          #t
-          (string-member? name (cdr names)))))
+  (if (member name names string=?) #t #f))
 
 ; The (key . value) entry for KEY, or () when absent.
 (define (string-assoc key entries)
-  (if (null? entries)
-      ()
-      (if (string=? key (car (car entries)))
-          (car entries)
-          (string-assoc key (cdr entries)))))
+  (let ((hit (assoc key entries string=?)))
+    (if hit hit ())))
+
+(define (string-assoc-value key entries)
+  (let ((hit (assoc key entries string=?)))
+    (if hit (cdr hit) #f)))
+
+(define (assoc-string? key entries)
+  (if (assoc key entries string=?) #t #f))
 
 (define (number-list=? left right)
-  (if (null? left)
-      (null? right)
-      (if (null? right)
-          #f
-          (if (= (car left) (car right))
-              (number-list=? (cdr left) (cdr right))
-              #f))))
+  (equal? left right))
 
 (define DATUM-SYMBOL-TAG '(_datum_symbol_tag_))
 
@@ -91,12 +86,8 @@
   emitted)
 
 (define (display-name-of emitted)
-  (let loop ((entries (cell-get DISPLAY-NAMES)))
-    (if (null? entries)
-        emitted
-        (if (string=? emitted (car (car entries)))
-            (cdr (car entries))
-            (loop (cdr entries))))))
+  (let ((hit (assoc emitted (cell-get DISPLAY-NAMES) string=?)))
+    (if hit (cdr hit) emitted)))
 
 (define (datum-symbol name) (cons DATUM-SYMBOL-TAG name))
 (define (datum-keyword name) (cons DATUM-KEYWORD-TAG name))
@@ -124,35 +115,26 @@
 (define (datum-vector-items value) (cdr value))
 (define (datum-bytevector-items value) (cdr value))
 
-(define (ch-digit-q2 c) (if (< 47 c) (< c 58) #f))
-(define (ch-alpha-up-e c) (if (< 64 c) (< c 91) #f))
-(define (ch-alpha-low-e c) (if (< 96 c) (< c 123) #f))
+; ASCII byte classification for C/QBE symbol mangling (strictly ASCII, not
+; Unicode char-alphabetic?).
+(define (ascii-digit? c) (if (< 47 c) (< c 58) #f))
+(define (ascii-upper? c) (if (< 64 c) (< c 91) #f))
+(define (ascii-lower? c) (if (< 96 c) (< c 123) #f))
 
-; QBE-safe and injective: letters and digits are kept, every other byte
+; QBE-safe and injective: ASCII letters and digits are kept, every other byte
 ; (including _) becomes _XX in hex, so distinct names never share a symbol.
 (define (sanitize s i out)
   (if (< i (string-length s))
       (let ((c (string-byte-ref s i)))
-        (if (if (ch-digit-q2 c)
-                #t
-                (if (ch-alpha-up-e c) #t (ch-alpha-low-e c)))
+        (if (or (ascii-digit? c) (ascii-upper? c) (ascii-lower? c))
             (sanitize s (+ i 1) (string-append out (int->string c)))
             (sanitize s (+ i 1) (string-append out (sanitize-escape c)))))
       out))
 
-(define (sanitize-hex-digit d)
-  (int->string (if (< d 10) (+ d 48) (+ d 87))))
-
 (define (sanitize-hex-digits n acc)
-  (if (< n 16)
-      (string-append (sanitize-hex-digit n) acc)
-      (let ((q (npl_number_quotient n 16)))
-        (sanitize-hex-digits q
-          (string-append (sanitize-hex-digit (- n (* q 16))) acc)))))
+  (string-append (number->radix-string n 16) acc))
 
 (define (sanitize-escape c)
   (if (< c 256)
-      (let ((high (npl_number_quotient c 16)))
-        (string-append "_" (string-append (sanitize-hex-digit high)
-                             (sanitize-hex-digit (- c (* high 16))))))
-      (string-append "_u" (string-append (sanitize-hex-digits c "") "_"))))
+      (string-append (if (< c 16) "_0" "_") (number->radix-string c 16))
+      (string-append "_u" (number->radix-string c 16) "_")))

@@ -119,11 +119,6 @@
       (cell-set! LOCAL-LOOP-CELLS (cons entry (cell-get LOCAL-LOOP-CELLS)))
       0))
 
-(define (entry-member? entry entries)
-  (if (null? entries)
-      #f
-      (if (eq? entry (car entries)) #t (entry-member? entry (cdr entries)))))
-
 (define (name-hit nm other) (if (string=? nm other) 1 0))
 
 (define (name-count nm names count)
@@ -139,7 +134,7 @@
 (define (self-loop-binding? name value env)
   (if (if (pair-shape? value) (number? (car value)) #f)
       (if (= (car value) 212)
-          (if (entry-member? (env-entry env name) (cell-get LOCAL-LOOP-CELLS))
+          (if (memq (env-entry env name) (cell-get LOCAL-LOOP-CELLS))
               (= (name-count name (cell-get ASSIGNED-NAMES) 0) 1)
               #f)
           #f)

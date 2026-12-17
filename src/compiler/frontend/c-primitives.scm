@@ -61,11 +61,11 @@
 
 (define (c-symbol-byte? c first)
   (cond
-    ((ch-alpha-up-e c) #t)
-    ((ch-alpha-low-e c) #t)
+    ((ascii-upper? c) #t)
+    ((ascii-lower? c) #t)
     ((= c 95) #t)
     (first #f)
-    (else (ch-digit-q2 c))))
+    (else (ascii-digit? c))))
 
 (define (c-symbol-byte-at? text index)
   (c-symbol-byte? (string-byte-ref text index) (= index 0)))

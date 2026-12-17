@@ -43,7 +43,7 @@
         (saved (cell-get DIRECT-SAVED-ROOTS)))
     (emit-alloc8 out-slot "8")
     (func-line (string-append status " =w call $" fn-status "("
-                              (args-join (append-list ops (cons out-slot ())))
+                              (args-join (append ops (cons out-slot ())))
                               ")"))
     (func-line (string-append err-obj " =l loadl " out-slot))
     (if saved

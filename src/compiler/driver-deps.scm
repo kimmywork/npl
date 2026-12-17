@@ -37,13 +37,13 @@
         (driver-record-inputs key (cdr paths)))))
 
 (define (driver-dependencies config)
-  (if (driver-get config DRIVER-OUTPUT) (driver-error "--emit=deps uses stdout"))
+  (if (vector-ref config DRIVER-OUTPUT) (driver-error "--emit=deps uses stdout"))
   (library-set-standard-root! (driver-stdlib config))
   (native-package-set-link-mode! (driver-native-mode config))
-  (library-set-strict-r7rs! (driver-get config DRIVER-STRICT-R7RS))
+  (library-set-strict-r7rs! (vector-ref config DRIVER-STRICT-R7RS))
   (driver-init-iface-paths!)
   (let* ((files (npl_make_hash_table 3 #f #f 0))
-         (source (driver-get config DRIVER-SOURCE))
+         (source (vector-ref config DRIVER-SOURCE))
          (source-inputs '())
          (raw-forms
            (begin

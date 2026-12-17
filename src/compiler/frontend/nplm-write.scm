@@ -59,19 +59,12 @@
 
 ; ---------------- free-identifier closure for syntax-rules ----------------
 
-(define (nplm-pvar-has? name pvars)
-  (if (null? pvars)
-      #f
-      (if (string=? name (car (car pvars)))
-          #t
-          (nplm-pvar-has? name (cdr pvars)))))
-
 (define (nplm-collect-template-syms node pvars acc)
   (cond
     ((null? node) acc)
     ((datum-symbol? node)
      (let ((name (datum-symbol-name node)))
-       (if (if (nplm-pvar-has? name pvars) #t (string-member? name acc))
+       (if (if (assoc-string? name pvars) #t (string-member? name acc))
            acc
            (cons name acc))))
     ((datum-vector? node)
@@ -208,7 +201,7 @@
   (let ((local (nplm-form-sig canon forms)))
     (if local
         local
-        (let ((ext (nplm-lookup-external canon (cell-get NPLM-EXTERNAL-EXPORTS))))
+        (let ((ext (assoc canon (cell-get NPLM-EXTERNAL-EXPORTS) string=?)))
           (if ext (cdr ext) #f)))))
 
 (define (nplm-export-sig canon forms)

@@ -55,7 +55,7 @@
 (define (mir-has-free-jump? term bound-joins)
   (cond
     ((mir-tagged? term MIR-JUMP-TAG)
-     (not (mir-name-in-list? (mir-jump-id term) bound-joins)))
+     (not (string-member? (mir-jump-id term) bound-joins)))
     ((mir-tagged? term MIR-LET-TAG)
      (if (if (mir-tagged? (mir-let-rhs term) MIR-LAMBDA-TAG)
              (mir-has-free-jump? (mir-lambda-body (mir-let-rhs term)) bound-joins)
@@ -100,7 +100,7 @@
      (if (mir-var-in-atoms? name (mir-call-val-args s))
          #f
          (if (mir-var-in-atom? name (mir-call-val-fn s))
-             (if allow-val (= (count-up (mir-call-val-args s) 0) arity) #f)
+             (if allow-val (= (length (mir-call-val-args s)) arity) #f)
              #t)))
     (else #f)))
 
@@ -139,10 +139,10 @@
      (if (mir-var-in-atoms? name (mir-call-args term))
          #f
          (if (mir-var-in-atom? name (mir-call-fn term))
-             (= (count-up (mir-call-args term) 0) arity)
+             (= (length (mir-call-args term)) arity)
              #t)))
     ((mir-tagged? term MIR-LETREC-TAG)
-     (if (mir-bindings-bind? name (mir-letrec-bindings term))
+     (if (assoc-string? name (mir-letrec-bindings term))
          #t
          (if (mir-call-only-bindings? name arity allow-val (mir-letrec-bindings term))
              (mir-call-only-term? name arity allow-val (mir-letrec-body term))
@@ -162,9 +162,9 @@
 ; ---- Free local variable collection ----
 
 (define (mir-add-fv name bound locals acc)
-  (if (if (mir-name-in-list? name locals)
-          (if (not (mir-name-in-list? name bound))
-              (not (mir-name-in-list? name acc))
+  (if (if (string-member? name locals)
+          (if (not (string-member? name bound))
+              (not (string-member? name acc))
               #f)
           #f)
       (cons name acc)
@@ -258,7 +258,7 @@
     ((mir-tagged? s MIR-CALL-VAL-TAG)
      (if (mir-var-in-atom? old-name (mir-call-val-fn s))
          (mir-call-val (cons 100 new-name)
-                       (append-list fv-atoms (mir-call-val-args s)))
+                       (append fv-atoms (mir-call-val-args s)))
          s))
     ((mir-tagged? s MIR-LAMBDA-TAG)
      (if (mir-param-has? old-name (mir-lambda-params s))
@@ -296,10 +296,10 @@
     ((mir-tagged? term MIR-CALL-TAG)
      (if (mir-var-in-atom? old-name (mir-call-fn term))
          (mir-call (cons 100 new-name)
-                   (append-list fv-atoms (mir-call-args term)))
+                   (append fv-atoms (mir-call-args term)))
          term))
     ((mir-tagged? term MIR-LETREC-TAG)
-     (if (mir-bindings-bind? old-name (mir-letrec-bindings term))
+     (if (assoc-string? old-name (mir-letrec-bindings term))
          term
          (mir-letrec (mir-letrec-kind term)
            (mir-rewrite-call-bindings old-name new-name fv-atoms (mir-letrec-bindings term))
@@ -316,7 +316,7 @@
 (define (mir-any-in-list? xs ys)
   (if (null? xs)
       #f
-      (if (mir-name-in-list? (car xs) ys) #t (mir-any-in-list? (cdr xs) ys))))
+      (if (string-member? (car xs) ys) #t (mir-any-in-list? (cdr xs) ys))))
 
 (define (mir-try-lift-loop loop-name lterm call-target call-body allow-val locals mutated)
   (let ((pair (mir-extract-loop-lambda lterm)))
@@ -327,7 +327,7 @@
           (let ((pnames (mir-fixed-param-names params)))
             (if (not pnames)
                 #f
-                (let ((arity (count-up pnames 0)))
+                (let ((arity (length pnames)))
                   (if (if (mir-has-free-jump? lbody ())
                           #f
                           (if (mir-call-only-term? loop-name arity #f lbody)
@@ -336,20 +336,20 @@
                       (let ((fvs (rev (mir-fvs-term lbody (cons loop-name pnames) locals ()))))
                         (if (if (mir-any-in-list? fvs mutated)
                                 #f
-                                (<= (+ (count-up fvs 0) arity) 10))
+                                (<= (+ (length fvs) arity) 10))
                             (let ((lifted-name (mir-fresh-lifted-name))
                                   (fv-atoms (mir-names->atoms fvs)))
                               (let ((raw-lbody
                                       (mir-rewrite-call-term loop-name lifted-name fv-atoms lbody))
                                     (new-cbody
                                       (mir-rewrite-call-term call-target lifted-name fv-atoms call-body)))
-                                (let ((lbody-locals (append-list fvs pnames))
+                                (let ((lbody-locals (append fvs pnames))
                                       (lbody-mutated (mir-collect-sets-term raw-lbody ())))
                                   (let ((new-lbody
                                           (mir-contify-term raw-lbody lbody-locals lbody-mutated)))
                                     (cell-set! MIR-LIFTED-FNS
                                       (cons (make-mir-fn lifted-name
-                                              (append-list fv-atoms params)
+                                              (append fv-atoms params)
                                               "private"
                                               (mir-compute-effects new-lbody)
                                               new-lbody)
@@ -453,7 +453,7 @@
       (mir-module-id mod)
       (mir-module-kind mod)
       (mir-module-globals mod)
-      (append-list (rev (cell-get MIR-LIFTED-FNS)) new-fns)
+      (append (rev (cell-get MIR-LIFTED-FNS)) new-fns)
       (mir-module-inits mod))))
 
 (define (mir-optimize-module mod)

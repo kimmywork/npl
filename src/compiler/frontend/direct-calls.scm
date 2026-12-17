@@ -45,13 +45,6 @@
 (define DIRECT-TABLE (cell #f))
 (define DIRECT-BUCKET-COUNT 509)
 
-(define (direct-lookup name entries)
-  (if (null? entries)
-      #f
-      (if (string=? name (car (car entries)))
-          (cdr (car entries))
-          (direct-lookup name (cdr entries)))))
-
 ; Length and three bytes: one remainder per lookup. control-simple? asks
 ; for every application head.
 (define (direct-hash name)
@@ -79,7 +72,7 @@
 
 (define (direct-find name)
   (let ((table (cell-get DIRECT-TABLE)))
-    (if table (direct-lookup name (vector-ref table (direct-hash name))) #f)))
+    (if table (string-assoc-value name (vector-ref table (direct-hash name))) #f)))
 
 (define (direct-length xs count)
   (if (pair-shape? xs) (direct-length (cdr xs) (+ count 1)) count))
@@ -88,11 +81,6 @@
   (if (< (string-length text) (string-length prefix))
       #f
       (string=? prefix (substring text 0 (string-length prefix)))))
-
-(define (direct-tag-in? tag tags)
-  (if (null? tags)
-      #f
-      (if (= tag (car tags)) #t (direct-tag-in? tag (cdr tags)))))
 
 ; ---------------- entries ----------------
 
@@ -125,7 +113,7 @@
 
 (define (direct-params-assigned? params names)
   (if (pair-shape? params)
-      (if (assigned-name? (cdr (car params)) names)
+      (if (string-member? (cdr (car params)) names)
           #t
           (direct-params-assigned? (cdr params) names))
       #f))
@@ -159,12 +147,12 @@
 
 (define (direct-walk-form tag expression tail entry)
   (cond
-    ((direct-tag-in? tag DIRECT-LEAF-TAGS) 0)
+    ((memv tag DIRECT-LEAF-TAGS) 0)
     ((= tag 213) (direct-walk-if expression tail entry))
     ((= tag 216) (direct-walk-sequence (cdr expression) tail entry))
     ((= tag 217) (direct-walk (car (cdr (cdr expression))) #f entry))
     ((= tag 225) (direct-unsafe! entry "marks"))
-    ((direct-tag-in? tag DIRECT-BINDING-TAGS)
+    ((memv tag DIRECT-BINDING-TAGS)
      (direct-walk-binding expression tail entry))
     (else (direct-unsafe! entry "form"))))
 
@@ -462,13 +450,13 @@
     ((not (number? (car expression))) (control-direct-list expression))
     ((= (car expression) 100) (control-transform-symbol expression))
     ((= (car expression) 212) (control-transform-lambda expression))
-    ((direct-tag-in? (car expression) '(213 216))
+    ((memv (car expression) '(213 216))
      (cons (car expression) (control-direct-list (cdr expression))))
     ((= (car expression) 217)
      (cons 217
        (cons (car (cdr expression))
          (cons (control-direct-expression (car (cdr (cdr expression)))) ()))))
-    ((direct-tag-in? (car expression) DIRECT-BINDING-TAGS)
+    ((memv (car expression) DIRECT-BINDING-TAGS)
      (control-direct-binding-form expression))
     (else expression)))
 
@@ -579,3 +567,19 @@
   (let ((cps (control-transform-function form name ())))
     (cell-set! CONTROL-DIRECT-CALLS #t)
     (cons cps (cons (control-direct-function form) ()))))
+
+(define (nplm-direct-entries entries)
+  (if (null? entries)
+      ()
+      (let* ((e (car entries))
+             (canon (car e))
+             (kind (car (cdr e)))
+             (arity (car (cdr (cdr e))))
+             (rest (car (cdr (cdr (cdr e)))))
+             (dsafe (car (cdr (cdr (cdr (cdr e)))))))
+        (if (string=? kind "fn")
+            (let ((de (direct-entry canon arity rest)))
+              (if (not dsafe) (direct-unsafe! de "external") 0)
+              (cons (cons canon de) (nplm-direct-entries (cdr entries))))
+            (nplm-direct-entries (cdr entries))))))
+

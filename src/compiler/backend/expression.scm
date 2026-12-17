@@ -1,8 +1,5 @@
 ; Expression, primitive call, and application emission.
 
-(define (count-up xs n)
-  (if (null? xs) n (count-up (cdr xs) (+ n 1))))
-
 (define (eval-args-fixed args env need acc)
   (if (= need 0)
       (rev acc)
@@ -12,7 +9,7 @@
             (eval-args-fixed (cdr args) env (- need 1) (cons v acc))))))
 
 (define (check-arity args lo hi)
-  (let ((n (count-up args 0)))
+  (let ((n (length args)))
     (if (< n lo) (fatal "too few arguments")
         (if (> n hi) (fatal2n "too many arguments" hi) n))))
 
@@ -52,7 +49,7 @@
     (let ((ops (eval-args-fixed args env count ())))
       (if (= count required)
           (call-with-ops fn
-            (append-list ops
+            (append ops
               (cons (current-port-op "npl_current_output_port") ())))
           (call-with-ops fn ops)))))
 
@@ -246,12 +243,12 @@
   (if (null? ops)
       "0"
       (let ((base (new-tmp)))
-        (emit-alloc8 base (number->string (* (count-up ops 0) 8)))
+        (emit-alloc8 base (number->string (* (length ops) 8)))
         (store-argv ops base 0)
         base)))
 
 (define (emit-closure-call closure args env)
-  (let ((count (count-up args 0)))
+  (let ((count (length args)))
     (let ((ops (eval-args-fixed args env count ())))
       (let ((argv (argv-op ops)))
         (let ((result (new-tmp)))
@@ -312,7 +309,7 @@
           rr)))))
 
 (define (emit-compare opn args env)
-  (let ((count (count-up args 0)))
+  (let ((count (length args)))
     (check-arity args 2 count)
     ; Evaluate every operand once before testing any adjacent pair.
     (emit-compare-chain opn (eval-args-fixed args env count ()) #t)))
@@ -372,7 +369,7 @@
         (else #f)))
 
 (define (collection-call-ops constructor ops)
-  (let ((count (count-up ops 0)))
+  (let ((count (length ops)))
     (let ((argv (argv-op ops)))
       (let ((result (new-tmp)))
         (func-line
@@ -388,7 +385,7 @@
     (let ((ops (eval-args-fixed args env count ())))
       (if (= count 1)
           (collection-call-ops "npl_read_bytevector"
-            (append-list ops
+            (append ops
               (cons (current-port-op "npl_current_input_port") ())))
           (collection-call-ops "npl_read_bytevector" ops)))))
 
@@ -404,16 +401,16 @@
                  (cons "0" (cons (bytevector-end-op bytevector) ()))))))
           ((= count 2)
            (collection-call-ops fn
-             (append-list ops
+             (append ops
                (cons "0" (cons (bytevector-end-op bytevector) ())))))
           ((= count 3)
            (collection-call-ops fn
-             (append-list ops
+             (append ops
                (cons (bytevector-end-op bytevector) ()))))
           (else (collection-call-ops fn ops)))))))
 
 (define (collection-call constructor args env)
-  (let ((count (count-up args 0)))
+  (let ((count (length args)))
     (let ((ops (eval-args-fixed args env count ())))
       (let ((argv (argv-op ops)))
         (let ((result (new-tmp)))
@@ -435,11 +432,11 @@
     ((stack-intrinsic-active? nm "%stack-free") (inline-stack-free args env))
     (else
   (if (if (if (not (mangle-library-symbol? nm))
-              (mir-string-member? nm (cell-get MIR-SHADOWED-PRIMS))
+              (string-member? nm (cell-get MIR-SHADOWED-PRIMS))
               #f)
           (> (string-length (lookup-func nm)) 0)
           #f)
-      (if (direct-target nm (count-up args 0))
+      (if (direct-target nm (length args))
           (direct-call nm args env)
           (user-call nm args env))
       (let ((row (primitive-row nm)))
@@ -448,7 +445,7 @@
            (if (> (string-length (lookup-func nm)) 0)
                (if (> (string-length (numeric-alias-primitive-name nm)) 0)
                    (emit-numeric-alias-call nm args env)
-                   (if (direct-target nm (count-up args 0))
+                   (if (direct-target nm (length args))
                        (direct-call nm args env)
                        (user-call nm args env)))
                (unknown-call nm)))
@@ -511,12 +508,12 @@
 ; variadic entry takes its rest arguments as one list.
 (define (direct-call nm args env)
   (direct-call-ops nm
-    (eval-args-fixed args env (count-up args 0) ())))
+    (eval-args-fixed args env (length args) ())))
 
 (define (direct-call-ops nm ops)
-  (let ((rest (direct-rest-count nm (count-up ops 0))))
+  (let ((rest (direct-rest-count nm (length ops))))
     (call-with-ops (direct-function-symbol nm)
-      (if rest (direct-rest-ops ops (- (count-up ops 0) rest)) ops))))
+      (if rest (direct-rest-ops ops (- (length ops) rest)) ops))))
 
 ; ops with every operand after the first fixed ones collected in a list.
 (define (direct-rest-ops ops fixed)
@@ -530,7 +527,7 @@
       (emit-inline-cons (car ops) (direct-list-op (cdr ops)))))
 
 (define (user-call nm args env)
-  (let ((argn (count-up args 0)))
+  (let ((argn (length args)))
     (if (not (registered-arity-accepts?
                (lookup-func-arity nm) argn))
         (fatal "function arity mismatch"))

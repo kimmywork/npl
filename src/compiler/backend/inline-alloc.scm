@@ -161,7 +161,7 @@
 
 ; Inline flat NplClosure (BOX_CLOSURE = 4) allocation for <= 8 captures.
 (define (emit-inline-flat-closure name arity ops)
-  (let ((count (count-up ops 0)))
+  (let ((count (length ops)))
     (if (> count 8)
         (let ((argv (argv-op ops)) (closure (new-tmp)))
           (func-line
@@ -302,7 +302,7 @@
         (emit-stack-store-elems slot (cdr ops) (+ index 1)))))
 
 (define (emit-stack-boxed-seq tag args env)
-  (let ((n (count-up args 0)))
+  (let ((n (length args)))
     (let ((ops (eval-args-fixed args env n ()))
           (slot (new-tmp)) (flags-ptr (new-tmp))
           (len-ptr (new-tmp)) (cap-ptr (new-tmp)) (result (new-tmp)))

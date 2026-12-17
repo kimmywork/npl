@@ -68,11 +68,7 @@
 (define (mangle-keep-underscores s i out)
   (if (< i (string-length s))
       (let ((c (string-byte-ref s i)))
-        (if (if (ch-digit-q2 c)
-                #t
-                (if (ch-alpha-up-e c)
-                    #t
-                    (if (ch-alpha-low-e c) #t (= c 95))))
+        (if (or (ascii-digit? c) (ascii-upper? c) (ascii-lower? c) (= c 95))
             (mangle-keep-underscores s (+ i 1)
               (string-append out (int->string c)))
             (mangle-keep-underscores s (+ i 1)

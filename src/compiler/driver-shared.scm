@@ -126,7 +126,7 @@
 (define (driver-stage-one-dll source destination-dir)
   (if source
       (let ((destination (string-append destination-dir
-                                        (driver-base-name source))))
+                                        (compiler-path-base-name source))))
         (if (not (string=? source destination))
             (driver-copy-binary-file source destination)))))
 
@@ -137,7 +137,7 @@
           beside
           (let ((in-bin (driver-layout "bin/libnpl_runtime.dll")))
             (if in-bin in-bin
-                (if (string=? (driver-base-name shared) "libnpl_runtime.dll")
+                (if (string=? (compiler-path-base-name shared) "libnpl_runtime.dll")
                     shared
                     #f)))))))
 
@@ -164,7 +164,7 @@
                   (loop (cdr rest)))))))))
 
 (define (driver-use-embedded-qbe? config)
-  (if (driver-get config DRIVER-QBE)
+  (if (vector-ref config DRIVER-QBE)
       #f
       (if (get-environment-variable "NPL_QBE")
           #f

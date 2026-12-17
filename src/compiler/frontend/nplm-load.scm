@@ -100,18 +100,11 @@
       0))
 
 (define (nplm-record-external! canon kind arity rest direct-safe)
-  (if (not (nplm-lookup-external canon (cell-get NPLM-EXTERNAL-EXPORTS)))
+  (if (not (assoc canon (cell-get NPLM-EXTERNAL-EXPORTS) string=?))
       (cell-set! NPLM-EXTERNAL-EXPORTS
         (cons (cons canon (cons kind (cons arity (cons rest (cons direct-safe ())))))
               (cell-get NPLM-EXTERNAL-EXPORTS)))
       0))
-
-(define (nplm-lookup-external canon entries)
-  (if (null? entries)
-      #f
-      (if (string=? canon (car (car entries)))
-          (car entries)
-          (nplm-lookup-external canon (cdr entries)))))
 
 (define (nplm-record-hidden! canon)
   (if (not (string-member? canon (cell-get NPLM-HIDDEN-EXPORTS)))
@@ -126,12 +119,6 @@
       0))
 
 ; ---------------- datum & string writer ----------------
-(define (nplm-find-section name sections)
-  (if (null? sections)
-      #f
-      (if (raw-form? (car sections) name)
-          (cdr (car sections))
-          (nplm-find-section name (cdr sections)))))
 
 (define (nplm-parse-val-closure items env)
   (if (null? items)
@@ -298,12 +285,12 @@
     (if (if (null? forms) #t (not (raw-form? (car forms) "npl-module-interface")))
         (fatal (string-append "malformed .nplm interface: " path)))
     (let* ((sections (cdr (car forms)))
-           (version (nplm-find-section "format" sections))
-           (identity (nplm-find-section "id" sections))
-           (prefix-sec (nplm-find-section "prefix" sections))
-           (native-sec (nplm-find-section "native-packages" sections))
-           (exports-sec (nplm-find-section "exports" sections))
-           (hidden-sec (nplm-find-section "hidden-exports" sections))
+           (version (pkg-find-clause "format" sections))
+           (identity (pkg-find-clause "id" sections))
+           (prefix-sec (pkg-find-clause "prefix" sections))
+           (native-sec (pkg-find-clause "native-packages" sections))
+           (exports-sec (pkg-find-clause "exports" sections))
+           (hidden-sec (pkg-find-clause "hidden-exports" sections))
            (prefix (if prefix-sec (datum-string-text (car prefix-sec))
                        (mangle-library-prefix key))))
       (if (not (and version (or (= (car version) 1) (= (car version) 2)

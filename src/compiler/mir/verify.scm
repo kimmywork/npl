@@ -22,12 +22,6 @@
         (mir-verify-atom! (car nodes) ctx)
         (mir-verify-atoms! (cdr nodes) ctx))))
 
-(define (mir-join-in-scope? jid joins)
-  (cond
-    ((null? joins) #f)
-    ((string=? jid (car joins)) #t)
-    (else (mir-join-in-scope? jid (cdr joins)))))
-
 (define (mir-verify-simple! s joins)
   (cond
     ((mir-atom? s) 0)
@@ -63,7 +57,7 @@
        (mir-verify-term! (mir-join-jbody term) joins)
        (mir-verify-term! (mir-join-body term) (cons jid joins))))
     ((mir-tagged? term MIR-JUMP-TAG)
-     (if (not (mir-join-in-scope? (mir-jump-id term) joins))
+     (if (not (string-member? (mir-jump-id term) joins))
          (mir-verify-fail (string-append "jump to out-of-scope join "
                                          (mir-jump-id term))))
      (mir-verify-atom! (mir-jump-arg term) "mir-jump arg"))

@@ -33,7 +33,7 @@
         (- 0 (+ required 2)))))
 
 (define (primitive-closure name)
-  (if (not (assigned-name? name (cell-get PRIMITIVE-VALUES)))
+  (if (not (string-member? name (cell-get PRIMITIVE-VALUES)))
       (cell-set! PRIMITIVE-VALUES (cons name (cell-get PRIMITIVE-VALUES))))
   (label-ref-op
     (intern-static-closure

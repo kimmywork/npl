@@ -65,8 +65,7 @@ Options:
 ; mode; a literal default would hide NPL_NATIVE_LINK.
 (define (driver-config)
   (vector "exe" #f #f #f #f #f #f #f () #f #f #f #f))
-(define (driver-get config slot) (vector-ref config slot))
-(define (driver-set! config slot value) (vector-set! config slot value))
+
 
 (define (driver-message text)
   (display "nplc: " (current-error-port))
@@ -77,146 +76,154 @@ Options:
   (driver-message text)
   (exit 2))
 
-(define (driver-prefix? prefix text)
-  (if (< (string-length text) (string-length prefix))
-      #f
-      (string=? prefix (substring text 0 (string-length prefix)))))
-
 (define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "mir" "deps" "nplm" "c-stubs" "c-structs"))
 (define DRIVER-RESERVED-KINDS '("staticlib" "dylib"))
 
-(define (driver-listed? text items)
-  (cond
-    ((null? items) #f)
-    ((string=? text (car items)) #t)
-    (else (driver-listed? text (cdr items)))))
-
 (define (driver-set-kind! config kind)
   (cond
-    ((driver-listed? kind DRIVER-KINDS)
-     (driver-set! config DRIVER-KIND kind))
-    ((driver-listed? kind DRIVER-RESERVED-KINDS)
+    ((string-member? kind DRIVER-KINDS)
+     (vector-set! config DRIVER-KIND kind))
+    ((string-member? kind DRIVER-RESERVED-KINDS)
      (driver-error
        (string-append "--emit=" kind
                       " is not yet supported (see docs/toolchain.md)")))
     (else (driver-error (string-append "unknown output kind: " kind)))))
 
 (define (driver-check-native-mode mode)
-  (if (if (string=? mode "static") #t (string=? mode "shared"))
+  (if (or (string=? mode "static") (string=? mode "shared"))
       mode
       (driver-error (string-append "unknown native link mode: " mode))))
 
 (define (driver-set-native-mode! config mode)
-  (driver-set! config DRIVER-NATIVE (driver-check-native-mode mode)))
+  (vector-set! config DRIVER-NATIVE (driver-check-native-mode mode)))
 
 (define (driver-native-mode config)
-  (let ((explicit (driver-get config DRIVER-NATIVE)))
+  (let ((explicit (vector-ref config DRIVER-NATIVE)))
     (if explicit
         explicit
         (let ((environment (get-environment-variable "NPL_NATIVE_LINK")))
-          (if (if environment (> (string-length environment) 0) #f)
+          (if (and environment (> (string-length environment) 0))
               (driver-check-native-mode environment)
               "static")))))
 
-(define (driver-value option rest)
-  (if (null? rest)
-      (driver-error (string-append option " needs a value"))
-      (car rest)))
+(define (driver-format-opt name)
+  (if (char? name)
+      (string-append "-" (string name))
+      (string-append "--" name)))
 
-; -l and -L take their value attached (-lm) or as the next argument (-l m).
-(define (driver-link-option? argument)
-  (if (driver-prefix? "-l" argument) #t (driver-prefix? "-L" argument)))
+(define (driver-require-arg name arg)
+  (if arg
+      arg
+      (driver-error (string-append (driver-format-opt name) " needs a value"))))
 
-(define (driver-add-link! config argument rest)
-  (let ((attached (> (string-length argument) 2)))
-    (driver-set! config DRIVER-LINK
-      (cons (if attached argument
-                (string-append argument (driver-value argument rest)))
-            (driver-get config DRIVER-LINK)))
-    (if attached rest (cdr rest))))
+(define (driver-slot-opt names slot)
+  (option names #t #f
+    (lambda (opt name arg config)
+      (vector-set! config slot (driver-require-arg name arg))
+      config)))
+
+(define (driver-flag-opt names slot)
+  (option names #f #f
+    (lambda (opt name arg config)
+      (vector-set! config slot #t)
+      config)))
+
+(define (driver-kind-opt names kind)
+  (option names #f #f
+    (lambda (opt name arg config)
+      (driver-set-kind! config kind)
+      config)))
+
+(define (driver-cell-list-opt names target)
+  (option names #t #f
+    (lambda (opt name arg config)
+      (cell-set! target (cons (driver-require-arg name arg) (cell-get target)))
+      config)))
+
+(define (driver-link-opt ch prefix)
+  (option (list ch) #t #f
+    (lambda (opt name arg config)
+      (vector-set! config DRIVER-LINK
+        (cons (string-append prefix (driver-require-arg name arg))
+              (vector-ref config DRIVER-LINK)))
+      config)))
+
+(define (driver-options)
+  (list
+    (option '("version") #f #f
+      (lambda (opt name arg config)
+        (display "nplc ")
+        (display NPL-VERSION)
+        (newline)
+        (exit 0)))
+    (option '(#\h "help") #f #f
+      (lambda (opt name arg config)
+        (display DRIVER-USAGE)
+        (exit 0)))
+    (driver-kind-opt '("emit-qbe") "ssa")
+    (driver-kind-opt '(#\S) "asm")
+    (driver-kind-opt '(#\c) "obj")
+    (option '("emit") #t #f
+      (lambda (opt name arg config)
+        (driver-set-kind! config (driver-require-arg name arg))
+        config))
+    (driver-flag-opt '("keep-temps") DRIVER-KEEP)
+    (driver-slot-opt '(#\o) DRIVER-OUTPUT)
+    (driver-slot-opt '("stdlib-root") DRIVER-STDLIB)
+    (driver-slot-opt '("qbe") DRIVER-QBE)
+    (driver-slot-opt '("cc") DRIVER-CC)
+    (driver-slot-opt '("runtime") DRIVER-RUNTIME)
+    (driver-slot-opt '("c-stubs-file") DRIVER-STUBS)
+    (driver-slot-opt '("native-packages-file") DRIVER-PACKAGES)
+    (option '("native") #t #f
+      (lambda (opt name arg config)
+        (driver-set-native-mode! config (driver-require-arg name arg))
+        config))
+    (driver-flag-opt '("strict-r7rs") DRIVER-STRICT-R7RS)
+    (driver-link-opt #\l "-l")
+    (driver-link-opt #\L "-L")
+    (option '("prune") #f #f
+      (lambda (opt name arg config)
+        (cell-set! PRUNE-FUNCTIONS #t)
+        config))
+    (option '("strip-debug") #f #f
+      (lambda (opt name arg config)
+        (cell-set! OMIT-DESCRIPTORS #t)
+        config))
+    (option '("module") #f #f
+      (lambda (opt name arg config)
+        (cell-set! DRIVER-MODULE-FLAG #t)
+        config))
+    (option '("nplm-out") #t #f
+      (lambda (opt name arg config)
+        (cell-set! DRIVER-NPLM-OUT (driver-require-arg name arg))
+        config))
+    (driver-cell-list-opt '(#\I "iface-path") DRIVER-IFACE-PATHS)
+    (driver-cell-list-opt '("package-meta") DRIVER-PACKAGE-METAS)))
 
 (define (driver-parse! config arguments)
-  (if (null? arguments)
-      config
-      (let ((argument (car arguments))
-            (rest (cdr arguments)))
-        (cond
-          ((string=? argument "--version")
-           (display "nplc ")
-           (display NPL-VERSION)
-           (newline)
-           (exit 0))
-          ((if (string=? argument "-h") #t (string=? argument "--help"))
-           (display DRIVER-USAGE)
-           (exit 0))
-          ((string=? argument "--emit-qbe")
-           (driver-set-kind! config "ssa")
-           (driver-parse! config rest))
-          ((string=? argument "-S")
-           (driver-set-kind! config "asm")
-           (driver-parse! config rest))
-          ((string=? argument "-c")
-           (driver-set-kind! config "obj")
-           (driver-parse! config rest))
-          ((driver-prefix? "--emit=" argument)
-           (driver-set-kind! config
-             (substring argument 7 (string-length argument)))
-           (driver-parse! config rest))
-          ((string=? argument "--keep-temps")
-           (driver-set! config DRIVER-KEEP #t)
-           (driver-parse! config rest))
-          ((string=? argument "-o")
-           (driver-set! config DRIVER-OUTPUT (driver-value argument rest))
-           (driver-parse! config (cdr rest)))
-          ((string=? argument "--stdlib-root")
-           (driver-set! config DRIVER-STDLIB (driver-value argument rest))
-           (driver-parse! config (cdr rest)))
-          ((string=? argument "--qbe")
-           (driver-set! config DRIVER-QBE (driver-value argument rest))
-           (driver-parse! config (cdr rest)))
-          ((string=? argument "--cc")
-           (driver-set! config DRIVER-CC (driver-value argument rest))
-           (driver-parse! config (cdr rest)))
-          ((string=? argument "--runtime")
-           (driver-set! config DRIVER-RUNTIME (driver-value argument rest))
-           (driver-parse! config (cdr rest)))
-          ((string=? argument "--c-stubs-file")
-           (driver-set! config DRIVER-STUBS (driver-value argument rest))
-           (driver-parse! config (cdr rest)))
-          ((string=? argument "--native-packages-file")
-           (driver-set! config DRIVER-PACKAGES (driver-value argument rest))
-           (driver-parse! config (cdr rest)))
-          ((driver-prefix? "--native=" argument)
-           (driver-set-native-mode! config
-             (substring argument 9 (string-length argument)))
-           (driver-parse! config rest))
-          ((string=? argument "--native")
-           (driver-set-native-mode! config (driver-value argument rest))
-           (driver-parse! config (cdr rest)))
-          ((string=? argument "--strict-r7rs")
-           (driver-set! config DRIVER-STRICT-R7RS #t)
-           (driver-parse! config rest))
-          ((driver-link-option? argument)
-           (driver-parse! config (driver-add-link! config argument rest)))
-          (else
-           (let ((mod (driver-parse-module-arg! config argument rest)))
-             (if (car mod)
-                 (driver-parse! config (cdr mod))
-                 (cond
-                   ((if (driver-prefix? "-" argument)
-                        (> (string-length argument) 1) #f)
-                    (driver-error (string-append "unknown option " argument)))
-                   ((driver-get config DRIVER-SOURCE)
-                    (driver-error "multiple source files are not supported"))
-                   (else
-                    (driver-set! config DRIVER-SOURCE argument)
-                    (driver-parse! config rest))))))))))
+  (args-fold arguments
+    (driver-options)
+    (lambda (opt name arg cfg)
+      (driver-error (string-append "unknown option " (driver-format-opt name))))
+    (lambda (operand cfg)
+      (cond
+        ((driver-object-file? operand)
+         (cell-set! DRIVER-EXTRA-OBJECTS
+           (cons operand (cell-get DRIVER-EXTRA-OBJECTS)))
+         cfg)
+        ((vector-ref cfg DRIVER-SOURCE)
+         (driver-error "multiple source files are not supported"))
+        (else
+         (vector-set! cfg DRIVER-SOURCE operand)
+         cfg)))
+    config))
 
 ; ---------------- tool and library resolution ----------------
 
 (define (driver-environment name)
   (let ((value (get-environment-variable name)))
-    (if (if value (> (string-length value) 0) #f) value #f)))
+    (and (string? value) (> (string-length value) 0) value)))
 
 ; Installation layout relative to <prefix>/bin/nplc; #f when unknown.
 (define (driver-layout relative)
@@ -228,7 +235,7 @@ Options:
 
 ; Explicit option, then environment, then the installation layout.
 (define (driver-resolve config slot variable relative)
-  (let ((explicit (driver-get config slot)))
+  (let ((explicit (vector-ref config slot)))
     (if explicit
         explicit
         (let ((environment (driver-environment variable)))
@@ -277,22 +284,10 @@ Options:
 
 ; ---------------- output naming ----------------
 
-(define (driver-base-name path)
-  (let ((directory (path-dir path)))
-    (substring path (string-length directory) (string-length path))))
-
-(define (driver-stem path)
-  (let ((name (driver-base-name path)))
-    (let loop ((index (- (string-length name) 1)))
-      (cond
-        ((< index 1) name)
-        ((= (string-byte-ref name index) 46) (substring name 0 index))
-        (else (loop (- index 1)))))))
-
 (define (driver-output config)
-  (let ((explicit (driver-get config DRIVER-OUTPUT))
-        (kind (driver-get config DRIVER-KIND))
-        (stem (driver-stem (driver-get config DRIVER-SOURCE))))
+  (let ((explicit (vector-ref config DRIVER-OUTPUT))
+        (kind (vector-ref config DRIVER-KIND))
+        (stem (compiler-path-stem (vector-ref config DRIVER-SOURCE))))
     (cond
       (explicit explicit)
       ((string=? kind "asm") (string-append stem ".s"))
@@ -315,10 +310,10 @@ Options:
 
 (define (driver-emit-ssa config ssa stubs packages output)
   (let ((tail (driver-module-child-args config output
-                (if (driver-get config DRIVER-STRICT-R7RS)
+                (if (vector-ref config DRIVER-STRICT-R7RS)
                     (cons "--strict-r7rs"
-                          (cons (driver-get config DRIVER-SOURCE) ()))
-                    (cons (driver-get config DRIVER-SOURCE) ())))))
+                          (cons (vector-ref config DRIVER-SOURCE) ()))
+                    (cons (vector-ref config DRIVER-SOURCE) ())))))
   (let ((status
           (run-process
             (cons (driver-self)
@@ -631,7 +626,7 @@ Options:
                     (append stubs
                       (append (driver-extra-link-args config)
                         (append
-                          (rev-into (driver-get config DRIVER-LINK) ())
+                          (rev-into (vector-ref config DRIVER-LINK) ())
                         (append
                             (driver-native-link-args config directory)
                             (append runtime extra)))))))))
@@ -656,7 +651,7 @@ Options:
     (else 0)))
 
 (define (driver-pipeline config directory output)
-  (let ((kind (driver-get config DRIVER-KIND)))
+  (let ((kind (vector-ref config DRIVER-KIND)))
     (let ((ssa (if (string=? kind "ssa")
                    output
                    (string-append directory "/source.ssa")))
@@ -677,7 +672,7 @@ Options:
                                       output))))))))
 
 (define (driver-cleanup config directory)
-  (if (driver-get config DRIVER-KEEP)
+  (if (vector-ref config DRIVER-KEEP)
       (driver-message (string-append "kept temporaries in " directory))
       (begin
         (driver-delete-if-present (string-append directory "/source.ssa"))
@@ -699,9 +694,9 @@ Options:
 (define (driver-c-stubs config)
   (library-set-standard-root! (driver-stdlib config))
   (native-package-set-link-mode! (driver-native-mode config))
-  (expand-for-c-stubs (driver-get config DRIVER-SOURCE))
-  (if (driver-get config DRIVER-OUTPUT)
-      (let ((port (open-output-file (driver-get config DRIVER-OUTPUT))))
+  (expand-for-c-stubs (vector-ref config DRIVER-SOURCE))
+  (if (vector-ref config DRIVER-OUTPUT)
+      (let ((port (open-output-file (vector-ref config DRIVER-OUTPUT))))
         (write-c-stubs port)
         (close-port port))
       (write-c-stubs (current-output-port)))
@@ -710,23 +705,23 @@ Options:
 (define (driver-c-structs config)
   (library-set-standard-root! (driver-stdlib config))
   (native-package-set-link-mode! (driver-native-mode config))
-  (expand-for-c-stubs (driver-get config DRIVER-SOURCE))
-  (if (driver-get config DRIVER-OUTPUT)
-      (let ((port (open-output-file (driver-get config DRIVER-OUTPUT))))
+  (expand-for-c-stubs (vector-ref config DRIVER-SOURCE))
+  (if (vector-ref config DRIVER-OUTPUT)
+      (let ((port (open-output-file (vector-ref config DRIVER-OUTPUT))))
         (write-c-struct-layouts port)
         (close-port port))
       (write-c-struct-layouts (current-output-port)))
   0)
 
 (define (driver-ssa-to-stdout? config)
-  (if (string=? (driver-get config DRIVER-KIND) "ssa")
-      (not (driver-get config DRIVER-OUTPUT))
+  (if (string=? (vector-ref config DRIVER-KIND) "ssa")
+      (not (vector-ref config DRIVER-OUTPUT))
       #f))
 
 ; The SSA child run of a build also writes the stubs (--c-stubs-file).
 (define (driver-write-requested-stubs config)
-  (if (driver-get config DRIVER-STUBS)
-      (begin (write-c-stubs-file (driver-get config DRIVER-STUBS)) 0)
+  (if (vector-ref config DRIVER-STUBS)
+      (begin (write-c-stubs-file (vector-ref config DRIVER-STUBS)) 0)
       0))
 
 (define (driver-write-native-packages path)
@@ -741,51 +736,52 @@ Options:
     (close-port port)))
 
 (define (driver-write-requested-native-packages config)
-  (if (driver-get config DRIVER-PACKAGES)
+  (if (vector-ref config DRIVER-PACKAGES)
       (begin
-        (driver-write-native-packages (driver-get config DRIVER-PACKAGES))
+        (driver-write-native-packages (vector-ref config DRIVER-PACKAGES))
         0)
       0))
 
 (define (driver-emit-ssa-in-process config)
   (library-set-standard-root! (driver-stdlib config))
   (native-package-set-link-mode! (driver-native-mode config))
-  (library-set-strict-r7rs! (driver-get config DRIVER-STRICT-R7RS))
+  (library-set-strict-r7rs! (vector-ref config DRIVER-STRICT-R7RS))
   (driver-init-iface-paths!)
   (if (driver-module-mode? config)
-      (emit-module-ssa (driver-get config DRIVER-SOURCE) (cell-get DRIVER-NPLM-OUT))
-      (emit-program (driver-get config DRIVER-SOURCE)))
+      (emit-module-ssa (vector-ref config DRIVER-SOURCE) (cell-get DRIVER-NPLM-OUT))
+      (emit-program (vector-ref config DRIVER-SOURCE)))
   (driver-write-requested-stubs config)
   (driver-write-requested-native-packages config))
 
 (define (driver-emit-mir config)
   (library-set-standard-root! (driver-stdlib config))
   (native-package-set-link-mode! (driver-native-mode config))
-  (library-set-strict-r7rs! (driver-get config DRIVER-STRICT-R7RS))
-  (let ((output (driver-get config DRIVER-OUTPUT)))
+  (library-set-strict-r7rs! (vector-ref config DRIVER-STRICT-R7RS))
+  (let ((output (vector-ref config DRIVER-OUTPUT)))
     (if output
         (let ((port (open-output-file output)))
-          (emit-mir (driver-get config DRIVER-SOURCE) port)
+          (emit-mir (vector-ref config DRIVER-SOURCE) port)
           (close-port port))
-        (emit-mir (driver-get config DRIVER-SOURCE) (current-output-port))))
+        (emit-mir (vector-ref config DRIVER-SOURCE) (current-output-port))))
   0)
 
 (define (driver-run config)
   (cond
-    ((not (driver-get config DRIVER-SOURCE))
+    ((not (vector-ref config DRIVER-SOURCE))
      (if (pair? (cell-get DRIVER-EXTRA-OBJECTS))
          (driver-link-only config)
          (begin (display DRIVER-USAGE (current-error-port)) 2)))
-    ((string=? (driver-get config DRIVER-KIND) "deps") (driver-dependencies config))
-    ((string=? (driver-get config DRIVER-KIND) "mir")
+    ((string=? (vector-ref config DRIVER-KIND) "deps") (driver-dependencies config))
+    ((string=? (vector-ref config DRIVER-KIND) "mir")
      (driver-emit-mir config))
-    ((string=? (driver-get config DRIVER-KIND) "nplm")
+    ((string=? (vector-ref config DRIVER-KIND) "nplm")
      (driver-emit-nplm-cmd config))
-    ((string=? (driver-get config DRIVER-KIND) "c-stubs")
+    ((string=? (vector-ref config DRIVER-KIND) "c-stubs")
      (driver-c-stubs config))
-    ((string=? (driver-get config DRIVER-KIND) "c-structs")
+    ((string=? (vector-ref config DRIVER-KIND) "c-structs")
      (driver-c-structs config))
     ((driver-ssa-to-stdout? config) (driver-emit-ssa-in-process config))
     (else (driver-build config))))
 
-(exit (driver-run (driver-parse! (driver-config) (program-arguments))))
+(define (compiler-main)
+  (exit (driver-run (driver-parse! (driver-config) (program-arguments)))))

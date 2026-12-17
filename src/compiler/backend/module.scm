@@ -45,21 +45,6 @@
   (register-external-nplm-list (cell-get NPLM-EXTERNAL-EXPORTS)))
 
 ; Build direct-call table entries for external .nplm functions.
-(define (nplm-direct-entries entries)
-  (if (null? entries)
-      ()
-      (let* ((e (car entries))
-             (canon (car e))
-             (kind (car (cdr e)))
-             (arity (car (cdr (cdr e))))
-             (rest (car (cdr (cdr (cdr e)))))
-             (dsafe (car (cdr (cdr (cdr (cdr e)))))))
-        (if (string=? kind "fn")
-            (let ((de (direct-entry canon arity rest)))
-              (if (not dsafe) (direct-unsafe! de "external") 0)
-              (cons (cons canon de) (nplm-direct-entries (cdr entries))))
-            (nplm-direct-entries (cdr entries))))))
-
 ; Emit calls to $npl__init__<Dep>() for every imported .nplm module.
 (define (print-nplm-dep-inits-list deps)
   (if (null? deps)
@@ -132,7 +117,7 @@
                 (cons exports (cons (cell-get LIBRARY-OUTPUT) ()))))))
         (begin
           (nplm-reset!)
-          (let* ((stem (driver-stem path))
+          (let* ((stem (compiler-path-stem path))
                  (key (string-append "F"
                         (number->string (library-hash-text stem 0 17))
                         "_" stem))
@@ -185,7 +170,7 @@
     (if (null? steps)
         (cons #f definitions)
         (cons #t
-          (append-list definitions
+          (append definitions
             (cons (control-module-body steps)
                   (cons (control-module-runner) ())))))))
 
@@ -230,7 +215,7 @@
         (display "call $npl_gc_register_roots_slice(l $npl_global_roots_table_")
         (display mod-id)
         (display ", l ")
-        (display (count-up roots 0))
+        (display (length roots))
         (display ")")
         (newline))))
 

@@ -26,7 +26,7 @@
     (let ((negative (= (string-byte-ref text 0) 45)))
       (let ((limbs (integer-literal-limbs
                      text (if negative 1 0) (string-length text))))
-        (let ((count (number->string (count-up limbs 0))))
+        (let ((count (number->string (length limbs))))
           (cell-set! DATAN (+ 1 (cell-get DATAN)))
           (let ((label (string-append "$integer_" (number->string (cell-get DATAN)))))
             (data-line
@@ -80,7 +80,7 @@
         (call-with-ops fn (cons result (cons (car operands) ()))))))
 
 (define (emit-integer-arithmetic name args env)
-  (let ((count (count-up args 0)))
+  (let ((count (length args)))
     (if (string=? name "-") (check-arity args 1 count))
     (let ((ops (eval-args-fixed args env count ())))
       (cond
@@ -259,7 +259,7 @@
 ; trampoline, so a handler that escapes resumes on the right C frame
 ; (runtime/trampoline.c).
 (define (emit-value-call nm ops)
-  (if (direct-entry-for nm (count-up ops 0))
+  (if (direct-entry-for nm (length ops))
       (direct-call-ops nm ops)
       (emit-sync-call nm ops)))
 
@@ -267,7 +267,7 @@
   (let ((result (new-tmp)))
     (func-line
       (string-append result " =l call $npl_call_sync(l $" (lookup-func nm)
-                     ", l 2, l " (number->string (count-up ops 0))
+                     ", l 2, l " (number->string (length ops))
                      ", l " (argv-op ops) ")"))
     result))
 
@@ -310,7 +310,7 @@
 ; carry no continuation, so the procedure call supplies one.
 (define (emit-numeric-alias-call nm args env)
   (let ((primitive (numeric-alias-primitive-name nm)))
-    (let ((count (count-up args 0)))
+    (let ((count (length args)))
       (let ((ops (eval-args-fixed args env count ())))
         (if (< count (numeric-alias-min-count primitive))
             (emit-value-call nm ops)
@@ -350,8 +350,8 @@
   (let ((reversed (rev ops)))
     (let ((source-ops (rev (cdr reversed))))
       (let ((primitive (numeric-alias-primitive-name nm))
-            (count (count-up ops 0)))
-        (if (< (count-up source-ops 0) (numeric-alias-min-count primitive))
+            (count (length ops)))
+        (if (< (length source-ops) (numeric-alias-min-count primitive))
             (emit-tail-request-function nm (number->string count) argv)
             (emit-numeric-alias-guard
               nm primitive source-ops (car reversed) argv

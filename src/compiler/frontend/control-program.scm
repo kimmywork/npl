@@ -37,7 +37,7 @@
             (cons
               (cons
                 (control-cps-body
-                  (append-list prefix body)
+                  (append prefix body)
                   (control-symbol continuation-name))
                 ())
               ())))))))
@@ -73,7 +73,7 @@
     ((null? forms) ())
     ((control-function-form? (car forms))
      (let ((converted (control-function-definitions (car forms))))
-       (append-list converted (control-program-definitions (cdr forms)))))
+       (append converted (control-program-definitions (cdr forms)))))
     ((control-variable-form? (car forms))
      (cons (control-transform-global (car forms))
            (control-program-definitions (cdr forms))))
@@ -136,4 +136,4 @@
   (cell-set! CONTROL-NEXT-NAME 0)
   (let ((definitions (control-program-definitions forms)))
     (let ((program (control-program-procedure (control-program-steps forms))))
-      (append-list definitions (cons program (cons (control-entry) ()))))))
+      (append definitions (cons program (cons (control-entry) ()))))))

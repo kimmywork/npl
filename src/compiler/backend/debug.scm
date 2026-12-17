@@ -110,13 +110,6 @@
                         (cons (substring text p end) acc)))
                     (cons (rev acc) s))))))))
 
-(define (debug-join-segs segs sep)
-  (if (null? segs)
-      ""
-      (if (null? (cdr segs))
-          (car segs)
-          (string-append (car segs) sep (debug-join-segs (cdr segs) sep)))))
-
 (define (debug-record-loc! key loc)
   (cell-set! DEBUG-SOURCE-LOCS (cons (cons key loc) (cell-get DEBUG-SOURCE-LOCS))))
 
@@ -169,7 +162,7 @@
                                           (rest (cdr r)))
                                       (let ((prefix (if (null? segs)
                                                         ""
-                                                        (string-append (debug-join-segs segs "/") ":"))))
+                                                        (string-append (string-join segs "/") ":"))))
                                         (debug-scan-source text base (car rest) len
                                                            (car (cdr rest)) (cdr (cdr rest))
                                                            (+ depth 1) prefix))))
@@ -385,6 +378,6 @@
         (display "call $npl_debug_register_descriptors(l $npl_dbg_t_")
         (display tag)
         (display ", l ")
-        (display (count-up descs 0))
+        (display (length descs))
         (display ")")
         (newline))))

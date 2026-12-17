@@ -1,43 +1,4 @@
-(import (npl internal primitive)
-        (npl compiler support)
-        (npl compiler mir-effects)
-        (scheme internal frontend))
-
-(include
-  "common/version.scm"
-  "frontend/nplm-write.scm"
-  "backend/primitives.scm"
-  "frontend/control.scm"
-  "frontend/control-handlers.scm"
-  "frontend/control-capture.scm"
-  "frontend/control-program.scm"
-  "frontend/arity-specialize.scm"
-  "mir/lower.scm"
-  "mir/verify.scm"
-  "mir/cp0.scm"
-  "mir/types.scm"
-  "mir/contify.scm"
-  "mir/escape.scm"
-  "mir/print.scm"
-  "mir/to-core.scm"
-  "frontend/direct-calls.scm"
-  "backend/state.scm"
-  "backend/data.scm"
-  "backend/debug.scm"
-  "backend/numeric.scm"
-  "backend/inline-alloc.scm"
-  "backend/environment.scm"
-  "backend/expression.scm"
-  "backend/inline.scm"
-  "backend/inline-extra.scm"
-  "backend/primitive-values.scm"
-  "backend/tail.scm"
-  "backend/bindings.scm"
-  "backend/c-stubs.scm"
-  "backend/reachable.scm"
-  "backend/program.scm"
-  "backend/module.scm"
-  "driver-shared.scm"
-  "driver-deps.scm"
-  "driver-module.scm"
-  "driver.scm")
+; nplc entry point: the entire compiler lives in standard libraries under
+; (scheme internal frontend) and (npl compiler ...).
+(import (npl compiler driver))
+(compiler-main)

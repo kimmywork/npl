@@ -129,7 +129,7 @@
 ; are assigned: each parameter is then one temporary, with no cell to renew
 ; per iteration.
 (define (self-loop-eligible? nm params)
-  (if (assigned-name? nm (cell-get ASSIGNED-NAMES))
+  (if (string-member? nm (cell-get ASSIGNED-NAMES))
       #f
       (self-loop-eligible-params? params)))
 
@@ -141,7 +141,7 @@
 (define (params-assigned? params)
   (if (null? params)
       #f
-      (if (assigned-name? (cdr (car params)) (cell-get ASSIGNED-NAMES))
+      (if (string-member? (cdr (car params)) (cell-get ASSIGNED-NAMES))
           #t
           (params-assigned? (cdr params)))))
 
@@ -159,7 +159,7 @@
     (cell-set! FUNC-BUF ())
     (emit-function-header nm)
     (let ((env (bind-generic-params params 0 ())))
-      (cell-set! FUNC-BUF (append-list (cell-get FUNC-BUF) before))
+      (cell-set! FUNC-BUF (append (cell-get FUNC-BUF) before))
       (emit-self-loop-body nm params #f body env)
       (func-line "}"))))
 
@@ -179,7 +179,7 @@
     (set-current-buffer! ())
     (if name
         (cell-set! SELF-FUNCTION
-          (make-self-function name (count-up params 0)
+          (make-self-function name (length params)
                               (param-ops params env) label entry))
         0)
     (emit-tail-body body env)
@@ -204,10 +204,10 @@
 ; the guard to the loop label; otherwise the body is kept as emitted.
 (define (self-loop-lines body label guard hoist entry)
   (if (if label #t hoist)
-      (append-list (body-lines body #f)
-        (append-list (if label (cons label guard) guard)
-          (append-list (body-lines body #t) entry)))
-      (append-list (map-cons untag-line body) (append-list guard entry))))
+      (append (body-lines body #f)
+        (append (if label (cons label guard) guard)
+          (append (body-lines body #t) entry)))
+      (append (map-cons untag-line body) (append guard entry))))
 
 ; ---------------- direct entries ----------------
 ;
@@ -226,7 +226,7 @@
 ; the rest list.
 (define (direct-formals params)
   (if (variadic-parameters? params)
-      (append-list (variadic-fixed-parameters params)
+      (append (variadic-fixed-parameters params)
                    (cons (variadic-rest-parameter params) ()))
       params))
 
@@ -310,7 +310,7 @@
                      (if rest "npl_direct_fallback_rest" "npl_direct_fallback")
                      "(l " function ", l " environment ", l "
                      (number->string
-                       (if rest (- (count-up ops 0) 1) (count-up ops 0)))
+                       (if rest (- (length ops) 1) (length ops)))
                      ", l " slot ")"))
     (func-line (string-append "ret " result))
     (func-line body)))
@@ -319,16 +319,16 @@
   (if (null? params)
       #t
       (let ((nm (cdr (car params))))
-        (if (assigned-name? nm (cell-get ASSIGNED-NAMES))
+        (if (string-member? nm (cell-get ASSIGNED-NAMES))
             #f
-            (if (assigned-name? nm (cell-get CAPTURED-NAMES))
+            (if (string-member? nm (cell-get CAPTURED-NAMES))
                 #f
                 (direct-params-plain? (cdr params)))))))
 
 (define (direct-root-slot-eligible? params rest)
   (if rest
       #f
-      (if (>= (count-up params 0) 1)
+      (if (>= (length params) 1)
           (direct-params-plain? params)
           #f)))
 
@@ -381,11 +381,11 @@
     (func-line "@start")
     (func-line
       (string-append slot " =l alloc8 "
-        (number->string (* 8 (if (null? ops) 1 (count-up ops 0))))))
+        (number->string (* 8 (if (null? ops) 1 (length ops))))))
     (let ((temps (direct-param-temps ops))
           (saved-roots (if rooted (new-tmp) #f)))
       (if rooted (direct-root-alloc-lines temps) 0)
-      (let ((prologue (append-list (cell-get FUNC-BUF) before)))
+      (let ((prologue (append (cell-get FUNC-BUF) before)))
         (cell-set! FUNC-BUF ())
         (emit-direct-guard name ops slot rest)
         (let ((guard (cell-get FUNC-BUF)))
@@ -399,7 +399,7 @@
                 (cell-set! DIRECT-SAVED-ROOTS #f))
               (emit-direct-body name (if rest signature params) params body temps
                 (lambda (jumps)
-                  (append-list (direct-param-lines temps ops jumps) guard))))
+                  (append (direct-param-lines temps ops jumps) guard))))
           (cell-set! DIRECT-ENTRY #f)
           (func-line "}")))))))
 
@@ -414,11 +414,11 @@
       (let ((cells (current-buffer)))
         (let ((allocs (body-lines cells #t))
               (inits (body-lines cells #f)))
-          (set-current-buffer! (append-list allocs prologue))
+          (set-current-buffer! (append allocs prologue))
           (emit-hoisted-body
             (if (self-loop-eligible? name signature) name #f)
             params #f body env
-            (lambda (jumps) (append-list inits (guard jumps)))
+            (lambda (jumps) (append inits (guard jumps)))
             #t))))))
 
 ; The entry nplc generates (CONTROL-ENTRY-NAME, frontend/control-program.scm)
@@ -495,7 +495,7 @@
       0
       (begin
         (display "call $npl_gc_register_roots_slice(l $npl_global_roots_table, l ")
-        (display (count-up slots 0))
+        (display (length slots))
         (display ")")
         (newline))))
 
@@ -667,7 +667,7 @@
     (func-line "@start")
     (func-line
       (string-append slot " =l alloc8 "
-        (number->string (* 8 (if (null? ops) 1 (count-up ops 0))))))
+        (number->string (* 8 (if (null? ops) 1 (length ops))))))
     (let ((capture-env (bind-captures captures 0 ()))
           (temps (direct-param-temps ops))
           ; A nested direct lambda with neither parameters nor captures holds
@@ -705,7 +705,7 @@
                   (cell-set! DIRECT-SAVED-ROOTS #f)
                   (emit-lambda-direct-body params body temps capture-env
                     (lambda (jumps)
-                      (append-list (direct-param-lines temps ops #f) guard)))))
+                      (append (direct-param-lines temps ops #f) guard)))))
             (func-line "}")))))
     (print-lines (rev (cell-get DATA-BUF)))
     (cell-set! DATA-BUF ())
@@ -725,7 +725,7 @@
       (let ((cells (current-buffer)))
         (let ((allocs (body-lines cells #t))
               (inits (body-lines cells #f)))
-          (set-current-buffer! (append-list allocs prologue))
+          (set-current-buffer! (append allocs prologue))
           (emit-hoisted-body #f params #f body env
-            (lambda (jumps) (append-list inits (guard jumps)))
+            (lambda (jumps) (append inits (guard jumps)))
             #t))))))

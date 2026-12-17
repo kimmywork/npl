@@ -241,12 +241,6 @@
           #f)
       #f))
 
-(define (control-append-one values value)
-  (if (null? values)
-      (cons value ())
-      (cons (car values)
-            (control-append-one (cdr values) value))))
-
 (define (control-proper-formals? formals)
   (if (null? formals)
       #t
@@ -270,7 +264,7 @@
 
 (define (control-add-continuation-formal formals continuation)
   (if (control-proper-formals? formals)
-      (control-append-one formals continuation)
+      (path-append-index formals continuation)
       (cons 230
         (cons (control-fixed-formals formals)
           (cons (control-rest-formal formals)
@@ -331,7 +325,7 @@
       (if (control-closure-call-site? head continuation)
           (cons 223 (cons head (cons values (cons continuation ()))))
           (cons head
-                (control-append-one values
+                (path-append-index values
                                     (control-segment continuation)))))))
 
 (define (control-values-call values)
@@ -364,7 +358,7 @@
         (cons (control-segment continuation) values)))))
 
 (define (control-cps-call-with-values application continuation)
-  (if (not (= (count-up (cdr application) 0) 2))
+  (if (not (= (length (cdr application)) 2))
       (fatal "call-with-values needs producer and consumer"))
   (control-evaluate-list
     (cdr application) ()
@@ -391,7 +385,7 @@
       #f))
 
 (define (control-cps-vthread-yield application continuation)
-  (if (not (= (count-up (cdr application) 0) 0))
+  (if (not (= (length (cdr application)) 0))
       (fatal "virtual-thread-yield! needs no arguments"))
   (cons (control-symbol "_npl_vthread_park")
         (cons continuation ())))
@@ -407,7 +401,7 @@
       #f))
 
 (define (control-cps-vthread-block application continuation)
-  (if (not (= (count-up (cdr application) 0) 1))
+  (if (not (= (length (cdr application)) 1))
       (fatal "virtual-thread-block! needs one thunk"))
   (control-evaluate-list
     (cdr application) ()
@@ -417,7 +411,7 @@
           (cons continuation ()))))))
 
 (define (control-cps-dynamic-wind application continuation)
-  (if (not (= (count-up (cdr application) 0) 3))
+  (if (not (= (length (cdr application)) 3))
       (fatal "dynamic-wind needs before, thunk, and after"))
   (control-evaluate-list
     (cdr application) ()

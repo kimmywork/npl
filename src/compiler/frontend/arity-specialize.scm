@@ -11,11 +11,6 @@
 
 ; ---- AST helpers ----
 
-(define (as-tag? node tag)
-  (if (pair-shape? node)
-      (if (number? (car node)) (= (car node) tag) #f)
-      #f))
-
 (define (as-sym-named? node name)
   (if (sym-atom? node) (string=? (cdr node) name) #f))
 
@@ -33,17 +28,8 @@
           (as-cdr-chain? (car (cdr node)) argname (- depth 1))
           #f)))
 
-(define (as-name-in? name names)
-  (cond
-    ((null? names) #f)
-    ((string=? name (car names)) #t)
-    (else (as-name-in? name (cdr names)))))
-
 (define (as-list-len xs n)
   (if (pair-shape? xs) (as-list-len (cdr xs) (+ n 1)) n))
-
-(define (as-reverse xs acc)
-  (if (null? xs) acc (as-reverse (cdr xs) (cons (car xs) acc))))
 
 ; ---- Collect set!-mutated variable names (never specialize mutated globals) ----
 
@@ -51,19 +37,19 @@
   (cond
     ((not (pair-shape? expr)) acc)
     ((sym-atom? expr) acc)
-    ((as-tag? expr 204) acc) ; quote
-    ((as-tag? expr 217) ; set!
+    ((control-tagged? expr 204) acc) ; quote
+    ((control-tagged? expr 217) ; set!
      (let ((target (car (cdr expr)))
            (val (car (cdr (cdr expr)))))
        (as-collect-mutated-expr val
          (if (sym-atom? target) (cons (cdr target) acc) acc))))
-    ((as-tag? expr 211) ; define fn
+    ((control-tagged? expr 211) ; define fn
      (as-collect-mutated-list (car (cdr (cdr expr))) acc))
-    ((as-tag? expr 200) ; define var
+    ((control-tagged? expr 200) ; define var
      (as-collect-mutated-expr (car (cdr (cdr expr))) acc))
-    ((as-tag? expr 212) ; lambda
+    ((control-tagged? expr 212) ; lambda
      (as-collect-mutated-list (car (cdr (cdr expr))) acc))
-    ((or (as-tag? expr 214) (as-tag? expr 220) (as-tag? expr 221) (as-tag? expr 222))
+    ((or (control-tagged? expr 214) (control-tagged? expr 220) (control-tagged? expr 221) (control-tagged? expr 222))
      (as-collect-mutated-bindings (car (cdr expr))
        (as-collect-mutated-list (car (cdr (cdr expr))) acc)))
     (else (as-collect-mutated-list expr acc))))
@@ -87,7 +73,7 @@
 (define (as-match-bind-fixed expr argname depth target-arity)
   (if (= depth target-arity)
       (cons () expr)
-      (if (as-tag? expr 214)
+      (if (control-tagged? expr 214)
           (let ((bindings (car (cdr expr)))
                 (body (car (cdr (cdr expr)))))
             (if (if (pair-shape? bindings)
@@ -114,7 +100,7 @@
 ; Match `(if (pair? (cdr^depth arg)) ... next)` down to `(if (null? (cdr^k arg)) then next)`.
 ; Returns `(arity params body-expr next-branch)` or `#f`.
 (define (as-match-exact-clause expr argname depth)
-  (if (not (as-tag? expr 213))
+  (if (not (control-tagged? expr 213))
       #f
       (let ((test (car (cdr expr)))
             (then-br (car (cdr (cdr expr))))
@@ -144,29 +130,23 @@
               (params (car (cdr matched)))
               (body (car (cdr (cdr matched))))
               (next (car (cdr (cdr (cdr matched))))))
-          (if (as-arity-seen? arity seen-arities)
+          (if (memv arity seen-arities)
               (as-extract-clauses next argname seen-arities)
               (cons (cons arity (cons params (cons body ())))
                     (as-extract-clauses next argname (cons arity seen-arities)))))
         ())))
-
-(define (as-arity-seen? arity xs)
-  (cond
-    ((null? xs) #f)
-    ((= arity (car xs)) #t)
-    (else (as-arity-seen? arity (cdr xs)))))
 
 ; Check if a top-level form is `(define name (lambda args body))` where body
 ; has one or more fixed-arity `case-lambda` clauses.
 ; Returns `(name argname clauses)` or `#f`.
 (define (as-match-top-case-lambda form mutated)
   (cond
-    ((as-tag? form 200)
+    ((control-tagged? form 200)
      (let ((target (car (cdr form)))
            (init (car (cdr (cdr form)))))
        (if (if (sym-atom? target)
-               (if (not (as-name-in? (cdr target) mutated))
-                   (as-tag? init 212)
+               (if (not (string-member? (cdr target) mutated))
+                   (control-tagged? init 212)
                    #f)
                #f)
            (let ((params (car (cdr init)))
@@ -243,53 +223,53 @@
   (cond
     ((not (pair-shape? expr)) expr)
     ((sym-atom? expr) expr)
-    ((as-tag? expr 204) expr) ; quote
-    ((as-tag? expr 101) expr) ; string
-    ((as-tag? expr 102) expr) ; char
-    ((as-tag? expr 104) expr) ; bytevector
-    ((as-tag? expr 108) expr) ; #t
-    ((as-tag? expr 109) expr) ; #f
-    ((as-tag? expr 110) expr) ; unspecified
-    ((as-tag? expr 205) expr) ; keyword
-    ((as-tag? expr 211) ; define fn
+    ((control-tagged? expr 204) expr) ; quote
+    ((control-tagged? expr 101) expr) ; string
+    ((control-tagged? expr 102) expr) ; char
+    ((control-tagged? expr 104) expr) ; bytevector
+    ((control-tagged? expr 108) expr) ; #t
+    ((control-tagged? expr 109) expr) ; #f
+    ((control-tagged? expr 110) expr) ; unspecified
+    ((control-tagged? expr 205) expr) ; keyword
+    ((control-tagged? expr 211) ; define fn
      (let* ((sig (car (cdr expr)))
             (body (car (cdr (cdr expr))))
             (inner-shadow (as-param-names (cdr sig) shadowed)))
        (cons 211 (cons sig (cons (as-rewrite-list body table inner-shadow) ())))))
-    ((as-tag? expr 200) ; define var
+    ((control-tagged? expr 200) ; define var
      (cons 200 (cons (car (cdr expr))
        (cons (as-rewrite-expr (car (cdr (cdr expr))) table shadowed) ()))))
-    ((as-tag? expr 212) ; lambda
+    ((control-tagged? expr 212) ; lambda
      (let* ((params (car (cdr expr)))
             (body (car (cdr (cdr expr))))
             (inner-shadow (as-param-names params shadowed)))
        (cons 212 (cons params (cons (as-rewrite-list body table inner-shadow) ())))))
-    ((as-tag? expr 213) ; if
+    ((control-tagged? expr 213) ; if
      (cons 213
        (cons (as-rewrite-expr (car (cdr expr)) table shadowed)
          (cons (as-rewrite-expr (car (cdr (cdr expr))) table shadowed)
            (cons (as-rewrite-expr (car (cdr (cdr (cdr expr)))) table shadowed) ())))))
-    ((as-tag? expr 216) ; begin
+    ((control-tagged? expr 216) ; begin
      (cons 216 (as-rewrite-list (cdr expr) table shadowed)))
-    ((as-tag? expr 217) ; set!
+    ((control-tagged? expr 217) ; set!
      (cons 217 (cons (car (cdr expr))
        (cons (as-rewrite-expr (car (cdr (cdr expr))) table shadowed) ()))))
-    ((as-tag? expr 214) ; let
+    ((control-tagged? expr 214) ; let
      (let* ((bindings (car (cdr expr)))
             (body (car (cdr (cdr expr))))
             (new-bindings (as-rewrite-bindings bindings table shadowed))
             (inner-shadow (as-binding-names bindings shadowed)))
        (cons 214 (cons new-bindings (cons (as-rewrite-list body table inner-shadow) ())))))
-    ((as-tag? expr 220) ; let*
+    ((control-tagged? expr 220) ; let*
      (as-rewrite-letstar (car (cdr expr)) (car (cdr (cdr expr))) table shadowed))
-    ((or (as-tag? expr 221) (as-tag? expr 222)) ; letrec / letrec*
+    ((or (control-tagged? expr 221) (control-tagged? expr 222)) ; letrec / letrec*
      (let* ((bindings (car (cdr expr)))
             (body (car (cdr (cdr expr))))
             (inner-shadow (as-binding-names bindings shadowed)))
        (cons (car expr)
          (cons (as-rewrite-bindings bindings table inner-shadow)
            (cons (as-rewrite-list body table inner-shadow) ())))))
-    ((as-tag? expr 225) ; with-continuation-mark
+    ((control-tagged? expr 225) ; with-continuation-mark
      (cons 225 (as-rewrite-list (cdr expr) table shadowed)))
     ((number? (car expr))
      ; Any other tagged core node: leave tag intact, rewrite subforms.
@@ -298,7 +278,7 @@
      ; Application `(head arg ...)`
      (let* ((head (car expr))
             (args (as-rewrite-list (cdr expr) table shadowed)))
-       (if (if (sym-atom? head) (not (as-name-in? (cdr head) shadowed)) #f)
+       (if (if (sym-atom? head) (not (string-member? (cdr head) shadowed)) #f)
            (let ((spec (as-lookup-spec table (cdr head) (as-list-len args 0))))
              (if spec
                  (cons (cons 100 spec) args)
@@ -321,7 +301,7 @@
                (next-sh (if (sym-atom? k) (cons (cdr k) sh) sh)))
           (loop (cdr bs) next-sh (cons (cons k v) acc)))
         (cons 220
-          (cons (as-reverse acc ())
+          (cons (rev acc)
             (cons (as-rewrite-list body table sh) ()))))))
 
 (define (as-rewrite-list xs table shadowed)
@@ -338,7 +318,7 @@
       (if (null? rest)
           (if (null? table)
               forms
-              (as-rewrite-list (as-reverse out ()) table ()))
+              (as-rewrite-list (rev out) table ()))
           (let* ((form (car rest))
                  (matched (as-match-top-case-lambda form mutated)))
             (if matched
@@ -348,5 +328,5 @@
                        (entry (cons fn-name (as-make-table-entries fn-name clauses))))
                   (scan (cdr rest)
                         (cons entry table)
-                        (cons form (append-list (as-reverse defs ()) out))))
+                        (cons form (append (rev defs) out))))
                 (scan (cdr rest) table (cons form out))))))))

@@ -6,12 +6,6 @@
 ; procedure?, and negated guards via `not`). Folds dominated predicates
 ; and eliminates statically dead `if` branches.
 
-(define (mir-type-lookup name env)
-  (cond
-    ((null? env) #f)
-    ((string=? name (car (car env))) (cdr (car env)))
-    (else (mir-type-lookup name (cdr env)))))
-
 (define (mir-penv-invalidate name penv)
   (if (null? penv)
       ()
@@ -25,15 +19,6 @@
                   (cons (cons k #f) rest)
                   (cons entry rest)))))))
 
-(define (mir-type-shadow-params params env)
-  (cond
-    ((null? params) env)
-    ((sym-atom? params) (cons (cons (cdr params) #f) env))
-    ((pair-shape? params)
-     (mir-type-shadow-params (cdr params)
-       (cons (cons (cdr (car params)) #f) env)))
-    (else env)))
-
 (define (mir-penv-shadow-params params penv)
   (cond
     ((null? params) penv)
@@ -44,12 +29,6 @@
        (mir-penv-shadow-params (cdr params)
          (cons (cons nm #f) (mir-penv-invalidate nm penv)))))
     (else penv)))
-
-(define (mir-type-shadow-bindings bs env)
-  (if (null? bs)
-      env
-      (mir-type-shadow-bindings (cdr bs)
-        (cons (cons (car (car bs)) #f) env))))
 
 (define (mir-penv-shadow-bindings bs penv)
   (if (null? bs)
@@ -69,7 +48,7 @@
     ((mir-tagged? atom 103) "symbol")
     ((mir-tagged? atom 104) "bytevector")
     ((mir-tagged? atom 205) "vector")
-    ((sym-atom? atom) (mir-type-lookup (cdr atom) tenv))
+    ((sym-atom? atom) (string-assoc-value (cdr atom) tenv))
     (else #f)))
 
 (define (mir-pred-target-type op)
@@ -158,7 +137,7 @@
      (let ((ps (mir-lambda-params s)))
        (mir-lambda ps
          (mir-types-term (mir-lambda-body s)
-           (mir-type-shadow-params ps tenv)
+           (mir-env-shadow-params ps tenv)
            (mir-penv-shadow-params ps penv)))))
     (else s)))
 
@@ -214,7 +193,7 @@
             (mir-types-term then-t tenv penv))
            (else
             (let ((fact (if (sym-atom? test)
-                            (mir-type-lookup (cdr test) penv)
+                            (string-assoc-value (cdr test) penv)
                             #f)))
               (let ((then-tenv
                       (if (if fact (mir-pred-target-type (car fact)) #f)
@@ -223,7 +202,7 @@
                           tenv))
                     (else-tenv
                       (if (if fact (string=? (car fact) "not") #f)
-                          (let ((inner (mir-type-lookup (cdr fact) penv)))
+                          (let ((inner (string-assoc-value (cdr fact) penv)))
                             (if (if inner (mir-pred-target-type (car inner)) #f)
                                 (cons (cons (cdr inner)
                                             (mir-pred-target-type (car inner)))
@@ -235,7 +214,7 @@
                   (mir-types-term else-t else-tenv penv)))))))))
     ((mir-tagged? term MIR-LETREC-TAG)
      (let ((bs (mir-letrec-bindings term)))
-       (let ((inner-t (mir-type-shadow-bindings bs tenv))
+       (let ((inner-t (mir-env-shadow-bindings bs tenv))
              (inner-p (mir-penv-shadow-bindings bs penv)))
          (mir-letrec (mir-letrec-kind term)
            (mir-types-bindings bs inner-t inner-p)
@@ -253,7 +232,7 @@
       ()
       (let ((fn (car fns)))
         (let ((body (mir-types-term (mir-fn-body fn)
-                      (mir-type-shadow-params (mir-fn-params fn) ()) ())))
+                      (mir-env-shadow-params (mir-fn-params fn) ()) ())))
           (cons (make-mir-fn (mir-fn-name fn) (mir-fn-params fn)
                              (mir-fn-vis fn) (mir-compute-effects body) body)
                 (mir-types-fns (cdr fns)))))))

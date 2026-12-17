@@ -22,7 +22,7 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1007 names; regenerate with tools/gen_frontend_exports.py
+    ; 1006 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
@@ -35,6 +35,8 @@
     rev-into
     string-member?
     string-assoc
+    string-assoc-value
+    assoc-string?
     number-list=?
     DATUM-SYMBOL-TAG
     pair-shape?
@@ -73,11 +75,10 @@
     datum-char-code
     datum-vector-items
     datum-bytevector-items
-    ch-digit-q2
-    ch-alpha-up-e
-    ch-alpha-low-e
+    ascii-digit?
+    ascii-upper?
+    ascii-lower?
     sanitize
-    sanitize-hex-digit
     sanitize-hex-digits
     sanitize-escape
     lex-cls?
@@ -965,10 +966,8 @@
     nplm-find-file
     nplm-record-dep!
     nplm-record-external!
-    nplm-lookup-external
     nplm-record-hidden!
     nplm-record-macro-ref!
-    nplm-find-section
     nplm-parse-val-closure
     nplm-parse-phase-closure
     nplm-transformer-cell
@@ -1032,7 +1031,10 @@
     frontend-expand-datum
     ; END GENERATED EXPORTS
     )
-  (import (npl internal primitive))
+  (import (npl internal primitive)
+          (only (scheme base) assoc equal? length member reverse)
+          (rename (only (scheme base) number->string)
+                  (number->string number->radix-string)))
   (include "../../../src/compiler/common/base.scm")
   (include "../../../src/compiler/reader/lexer.scm")
   (include "../../../src/compiler/reader/datum.scm")

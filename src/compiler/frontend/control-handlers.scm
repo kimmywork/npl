@@ -5,7 +5,7 @@
 ; are control-transfer operators because a handler may escape or resume.
 
 (define (control-cps-with-exception-handler application continuation)
-  (if (not (= (count-up (cdr application) 0) 2))
+  (if (not (= (length (cdr application)) 2))
       (fatal "with-exception-handler needs handler and thunk"))
   (control-evaluate-list
     (cdr application) ()
@@ -34,7 +34,7 @@
                               ())))))))))))
 
 (define (control-cps-raise application continuation continuable)
-  (if (not (= (count-up (cdr application) 0) 1))
+  (if (not (= (length (cdr application)) 1))
       (fatal "raise needs one object"))
   (control-evaluate-list
     (cdr application) ()

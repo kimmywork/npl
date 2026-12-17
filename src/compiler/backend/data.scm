@@ -216,21 +216,6 @@
         (newline (current-error-port))
         (fatal "bad static datum")))))
 
-(define (join-data-pairs pieces)
-  (if (null? pieces)
-      ()
-      (if (null? (cdr pieces))
-          pieces
-          (cons (string-append (car pieces) (car (cdr pieces)))
-                (join-data-pairs (cdr (cdr pieces)))))))
-
-(define (join-data-pieces pieces)
-  (if (null? pieces)
-      ""
-      (if (null? (cdr pieces))
-          (car pieces)
-          (join-data-pieces (join-data-pairs pieces)))))
-
 (define (record-datum-sym-patch! lab offset item)
   (cond
     ((datum-symbol? item)
@@ -241,7 +226,7 @@
 
 (define (static-vector-items-acc lab index items acc)
   (if (null? items)
-      (join-data-pieces (rev acc))
+      (syntax-eval-join-strings (rev acc))
       (begin
         (record-datum-sym-patch! lab (+ 16 (* index 8)) (car items))
         (static-vector-items-acc
@@ -265,7 +250,7 @@
           (let ((lab (string-append "$v_" (number->string (cell-get DATAN)))))
             (npl_hash_table_set (cell-get DATUM-OBJS) datum lab)
             (let ((items (literal-vector-items datum)))
-              (let ((count (count-up items 0)))
+              (let ((count (length items)))
                 (data-line
                   (string-append lab " = align 8 { w 2, w 129, w "
                     (number->string count) ", w " (number->string count)
@@ -274,7 +259,7 @@
 
 (define (bytevector-items-acc items acc)
   (if (null? items)
-      (join-data-pieces (rev acc))
+      (syntax-eval-join-strings (rev acc))
       (let ((value (car items)))
         (if (not (number? value))
             (fatal "bytevector literal needs exact integer bytes"))
@@ -301,7 +286,7 @@
           (let ((lab (string-append "$bv_" (number->string (cell-get DATAN)))))
             (npl_hash_table_set (cell-get DATUM-OBJS) datum lab)
             (let ((items (literal-bytevector-items datum)))
-              (let ((count (count-up items 0)))
+              (let ((count (length items)))
                 (data-line
                   (string-append lab " = align 8 { w 6, w 129, w "
                     (number->string count) ", w " (number->string count)

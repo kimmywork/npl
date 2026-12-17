@@ -311,7 +311,7 @@
                     ((string=? hname k)
                      ; Direct 1-arg escape call `(k arg)` is allowed as long
                      ; as `arg` itself doesn't escape `k`.
-                     (if (= (count-up args 0) 1)
+                     (if (= (length args) 1)
                          (control-escape-check-expr k (car args))
                          #f))
                     ((control-escape-unsafe-head? hname) #f)
@@ -445,7 +445,7 @@
           (control-cps-body body (control-symbol ek-name)))))))
 
 (define (control-cps-call-cc application continuation)
-  (if (not (= (count-up (cdr application) 0) 1))
+  (if (not (= (length (cdr application)) 1))
       (fatal "call/cc needs one procedure"))
   (let ((esc (control-escape-cc-candidate (car (cdr application)))))
     (if esc

@@ -134,11 +134,6 @@
                   (mir-term-to-core-env (cdr (car bs)) ()))
             (mir-bindings-to-core (cdr bs)))))
 
-(define (mir-names-has? name names)
-  (if (null? names)
-      #f
-      (if (string=? name (car names)) #t (mir-names-has? name (cdr names)))))
-
 ; Collect consecutive user mir-let bindings whose RHS is an atom not
 ; referencing any earlier variable in the same batch so multi-binding `let`
 ; reconstructs directly into a single Core `let` (214).
@@ -148,9 +143,9 @@
             (rhs (mir-let-rhs term)))
         (if (if (not (mir-temp-var? var))
                 (if (mir-atom? rhs)
-                    (if (not (mir-names-has? var names))
+                    (if (not (string-member? var names))
                         (if (sym-atom? rhs)
-                            (not (mir-names-has? (cdr rhs) names))
+                            (not (string-member? (cdr rhs) names))
                             #t)
                         #f)
                     #f)
@@ -319,5 +314,5 @@
           (mir-inits-to-core (cdr inits))))))
 
 (define (mir-module-to-core mod)
-  (append-list (mir-fns-to-core (mir-module-functions mod))
+  (append (mir-fns-to-core (mir-module-functions mod))
                (mir-inits-to-core (mir-module-inits mod))))

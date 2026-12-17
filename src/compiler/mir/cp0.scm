@@ -24,12 +24,6 @@
     ((null? atom) #t)
     (else #f)))
 
-(define (mir-env-lookup name env)
-  (cond
-    ((null? env) #f)
-    ((string=? name (car (car env))) (cdr (car env)))
-    (else (mir-env-lookup name (cdr env)))))
-
 (define (mir-env-shadow-params params env)
   (cond
     ((null? params) env)
@@ -96,7 +90,7 @@
          #t
          (mir-var-set-in-term? name (mir-if-else term))))
     ((mir-tagged? term MIR-LETREC-TAG)
-     (if (mir-bindings-bind? name (mir-letrec-bindings term))
+     (if (assoc-string? name (mir-letrec-bindings term))
          #f
          (if (mir-var-set-in-bindings? name (mir-letrec-bindings term))
              #t
@@ -108,11 +102,6 @@
          #t
          (mir-var-set-in-term? name (mir-seq-next term))))
     (else #f)))
-
-(define (mir-bindings-bind? name bs)
-  (if (null? bs)
-      #f
-      (if (string=? name (car (car bs))) #t (mir-bindings-bind? name (cdr bs)))))
 
 (define (mir-var-set-in-bindings? name bs)
   (if (null? bs)
@@ -175,7 +164,7 @@
          #t
          (mir-var-in-atoms? name (mir-call-args term))))
     ((mir-tagged? term MIR-LETREC-TAG)
-     (if (mir-bindings-bind? name (mir-letrec-bindings term))
+     (if (assoc-string? name (mir-letrec-bindings term))
          #f
          (if (mir-var-used-in-bindings? name (mir-letrec-bindings term))
              #t
@@ -247,8 +236,6 @@
     (else term)))
 
 ; ---- Pure primitive check & constant folding ----
-
-(define (mir-pure-prim? op) (mir-prim-pure? op))
 
 (define (mir-simple-pure? s)
   (cond
@@ -342,7 +329,7 @@
 
 (define (mir-cp0-atom atom env)
   (if (sym-atom? atom)
-      (let ((found (mir-env-lookup (cdr atom) env)))
+      (let ((found (string-assoc-value (cdr atom) env)))
         (if found found atom))
       atom))
 
@@ -506,11 +493,6 @@
                 (car (cdr item)))
             acc)))))
 
-(define (mir-name-in-list? name xs)
-  (if (null? xs)
-      #f
-      (if (string=? name (car xs)) #t (mir-name-in-list? name (cdr xs)))))
-
 ; Only number? and null? globals are statically emitted in .data before any
 ; initializer runs, so propagating them is sound even if a function runs
 ; during an earlier top-level initializer.
@@ -524,7 +506,7 @@
         (if (mir-tagged? item MIR-INIT-GLOBAL-TAG)
             (let ((name (car (cdr item)))
                   (term (car (cdr (cdr item)))))
-              (if (if (not (mir-name-in-list? name mutated))
+              (if (if (not (string-member? name mutated))
                       (if (mir-tagged? term MIR-RET-TAG)
                           (mir-static-global-const? (mir-return-atom term))
                           #f)

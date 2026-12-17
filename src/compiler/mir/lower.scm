@@ -9,13 +9,6 @@
 (define MIR-NEXT-JOIN (cell 0))
 (define MIR-SHADOWED-PRIMS (cell ()))
 
-(define (mir-string-member? name list)
-  (if (null? list)
-      #f
-      (if (string=? name (car list))
-          #t
-          (mir-string-member? name (cdr list)))))
-
 (define (mir-collect-defined-names forms acc)
   (if (null? forms)
       acc
@@ -28,7 +21,7 @@
            (mir-collect-defined-names (cdr forms)
              (cons (cdr (car (cdr form))) acc)))
           ((mir-tagged? form 216)
-           (mir-collect-defined-names (append-list (cdr form) (cdr forms)) acc))
+           (mir-collect-defined-names (append (cdr form) (cdr forms)) acc))
           (else (mir-collect-defined-names (cdr forms) acc))))))
 
 ; Names assigned anywhere in the unit can change during operand evaluation.
@@ -286,7 +279,7 @@
                fns
                (cons (make-mir-init-global name init) inits))))
           ((mir-tagged? form 216)
-           (mir-lower-forms (append-list (cdr form) (cdr forms))
+           (mir-lower-forms (append (cdr form) (cdr forms))
                             globals fns inits))
           (else
            (mir-lower-forms (cdr forms) globals fns
@@ -310,7 +303,7 @@
     (cell-set! MIR-SHADOWED-PRIMS defined)
     (cell-set! MIR-STACK-OPS-ACTIVE
       (not (mir-stack-op-name-used?
-             (append-list defined (core-names-list forms #t ())))))
+             (append defined (core-names-list forms #t ())))))
     (cell-set! MIR-DEFINED (npl_make_hash_table 3 #f #f 0))
     (mir-record-names! (cell-get MIR-DEFINED) (cell-get MIR-SHADOWED-PRIMS))
     (cell-set! MIR-ASSIGNED (npl_make_hash_table 3 #f #f 0))

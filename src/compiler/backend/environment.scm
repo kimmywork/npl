@@ -66,53 +66,6 @@
 ; ignore shadowing), which is the safe direction for cell allocation and
 ; closure capture: an assigned variable never loses its cell and a referenced
 ; variable is never left uncaptured.
-(define (core-names-list es refs acc)
-  (if (pair-shape? es)
-      (core-names-list (cdr es) refs (core-names (car es) refs acc))
-      acc))
-
-(define (core-names-bindings bs refs acc)
-  (if (pair-shape? bs)
-      (core-names-bindings
-        (cdr bs) refs
-        (if (pair-shape? (car bs))
-            (core-names (cdr (car bs)) refs acc)
-            acc))
-      acc))
-
-(define (core-names e refs acc)
-  (if (not (pair-shape? e))
-      acc
-      (if (not (number? (car e)))
-          (core-names-list e refs acc)
-          (case (car e)
-            ((100) (if refs (cons (cdr e) acc) acc))
-            ((101 102 103 104 108 109 110 204) acc)
-            ((200) (core-names (car (cdr (cdr e))) refs acc))
-            ((211 212) (core-names-list (car (cdr (cdr e))) refs acc))
-            ; (224 lambda): the wrapped continuation lambda's names.
-            ((224) (core-names (car (cdr e)) refs acc))
-            ; (219 cps-lambda params body): the CPS lambda's names.
-            ((219) (core-names (car (cdr e)) refs acc))
-            ; (223 head arguments continuation): a closure call site.
-            ((223)
-             (core-names (car (cdr e)) refs
-               (core-names-list (car (cdr (cdr e))) refs
-                 (core-names (car (cdr (cdr (cdr e)))) refs acc))))
-            ((214 220 221 222)
-             (core-names-list
-               (car (cdr (cdr e))) refs
-               (core-names-bindings (car (cdr e)) refs acc)))
-            ((217)
-             (core-names
-               (car (cdr (cdr e))) refs
-               (if (sym-atom? (car (cdr e)))
-                   (cons (cdr (car (cdr e))) acc)
-                   acc)))
-            (else (core-names-list (cdr e) refs acc))))))
-
-(define (collect-assigned e acc) (core-names e #f acc))
-
 ; Collect all variable names referenced inside any nested lambda (212/219)
 ; within a form or expression list. Over-approximates (ignores shadowing) so
 ; no variable captured by a closure ever gets a stack slot.
@@ -155,11 +108,6 @@
             ((217) (collect-captured-expr (car (cdr (cdr e))) acc))
             (else (collect-captured-list (cdr e) acc))))))
 
-(define (assigned-name? nm names)
-  (if (null? names)
-      #f
-      (if (string=? nm (car names)) #t (assigned-name? nm (cdr names)))))
-
 (define (make-slot-op value)
   (let ((slot (new-tmp)))
     (emit-alloc8 slot "8")
@@ -171,18 +119,11 @@
 ;   - assigned & captured by a nested lambda -> heap cell
 ;   - assigned & uncaptured -> QBE stack slot (zero heap alloc, no barrier)
 (define (env-bind env nm value)
-  (if (assigned-name? nm (cell-get ASSIGNED-NAMES))
-      (if (assigned-name? nm (cell-get CAPTURED-NAMES))
+  (if (string-member? nm (cell-get ASSIGNED-NAMES))
+      (if (string-member? nm (cell-get CAPTURED-NAMES))
           (env-extend env nm (make-cell-op value))
           (env-extend-slot env nm (make-slot-op value)))
       (env-extend-value env nm value)))
-
-(define (env-name-seen? name seen)
-  (if (null? seen)
-      #f
-      (if (string=? name (car seen))
-          #t
-          (env-name-seen? name (cdr seen)))))
 
 ; Innermost visible bindings whose names the lambda body may reference.
 (define (lambda-captures env body)
@@ -193,9 +134,9 @@
   (if (null? env)
       ()
       (let ((entry (car env)))
-        (if (env-name-seen? (car entry) seen)
+        (if (string-member? (car entry) seen)
             (captured-entries (cdr env) referenced seen)
-            (if (env-name-seen? (car entry) referenced)
+            (if (string-member? (car entry) referenced)
                 (cons entry
                       (captured-entries (cdr env) referenced
                                         (cons (car entry) seen)))
@@ -214,8 +155,8 @@
 
 (define (parameter-arity params)
   (if (variadic-parameters? params)
-      (- 0 (+ (count-up (variadic-fixed-parameters params) 0) 2))
-      (count-up params 0)))
+      (- 0 (+ (length (variadic-fixed-parameters params)) 2))
+      (length params)))
 
 (define (load-argv index)
   (let ((address
@@ -249,7 +190,7 @@
       (func-line
         (string-append rest-value
           " =l call $npl_rest_arguments(l %npl_argc, l %npl_argv, l "
-          (number->string (count-up fixed 0)) ", l 1)"))
+          (number->string (length fixed)) ", l 1)"))
       (let ((fixed-env (bind-generic-params fixed 0 env))
             (continuation-value (load-last-argv)))
         (env-bind

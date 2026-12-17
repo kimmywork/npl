@@ -31,8 +31,8 @@
 (define (driver-module-mode? config)
   (if (cell-get DRIVER-MODULE-FLAG)
       #t
-      (let ((src (driver-get config DRIVER-SOURCE))
-            (kind (driver-get config DRIVER-KIND)))
+      (let ((src (vector-ref config DRIVER-SOURCE))
+            (kind (vector-ref config DRIVER-KIND)))
         (if (driver-sld-file? src)
             (if (string=? kind "obj")
                 #t
@@ -46,48 +46,11 @@
     (if explicit
         explicit
         (let ((dir (path-dir output))
-              (stem (driver-stem output)))
+              (stem (compiler-path-stem output)))
           (string-append dir stem ".nplm")))))
 
 (define (driver-init-iface-paths!)
   (nplm-init-search-paths! (rev (cell-get DRIVER-IFACE-PATHS))))
-
-; Handle P1.3 CLI options. Returns (matched? . remaining-args).
-(define (driver-parse-module-arg! config argument rest)
-  (cond
-    ((string=? argument "--prune")
-     (cell-set! PRUNE-FUNCTIONS #t)
-     (cons #t rest))
-    ((string=? argument "--strip-debug")
-     (cell-set! OMIT-DESCRIPTORS #t)
-     (cons #t rest))
-    ((string=? argument "--module")
-     (cell-set! DRIVER-MODULE-FLAG #t)
-     (cons #t rest))
-    ((string=? argument "--nplm-out")
-     (cell-set! DRIVER-NPLM-OUT (driver-value argument rest))
-     (cons #t (cdr rest)))
-    ((string=? argument "--iface-path")
-     (cell-set! DRIVER-IFACE-PATHS
-       (cons (driver-value argument rest) (cell-get DRIVER-IFACE-PATHS)))
-     (cons #t (cdr rest)))
-    ((driver-prefix? "-I" argument)
-     (let ((attached (> (string-length argument) 2)))
-       (cell-set! DRIVER-IFACE-PATHS
-         (cons (if attached
-                   (substring argument 2 (string-length argument))
-                   (driver-value argument rest))
-               (cell-get DRIVER-IFACE-PATHS)))
-       (cons #t (if attached rest (cdr rest)))))
-    ((string=? argument "--package-meta")
-     (cell-set! DRIVER-PACKAGE-METAS
-       (cons (driver-value argument rest) (cell-get DRIVER-PACKAGE-METAS)))
-     (cons #t (cdr rest)))
-    ((driver-object-file? argument)
-     (cell-set! DRIVER-EXTRA-OBJECTS
-       (cons argument (cell-get DRIVER-EXTRA-OBJECTS)))
-     (cons #t rest))
-    (else (cons #f rest))))
 
 ; Append module/interface flags to child `nplc --emit=ssa` invocation.
 (define (driver-module-child-args config output tail)
@@ -115,14 +78,14 @@
 (define (driver-emit-nplm-cmd config)
   (library-set-standard-root! (driver-stdlib config))
   (native-package-set-link-mode! (driver-native-mode config))
-  (library-set-strict-r7rs! (driver-get config DRIVER-STRICT-R7RS))
+  (library-set-strict-r7rs! (vector-ref config DRIVER-STRICT-R7RS))
   (driver-init-iface-paths!)
-  (let ((output (driver-get config DRIVER-OUTPUT)))
+  (let ((output (vector-ref config DRIVER-OUTPUT)))
     (if output
         (let ((port (open-output-file output)))
-          (emit-nplm-only (driver-get config DRIVER-SOURCE) port)
+          (emit-nplm-only (vector-ref config DRIVER-SOURCE) port)
           (close-port port))
-        (emit-nplm-only (driver-get config DRIVER-SOURCE) (current-output-port))))
+        (emit-nplm-only (vector-ref config DRIVER-SOURCE) (current-output-port))))
   0)
 
 ; Pure link mode when only .o / .a files are provided (no .scm / .sld source).
@@ -139,7 +102,7 @@
 
 (define (driver-link-only config)
   (let* ((objs (rev (cell-get DRIVER-EXTRA-OBJECTS)))
-         (explicit (driver-get config DRIVER-OUTPUT))
+         (explicit (vector-ref config DRIVER-OUTPUT))
          (output (if explicit explicit
                      (if (driver-windows?) "a.exe" "a.out")))
          (runtime (if (string=? (driver-native-mode config) "static")
@@ -155,7 +118,7 @@
                (cons "-o" (cons output
                  (append objs
                    (append pkg-args
-                     (append (rev-into (driver-get config DRIVER-LINK) ())
+                     (append (rev-into (vector-ref config DRIVER-LINK) ())
                        (append runtime extra)))))))
              #f)))
     (if (= status 0)

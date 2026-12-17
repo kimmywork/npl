@@ -106,9 +106,6 @@
         (set-current-buffer! (cons (cons #t line) (current-buffer)))
         (func-line line))))
 
-(define (append-list left right)
-  (if (null? left) right (cons (car left) (append-list (cdr left) right))))
-
 ; QBE symbol of a top-level procedure. The prefix keeps program names off C
 ; symbols (main, which nplc generates, and libc's free, read, ...); sanitize
 ; escapes every _, so no sanitized name starts with _npl_.

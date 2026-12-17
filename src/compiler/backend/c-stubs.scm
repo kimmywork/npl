@@ -80,13 +80,6 @@
   (display text port)
   (newline port))
 
-(define (c-stub-join items separator)
-  (cond
-    ((null? items) "")
-    ((null? (cdr items)) (car items))
-    (else (string-append (car items) separator
-                         (c-stub-join (cdr items) separator)))))
-
 (define (c-stub-index prefix index)
   (string-append prefix (number->string index)))
 
@@ -100,7 +93,7 @@
     (string-append
       (c-stub-c-type (c-function-entry-result entry)) " "
       (c-function-entry-symbol entry) "("
-      (if (null? types) "void" (c-stub-join (c-stub-c-types types) ", "))
+      (if (null? types) "void" (string-join (c-stub-c-types types) ", "))
       ");")))
 
 ; NplVal parameters a0, a1, ... for the arguments that are not pointer-out.
@@ -116,7 +109,7 @@
                  0)))
     (string-append
       "NplVal " (c-function-entry-stub entry) "("
-      (if (= count 0) "void" (c-stub-join (c-stub-parameters count 0) ", "))
+      (if (= count 0) "void" (string-join (c-stub-parameters count 0) ", "))
       ")")))
 
 (define (c-stub-integer type c-name argument range who)
@@ -202,7 +195,7 @@
 (define (c-stub-call entry)
   (string-append
     (c-function-entry-symbol entry) "("
-    (c-stub-join (c-stub-call-arguments (c-function-entry-arguments entry) 0)
+    (string-join (c-stub-call-arguments (c-function-entry-arguments entry) 0)
                  ", ")
     ")"))
 

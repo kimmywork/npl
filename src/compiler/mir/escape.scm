@@ -119,13 +119,6 @@
           #t
           (mir-escape-used-in-bindings? var (cdr bs)))))
 
-(define (mir-escape-bindings-shadow? var bs)
-  (if (null? bs)
-      #f
-      (if (string=? var (car (car bs)))
-          #t
-          (mir-escape-bindings-shadow? var (cdr bs)))))
-
 (define (mir-escape-used-in-term? var term)
   (cond
     ((mir-tagged? term MIR-RET-TAG)
@@ -155,7 +148,7 @@
          #t
          (mir-escape-var-in-atoms? var (mir-call-args term))))
     ((mir-tagged? term MIR-LETREC-TAG)
-     (if (mir-escape-bindings-shadow? var (mir-letrec-bindings term))
+     (if (assoc-string? var (mir-letrec-bindings term))
          #f
          (if (mir-escape-used-in-bindings? var (mir-letrec-bindings term))
              #t
@@ -242,7 +235,7 @@
          #t
          (mir-escape-var-in-atoms? var (mir-call-args term))))
     ((mir-tagged? term MIR-LETREC-TAG)
-     (if (mir-escape-bindings-shadow? var (mir-letrec-bindings term))
+     (if (assoc-string? var (mir-letrec-bindings term))
          #f
          (if (mir-escape-used-in-bindings? var (mir-letrec-bindings term))
              #t
@@ -316,7 +309,7 @@
   (if (mir-tagged? rhs MIR-PRIM-TAG)
       (let ((op (mir-prim-op rhs))
             (args (mir-prim-args rhs)))
-        (let ((n (count-up args 0)))
+        (let ((n (length args)))
           (cond
             ((if (string=? op "cons") (= n 2) #f)
              (cons "%stack-cons"

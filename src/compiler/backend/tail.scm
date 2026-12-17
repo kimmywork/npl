@@ -4,7 +4,7 @@
 (define (tail-call-application? e env)
   (if (cell-get DIRECT-ENTRY)
       (if (pair-shape? (car e))
-          (self-tail-call? (car e) (count-up (cdr e) 0) env)
+          (self-tail-call? (car e) (length (cdr e)) env)
           #f)
       (generic-tail-call-application? e env)))
 
@@ -23,7 +23,7 @@
 (define (emit-tail-request e env)
   (let ((head (car e)))
     (let ((args (cdr e)))
-      (let ((count (count-up args 0)))
+      (let ((count (length args)))
         (let ((ops (eval-args-fixed args env count ())))
           (if (self-tail-call? head count env)
               (emit-self-jump ops)
@@ -75,12 +75,12 @@
   (let ((closure (emit-expr (car (cdr e)) env))
         (args (car (cdr (cdr e))))
         (continuation (car (cdr (cdr (cdr e))))))
-    (let ((ops (eval-args-fixed args env (count-up args 0) ()))
+    (let ((ops (eval-args-fixed args env (length args) ()))
           (entry (new-tmp)) (test (new-tmp))
           (fast (new-label)) (slow (new-label)) (result (new-tmp)))
       (func-line
         (string-append entry " =l call $npl_closure_direct(l " closure
-                       ", l " (number->string (+ 1 (count-up ops 0))) ")"))
+                       ", l " (number->string (+ 1 (length ops))) ")"))
       (func-line (string-append test " =w cnel " entry ", 0"))
       (func-line (string-append "jnz " test ", " fast ", " slow))
       (func-line fast)
@@ -90,10 +90,10 @@
       (emit-tail-body (car (cdr (cdr continuation)))
         (env-bind env (cdr (car (car (cdr continuation)))) result))
       (func-line slow)
-      (let ((all (append-list ops (cons (emit-expr continuation env) ()))))
+      (let ((all (append ops (cons (emit-expr continuation env) ()))))
         (func-line
           (string-append "call $npl_tail_request_closure(l " closure
-            ", l " (number->string (count-up all 0))
+            ", l " (number->string (length all))
             ", l " (argv-op all) ")"))
         (emit-direct-return "2")))))
 
@@ -250,9 +250,9 @@
 ; (_npl_apply k f a ... list): argv = f a ... list k for npl_apply_tail.
 (define (emit-apply expression env)
   (let ((args (cdr expression)))
-    (let ((count (count-up args 0)))
+    (let ((count (length args)))
       (let ((ops (eval-args-fixed args env count ())))
-        (let ((argv (argv-op (append-list (cdr ops) (cons (car ops) ())))))
+        (let ((argv (argv-op (append (cdr ops) (cons (car ops) ())))))
           (func-line
             (string-append "call $npl_apply_tail(l "
                            (number->string count) ", l " argv ")"))
