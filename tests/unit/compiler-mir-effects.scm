@@ -296,3 +296,4 @@
 (test-assert "number-list=-eq" (compiler-number-list=? '(0 -1 42) '(0 -1 42)))
 
 (test-end "compiler-mir-effects")
+(finish-tests "compiler-mir-effects")

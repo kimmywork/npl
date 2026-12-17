@@ -46,7 +46,11 @@
   (if (assoc key entries string=?) #t #f))
 
 (define (number-list=? left right)
-  (equal? left right))
+  (cond
+    ((null? left) (null? right))
+    ((null? right) #f)
+    ((= (car left) (car right)) (number-list=? (cdr left) (cdr right)))
+    (else #f)))
 
 ; Emitted local names are hygienically renamed; procedure printing wants the
 ; source name.  The expander records each rename here.

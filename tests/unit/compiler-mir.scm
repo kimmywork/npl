@@ -37,3 +37,4 @@
            (pair? core)))))
 
 (test-end "compiler-mir")
+(finish-tests "compiler-mir")

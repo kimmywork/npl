@@ -5,6 +5,7 @@
         (scheme write)
         (scheme internal frontend)
         (npl test)
+        (only (npl string) string-contains)
         (npl compiler backend))
 
 (test-begin "compiler-backend")
@@ -53,17 +54,38 @@
       (emit-nplm-only src-mod p)
       (> (string-length (get-output-string p)) 0)))
 
-  ;; C stubs helpers
-  (test-assert "expand-and-write-c-stubs"
-    (begin
-      (expand-for-c-stubs src-prog)
-      (let ((p (open-output-string)))
-        (write-c-stubs p)
-        (write-c-stubs-file out-c)
-        (and (string? (get-output-string p))
-             (boolean? (file-exists? out-c))))))
-
-  (for-each (lambda (p) (when (file-exists? p) (delete-file p)))
-            (list src-prog src-mod out-nplm out-c)))
+  ;; C stubs helpers: declaration-free source emits nothing; define-c-function emits C stub
+  (let ((src-ffi (string-append work "/prog_ffi.scm"))
+        (out-c-empty (string-append work "/empty_stubs.c")))
+    (call-with-output-file src-ffi
+      (lambda (p)
+        (display "(import (scheme base))\n(define-c-function c-abs \"abs\" (int) -> int)\n(display (c-abs -3))\n" p)))
+    (test-assert "expand-and-write-c-stubs-empty"
+      (begin
+        (expand-for-c-stubs src-prog)
+        (let ((p (open-output-string)))
+          (write-c-stubs p)
+          (write-c-stubs-file out-c-empty)
+          (and (string=? (get-output-string p) "")
+               (not (file-exists? out-c-empty))))))
+    (test-assert "expand-and-write-c-stubs-generated"
+      (begin
+        (expand-for-c-stubs src-ffi)
+        (let ((p (open-output-string)))
+          (write-c-stubs p)
+          (write-c-stubs-file out-c)
+          (let ((text (get-output-string p)))
+            (and (string-contains text "npl_cfn_")
+                 (file-exists? out-c)
+                 (call-with-input-file out-c
+                   (lambda (in)
+                     (let loop ((lines '()))
+                       (let ((line (read-line in)))
+                         (if (eof-object? line)
+                             (string-contains (apply string-append (reverse lines)) "npl_cfn_")
+                             (loop (cons line lines))))))))))))
+    (for-each (lambda (p) (when (file-exists? p) (delete-file p)))
+              (list src-prog src-mod src-ffi out-nplm out-c out-c-empty))))
 
 (test-end "compiler-backend")
+(finish-tests "compiler-backend")

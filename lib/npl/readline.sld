@@ -58,6 +58,47 @@
                       (reverse acc)
                       (loop (cdr xs) (- k 1) (cons (car xs) acc))))))))
 
+    (define RL-BACKSLASH (integer->char 92))
+
+    (define (rl-encode-history-line s)
+      (let ((n (string-length s))
+            (out (open-output-string)))
+        (let loop ((i 0))
+          (if (>= i n)
+              (get-output-string out)
+              (let ((ch (string-ref s i)))
+                (cond
+                  ((char=? ch RL-BACKSLASH)
+                   (write-char RL-BACKSLASH out)
+                   (write-char RL-BACKSLASH out))
+                  ((char=? ch #\newline)
+                   (write-char RL-BACKSLASH out)
+                   (write-char #\n out))
+                  ((char=? ch #\return)
+                   (write-char RL-BACKSLASH out)
+                   (write-char #\r out))
+                  (else (write-char ch out)))
+                (loop (+ i 1)))))))
+
+    (define (rl-decode-history-line s)
+      (let ((n (string-length s))
+            (out (open-output-string)))
+        (let loop ((i 0))
+          (if (>= i n)
+              (get-output-string out)
+              (let ((ch (string-ref s i)))
+                (if (and (char=? ch RL-BACKSLASH) (< (+ i 1) n))
+                    (let ((next (string-ref s (+ i 1))))
+                      (cond
+                        ((char=? next #\n) (write-char #\newline out))
+                        ((char=? next #\r) (write-char #\return out))
+                        ((char=? next RL-BACKSLASH) (write-char RL-BACKSLASH out))
+                        (else (write-char RL-BACKSLASH out) (write-char next out)))
+                      (loop (+ i 2)))
+                    (begin
+                      (write-char ch out)
+                      (loop (+ i 1)))))))))
+
     (define (readline-load-history! path)
       (when (file-exists? path)
         (call-with-input-file path
@@ -65,14 +106,14 @@
             (let loop ()
               (let ((line (read-line p)))
                 (unless (eof-object? line)
-                  (readline-add-history! line)
+                  (readline-add-history! (rl-decode-history-line line))
                   (loop))))))))
 
     (define (readline-save-history! path)
       (call-with-output-file path
         (lambda (p)
           (for-each (lambda (line)
-                      (write-string line p)
+                      (write-string (rl-encode-history-line line) p)
                       (newline p))
                     (readline-history)))))
 
@@ -134,10 +175,23 @@
             (loop (- i 1))
             i)))
 
+    (define (rl-display-buffer buf)
+      (let ((n (string-length buf))
+            (out (open-output-string)))
+        (let loop ((i 0))
+          (if (>= i n)
+              (get-output-string out)
+              (let ((ch (string-ref buf i)))
+                (write-char (if (or (char=? ch #\newline) (char=? ch #\return))
+                                #\space
+                                ch)
+                            out)
+                (loop (+ i 1)))))))
+
     (define (rl-refresh out prompt buf pos)
       (write-string "\r" out)
       (write-string prompt out)
-      (write-string buf out)
+      (write-string (rl-display-buffer buf) out)
       (write-string "\x1b;[0K" out)
       (let ((target (+ (string-length prompt) pos)))
         (write-string "\r" out)
@@ -161,10 +215,10 @@
                (write-string "\r\n" out-port)
                (flush-output-port out-port)
                buf)
-              ((= b 3) ; Ctrl-C -> cancel line
+              ((= b 3) ; Ctrl-C -> cancel line (#f distinguishes cancel from blank "")
                (write-string "^C\r\n" out-port)
                (flush-output-port out-port)
-               "")
+               #f)
               ((= b 4) ; Ctrl-D -> EOF if empty, else delete char under cursor
                (if (= (string-length buf) 0)
                    (begin (write-string "\r\n" out-port)

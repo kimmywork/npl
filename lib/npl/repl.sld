@@ -21,16 +21,18 @@
           (char=? ch #\return)))
 
     ; Scan TEXT for lexical balance (parentheses/brackets, string literals,
-    ; character literals, line comments, and nested #| ... |# block comments).
-    ; Returns (values complete? has-token?).
+    ; barred identifiers |...|, character literals, line comments, nested
+    ; #| ... |# block comments, and prefix tokens ' ` , ,@ #; that require a
+    ; following datum).  Returns (values complete? has-token?).
     ; Note: extra closing delimiters return complete? = #t so the reader
     ; reports the syntax error immediately instead of waiting forever.
     (define (repl-scan-input text)
       (let ((n (string-length text)))
-        (let loop ((i 0) (depth 0) (in-string #f) (escape #f)
-                   (block-depth 0) (has-token #f))
+        (let loop ((i 0) (depth 0) (in-string #f) (in-bar #f) (escape #f)
+                   (block-depth 0) (expect-datum #f) (has-token #f))
           (if (>= i n)
-              (values (and (<= depth 0) (not in-string) (= block-depth 0))
+              (values (and (<= depth 0) (not in-string) (not in-bar)
+                           (= block-depth 0) (not expect-datum))
                       has-token)
               (let ((ch (string-ref text i)))
                 (cond
@@ -38,45 +40,68 @@
                    (cond
                      ((and (char=? ch #\#) (< (+ i 1) n)
                            (char=? (string-ref text (+ i 1)) #\|))
-                      (loop (+ i 2) depth #f #f (+ block-depth 1) has-token))
+                      (loop (+ i 2) depth #f #f #f (+ block-depth 1) expect-datum has-token))
                      ((and (char=? ch #\|) (< (+ i 1) n)
                            (char=? (string-ref text (+ i 1)) #\#))
-                      (loop (+ i 2) depth #f #f (- block-depth 1) has-token))
+                      (loop (+ i 2) depth #f #f #f (- block-depth 1) expect-datum has-token))
                      (else
-                      (loop (+ i 1) depth #f #f block-depth has-token))))
+                      (loop (+ i 1) depth #f #f #f block-depth expect-datum has-token))))
                   (in-string
                    (cond
                      (escape
-                      (loop (+ i 1) depth #t #f 0 #t))
+                      (loop (+ i 1) depth #t #f #f 0 #f #t))
                      ((char=? ch #\\)
-                      (loop (+ i 1) depth #t #t 0 #t))
+                      (loop (+ i 1) depth #t #f #t 0 #f #t))
                      ((char=? ch #\")
-                      (loop (+ i 1) depth #f #f 0 #t))
+                      (loop (+ i 1) depth #f #f #f 0 #f #t))
                      (else
-                      (loop (+ i 1) depth #t #f 0 #t))))
+                      (loop (+ i 1) depth #t #f #f 0 #f #t))))
+                  (in-bar
+                   (cond
+                     (escape
+                      (loop (+ i 1) depth #f #t #f 0 #f #t))
+                     ((char=? ch #\\)
+                      (loop (+ i 1) depth #f #t #t 0 #f #t))
+                     ((char=? ch #\|)
+                      (loop (+ i 1) depth #f #f #f 0 #f #t))
+                     (else
+                      (loop (+ i 1) depth #f #t #f 0 #f #t))))
                   ((char=? ch #\;)
                    (let skip ((j (+ i 1)))
                      (if (or (>= j n) (char=? (string-ref text j) #\newline))
-                         (loop (+ j 1) depth #f #f 0 has-token)
+                         (loop (+ j 1) depth #f #f #f 0 expect-datum has-token)
                          (skip (+ j 1)))))
                   ((and (char=? ch #\#) (< (+ i 1) n)
                         (char=? (string-ref text (+ i 1)) #\|))
-                   (loop (+ i 2) depth #f #f 1 has-token))
+                   (loop (+ i 2) depth #f #f #f 1 expect-datum has-token))
+                  ((and (char=? ch #\#) (< (+ i 1) n)
+                        (char=? (string-ref text (+ i 1)) #\;))
+                   ; Datum comment #; requires a following datum.
+                   (loop (+ i 2) depth #f #f #f 0 #t #t))
                   ((and (char=? ch #\#) (< (+ i 1) n)
                         (char=? (string-ref text (+ i 1)) #\\))
                    ; Character literal: skip #\ and at least one character.
                    (let ((next (if (< (+ i 2) n) (+ i 3) n)))
-                     (loop next depth #f #f 0 #t)))
+                     (loop next depth #f #f #f 0 #f #t)))
                   ((char=? ch #\")
-                   (loop (+ i 1) depth #t #f 0 #t))
+                   (loop (+ i 1) depth #t #f #f 0 #f #t))
+                  ((char=? ch #\|)
+                   (loop (+ i 1) depth #f #t #f 0 #f #t))
+                  ((or (char=? ch #\') (char=? ch #\`))
+                   (loop (+ i 1) depth #f #f #f 0 #t #t))
+                  ((char=? ch #\,)
+                   (let ((next (if (and (< (+ i 1) n)
+                                        (char=? (string-ref text (+ i 1)) #\@))
+                                   (+ i 2) (+ i 1))))
+                     (loop next depth #f #f #f 0 #t #t)))
                   ((or (char=? ch #\() (char=? ch #\[))
-                   (loop (+ i 1) (+ depth 1) #f #f 0 #t))
+                   (loop (+ i 1) (+ depth 1) #f #f #f 0 #f #t))
                   ((or (char=? ch #\)) (char=? ch #\]))
-                   (loop (+ i 1) (if (> depth 0) (- depth 1) 0) #f #f 0 #t))
+                   (loop (+ i 1) (if (> depth 0) (- depth 1) 0) #f #f #f 0 #f #t))
                   ((repl-whitespace? ch)
-                   (loop (+ i 1) depth #f #f 0 has-token))
+                   (loop (+ i 1) depth #f #f #f 0 expect-datum has-token))
                   (else
-                   (loop (+ i 1) depth #f #f 0 #t))))))))
+                   (loop (+ i 1) depth #f #f #f 0 #f #t))))))))
 
     (define (repl-input-complete? text)
       (call-with-values
@@ -90,23 +115,27 @@
           (and complete? (not has-token?)))))
 
     ; Read one complete (possibly multi-line) REPL entry using READ-LINE-FN.
-    ; Returns eof-object on EOF before any non-empty input, or the accumulated
-    ; string once balanced (or on EOF after partial input so the reader reports
-    ; an unexpected-EOF diagnostic).
+    ; Returns eof-object on EOF before any non-empty input, "" when cancelled
+    ; via Ctrl-C (READ-LINE-FN returning #f), or the accumulated string once
+    ; balanced (or on EOF after partial input so the reader reports an
+    ; unexpected-EOF diagnostic).
     (define (repl-read-entry read-line-fn primary-prompt continuation-prompt)
       (let ((first (read-line-fn primary-prompt)))
         (cond
+          ((not first) "")
           ((eof-object? first) first)
           ((repl-input-complete? first) first)
           (else
            (let loop ((acc first))
              (let ((next (read-line-fn continuation-prompt)))
-               (if (eof-object? next)
-                   acc
-                   (let ((combined (string-append acc "\n" next)))
-                     (if (repl-input-complete? combined)
-                         combined
-                         (loop combined))))))))))
+               (cond
+                 ((not next) "")
+                 ((eof-object? next) acc)
+                 (else
+                  (let ((combined (string-append acc "\n" next)))
+                    (if (repl-input-complete? combined)
+                        combined
+                        (loop combined)))))))))))
 
     (define (repl-core-syntax-names)
       '("and" "begin" "case" "case-lambda" "cond" "cond-expand"

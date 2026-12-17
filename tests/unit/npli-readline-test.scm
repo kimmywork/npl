@@ -1,7 +1,11 @@
 ; Unit tests for (npl repl), (npl readline) S-expression Tab completion,
 ; and evaluator environment-name inspection powering npli.
 (import (scheme base)
+        (scheme file)
         (scheme internal evaluator)
+        (only (npl process) make-temporary-directory)
+        (only (npl util) path-join)
+        (only (npl test util) remove-tree)
         (npl test)
         (npl readline)
         (npl repl)
@@ -37,6 +41,55 @@
   (repl-input-complete? "#| outer #| inner |# done |# (+ 1 2)"))
 (test-assert "extra-close-paren-complete-for-error"
   (repl-input-complete? ")"))
+(test-assert "barred-ident-with-paren-complete"
+  (repl-input-complete? "(define |(| 1)"))
+(test-assert "unclosed-barred-ident-incomplete"
+  (not (repl-input-complete? "(define |unclosed")))
+(test-assert "trailing-quote-incomplete"
+  (not (repl-input-complete? "'")))
+(test-assert "quote-followed-by-datum-complete"
+  (repl-input-complete? "'\n(a)"))
+(test-assert "trailing-datum-comment-incomplete"
+  (not (repl-input-complete? "#;")))
+(test-assert "datum-comment-with-datum-complete"
+  (repl-input-complete? "#;\n(foo)"))
+
+;; Ctrl-C (#f from reader) at continuation prompt abandons the partial entry
+(let* ((calls (list "(define (f x)" #f))
+       (reader (lambda (_prompt)
+                 (let ((head (car calls)))
+                   (set! calls (cdr calls))
+                   head))))
+  (test-equal "ctrl-c-cancels-multiline"
+    ""
+    (repl-read-entry reader "> " "... ")))
+
+;; Hygienic macro-introduced private bindings are excluded from completion
+(let ((env (make-eval-environment)))
+  (eval-in-environment
+    '(define-syntax make-hidden
+       (syntax-rules () ((_) (define hidden-private-var 1))))
+    env)
+  (eval-in-environment '(make-hidden) env)
+  (test-assert "hygienic-private-excluded-from-completion"
+    (not (member "hidden-private-var" (eval-environment-names env) string=?))))
+
+;; Multiline history entry round-trips intact through save/load
+(let ((dir (make-temporary-directory)))
+  (dynamic-wind
+    (lambda () #f)
+    (lambda ()
+      (let ((path (path-join dir "hist")))
+        (readline-clear-history!)
+        (readline-add-history! "(define (f x)\n  (+ x 1))")
+        (readline-save-history! path)
+        (readline-clear-history!)
+        (readline-load-history! path)
+        (test-equal "multiline-history-roundtrip"
+          '("(define (f x)\n  (+ x 1))")
+          (readline-history))
+        (readline-clear-history!)))
+    (lambda () (remove-tree dir))))
 
 ;; Blank / comment-only detection
 (test-assert "blank-empty" (repl-blank-or-comment? ""))
@@ -110,3 +163,4 @@
     (npli-main '("--version") "lib")))
 
 (test-end "npli-readline")
+(finish-tests "npli-readline")

@@ -39,6 +39,7 @@
 (test-equal "string-assoc-t" '("b" . 2) (compiler-string-assoc "b" '(("a" . 1) ("b" . 2))))
 (test-equal "string-assoc-f" '() (compiler-string-assoc "z" '(("a" . 1))))
 (test-assert "number-list=-t" (compiler-number-list=? '(1 2 3) '(1 2 3)))
+(test-assert "number-list=-mixed-exactness" (compiler-number-list=? '(1 2) '(1.0 2.0)))
 (test-assert "number-list=-f" (not (compiler-number-list=? '(1 2) '(1 3))))
 
 ;; Shared base helpers in (scheme internal frontend)
@@ -73,3 +74,4 @@
     (lambda (matches rest) (list matches rest))))
 
 (test-end "compiler-support")
+(finish-tests "compiler-support")

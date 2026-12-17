@@ -181,9 +181,7 @@
         (map eval-primitive-binding (eval-native-definitions "npl/internal/primitive"))))
 
 (define (set-eval-standard-root! root)
-  (frontend-set-standard-root! root)
-  ; Precompiled module interfaces resolve exactly as they do in nplc.
-  (nplm-init-search-paths! ()))
+  (frontend-set-standard-root! root))
 
 ; (scheme internal eval-runtime) inside npli: (scheme eval) and (scheme load) reach the
 ; evaluator through these names, bound per environment.
@@ -349,6 +347,20 @@
         (eval-irritants-text (error-object-irritants condition) port))
       "uncaught exception"))
 
+; True for internal emitted names (library-mangled npl__... or hygienic
+; ...__syntax__... / ...__... temporaries) that are not user-visible in the REPL.
+(define (eval-internal-binding-name? name)
+  (let ((n (string-length name)))
+    (or (= n 0)
+        (char=? (string-ref name 0) #\%)
+        (let loop ((i 0))
+          (cond
+            ((>= (+ i 1) n) #f)
+            ((and (char=? (string-ref name i) #\_)
+                  (char=? (string-ref name (+ i 1)) #\_))
+             #t)
+            (else (loop (+ i 1))))))))
+
 ; All visible binding names (globals, imported values, and macros) in
 ; ENVIRONMENT, as strings, for interactive REPL completion.
 (define (eval-environment-names environment)
@@ -360,16 +372,25 @@
                              (> (string-length name) 0)
                              (not (char=? (string-ref name 0) #\%))
                              (not (member name names string=?)))
-                    (set! names (cons name names))))))
+                    (set! names (cons name names)))))
+          (add-visible-entry!
+            (lambda (entry)
+              (when (and (pair? entry)
+                         (string? (car entry))
+                         (pair? (cdr entry))
+                         (eqv? (car (cdr entry)) 0))
+                (add! (car entry))))))
       (let loop ((i 0))
         (when (< i (vector-length table))
           (for-each (lambda (cell)
-                      (when (not (eq? (car cell) EVAL-UNBOUND))
+                      (when (and (not (eq? (car cell) EVAL-UNBOUND))
+                                 (string? (cdr cell))
+                                 (not (eval-internal-binding-name? (cdr cell))))
                         (add! (cdr cell))))
                     (vector-ref table i))
           (loop (+ i 1))))
-      (for-each (lambda (entry) (add! (car entry)))
+      (for-each add-visible-entry!
                 (frontend-session-value-environment session))
-      (for-each (lambda (entry) (add! (car entry)))
+      (for-each add-visible-entry!
                 (frontend-session-macro-environment session))
       names)))

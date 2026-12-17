@@ -69,16 +69,20 @@
 ;; Direct-call entries & analysis
 (let ((fn-form (list 211 (list (cons 100 "add1") (cons 100 "x"))
                      (list (list (cons 100 "+") (cons 100 "x") 1)))))
-  (test-assert "direct-entry-and-unsafe"
-    (let ((de (direct-entry "my-fn" 2 #f)))
-      (direct-unsafe! de "test-reason")
-      (not (not de))))
   (test-assert "direct-calls-analyze-and-lookup"
     (begin
       (direct-calls-analyze! (list fn-form))
       (and (direct-entry-for "add1" 1) #t)))
   (test-assert "direct-target-add1" (and (direct-target "add1" 1) #t))
   (test-assert "direct-rest-count-fixed" (not (direct-rest-count "add1" 1)))
+  (test-assert "direct-unsafe-rejects-lookup"
+    (let ((de (direct-entry-for "add1" 1)))
+      (and de
+           (begin
+             (direct-unsafe! de "test-reason")
+             (and (not (direct-entry-for "add1" 1))
+                  (not (direct-target "add1" 1)))))))
+  (test-assert "direct-entry-ctor" (pair? (direct-entry "my-fn" 2 #f)))
   (test-equal "nplm-direct-entries-only-fn"
     1
     (length (nplm-direct-entries
@@ -92,3 +96,4 @@
     (> (string-length (get-output-string p)) 0)))
 
 (test-end "compiler-control")
+(finish-tests "compiler-control")

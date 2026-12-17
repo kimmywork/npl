@@ -61,3 +61,4 @@
   (for-each (lambda (p) (when (file-exists? p) (delete-file p))) (list src mir)))
 
 (test-end "compiler-driver")
+(finish-tests "compiler-driver")
