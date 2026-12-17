@@ -1,0 +1,16 @@
+id: scheme-no-unchecked-car-tag-compare
+language: scheme
+severity: error
+message: "Guard the tag test with number? before calling =; a pair whose car is not a number makes the checked compare raise."
+note: >-
+  `pair-shape?` only proves that the node has a car. An application node such as
+  `((100 . "f") arg)` carries a pair in the car position, and the self-hosted
+  `=` takes the checked compare path, so it raises a type error instead of
+  returning #f (PR #61 src/compiler/frontend/control-capture.scm:414, where a
+  `call/cc` argument like `(make-escaper x)` aborted the compiler). Use the
+  shared tag predicate (`control-tagged?`) or add the `number?` test that
+  src/compiler/common/base.scm and src/compiler/backend/module.scm already use.
+files:
+  - src/compiler/**/*.scm
+rule:
+  pattern: (if (pair-shape? $X) (= (car $X) $N) $ELSE)

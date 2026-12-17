@@ -87,6 +87,39 @@
     (checked (list (tmp "prune-numeric-argument")) (tmp "out") #f)
     (expect-text (tmp "out") "10142\n")))
 
+(define (check-stack-alloc-observers)
+  (let ((ssa (emit (string-append test-dir "stack-alloc/probe.scm") "stack-alloc")))
+    (let ((body (lambda (name) (function-body ssa (string-append "_npl_fn_" name)))))
+      ; Observers that cannot retain the operand keep the aggregate on the stack.
+      (require-fixed (body "safe_2dpair") "alloc16")
+      (match-check (body "safe_2dpair") "-F" "call $npl_cons(" #f)
+      (match-check (body "safe_2dvector") "-F" "call $npl_make_vector(" #f)
+      ; A wrong-type or bad-index rejection stores the operand in the error
+      ; object, which outlives the frame: the aggregate stays on the heap.
+      (require-fixed (body "retained_2dpair") "call $npl_cons(")
+      (require-fixed (body "retained_2dvector") "call $npl_make_vector(")
+      (require-fixed (body "retained_2dindex") "call $npl_make_vector(")
+      (require-fixed (body "retained_2drecord") "call $npl_make_record("))))
+
+(define (check-stack-alloc-shadowing)
+  (let ((ssa (emit (string-append test-dir "stack-alloc/shadowed.scm") "stack-shadow")))
+    (let ((body (function-body ssa "_npl_fn_user_2dstack_2dcons")))
+      ; A source binding of an intrinsic name keeps its own meaning: the unit
+      ; disables the stack rewrite and the call reaches the user function.
+      (require-fixed body "$_npl_fn__25stack_2dcons")
+      (match-check body "-F" "alloc16" #f))
+    (build-ssa ssa (tmp "stack-shadow"))
+    (checked (list (tmp "stack-shadow")) (tmp "out") #f)
+    (expect-text (tmp "out") "3\n")))
+
+(define (check-escape-cc-fallback)
+  (let ((ssa (emit (string-append test-dir "escape-cc/probe.scm") "escape-cc")))
+    ; An application or a variable in the call/cc argument position must fall
+    ; back to full capture instead of comparing a non-numeric car with `=`.
+    (build-ssa ssa (tmp "escape-cc"))
+    (checked (list (tmp "escape-cc")) (tmp "out") #f)
+    (expect-text (tmp "out") "(99 99 7)\n")))
+
 (define (check-ssa)
   (let ((ssa (emit (string-append test-dir "control-segment/probe.scm") "segment")))
     (require-fixed (function-body ssa "_npl_fn_f") "call $npl_segment_make("))
@@ -94,6 +127,9 @@
   (checked (list "grep" "-Fc" "function l $_npl_prim_npl_integer_string_p(" (tmp "c-primitives.ssa")) (tmp "count") #f)
   (expect-text (tmp "count") "1\n")
   (match-check (tmp "continuations.ssa") "-F" "call $npl_call_cc" #f)
+  (check-stack-alloc-observers)
+  (check-stack-alloc-shadowing)
+  (check-escape-cc-fallback)
   (check-tail-calls)
   (check-direct-calls)
   (check-prune-cyclic-literal)

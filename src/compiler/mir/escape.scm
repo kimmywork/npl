@@ -8,9 +8,11 @@
 ;        - It never escapes via return, join jump, closure capture, mutation
 ;          (set!/set-car!/set-cdr!/vector-set!/npl_record_set), or general
 ;          function/primitive calls.
-;        - It is only observed by non-escaping read-only primitives (car, cdr,
-;          pair?, null?, vector-ref, vector-length, vector?, npl_record_ref,
-;          npl_record_p, eq?, eqv?, equal?, boolean?, not) or `if` tests.
+;        - Every read-only observer of it keeps the operand out of the error
+;          object it can build (see mir-escape-safe-observer?): a wrong-type
+;          rejection stores the rejected operand in a heap R7RS error record
+;          that outlives the frame, so an observer whose failure path retains
+;          its operand forces heap allocation.
 ;        - Its live range crosses no non-tail call (`mir-call-val`) and no
 ;          continuation-mark frame (`mir-with-mark`), guaranteeing soundness
 ;          across both direct-safe and CPS functions, first-class `call/cc`,
@@ -33,24 +35,61 @@
           #t
           (mir-escape-var-in-atoms? var (cdr atoms)))))
 
-; Read-only observer primitives that neither retain nor mutate their arguments
-; and never invoke user code or capture continuations.
-(define (mir-escape-safe-observer? op)
+; Shapes of the aggregates this pass owns. The shape decides which observers
+; can reject the operand at all: a `%stack-cons` result is always a pair and a
+; `%stack-vector` result always a BOX_VECTOR, so their container checks cannot
+; fail; a `%stack-record` result still needs a matching type argument.
+(define MIR-STACK-SHAPE-PAIR 0)
+(define MIR-STACK-SHAPE-VECTOR 1)
+(define MIR-STACK-SHAPE-RECORD 2)
+
+; Predicates and comparisons never build an error object, so they cannot
+; publish a frame address however the operand classifies.
+(define (mir-escape-predicate-observer? op)
   (cond
-    ((string=? op "car") #t)
-    ((string=? op "cdr") #t)
     ((string=? op "pair?") #t)
     ((string=? op "null?") #t)
-    ((string=? op "vector-ref") #t)
-    ((string=? op "vector-length") #t)
     ((string=? op "vector?") #t)
-    ((string=? op "npl_record_ref") #t)
     ((string=? op "npl_record_p") #t)
     ((string=? op "eq?") #t)
     ((string=? op "eqv?") #t)
     ((string=? op "equal?") #t)
     ((string=? op "boolean?") #t)
     ((string=? op "not") #t)
+    (else #f)))
+
+; `var` in any operand after the first one: `(cdr args)` of a primitive whose
+; first operand is the container.
+(define (mir-escape-var-in-rest-atoms? var atoms)
+  (if (null? atoms)
+      #f
+      (if (mir-escape-var-atom? var (car atoms))
+          #t
+          (mir-escape-var-in-rest-atoms? var (cdr atoms)))))
+
+; Read-only observers that neither retain nor mutate their arguments, never
+; invoke user code, and never capture continuations -- on the success path
+; *and* on every failure path. A rejected operand is stored in the irritants
+; of a heap R7RS error object (runtime/value.c npl_*_status) that the handler
+; reads after the allocating frame is gone, so an observer that retains an
+; operand keeps that operand on the heap:
+;   - car/cdr retain the operand only when it is not a pair; the allocator
+;     knows the shape, so a `%stack-cons` result always passes.
+;   - vector-length likewise, and vector-ref retains the container only on a
+;     wrong type, but always retains an invalid index: an eligible vector may
+;     be observed only in the container position.
+;   - npl_record_ref retains the record unless the type argument provably
+;     matches, which this pass does not track, so it is never safe.
+(define (mir-escape-safe-observer? shape op args var)
+  (cond
+    ((mir-escape-predicate-observer? op) #t)
+    ((string=? op "car") (= shape MIR-STACK-SHAPE-PAIR))
+    ((string=? op "cdr") (= shape MIR-STACK-SHAPE-PAIR))
+    ((string=? op "vector-length") (= shape MIR-STACK-SHAPE-VECTOR))
+    ((string=? op "vector-ref")
+     (if (= shape MIR-STACK-SHAPE-VECTOR)
+         (not (mir-escape-var-in-rest-atoms? var (cdr args)))
+         #f))
     (else #f)))
 
 ; Check whether `var` is referenced anywhere in `simple` (respecting shadowing).
@@ -136,15 +175,16 @@
 ; Does `simple` let `var` escape (or forbid stack allocation while `var` is live)?
 ; Note: if `s` is a `mir-call-val`, `var` must NOT be live after it (checked by
 ; the caller) and must NOT be passed into it.
-(define (mir-escape-simple-escapes? var s live-after)
+(define (mir-escape-simple-escapes? shape var s live-after)
   (cond
     ((mir-atom? s)
      ; Aliasing `(let ((y var)) ...)` would require alias tracking; treat as escape.
      (mir-escape-var-atom? var s))
     ((mir-tagged? s MIR-PRIM-TAG)
-     (if (mir-escape-var-in-atoms? var (mir-prim-args s))
-         (not (mir-escape-safe-observer? (mir-prim-op s)))
-         #f))
+     (let ((args (mir-prim-args s)))
+       (if (mir-escape-var-in-atoms? var args)
+           (not (mir-escape-safe-observer? shape (mir-prim-op s) args var))
+           #f)))
     ((mir-tagged? s MIR-LAMBDA-TAG)
      ; Captured by a closure -> escapes.
      (mir-escape-used-in-simple? var s))
@@ -160,7 +200,7 @@
     (else #t)))
 
 ; Returns #t if `var` may escape or cross an unsafe boundary in `term`.
-(define (mir-escape-term-escapes? var term)
+(define (mir-escape-term-escapes? shape var term)
   (cond
     ((mir-tagged? term MIR-RET-TAG)
      (mir-escape-var-atom? var (mir-return-atom term)))
@@ -174,12 +214,12 @@
            (if (if (not live-after) (mir-escape-var-atom? var rhs) #f)
                ; Single-use ANF alias `(let ((lvar var)) body)`: transfer ownership to lvar.
                (if (mir-escape-used-in-term? lvar body)
-                   (mir-escape-term-escapes? lvar body)
+                   (mir-escape-term-escapes? shape lvar body)
                    #f)
-               (if (mir-escape-simple-escapes? var rhs live-after)
+               (if (mir-escape-simple-escapes? shape var rhs live-after)
                    #t
                    (if live-after
-                       (mir-escape-term-escapes? var body)
+                       (mir-escape-term-escapes? shape var body)
                        #f)))))))
     ((mir-tagged? term MIR-JOIN-TAG)
      ; Conservative: if `var` is referenced in `jbody`, treat as escaping so
@@ -190,13 +230,13 @@
                  (mir-escape-used-in-term? var (mir-join-jbody term)))))
        (if used-in-jbody
            #t
-           (mir-escape-term-escapes? var (mir-join-body term)))))
+           (mir-escape-term-escapes? shape var (mir-join-body term)))))
     ((mir-tagged? term MIR-JUMP-TAG)
      (mir-escape-var-atom? var (mir-jump-arg term)))
     ((mir-tagged? term MIR-IF-TAG)
-     (if (mir-escape-term-escapes? var (mir-if-then term))
+     (if (mir-escape-term-escapes? shape var (mir-if-then term))
          #t
-         (mir-escape-term-escapes? var (mir-if-else term))))
+         (mir-escape-term-escapes? shape var (mir-if-else term))))
     ((mir-tagged? term MIR-CALL-TAG)
      (if (mir-escape-var-atom? var (mir-call-fn term))
          #t
@@ -214,10 +254,10 @@
      (mir-escape-used-in-term? var term))
     ((mir-tagged? term MIR-SEQ-TAG)
      (let ((live-after (mir-escape-used-in-term? var (mir-seq-next term))))
-       (if (mir-escape-simple-escapes? var (mir-seq-simple term) live-after)
+       (if (mir-escape-simple-escapes? shape var (mir-seq-simple term) live-after)
            #t
            (if live-after
-               (mir-escape-term-escapes? var (mir-seq-next term))
+               (mir-escape-term-escapes? shape var (mir-seq-next term))
                #f))))
     (else #t)))
 
@@ -268,9 +308,10 @@
         (else term))))
 
 ; ---- Allocation candidate recognition ----
-; Returns `(new-op kind count)` or #f.
-;   kind = 0: NplPair (count = 2)
-;   kind = 1: NplVector / BOX_RECORD (count = number of elements/fields)
+; Returns `(new-op shape kind count)` or #f.
+;   shape = MIR-STACK-SHAPE-PAIR / -VECTOR / -RECORD (observer safety)
+;   kind  = 0: NplPair (count = 2)
+;           1: NplVector / BOX_RECORD (count = number of elements/fields)
 (define (mir-stack-alloc-candidate rhs)
   (if (mir-tagged? rhs MIR-PRIM-TAG)
       (let ((op (mir-prim-op rhs))
@@ -278,13 +319,16 @@
         (let ((n (count-up args 0)))
           (cond
             ((if (string=? op "cons") (= n 2) #f)
-             (cons "%stack-cons" (cons 0 (cons 2 ()))))
+             (cons "%stack-cons"
+               (cons MIR-STACK-SHAPE-PAIR (cons 0 (cons 2 ())))))
             ((if (string=? op "vector") (<= n 8) #f)
-             (cons "%stack-vector" (cons 1 (cons n ()))))
+             (cons "%stack-vector"
+               (cons MIR-STACK-SHAPE-VECTOR (cons 1 (cons n ())))))
             ((if (string=? op "npl_make_record")
                  (if (>= n 1) (<= n 8) #f)
                  #f)
-             (cons "%stack-record" (cons 1 (cons n ()))))
+             (cons "%stack-record"
+               (cons MIR-STACK-SHAPE-RECORD (cons 1 (cons n ())))))
             (else #f))))
       #f))
 
@@ -311,12 +355,12 @@
        (let ((cand (mir-stack-alloc-candidate rhs)))
          (if (if cand
                  (if (mir-escape-used-in-term? var body)
-                     (not (mir-escape-term-escapes? var body))
+                     (not (mir-escape-term-escapes? (car (cdr cand)) var body))
                      #f)
                  #f)
              (let ((new-op (car cand))
-                   (kind (car (cdr cand)))
-                   (cnt (car (cdr (cdr cand)))))
+                   (kind (car (cdr (cdr cand))))
+                   (cnt (car (cdr (cdr (cdr cand))))))
                (mir-let var
                  (mir-prim new-op (mir-prim-args rhs))
                  (mir-insert-last-use-free var kind cnt body)))
@@ -361,9 +405,13 @@
               (mir-escape-inits (cdr inits))))))
 
 (define (mir-escape-module mod)
-  (make-mir-module
-    (mir-module-id mod)
-    (mir-module-kind mod)
-    (mir-module-globals mod)
-    (mir-escape-fns (mir-module-functions mod))
-    (mir-escape-inits (mir-module-inits mod))))
+  (if (not (cell-get MIR-STACK-OPS-ACTIVE))
+      ; A source binding owns one of the intrinsic names (mir/lower.scm), so
+      ; no generated operation may claim it: every allocation stays on the heap.
+      mod
+      (make-mir-module
+        (mir-module-id mod)
+        (mir-module-kind mod)
+        (mir-module-globals mod)
+        (mir-escape-fns (mir-module-functions mod))
+        (mir-escape-inits (mir-module-inits mod)))))

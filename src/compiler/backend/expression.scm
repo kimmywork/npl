@@ -423,13 +423,16 @@
           result)))))
 
 ;; A registered intrinsic is emitted from its PRIMITIVE-TABLE row; any other
-;; name is a top-level user function.
+;; name is a top-level user function. The stack-allocation intrinsics are
+;; generated only by mir/escape.scm, which mir/lower.scm disables for a unit
+;; that defines or references one of their names, so a source binding with
+;; such a name resolves here like any other user function.
 (define (route-call nm args env)
   (cond
-    ((string=? nm "%stack-cons") (inline-stack-cons args env))
-    ((string=? nm "%stack-vector") (inline-stack-vector args env))
-    ((string=? nm "%stack-record") (inline-stack-record args env))
-    ((string=? nm "%stack-free") (inline-stack-free args env))
+    ((stack-intrinsic-active? nm "%stack-cons") (inline-stack-cons args env))
+    ((stack-intrinsic-active? nm "%stack-vector") (inline-stack-vector args env))
+    ((stack-intrinsic-active? nm "%stack-record") (inline-stack-record args env))
+    ((stack-intrinsic-active? nm "%stack-free") (inline-stack-free args env))
     (else
   (if (if (if (not (mangle-library-symbol? nm))
               (mir-string-member? nm (cell-get MIR-SHADOWED-PRIMS))

@@ -411,7 +411,7 @@
 ; Returns `(k-name . body-forms)` if `proc` is a proven local escape lambda
 ; `(lambda (k) body ...)`, or #f otherwise.
 (define (control-escape-cc-candidate proc)
-  (if (if (pair-shape? proc) (= (car proc) 212) #f)
+  (if (control-tagged? proc 212)
       (let ((params (car (cdr proc)))
             (body (car (cdr (cdr proc)))))
         (if (if (pair-shape? params)
@@ -439,7 +439,7 @@
                                 ())
                           ())))))
       (core-single-let
-        (cons (control-symbol ek-name) continuation)
+        (cons (control-symbol ek-name) (control-segment continuation))
         (core-single-let
           (cons (control-symbol k-name) jump-closure)
           (control-cps-body body (control-symbol ek-name)))))))

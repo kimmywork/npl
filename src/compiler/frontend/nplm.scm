@@ -298,7 +298,7 @@
       #f
       (let ((f (car forms)))
         (cond
-          ((if (pair-shape? f) (= (car f) 211) #f)
+          ((control-tagged? f 211)
            (if (string=? canon (cdr (car (car (cdr f)))))
                (let ((params (cdr (car (cdr f)))))
                  (cons "fn"
@@ -306,7 +306,7 @@
                      (cons (not (control-proper-formals? params))
                        (cons (direct-safe-name? canon) ())))))
                (nplm-form-sig canon (cdr forms))))
-          ((if (pair-shape? f) (= (car f) 200) #f)
+          ((control-tagged? f 200)
            (if (string=? canon (cdr (car (cdr f))))
                (cons "var" (cons 0 (cons #f (cons #f ()))))
                (nplm-form-sig canon (cdr forms))))

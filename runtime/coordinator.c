@@ -63,8 +63,6 @@ static uint64_t coord_now_micros(void)
     return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000L);
 }
 
-static uint64_t g_last_cancel_req_micros = 0;
-
 uint64_t npl_gc_block_parks(void)
 {
     return __atomic_load_n(&g_gc_block_parks, __ATOMIC_RELAXED);
@@ -119,6 +117,7 @@ void npl_coordinator_detach_internal(NplThreadContext *context)
  * process and every poll takes the slow path forever. */
     if (context->cancel_owed) {
         context->cancel_owed = 0;
+        context->cancel_req_micros = 0;
         if (g_cancel_pending > 0) g_cancel_pending--;
         refresh_stop_flag();
     }
@@ -430,16 +429,19 @@ void npl_thread_request_cancel(void *target)
     if (!context) return;
     pthread_mutex_lock(&g_coord_lock);
     __atomic_store_n(&context->cancellation_requested, 1, __ATOMIC_RELEASE);
-    if (npl_diag_stats) {
+    if (npl_diag_stats)
         NPL_DIAG_ADD(cancel_requests, 1);
-        __atomic_store_n(&g_last_cancel_req_micros, coord_now_micros(),
-                         __ATOMIC_RELAXED);
-    }
     /* Only one contribution per context: duplicate termination requests must
  * not leak g_cancel_pending increments. A fresh context owes nothing, so
- * an unrelated uncaught raise cannot consume another thread's sweep. */
+ * an unrelated uncaught raise cannot consume another thread's sweep. The
+ * latency measurement belongs to the target that consumes it, so its
+ * timestamp is stamped once per pending request: a duplicate request never
+ * restarts a measurement that is still running, and a request for another
+ * thread never overwrites it. */
     if (!context->cancel_owed) {
         context->cancel_owed = 1;
+        if (npl_diag_stats)
+            context->cancel_req_micros = coord_now_micros();
         g_cancel_pending++;
     }
     refresh_stop_flag();
@@ -457,14 +459,14 @@ void npl_cancel_consumed(void)
     if (context->cancel_owed) {
         context->cancel_owed = 0;
         if (npl_diag_stats) {
-            uint64_t req_us = __atomic_load_n(&g_last_cancel_req_micros,
-                                              __ATOMIC_RELAXED);
+            uint64_t req_us = context->cancel_req_micros;
             if (req_us > 0) {
                 uint64_t now_us = coord_now_micros();
                 if (now_us >= req_us)
                     NPL_DIAG_MAX(cancel_latency_micros_max, now_us - req_us);
             }
         }
+        context->cancel_req_micros = 0;
         if (g_cancel_pending > 0) g_cancel_pending--;
         refresh_stop_flag();
     }

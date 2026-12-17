@@ -206,6 +206,7 @@ typedef struct NplThreadContext {
     int cancellation_requested;
     int cancel_observed;            /* latched at a safepoint; T2 raises */
     int cancel_owed;                /* this context owns one g_cancel_pending contribution */
+    uint64_t cancel_req_micros;     /* when this context's pending request was first raised */
     int shared_depth;               /* recursive lock stack depth */
     void *held_locks_inline[32];    /* inline LIFO storage for common depths */
     void **held_locks;              /* LIFO pthread_mutex_t* for longjmp unwind */

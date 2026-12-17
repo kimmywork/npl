@@ -3,7 +3,7 @@
 ; ---------------- top-level ----------------
 
 (define (fun-def? f)
-  (if (pair-shape? f) (= (car f) 211) #f))
+  (control-tagged? f 211))
 
 (define (defined-name e) (cdr (car (car (cdr e)))))
 
@@ -220,7 +220,7 @@
 ; bounded on the C stack.
 
 (define (direct-def? f)
-  (if (pair-shape? f) (= (car f) 218) #f))
+  (control-tagged? f 218))
 
 ; A variadic entry's formals are (230 fixed rest): its last C parameter is
 ; the rest list.
@@ -436,7 +436,7 @@
   (func-line "}"))
 
 (define (var-def? f)
-  (if (pair-shape? f) (= (car f) 200) #f))
+  (control-tagged? f 200))
 
 (define (emit-top-level f)
   (cell-set! ASSIGNED-NAMES (collect-assigned f ()))
@@ -670,7 +670,12 @@
         (number->string (* 8 (if (null? ops) 1 (count-up ops 0))))))
     (let ((capture-env (bind-captures captures 0 ()))
           (temps (direct-param-temps ops))
-          (rooted (direct-params-plain? params)))
+          ; A nested direct lambda with neither parameters nor captures holds
+          ; nothing but %npl_env, which is #f there: registering a root slot
+          ; for it would cost an alloc8 and three runtime calls per entry.
+          (rooted (if (if (null? params) (null? captures) #f)
+                      #f
+                      (direct-params-plain? params))))
       (let ((env-slot (if rooted (new-tmp) #f))
             (saved-lam-roots (if rooted (new-tmp) #f)))
         (if rooted

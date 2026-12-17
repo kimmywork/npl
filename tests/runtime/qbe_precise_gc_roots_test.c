@@ -353,7 +353,7 @@ int main(void) {
         NplVal bad_arg = npl_fixnum(123);
         NplVal r8 = npl_call_sync(_npl_fn_call_2ddirect_2dbad_2dcar_2dcaught, npl_false(), 1, &bad_arg);
         roots_after = npl_gc_root_count_internal();
-        if (npl_symbol_predicate(r8) != npl_true() ||
+        if (r8 != npl_symbol("error-ok", 8) ||
             roots_after != roots_before ||
             (int)g_max_roots_inside <= roots_before) {
             fprintf(stderr, "FAIL test8: compiled bad-car guard failed (roots %d -> max %zu -> %d)\n",
