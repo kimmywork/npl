@@ -55,11 +55,13 @@
       (> (string-length (get-output-string p)) 0)))
 
   ;; C stubs helpers: declaration-free source emits nothing; define-c-function emits C stub
-  (let ((src-ffi (string-append work "/prog_ffi.scm"))
-        (out-c-empty (string-append work "/empty_stubs.c")))
+  (let ((src-ffi "/tmp/npl-test-backend-ffi.scm")
+        (out-c-empty "/tmp/npl-test-backend-empty-stubs.c"))
+    (for-each (lambda (p) (when (file-exists? p) (delete-file p)))
+              (list src-ffi out-c-empty))
     (call-with-output-file src-ffi
       (lambda (p)
-        (display "(import (scheme base))\n(define-c-function c-abs \"abs\" (int) -> int)\n(display (c-abs -3))\n" p)))
+        (display "(import (scheme base) (scheme write))\n(define-c-function c-abs \"abs\" (int) -> int)\n(display (c-abs -3))\n" p)))
     (test-assert "expand-and-write-c-stubs-empty"
       (begin
         (expand-for-c-stubs src-prog)

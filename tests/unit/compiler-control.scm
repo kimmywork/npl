@@ -82,7 +82,11 @@
              (direct-unsafe! de "test-reason")
              (and (not (direct-entry-for "add1" 1))
                   (not (direct-target "add1" 1)))))))
-  (test-assert "direct-entry-ctor" (pair? (direct-entry "my-fn" 2 #f)))
+  (test-equal "direct-entry-ctor-and-idempotent-unsafe"
+    0
+    (let ((de (direct-entry "my-fn" 2 #f)))
+      (direct-unsafe! de "first-reason")
+      (direct-unsafe! de "second-reason")))
   (test-equal "nplm-direct-entries-only-fn"
     1
     (length (nplm-direct-entries
