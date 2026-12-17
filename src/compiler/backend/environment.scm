@@ -351,6 +351,7 @@
                   (saved-self (cell-get SELF-FUNCTION))
                   (saved-cells (cell-get LOCAL-LOOP-CELLS))
                   (saved-direct (cell-get DIRECT-ENTRY))
+                  (saved-roots (cell-get DIRECT-SAVED-ROOTS))
                   (saved-captured (cell-get CAPTURED-NAMES)))
               (cell-set! LOCAL-BUF ())
               (cell-set! LOCAL-LOOP-CELLS ())
@@ -361,6 +362,7 @@
               ; its body is CPS even inside a direct entry.
               (cell-set! SELF-FUNCTION #f)
               (cell-set! DIRECT-ENTRY #f)
+              (cell-set! DIRECT-SAVED-ROOTS #f)
               (func-line
                 (string-append "function l $" name
                                "(l %npl_env, l %npl_argc, l %npl_argv) {"))
@@ -375,6 +377,7 @@
               (cell-set! LOCAL-LOOP-CELLS saved-cells)
               (cell-set! SELF-FUNCTION saved-self)
               (cell-set! DIRECT-ENTRY saved-direct)
+              (cell-set! DIRECT-SAVED-ROOTS saved-roots)
               (cell-set! CAPTURED-NAMES saved-captured)
               (cell-set! CURBUF saved-mode)
               (emit-flat-closure name params captures))))))))
