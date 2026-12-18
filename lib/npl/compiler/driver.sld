@@ -20,8 +20,10 @@
     compiler-main)
   (import
     (npl internal primitive)
-    (only (scheme base) char? length list string)
+    (only (scheme base) char? integer? length list string string<? string->number)
     (only (npl cli args-fold) args-fold option)
+    (only (npl thread) make-thread thread-start! thread-join!
+                       make-mutex mutex-lock! mutex-unlock!)
     (scheme internal frontend)
     (npl compiler support)
     (npl compiler backend))
@@ -29,4 +31,5 @@
   (include "driver/shared.scm")
   (include "driver/deps.scm")
   (include "driver/module.scm")
+  (include "driver/parallel.scm")
   (include "driver/driver.scm"))

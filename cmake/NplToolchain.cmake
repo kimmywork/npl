@@ -26,15 +26,18 @@ else()
   set(NPLC_LINK_LIBS -lm)
 endif()
 
+find_program(NPL_PYTHON NAMES python3 python REQUIRED)
+
 add_custom_command(
   OUTPUT ${NPLC_BIN}
   DEPENDS ${NPL_SEED} npl_bootstrap_seed qbe_build npl_qbe npl_qbe_embed npl_runtime
+          ${CMAKE_SOURCE_DIR}/tools/build_nplc_from_seed.py
   COMMAND ${CMAKE_COMMAND} -E make_directory ${NPL_BIN_DIR}
-  COMMAND ${QBE_BIN} -o ${CMAKE_BINARY_DIR}/nplc.s ${NPL_SEED}
-  COMMAND ${CMAKE_C_COMPILER} -o ${NPLC_BIN} ${CMAKE_BINARY_DIR}/nplc.s
+  COMMAND ${NPL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/build_nplc_from_seed.py
+          ${QBE_BIN} ${CMAKE_C_COMPILER} ${NPL_SEED} ${NPLC_BIN}
           $<TARGET_OBJECTS:npl_qbe_embed> ${NPL_QBE_ARCHIVE}
           ${NPL_RUNTIME_ARCHIVE} ${NPLC_LINK_LIBS}
-  COMMENT "nplc: canonical SSA -> executable"
+  COMMENT "nplc: canonical seed -> executable"
   VERBATIM)
 add_custom_target(nplc ALL DEPENDS ${NPLC_BIN})
 

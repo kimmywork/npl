@@ -91,7 +91,11 @@
               (let ((mode-clause (pkg-find-clause mode plat-clause)))
                 (if mode-clause
                     (pkg-resolve-string-list base mode-clause)
-                    ())))))))
+                    (if (string=? mode "static")
+                        (fatal (string-append
+                                 "package.meta: no static prebuilt archive for "
+                                 (pkg-current-os)))
+                        ()))))))))
 
 (define (pkg-system-libs-args native-clauses)
   (let ((sys (pkg-find-clause "system-libs" native-clauses)))
@@ -112,7 +116,7 @@
       (if (and version
                (not (and (pair? version) (null? (cdr version))
                          (number? (car version))
-                         (or (= (car version) 1) (= (car version) 2)))))
+                         (or (= (car version) 1) (= (car version) 2) (= (car version) 3)))))
           (fatal (string-append "unsupported package.meta schema-version: " path)))
       (and native (pkg-section-active? native) native))))
 

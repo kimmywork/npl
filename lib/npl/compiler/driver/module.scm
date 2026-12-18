@@ -89,16 +89,17 @@
   0)
 
 ; Pure link mode when only .o / .a files are provided (no .scm / .sld source).
-(define (driver-stage-runtime-files! output)
-  (let manifests ((paths (rev (cell-get DRIVER-PACKAGE-METAS))))
-    (if (pair? paths)
-        (begin
-          (let files ((rest (pkg-runtime-files (car paths))))
-            (if (pair? rest)
-                (begin
-                  (driver-stage-one-dll (car rest) (path-dir output))
-                  (files (cdr rest)))))
-          (manifests (cdr paths))))))
+(define (driver-stage-runtime-files! config output)
+  (if (string=? (driver-native-mode config) "shared")
+      (let manifests ((paths (rev (cell-get DRIVER-PACKAGE-METAS))))
+        (if (pair? paths)
+            (begin
+              (let files ((rest (pkg-runtime-files (car paths))))
+                (if (pair? rest)
+                    (begin
+                      (driver-stage-one-dll (car rest) (path-dir output))
+                      (files (cdr rest)))))
+              (manifests (cdr paths)))))))
 
 (define (driver-link-only config)
   (let* ((objs (rev (cell-get DRIVER-EXTRA-OBJECTS)))
@@ -125,6 +126,6 @@
         (begin
           (if (and (driver-windows?) (string=? (driver-native-mode config) "shared"))
               (driver-stage-one-dll (driver-windows-runtime-dll config) (path-dir output)))
-          (driver-stage-runtime-files! output)
+          (driver-stage-runtime-files! config output)
           0)
         (driver-stage-failure "link" status))))

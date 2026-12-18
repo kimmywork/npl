@@ -29,10 +29,7 @@ cmake -S "$ROOT" -B "$BUILD" -G Ninja >/dev/null
 ninja -C "$BUILD" npl_bootstrap_seed qbe_build npl_runtime >/dev/null
 mkdir -p "$(dirname "$OUTPUT")"
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-"$QBE" -o "$work/nplc.s" "$CURRENT"
-"$CC_PATH" -o "$OUTPUT" "$work/nplc.s" "$RUNTIME" -lm
+python3 "$ROOT/tools/build_nplc_from_seed.py" "$QBE" "$CC_PATH" "$CURRENT" "$OUTPUT" "$RUNTIME" -lm
 # The pre-unification helper binary is no longer produced or used.
 rm -f "$BUILD/bin/nplc-raw"
 

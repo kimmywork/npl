@@ -22,6 +22,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$WORK/tools" "$WORK/bin" "$WORK/build/qbe" "$WORK/build/bootstrap" "$WORK/bootstrap" "$WORK/cmake"
 cp "$ROOT/tools/"{bootstrap-base,prepare_bootstrap,check_current_fixed_point,update_current_ssa}.sh "$WORK/tools/"
+cp "$ROOT/tools/build_nplc_from_seed.py" "$WORK/tools/"
 cp "$ROOT/cmake/BootstrapSeed.cmake" "$WORK/cmake/"
 cd "$WORK"
 printf 'seed\n' > build/bootstrap/current.ssa
@@ -108,14 +109,31 @@ cat > "$WORK/bin/curl" <<'STUB'
 set -eu
 while [[ $1 != --output ]]; do shift; done
 out=$2
+url=$3
 if [[ $MOCK_HTTP == late && ! -f $MOCK_COUNT ]]; then
-    touch "$MOCK_COUNT"
+    if [[ $url != *.gz ]]; then
+        touch "$MOCK_COUNT"
+    fi
     printf 404
     exit 22
 fi
 case $MOCK_HTTP in
-    late) cp "$MOCK_ASSET" "$out"; printf 200 ;;
-    wrong) echo corrupt > "$out"; printf 200 ;;
+    late)
+        if [[ $url == *.gz ]]; then
+            gzip -c "$MOCK_ASSET" > "$out"
+        else
+            cp "$MOCK_ASSET" "$out"
+        fi
+        printf 200
+        ;;
+    wrong)
+        if [[ $url == *.gz ]]; then
+            echo corrupt | gzip -c > "$out"
+        else
+            echo corrupt > "$out"
+        fi
+        printf 200
+        ;;
     *) printf '%s' "$MOCK_HTTP"; exit 22 ;;
 esac
 STUB

@@ -22,7 +22,7 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1004 names; regenerate with tools/gen_frontend_exports.py
+    ; 1017 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
@@ -913,9 +913,22 @@
     LIBRARY-INPUT-HOOK
     LIBRARY-LOAD-HOOK
     LIBRARY-MAP
+    LIBRARY-PACKAGE-CONTEXT
     record-library-input!
+    library-map-ensure!
+    library-strip-trailing-sep
+    library-path-under?
+    library-map-has-packages?
+    library-map-root
+    library-map-visible-entries
+    library-map-owner-for-base
+    library-owner-package-for-base
+    library-current-package
     library-map-path
+    library-fallback-path
     library-path-for-key
+    library-check-cached-visibility!
+    with-library-package-context
     library-feature-symbol?
     library-feature-list-all
     library-feature-list-any
