@@ -110,21 +110,19 @@ void npl_raise_record(NplVal object)
     raise_error_object(object);
 }
 
-/* A syntax error from the datum reader: satisfies read-error?. The message
- * carries no "read:" prefix and the irritants are empty, as in the error
- * (scheme read) builds from read-result. */
-void npl_primitive_read_error(const char *message)
+/* Seed-transition stubs for bootstrap/seed.lock 2950e206 whose built-in
+ * primitive-table still emits closures for read/read-result in npli.
+ * All reading now runs in (scheme internal reader); remove after next seed rotation. */
+NplVal npl_read_datum(NplVal port)
 {
-    NplVal message_value = npl_string(message, (uint32_t)strlen(message));
-    npl_gc_root(&message_value);
-    NplVal fields[4];
-    fields[0] = npl_symbol("npl-error-object", 16);
-    fields[1] = npl_symbol("read", 4);
-    fields[2] = message_value;
-    fields[3] = npl_nil();
-    NplVal object = npl_make_record(4, fields);
-    npl_gc_unroot(&message_value);
-    raise_error_object(object);
+    npl_primitive_error("read", "legacy C reader removed; use (scheme read)", port);
+    return npl_false();
+}
+
+NplVal npl_read_result(NplVal port)
+{
+    npl_primitive_error("read-result", "legacy C reader removed; use (scheme internal reader)", port);
+    return npl_false();
 }
 
 /* An operating-system refusal on a file: satisfies file-error?. */

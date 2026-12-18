@@ -32,11 +32,15 @@ The counters are grouped by subsystem:
 | `alloc.live_bytes` / `alloc.live_objects` | reachable heap after the last collection |
 | `gc.full_collections` / `gc.minor_collections` | collection counts |
 | `gc.stw_micros_total` / `_max` | stop-the-world time, cumulative and worst single pause |
+| `gc.stw_park_micros_total` / `_max` | time waiting for mutators to reach a safepoint, cumulative and worst single wait |
+| `gc.block_parks` | native-thread GC-block regions entered (`npl_gc_block_begin`) |
 | `gc.stack_scan_bytes_total` / `_max` | bytes conservatively scanned per parked stack |
 | `gc.remembered_peak` | largest remembered set seen at a minor collection |
 | `sched.vthreads_created` | virtual threads created |
 | `sched.vthreads_parked` | carriers currently parked with no work |
 | `sched.threads_attached` / `sched.threads_blocked` | attached native threads, and how many have published a GC-blocked snapshot |
+| `sched.cancel_requests` | cooperative thread cancellation requests issued |
+| `sched.cancel_latency_micros_max` | worst observed latency from cancel request to target thread acknowledgement |
 | `io.poller_waiters` | waiters currently linked in the poller |
 | `io.poller_waits` / `io.poller_wakeups` | waits entered and poller wakeups raised |
 

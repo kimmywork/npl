@@ -55,9 +55,6 @@ NplVal npl_make_custom_port(NplVal mode_val, NplVal callbacks)
     port->position = 0;
     port->length = 0;
     port->pushed = 0;
-    port->read_fold_case = 0;
-    port->read_keyword_colon = 0;
-    port->read_neoteric = 0;
     npl_gc_write_barrier(port, callbacks);
     return (NplVal)(uintptr_t)port | TAG_BOXED;
 }

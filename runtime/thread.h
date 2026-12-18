@@ -21,7 +21,6 @@
 #include <setjmp.h>
 
 #define NPL_MAX_ESCAPE_DEPTH 64
-#define NPL_READ_ERROR_SIZE 128
 
 /* A longjmp (cooperative cancellation or primitive error) skips C frames
  * holding malloc'd scratch buffers. Frames are heap allocated so they stay
@@ -180,10 +179,6 @@ typedef struct NplThreadContext {
     uint64_t next_escape_id;
     NplSyncFrame *sync_frame;
     uint64_t next_sync_id;
-
-    /* Reader recovery. */
-    jmp_buf *read_recovery;
-    char read_error_message[NPL_READ_ERROR_SIZE];
 
     /* Safepoint / stop-the-world state . At a poll a mutator publishes
  * a callee-saved register snapshot and the low end of its scanable C

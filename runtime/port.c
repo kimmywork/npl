@@ -33,9 +33,6 @@ static NplVal make_port(FILE *stream, uint32_t mode)
     port->position = 0;
     port->length = 0;
     port->pushed = 0;
-    port->read_fold_case = 0;
-    port->read_keyword_colon = 0;
-    port->read_neoteric = 0;
     return (NplVal)(uintptr_t)port | TAG_BOXED;
 }
 

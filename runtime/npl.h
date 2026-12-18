@@ -55,9 +55,6 @@ NplVal npl_write_port(NplVal value, NplVal port);
 NplVal npl_write_shared_port(NplVal value, NplVal port);
 NplVal npl_write_simple_port(NplVal value, NplVal port);
 NplVal npl_newline_port(NplVal port);
-NplVal npl_read_datum(NplVal port);
-NplVal npl_read_result(NplVal port);
-NplVal npl_current_readtable_param(NplVal ignored);
 
 
 /* Initialize the runtime (call once at startup) */
@@ -722,7 +719,6 @@ void npl_primitive_file_error(const char *who, const char *message,
                               NplVal irritant);
 /* kind "posix" with the symbolic errno name as the first irritant. */
 void npl_primitive_posix_error(const char *who, int code, NplVal irritant);
-void npl_primitive_read_error(const char *message);
 void npl_symbol_mark_roots(void);
 void npl_symbol_mark_minor_roots(void);
 void npl_io_init(void);

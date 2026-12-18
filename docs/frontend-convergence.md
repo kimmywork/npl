@@ -1,26 +1,23 @@
-# Dual Reader & Dual Evaluator Frontend Convergence Plan
+# Unified Reader & Frontend Convergence Plan
 
-This document records the inventory of duplicated semantics between:
-1. **Reader**: C runtime reader (`runtime/read*.c`, `runtime/lexer.c`) vs Scheme compiler reader (`src/compiler/reader/*.scm`)
-2. **Evaluator / Frontend**: Evaluator compiler (`lib/scheme/internal/evaluator-compile.scm`) vs AOT compiler frontend (`src/compiler/frontend/*.scm`)
+This document records the convergence of reader, expander, and frontend semantics across `nplc`, `npli` (evaluator/REPL), and the LSP:
 
-## 1. Inventory of Divergences & Shared Boundaries
+## 1. Current Converged Architecture
 
-### A. Reader (`runtime/read*.c` vs `src/compiler/reader/*.scm`)
-| Feature | `runtime/read*.c` (C) | `src/compiler/reader/*.scm` (Scheme) | Convergence Action |
-|---|---|---|---|
-| Datum labels (`#n=`, `#n#`) | `read.c` + `read-buffer.c` | `src/compiler/reader/datum.scm` | Keep C reader as canonical runtime `read` (needed for REPL/ports); share test fixtures. |
-| Reader directives (`#!fold-case`, `#!colon-keyword`, `#!curly-infix`) | `runtime/read-directive.c`, `runtime/read-neoteric.c` | `src/compiler/reader/lexer.scm` | Align directive state transitions; add differential reader tests across `npli` and `nplc`. |
-| Number syntax (exact/inexact, bignum, rational, complex) | `runtime/number_read.c` | Calls `npl_lex_number` / `npl_number_from_string` | Already converged onto C runtime substrate (`runtime/number_read.c`). |
-| String escapes & UTF-8 | `runtime/lexer.c` | `src/compiler/reader/lexer.scm` | Share Unicode escape table & edge-case tests. |
+### A. Unified Scheme/NPL Reader (`(scheme internal reader)` & `(npl reader)`)
+- **Legacy C runtime reader removed**: `runtime/read.c`, `runtime/read-array.c`, `runtime/read-buffer.c`, `runtime/read-directive.c`, `runtime/read-ext.c`, and `runtime/read-neoteric.c` have been removed from `runtime/`.
+- **Single port-streaming Scheme reader**: `(scheme internal reader)` (`lib/scheme/internal/reader.sld`, Layer 1) implements R7RS + NPL datum reading (comments, `#n=`/`#n#` datum labels, vectors, `#u8(...)`, SRFI 47 `#nA(...)` arrays, curly-infix/neoteric, keywords, barred identifiers, uppercase/lowercase hex escapes, per-port directive state, and readtable hooks).
+- **Extensible `#!...` reader directives**: `(npl reader)` exports `define-reader-directive`, `register-reader-directive!`, `unregister-reader-directive!`, `reader-directive-ref`, `reader-directives`, `reader-skip`, and per-port `reader-state-*` accessors. Built-in directives (`#!fold-case`, `#!no-fold-case`, `#!colon-keyword`, `#!srfi-88`, `#!curly-infix`, `#!no-curly-infix`) are registered through the same directive registry.
+- **Numeric parsing substrate**: `runtime/number_read.c` (`npl_number_from_string`) remains the single shared numeric parser used by `string->number`, `(scheme internal reader)`, and `(scheme internal frontend)`.
 
-### B. Frontend & Evaluator (`lib/scheme/internal/evaluator-compile.scm` vs `src/compiler/frontend/`)
-| Layer | Compiler Frontend (`src/compiler/frontend/`) | Evaluator (`lib/scheme/internal/evaluator-compile.scm`) | Status |
-|---|---|---|---|
-| **AST Tag Constants (100–230)** | Hand-written integer literals in `forms.scm`, `control.scm`, `direct-calls.scm` | Hand-written integer literals in `evaluator-compile.scm` | **Step 1 Complete**: Single source of truth in `tools/schema/tags_and_flags.json` generating `lib/scheme/internal/ast-tags.scm`, `formal/NplFormal/Core/TagDefs.lean`, and `runtime/npl-flags.h`. |
-| **Macro Expansion (`syntax-rules`)** | `src/compiler/frontend/expand.scm` + `syntax.scm` + `transcription.scm` | Reuses shared expander via `(scheme internal ...)` | Verified by `formal/NplFormal/Core/Hygiene.lean` + `tools/diff_formal.py`. |
-| **Core Normalization (`let*`, `letrec`/`letrec*`, internal `define`, `begin`)** | `src/compiler/frontend/forms.scm` | `lib/scheme/internal/evaluator-compile.scm` | **Step 2 (Next)**: Extract `core-expand-letstar`, `core-body-expression`, and `core-normalize-form` into a shared `(npl internal core-ast)` library imported by both paths. |
-| **Library Resolution (`define-library`, `import`, `cond-expand`)** | `src/compiler/frontend/libraries.scm` | `lib/scheme/internal/libraries.scm` | **Step 3**: Unify library search path and `cond-expand` feature resolution behind one shared Scheme module. |
+### B. Shared Frontend & Evaluator (`(scheme internal frontend)`)
+| Layer | Implementation | Status |
+|---|---|---|
+| **AST Tag Constants (100–230)** | `tools/schema/tags_and_flags.json` → `lib/scheme/internal/ast-tags.scm`, `formal/NplFormal/Core/TagDefs.lean`, `runtime/npl-flags.h` | **Complete** (verified by `tools/gen_tags.py --check`) |
+| **Macro Expansion (`syntax-rules`)** | `(scheme internal frontend)` | **Complete** (shared by `nplc`, `npli`, LSP; verified by Lean formal oracle) |
+| **Core Normalization (`let*`, `letrec`/`letrec*`, internal `define`, `begin`)** | `(scheme internal frontend)` (`forms.scm`) | **Complete** (`evaluator-compile.scm` and AOT frontend share `core-expand-letstar` / `core-body-expression`) |
+| **Library Resolution (`define-library`, `import`, `cond-expand`, `.nplm`)** | `(scheme internal frontend)` (`library.scm`, `library-paths.scm`, `nplm-load.scm`) | **Complete** (unified across `nplc`, `npli`, and LSP) |
+| **Primitive Error Propagation** | `(scheme base)` (`lib/scheme/primitives.scm`, `integer.scm`, `vector.scm`, `string.scm`) | **Expanded** (19 core R7RS data primitives validate & raise via Scheme/CPS `raise` in both `nplc` and `npli`) |
 
 ## 2. Step 1 Completed (This Commit)
 - Created `tools/schema/tags_and_flags.json` and `tools/gen_tags.py` (`--check` mode for CI).

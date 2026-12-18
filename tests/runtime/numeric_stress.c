@@ -384,9 +384,7 @@ static void complex_division(void)
 static void ports(void)
 {
     const char *expected = "1234567890123456789012345678901234567890";
-    NplVal input = npl_open_input_string(npl_string(expected, (uint32_t)strlen(expected)));
-    npl_gc_root(&input);
-    NplVal value = npl_read_datum(input);
+    NplVal value = npl_number_from_string(npl_string(expected, (uint32_t)strlen(expected)));
     npl_gc_root(&value);
     expect_value(value, expected);
     NplVal output = npl_open_output_string();
@@ -398,11 +396,9 @@ static void ports(void)
     check(actual->length == 80 &&
           memcmp(actual->data, expected, 40) == 0 &&
           memcmp(actual->data + 40, expected, 40) == 0, "writer buffer growth");
-    npl_close_port(input);
     npl_close_port(output);
     npl_gc_unroot(&output);
     npl_gc_unroot(&value);
-    npl_gc_unroot(&input);
 }
 
 static NplVal fraction(const char *numerator, const char *denominator)

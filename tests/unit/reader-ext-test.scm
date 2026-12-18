@@ -3,6 +3,7 @@
         (scheme eval)
         (scheme read)
         (scheme char)
+        (npl keyword)
         (npl test)
         (npl reader)
         (npl parse peg))
@@ -154,6 +155,65 @@
   (and (guard (e (else #t)) (current-readtable 123) #f)
        (guard (e (else #t)) (copy-readtable "not-rt") #f)
        (guard (e (else #t)) (set-macro-character! 'bad #\@ (lambda (p c) c)) #f)))
+
+(test-assert "define-reader-directive-extensible"
+  (begin
+    ;; 1. State-mutating directive: #!strict-mode enables colon-keyword + custom state flag
+    (define-reader-directive (strict-mode st port)
+      (reader-state-colon-keyword-set! st #t)
+      (reader-state-set! st 'strict? #t)
+      (reader-skip))
+    ;; 2. Value-producing directive: #!magic -> 'abracadabra
+    (define-reader-directive (magic st port)
+      'abracadabra)
+    ;; 3. Parameterized directive: #!(repeat n val) -> list of n copies of val
+    (define-reader-directive (repeat st port args)
+      (let ((n (car args)) (v (cadr args)))
+        (let loop ((i 0) (acc '()))
+          (if (= i n) acc (loop (+ i 1) (cons v acc))))))
+    (let* ((p (open-input-string "#!strict-mode foo: #!magic #!(repeat 3 x)"))
+           (d1 (read p))
+           (d2 (read p))
+           (d3 (read p))
+           (st (port-reader-state p))
+           (has-magic (procedure? (reader-directive-ref 'magic)))
+           (in-list (and (memq 'magic (reader-directives)) #t))
+           (fold-ok (begin (reader-state-fold-case-set! st #t)
+                           (let ((v (reader-state-fold-case? st)))
+                             (reader-state-fold-case-set! st #f)
+                             v)))
+           (colon-ok (reader-state-colon-keyword? st))
+           (neot-ok (begin (reader-state-neoteric-set! st #t)
+                           (let ((v (reader-state-neoteric? st)))
+                             (reader-state-neoteric-set! st #f)
+                             v)))
+           (reg-ok (begin
+                     (register-reader-directive! 'direct-reg (lambda (s pt a) 99))
+                     (let ((v (read (open-input-string "#!direct-reg"))))
+                       (unregister-reader-directive! 'direct-reg)
+                       (= v 99)))))
+      (unregister-reader-directive! 'strict-mode)
+      (unregister-reader-directive! 'magic)
+      (unregister-reader-directive! 'repeat)
+      (let ((gone (not (reader-directive-ref 'magic)))
+            (unknown-fails
+              (guard (e ((read-error? e) #t))
+                (read (open-input-string "#!magic"))
+                #f)))
+        (and (keyword? d1)
+             (string=? (keyword->string d1) "foo")
+             (eq? d2 'abracadabra)
+             (equal? d3 '(x x x))
+             (reader-state? st)
+             (eq? (reader-state-ref st 'strict?) #t)
+             fold-ok
+             colon-ok
+             neot-ok
+             reg-ok
+             has-magic
+             in-list
+             gone
+             unknown-fails)))))
 
 (test-end "npl-reader-ext")
 (finish-tests "npl-reader-ext")

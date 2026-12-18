@@ -149,8 +149,6 @@
     ("peek-char" in-port 0 1)
     ("read-u8" in-port 0 1 "npl_read_byte")
     ("peek-u8" in-port 0 1 "npl_peek_byte")
-    ("read-result" in-port 0 1)
-    ("read" in-port 0 1 "npl_read_datum")
     ("read-bytevector" special 1 1)
     ("read-bytevector!" special 1 3 "npl_read_bytevector_into")
     ("read-file" fixed 1 0)
