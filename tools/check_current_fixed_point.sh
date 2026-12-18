@@ -126,16 +126,21 @@ run_stage runtime-build 0 ninja -C "$BUILD" qbe_build npl_runtime >/dev/null
 build_compiler() {
     input=$1
     output=$2
-    run_stage "$(basename "$output")/qbe" 0 "$QBE" -o "$output.s" "$input"
-    run_stage "$(basename "$output")/link" 0 cc -o "$output" "$output.s" "$RUNTIME" -lm
+    run_stage "$(basename "$output")/build" 0 \
+        python3 "$ROOT/tools/build_nplc_from_seed.py" "$QBE" cc "$input" "$output" "$RUNTIME" -lm
 }
 
 emit_compiler() {
     compiler=$1
     output=$2
     expected=$3
-    run_stage "$(basename "$output")/emit" "$expected" \
-        "$compiler" --prune --emit-qbe --stdlib-root "$ROOT/lib" "$SOURCE" > "$output"
+    if grep -qa -- '--emit=bundle' "$compiler" 2>/dev/null; then
+        run_stage "$(basename "$output")/emit-bundle" "$expected" \
+            "$compiler" --prune --emit=bundle --stdlib-root "$ROOT/lib" "$SOURCE" -o "$output"
+    else
+        run_stage "$(basename "$output")/emit" "$expected" \
+            "$compiler" --prune --emit-qbe --stdlib-root "$ROOT/lib" "$SOURCE" > "$output"
+    fi
     [ -s "$output" ]
 }
 

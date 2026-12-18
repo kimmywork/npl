@@ -11,6 +11,7 @@
 
 Output kinds (default exe):
   --emit=ssa        QBE SSA (standard output unless -o is given)
+  --emit=bundle     deterministic modular .nplb SSA bundle
   --emit=mir        NPL-MIR (ANF + Join Points, standard output unless -o)
   --emit=asm, -S    assembly
   --emit=obj, -c    object file
@@ -38,6 +39,7 @@ Options:
   --prune           omit unreachable procedures (default)
   --no-prune        keep unreachable procedures
   --strip-debug     omit debug descriptors for section collection
+  -j N, --jobs=N    parallel compilation jobs (default 8, env NPL_JOBS)
   -h, --help        show this help
   --version         show the NPL release version
 ")
@@ -77,7 +79,7 @@ Options:
   (driver-message text)
   (exit 2))
 
-(define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "mir" "deps" "nplm" "c-stubs" "c-structs"))
+(define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "bundle" "mir" "deps" "nplm" "c-stubs" "c-structs"))
 (define DRIVER-RESERVED-KINDS '("staticlib" "dylib"))
 
 (define (driver-set-kind! config kind)
@@ -202,6 +204,10 @@ Options:
     (option '("nplm-out") #t #f
       (lambda (opt name arg config)
         (cell-set! DRIVER-NPLM-OUT (driver-require-arg name arg))
+        config))
+    (option '(#\j "jobs") #t #f
+      (lambda (opt name arg config)
+        (driver-set-jobs! (driver-require-arg name arg))
         config))
     (driver-cell-list-opt '(#\I "iface-path") DRIVER-IFACE-PATHS)
     (driver-cell-list-opt '("package-meta") DRIVER-PACKAGE-METAS)))
@@ -641,7 +647,7 @@ Options:
       (if (= status 0)
           (begin
             (driver-stage-windows-dlls config directory executable)
-            (driver-stage-runtime-files! executable)
+            (driver-stage-runtime-files! config executable)
             0)
           (driver-stage-failure "link" status)))))
 
@@ -779,6 +785,8 @@ Options:
          (driver-link-only config)
          (begin (display DRIVER-USAGE (current-error-port)) 2)))
     ((string=? (vector-ref config DRIVER-KIND) "deps") (driver-dependencies config))
+    ((string=? (vector-ref config DRIVER-KIND) "bundle")
+     (driver-emit-bundle config))
     ((string=? (vector-ref config DRIVER-KIND) "mir")
      (driver-emit-mir config))
     ((string=? (vector-ref config DRIVER-KIND) "nplm")

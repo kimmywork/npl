@@ -79,11 +79,55 @@
     entry))
 
 (define-record-type <package>
-  (make-package path digest name version libraries tools tests dependencies)
+  (make-package path digest name version libraries tools tests dependencies native)
   package?
   (path package-path) (digest package-digest) (name package-name) (version package-version)
   (libraries package-libraries) (tools package-tools) (tests package-tests)
-  (dependencies package-dependencies))
+  (dependencies package-dependencies) (native package-native))
+
+(define (dependency-exported? spec)
+  (and (list? spec) (= (length spec) 2) (eq? (car spec) 'export)))
+
+(define (dependency-inner spec)
+  (if (dependency-exported? spec) (cadr spec) spec))
+
+(define (strict-descendant? parent child)
+  (let ((prefix (path-join parent "")))
+    (and (string-prefix? prefix child)
+         (not (string=? parent child)))))
+
+(define (validate-dependency root spec)
+  (let* ((exported? (dependency-exported? spec))
+         (inner (if exported? (cadr spec) spec)))
+    (cond
+      ((and (list? inner) (= (length inner) 2) (eq? (car inner) 'path)
+            (string? (cadr inner)) (not (path-absolute? (cadr inner)))
+            (positive? (string-length (cadr inner))))
+       (let ((manifest (path-join root (cadr inner) "package.meta")))
+         (unless (fs-file? manifest)
+           (error "path dependency package.meta is missing" manifest))
+         (let ((target-dir (path-dirname (fs-realpath manifest))))
+           (when (and exported? (not (strict-descendant? root target-dir)))
+             (error "exported dependency must be a strict descendant of package root"
+                    spec root target-dir))
+           (cons (list 'path target-dir) spec))))
+      ((and (not exported?) (list? inner) (= (length inner) 3)
+            (eq? (car inner) 'github))
+       (cons (list 'github (cadr inner)) spec))
+      (exported?
+       (error "export dependency currently supports only (export (path ...))" spec))
+      (else
+       (error "unsupported dependency specification" root spec)))))
+
+(define (validate-dependencies root specs)
+  (let loop ((rest specs) (seen '()) (out '()))
+    (if (null? rest)
+        (reverse out)
+        (let* ((checked (validate-dependency root (car rest)))
+               (key (car checked)))
+          (when (member key seen)
+            (error "duplicate dependency declaration" (car rest)))
+          (loop (cdr rest) (cons key seen) (cons (cdr checked) out))))))
 
 (define (read-package path)
   (let* ((physical (fs-realpath path))
@@ -95,7 +139,7 @@
           (unless (and (list? entry) (pair? entry) (symbol? (car entry)))
             (error "invalid package field" entry physical))
           (when (memq (car entry) seen) (error "duplicate package field" (car entry) physical))
-          (unless (memq (car entry) '(schema-version name version libraries tools tests dependencies))
+          (unless (memq (car entry) '(schema-version name version libraries tools tests dependencies native))
             (error "unsupported schema-3 package field" (car entry) physical))
           (loop (cdr rest) (cons (car entry) seen)))))
     (unless (equal? (field fields 'schema-version) '(3)) (error "expected schema version 3" physical))
@@ -105,4 +149,5 @@
                     (map (lambda (row) (manifest-library root row)) (field fields 'libraries))
                     (map (lambda (row) (manifest-tool root row)) (field fields 'tools))
                     (map (lambda (source) (owned-source root source)) (field fields 'tests))
-                    (field fields 'dependencies)))))
+                    (validate-dependencies root (field fields 'dependencies))
+                    (field fields 'native)))))

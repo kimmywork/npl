@@ -67,7 +67,7 @@
   (copy-file (source "runtime.meta") (tmp "runtime.meta"))
   (build "--package-meta" (tmp "runtime.meta") (tmp "main.o") "-o" (tmp "staged/app"))
   (command (list "cmp" (tmp "assets/example.txt") (tmp "staged/example.txt")) #f)
-  (write-text (tmp "unsupported.meta") "(package (schema-version 3))")
+  (write-text (tmp "unsupported.meta") "(package (schema-version 4))")
   (when (zero? (run-process* (list compiler "--package-meta" (tmp "unsupported.meta") (tmp "main.o") "-o" (tmp "bad")) #f #f (tmp "err")))
     (error "accepted unsupported package schema"))
   (unless (string-contains (read-text-file (tmp "err")) "unsupported package.meta schema-version") (error "missing schema diagnostic"))

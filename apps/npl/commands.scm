@@ -10,11 +10,12 @@
             (with-variable "NPL_STDLIB_ROOT" stdlib thunk)
             (thunk)))))
 
-(define (in-project project thunk)
+(define (in-project project link-mode reconfigure? thunk)
   (with-sdk-stdlib
     (lambda ()
       (if project
-          (let ((native-dirs (ensure-project-native! project)))
+          (let* ((effective-mode (resolve-native-link-mode project link-mode))
+                 (native-dirs (ensure-project-native! project effective-mode reconfigure?)))
             (with-project-map project
               (lambda ()
                 (with-native-paths native-dirs thunk))))
@@ -26,15 +27,16 @@
              (entry (if name (assoc name tools) (and (= (length tools) 1) (car tools)))))
         (if entry (cdr entry) (error "specify a source file or declared tool" name)))))
 
-(define (compiler-options project prune?)
-  (let ((native-mode (or (environment "NPL_NATIVE_LINK" #f)
-                         (if (project-has-native? project) "shared" "static"))))
+(define (compiler-options project prune? link-mode)
+  (let ((native-mode (resolve-native-link-mode project link-mode))
+        (pkg-metas (project-native-meta-paths project)))
     (append (list "--native" native-mode)
+            (apply append (map (lambda (p) (list "--package-meta" p)) pkg-metas))
             (if prune? '("--prune" "--strip-debug") '()))))
 
-(define (compile-tool project source output prune? cache?)
+(define (compile-tool project source output prune? cache? link-mode jobs)
   (let ((compiler (sdk-tool "nplc"))
-        (options (compiler-options project prune?)))
+        (options (compiler-options project prune? link-mode)))
     (when (or (string=? source output)
               (and (fs-exists? output)
                    (let ((resolved (guard (problem (else #f))
@@ -43,7 +45,7 @@
       (error "output would replace source" source output))
     (make-directory* (path-dirname output))
     (if cache?
-        (build-with-modules compiler options source output)
+        (build-with-modules compiler options source output jobs)
         (checked (append (list compiler) options (list source "-o" output)) #f))))
 
 (define (init-project args)
@@ -78,91 +80,169 @@
       (error "schema-3 package.meta not found"))
     0))
 
-(define (build-library-project project prune?)
+(define (build-library-project project prune? link-mode jobs)
   (let ((compiler (sdk-tool "nplc"))
-        (options (compiler-options project prune?))
+        (options (compiler-options project prune? link-mode))
         (libraries (package-libraries (project-root project))))
-    (build-libraries-cache compiler options libraries))
+    (build-libraries-cache compiler options libraries jobs))
   0)
 
-(define (run-application command args manifest mode prune? cache?)
-  (let* ((lib-only? (and (string=? command "build")
-                         (pair? args)
-                         (string=? (car args) "--lib")))
-         (build-output-first? (and (string=? command "build")
-                                   (pair? args)
-                                   (string=? (car args) "-o")))
-         (name (and (pair? args) (not lib-only?) (not build-output-first?) (car args)))
+(define (parse-positive-jobs arg)
+  (let ((n (and arg (string->number arg))))
+    (unless (and (exact-integer? n) (> n 0))
+      (error "invalid jobs count" arg))
+    n))
+
+(define (build-command args manifest mode prune? cache? link-mode jobs reconfigure?)
+  (let ((lib-only? #f)
+        (output-arg #f)
+        (operands '())
+        (eff-prune? prune?)
+        (eff-cache? cache?)
+        (eff-link link-mode)
+        (eff-jobs jobs)
+        (eff-reconfigure? reconfigure?))
+    (args-fold args
+      (list
+        (option '("lib") #f #f
+          (lambda (opt name arg) (set! lib-only? #t) (values)))
+        (option '("reconfigure") #f #f
+          (lambda (opt name arg) (set! eff-reconfigure? #t) (values)))
+        (option '("prune") #f #f
+          (lambda (opt name arg) (set! eff-prune? #t) (values)))
+        (option '("no-prune") #f #f
+          (lambda (opt name arg) (set! eff-prune? #f) (values)))
+        (option '("precompile") #f #f
+          (lambda (opt name arg) (set! eff-cache? #t) (values)))
+        (option '("no-precompile") #f #f
+          (lambda (opt name arg) (set! eff-cache? #f) (values)))
+        (option '("native") #t #f
+          (lambda (opt name arg)
+            (set! eff-link (validate-native-link-mode arg))
+            (values)))
+        (option '(#\j "jobs") #t #f
+          (lambda (opt name arg)
+            (set! eff-jobs (parse-positive-jobs arg))
+            (values)))
+        (option '(#\o "output") #t #f
+          (lambda (opt name arg)
+            (unless arg (error "-o requires an output path"))
+            (set! output-arg (absolute arg))
+            (values))))
+      (lambda (opt name arg . seeds)
+        (error "unknown build option" name))
+      (lambda (operand . seeds)
+        (set! operands (cons operand operands))
+        (values)))
+    (let* ((targets (reverse operands))
+           (name (and (pair? targets) (car targets)))
+           (from (if (and name (fs-file? name)) (path-dirname (absolute name)) (fs-current-directory)))
+           (project (project-at from manifest mode))
+           (tools (if project (package-tools (project-root project)) '()))
+           (libraries (if project (package-libraries (project-root project)) '()))
+           (library-build? (or lib-only?
+                               (and (null? targets)
+                                    (not output-arg)
+                                    project
+                                    (not (= (length tools) 1))
+                                    (or (pair? libraries) (project-has-native? project))))))
+      (when (> (length targets) 1)
+        (error "usage: npl build [--lib | SOURCE | TOOL] [-o OUTPUT]"))
+      (if library-build?
+          (begin
+            (unless project (error "schema-3 package.meta not found"))
+            (when (or (pair? targets) output-arg)
+              (error "usage: npl build --lib"))
+            (unless eff-cache?
+              (error "library builds require precompilation (omit --no-precompile)"))
+            (in-project project eff-link eff-reconfigure?
+              (lambda ()
+                (build-library-project project eff-prune? eff-link eff-jobs))))
+          (let* ((source (tool-source name project))
+                 (output (or output-arg
+                             (absolute (path-join "build"
+                                         (executable-name (path-basename (path-replace-extension source ""))))))))
+            (in-project project eff-link eff-reconfigure?
+              (lambda ()
+                (compile-tool project source output eff-prune? eff-cache? eff-link eff-jobs)
+                0)))))))
+
+(define (run-command args manifest mode prune? cache? link-mode jobs)
+  (let* ((name (and (pair? args) (car args)))
          (from (if (and name (fs-file? name)) (path-dirname (absolute name)) (fs-current-directory)))
          (project (project-at from manifest mode))
-         (tools (if project (package-tools (project-root project)) '()))
-         (libraries (if project (package-libraries (project-root project)) '()))
-         (library-build? (and (string=? command "build")
-                              (or lib-only?
-                                  (and (null? args)
-                                       project
-                                       (not (= (length tools) 1))
-                                       (or (pair? libraries) (project-has-native? project)))))))
-    (if library-build?
-        (begin
-          (unless project (error "schema-3 package.meta not found"))
-          (when (and lib-only? (pair? (cdr args)))
-            (error "usage: npl build --lib"))
-          (unless cache?
-            (error "library builds require precompilation (omit --no-precompile)"))
-          (in-project project
-            (lambda ()
-              (build-library-project project prune?))))
-        (let* ((source (tool-source name project))
-               (rest (if name (cdr args) (if build-output-first? args '()))))
-          (in-project project
-            (lambda ()
-              (if (string=? command "build")
-                  (let ((output (cond ((null? rest)
-                                       (absolute (path-join "build"
-                                                   (executable-name (path-basename (path-replace-extension source ""))))))
-                                      ((and (= (length rest) 2) (string=? (car rest) "-o")) (absolute (cadr rest)))
-                                      (else (error "usage: npl build [--lib | SOURCE | TOOL] [-o OUTPUT]")))))
-                    (compile-tool project source output prune? cache?)
-                    0)
-                  (with-work
-                    (lambda (dir)
-                      (let ((output (path-join dir (executable-name "program"))))
-                        (compile-tool project source output prune? cache?)
-                        (run-process (cons output rest) #f)))))))))))
+         (source (tool-source name project))
+         (rest (if name (cdr args) '())))
+    (in-project project link-mode #f
+      (lambda ()
+        (with-work
+          (lambda (dir)
+            (let ((output (path-join dir (executable-name "program"))))
+              (compile-tool project source output prune? cache? link-mode jobs)
+              (run-process (cons output rest) #f))))))))
 
-(define (dispatch command args manifest mode prune? cache?)
+(define (dispatch command args manifest mode prune? cache? link-mode jobs reconfigure?)
+  (when (and reconfigure? (not (string=? command "build")))
+    (error "--reconfigure is only valid for npl build"))
   (cond
     ((string=? command "--version") (display "npl ") (display NPL-VERSION) (newline) 0)
     ((member command '("help" "--help" "-h"))
-     (display "usage: npl [--manifest PATH] [--locked|--offline] [--prune] [--precompile|--no-precompile] COMMAND\ncommands: init, build, run, repl, test, pkg\n") 0)
+     (display "usage: npl [--manifest PATH] [--locked|--offline] [--prune] [--precompile|--no-precompile] [--native=static|shared] [-j N] COMMAND\ncommands: init, build, run, repl, test, pkg\n") 0)
     ((string=? command "init") (init-project args))
     ((string=? command "pkg") (package-command args manifest mode))
-    ((member command '("build" "run")) (run-application command args manifest mode prune? cache?))
+    ((string=? command "build")
+     (build-command args manifest mode prune? cache? link-mode jobs reconfigure?))
+    ((string=? command "run")
+     (run-command args manifest mode prune? cache? link-mode jobs))
     ((string=? command "repl")
-     (in-project (project-at (fs-current-directory) manifest mode)
+     (in-project (project-at (fs-current-directory) manifest mode) link-mode #f
        (lambda () (run-process (cons (sdk-tool "npli") args) #f))))
     ((string=? command "test")
-     (unless (null? args) (error "test takes no arguments"))
-     (let ((project (project-at (fs-current-directory) manifest mode)))
-       (unless (and project (pair? (package-tests (project-root project)))) (error "project declares no tests"))
-       (in-project project
-         (lambda ()
-           (for-each (lambda (path) (checked (list (sdk-tool "npli") path) #f))
-                     (package-tests (project-root project)))))
-       0))
+     (test-command args manifest mode jobs link-mode))
     (else (error "unknown npl command" command))))
 
 (define (npl-main args)
-  (let loop ((remaining args) (manifest #f) (mode 'normal) (prune? #f) (cache? #t))
+  (let loop ((remaining args) (manifest #f) (mode 'normal) (prune? #f) (cache? #t)
+             (link-mode #f) (jobs (default-jobs)) (reconfigure? #f))
     (cond
-      ((null? remaining) (dispatch "help" '() manifest mode prune? cache?))
+      ((null? remaining)
+       (dispatch "help" '() manifest mode prune? cache? link-mode jobs reconfigure?))
       ((string=? (car remaining) "--manifest")
        (unless (pair? (cdr remaining)) (error "--manifest requires a path"))
-       (loop (cddr remaining) (absolute (cadr remaining)) mode prune? cache?))
-      ((string=? (car remaining) "--locked") (loop (cdr remaining) manifest 'locked prune? cache?))
-      ((string=? (car remaining) "--offline") (loop (cdr remaining) manifest 'offline prune? cache?))
-      ((string=? (car remaining) "--prune") (loop (cdr remaining) manifest mode #t cache?))
-      ((string=? (car remaining) "--precompile") (loop (cdr remaining) manifest mode prune? #t))
-      ((string=? (car remaining) "--no-precompile") (loop (cdr remaining) manifest mode prune? #f))
-      (else (dispatch (car remaining) (cdr remaining) manifest mode prune? cache?)))))
+       (loop (cddr remaining) (absolute (cadr remaining)) mode prune? cache? link-mode jobs reconfigure?))
+      ((string-prefix? "--manifest=" (car remaining))
+       (loop (cdr remaining) (absolute (substring (car remaining) 11 (string-length (car remaining))))
+             mode prune? cache? link-mode jobs reconfigure?))
+      ((string=? (car remaining) "--locked")
+       (loop (cdr remaining) manifest 'locked prune? cache? link-mode jobs reconfigure?))
+      ((string=? (car remaining) "--offline")
+       (loop (cdr remaining) manifest 'offline prune? cache? link-mode jobs reconfigure?))
+      ((string=? (car remaining) "--prune")
+       (loop (cdr remaining) manifest mode #t cache? link-mode jobs reconfigure?))
+      ((string=? (car remaining) "--no-prune")
+       (loop (cdr remaining) manifest mode #f cache? link-mode jobs reconfigure?))
+      ((string=? (car remaining) "--precompile")
+       (loop (cdr remaining) manifest mode prune? #t link-mode jobs reconfigure?))
+      ((string=? (car remaining) "--no-precompile")
+       (loop (cdr remaining) manifest mode prune? #f link-mode jobs reconfigure?))
+      ((string=? (car remaining) "--reconfigure")
+       (loop (cdr remaining) manifest mode prune? cache? link-mode jobs #t))
+      ((string=? (car remaining) "--native")
+       (unless (pair? (cdr remaining)) (error "--native requires static or shared"))
+       (loop (cddr remaining) manifest mode prune? cache? (validate-native-link-mode (cadr remaining)) jobs reconfigure?))
+      ((string-prefix? "--native=" (car remaining))
+       (loop (cdr remaining) manifest mode prune? cache?
+             (validate-native-link-mode (substring (car remaining) 9 (string-length (car remaining))))
+             jobs reconfigure?))
+      ((or (string=? (car remaining) "-j") (string=? (car remaining) "--jobs"))
+       (unless (pair? (cdr remaining)) (error "-j requires a positive integer"))
+       (loop (cddr remaining) manifest mode prune? cache? link-mode (parse-positive-jobs (cadr remaining)) reconfigure?))
+      ((string-prefix? "--jobs=" (car remaining))
+       (loop (cdr remaining) manifest mode prune? cache? link-mode
+             (parse-positive-jobs (substring (car remaining) 7 (string-length (car remaining))))
+             reconfigure?))
+      ((and (> (string-length (car remaining)) 2) (string-prefix? "-j" (car remaining)))
+       (loop (cdr remaining) manifest mode prune? cache? link-mode
+             (parse-positive-jobs (substring (car remaining) 2 (string-length (car remaining))))
+             reconfigure?))
+      (else (dispatch (car remaining) (cdr remaining) manifest mode prune? cache? link-mode jobs reconfigure?)))))

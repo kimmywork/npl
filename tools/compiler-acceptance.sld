@@ -140,7 +140,8 @@
             (with-environment "NPL_NATIVE_PATH" (string-append (current-directory) "/" native-dir)
               (lambda ()
                 (run "cmake" "-DOUTPUT=build/bootstrap/current.ssa" "-P" "cmake/BootstrapSeed.cmake")
-                (build-ssa "build/bootstrap/current.ssa" (tmp "compiler"))
+                (run "python3" "tools/build_nplc_from_seed.py" qbe "cc"
+                     "build/bootstrap/current.ssa" (tmp "compiler") runtime "-lm")
                 (run-cases)))
             (display "full compiler acceptance: PASS\n") #t)
           (lambda () (remove-tree (work)))))))

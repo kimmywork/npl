@@ -128,7 +128,7 @@
   (let ((key (library-name-key name)))
     (let ((found (library-find key (cell-get LIBRARY-REGISTRY))))
       (if (not (null? found))
-          found
+          (library-check-cached-visibility! key found)
           (let ((path (library-path-for-key key)))
             (record-library-input! key path)
             (let ((forms (parse-source-file path)))
@@ -677,49 +677,52 @@
           (cell-get (library-entry-exports entry))
           (begin
             (cell-set! (library-entry-state entry) 1)
-            (let ((declarations
-                    (library-expand-declarations
-                      (cdr (cdr (library-entry-form entry)))
-                      (library-entry-base entry)
-                      (library-entry-key entry))))
-              (let ((parts
-                      (library-declaration-parts
-                        declarations (library-entry-base entry)
-                        (library-entry-key entry))))
-                (let ((imports
-                        (library-import-sets
-                          (car (cdr parts))
-                          (cons () (cons () ())))))
-                  (let ((library-body
-                          (library-normalize-body
-                            (car (cdr (cdr parts))))))
-                    (let ((prefix (library-prefix (library-entry-key entry)))
-                          (saved-prefix (cell-get TOP-DEFINITION-PREFIX)))
-                    (cell-set! LIBRARY-PREFIX-KEYS
-                      (cons (cons prefix (library-entry-key entry))
-                            (cell-get LIBRARY-PREFIX-KEYS)))
-                    (let ((value-env
-                            (library-predeclare-forms
-                              library-body prefix (car imports))))
-                      (cell-set! TOP-DEFINITION-PREFIX prefix)
-                      (let ((expanded
-                              (expand-top-group
-                                library-body value-env
-                                (top-syntax-cells library-body
-                                                  (car (cdr imports)))
-                                ())))
-                        (cell-set! TOP-DEFINITION-PREFIX saved-prefix)
-                        (let ((exports
-                                (library-export-bindings
-                                  (car parts)
-                                  (cell-get TOP-VALUE-ENVIRONMENT)
-                                  (cdr expanded))))
-                          (library-record-load!
-                            entry prefix parts (car expanded)
-                            (library-wrap-expressions (car expanded) prefix 1))
-                          (cell-set! (library-entry-exports entry) exports)
-                          (cell-set! (library-entry-state entry) 2)
-                          exports))))))))))))))))
+            (with-library-package-context
+              (library-entry-base entry)
+              (lambda ()
+                (let ((declarations
+                        (library-expand-declarations
+                          (cdr (cdr (library-entry-form entry)))
+                          (library-entry-base entry)
+                          (library-entry-key entry))))
+                  (let ((parts
+                          (library-declaration-parts
+                            declarations (library-entry-base entry)
+                            (library-entry-key entry))))
+                    (let ((imports
+                            (library-import-sets
+                              (car (cdr parts))
+                              (cons () (cons () ())))))
+                      (let ((library-body
+                              (library-normalize-body
+                                (car (cdr (cdr parts))))))
+                        (let ((prefix (library-prefix (library-entry-key entry)))
+                              (saved-prefix (cell-get TOP-DEFINITION-PREFIX)))
+                        (cell-set! LIBRARY-PREFIX-KEYS
+                          (cons (cons prefix (library-entry-key entry))
+                                (cell-get LIBRARY-PREFIX-KEYS)))
+                        (let ((value-env
+                                (library-predeclare-forms
+                                  library-body prefix (car imports))))
+                          (cell-set! TOP-DEFINITION-PREFIX prefix)
+                          (let ((expanded
+                                  (expand-top-group
+                                    library-body value-env
+                                    (top-syntax-cells library-body
+                                                      (car (cdr imports)))
+                                    ())))
+                            (cell-set! TOP-DEFINITION-PREFIX saved-prefix)
+                            (let ((exports
+                                    (library-export-bindings
+                                      (car parts)
+                                      (cell-get TOP-VALUE-ENVIRONMENT)
+                                      (cdr expanded))))
+                              (library-record-load!
+                                entry prefix parts (car expanded)
+                                (library-wrap-expressions (car expanded) prefix 1))
+                              (cell-set! (library-entry-exports entry) exports)
+                              (cell-set! (library-entry-state entry) 2)
+                              exports))))))))))))))))))
 
 (define (library-expand-program-conditionals forms)
   (if (null? forms)
