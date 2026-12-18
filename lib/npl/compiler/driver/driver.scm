@@ -35,7 +35,8 @@ Options:
   -I DIR            search DIR for .nplm interfaces (env NPL_IFACE_PATH)
   --module          compile as a separate module (emit .nplm + init fn)
   --emit=deps       list resolved libraries, source files and imports on stdout
-  --prune           omit unreachable procedures
+  --prune           omit unreachable procedures (default)
+  --no-prune        keep unreachable procedures
   --strip-debug     omit debug descriptors for section collection
   -h, --help        show this help
   --version         show the NPL release version
@@ -185,6 +186,10 @@ Options:
     (option '("prune") #f #f
       (lambda (opt name arg config)
         (cell-set! PRUNE-FUNCTIONS #t)
+        config))
+    (option '("no-prune") #f #f
+      (lambda (opt name arg config)
+        (cell-set! PRUNE-FUNCTIONS #f)
         config))
     (option '("strip-debug") #f #f
       (lambda (opt name arg config)
@@ -611,7 +616,9 @@ Options:
     ;; Native programs that evaluate libraries with define-c-primitive need
     ;; the runtime symbols in the executable's dynamic symbol table on ELF;
     ;; -rdynamic is harmless for the other Unix linkers NPL supports.
-    (else (cons "-ldl" (cons "-rdynamic" (cons "-lm" ()))))))
+    (else (if (cell-get PRUNE-FUNCTIONS)
+              '("-Wl,--gc-sections" "-ldl" "-rdynamic" "-lm")
+              '("-ldl" "-rdynamic" "-lm")))))
 
 (define (driver-link-objects config directory assembly stubs executable)
   (let ((runtime (if (string=? (driver-native-mode config) "static")

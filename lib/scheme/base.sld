@@ -69,7 +69,6 @@
             (number->string raw-number->string) (append raw-append)
             (string=? raw-string=?)
             (set-car! raw-set-car!) (set-cdr! raw-set-cdr!)
-            (vector-set! raw-vector-set!)
             (list->vector raw-list->vector)
             (bytevector-length raw-bytevector-length)
             (bytevector-u8-ref raw-bytevector-u8-ref)

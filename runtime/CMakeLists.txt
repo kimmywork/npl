@@ -90,6 +90,11 @@ target_compile_options(npl_runtime_objects PRIVATE
   -Wno-unused-parameter
   -fno-omit-frame-pointer
 )
+if(NOT APPLE AND NOT WIN32)
+  target_compile_options(npl_runtime_objects PRIVATE
+    -ffunction-sections -fdata-sections
+  )
+endif()
 set_target_properties(npl_runtime_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(npl_runtime STATIC $<TARGET_OBJECTS:npl_runtime_objects>)

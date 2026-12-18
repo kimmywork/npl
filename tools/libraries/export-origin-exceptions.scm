@@ -89,7 +89,7 @@
 (vector-count npl/data/collection npl/vector)
 (vector-fold-right npl/data/collection npl/vector)
 (vector-ref npl/data/collection primitive)
-(vector-set! npl/data/collection scheme/base)
+(vector-set! npl/data/collection primitive)
 (vector= npl/data/collection npl/vector)
 (xsubstring npl/string npl/string/immutable)
 (string->uri npl/uri npl/uri/rfc3986)

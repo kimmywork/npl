@@ -135,7 +135,7 @@ emit_compiler() {
     output=$2
     expected=$3
     run_stage "$(basename "$output")/emit" "$expected" \
-        "$compiler" --emit-qbe --stdlib-root "$ROOT/lib" "$SOURCE" > "$output"
+        "$compiler" --prune --emit-qbe --stdlib-root "$ROOT/lib" "$SOURCE" > "$output"
     [ -s "$output" ]
 }
 

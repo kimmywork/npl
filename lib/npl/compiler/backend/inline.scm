@@ -180,8 +180,7 @@
                                 (element-address vector index)))
       (emit-inline-write-barrier vector element done)
       (func-line fail)
-      (func-line (string-append "call $npl_vector_set(" (args-join ops) ")"))
-      (func-line (string-append "jmp " done))
+      (emit-failing-call-status (new-tmp) "npl_vector_set_status" ops done)
       (func-line done)
       "18")))
 

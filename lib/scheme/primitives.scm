@@ -9,9 +9,9 @@
 ; inlines to fixnum comparisons without allocating variadic rest lists) so
 ; hot loops stay fast.
 ;
-; Note: car, cdr, vector-length, and vector-ref stay bound to their
-; (npl internal primitive) entries because nplc already inlines their fast
-; paths and propagates errors via npl_*_status + npl_raise_record (no C
+; Note: car, cdr, vector-length, vector-ref, and vector-set! stay bound to
+; their (npl internal primitive) entries because nplc already inlines their
+; fast paths and propagates errors via npl_*_status + npl_raise_record (no C
 ; longjmp) in lib/npl/compiler/backend/inline.scm.
 
 ; ---------------- pairs ----------------
@@ -27,15 +27,6 @@
       (argument-error "set-cdr!" "expected a pair" p)))
 
 ; ---------------- vectors ----------------
-
-(define (vector-set! v i val)
-  (if (vector? v)
-      (if (and (npl_integer_p i)
-               (raw-less-equal 0 i)
-               (raw-less i (vector-length v)))
-          (raw-vector-set! v i val)
-          (argument-error "vector-set!" "index out of range" i))
-      (argument-error "vector-set!" "expected a vector" v)))
 
 (define (list->vector xs)
   (if (list? xs)

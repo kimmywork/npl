@@ -26,6 +26,8 @@
   (test-assert (raises-arg-error? (lambda () (vector-ref (vector 1 2) 'a))))
   (test-assert (raises-arg-error? (lambda () (vector-set! 99 0 1))))
   (test-assert (raises-arg-error? (lambda () (vector-set! (vector 1 2) 5 1))))
+  (test-assert (raises-arg-error? (lambda () (vector-set! (vector 1 2) 'a 1))))
+  (test-assert (raises-arg-error? (lambda () (vector-set! '#(1 2) 0 9))))
   (test-assert (raises-arg-error? (lambda () (list->vector '(1 . 2)))))
   (let ((cyc (list 1)))
     (set-cdr! cyc cyc)
@@ -60,6 +62,14 @@
                  (dynamic-wind
                    (lambda () #f)
                    (lambda () (vector-ref (vector 10 20) 99))
+                   (lambda () (set! unwound #t))))))
+      (test-equal 'caught res)
+      (test-equal #t unwound)))
+  (let ((unwound #f))
+    (let ((res (guard (e ((error-object? e) 'caught))
+                 (dynamic-wind
+                   (lambda () #f)
+                   (lambda () (vector-set! (vector 10 20) 99 0))
                    (lambda () (set! unwound #t))))))
       (test-equal 'caught res)
       (test-equal #t unwound))))

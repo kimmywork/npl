@@ -574,6 +574,8 @@ int npl_car_status(NplVal v, NplVal *out);
 int npl_cdr_status(NplVal v, NplVal *out);
 int npl_vector_length_status(NplVal value, NplVal *out);
 int npl_vector_ref_status(NplVal value, NplVal index, NplVal *out);
+int npl_vector_set_status(NplVal value, NplVal index, NplVal element,
+                          NplVal *out);
 int npl_record_ref_status(NplVal value, NplVal type, NplVal index, NplVal *out);
 /* SRFI 230 (atomic.c). Orders are 0=relaxed, 1=acquire, 2=release,
  * 3=acquire-release, 4=sequentially-consistent; the NPL wrapper validates
