@@ -6,7 +6,7 @@
     ((or (number? init) (null? init) (eq? init #t) (eq? init #f) (char? init)) #t)
     ((not (pair? init)) #f)
     ((or (str-atom? init) (core-literal? init)) #t)
-    ((and (number? (car init)) (= (car init) 212)) #t)
+    ((eq? (car init) 212) #t)
     (else #f)))
 
 (define (prunable-variable-form? form)
@@ -43,12 +43,8 @@
 
 (define (core-literal? node)
   (if (pair? node)
-      (if (number? (car node))
-          (cond
-            ((= (car node) 204) #t)
-            ((= (car node) 205) #t)
-            (else #f))
-          #f)
+      (or (eq? (car node) 204)
+          (eq? (car node) 205))
       #f))
 
 (define (retain-expression-list! node pending)
@@ -60,7 +56,7 @@
     ((and (sym-atom? node) (string? (cdr node)))
      (retain-function! (cdr node) pending))
     ((core-literal? node) 0)
-    ((and (number? (car node)) (= (car node) 212) (pair? (cdr node)))
+    ((and (eq? (car node) 212) (pair? (cdr node)))
      (retain-references! (cdr (cdr node)) pending))
     (else
      (retain-references! (car node) pending)
