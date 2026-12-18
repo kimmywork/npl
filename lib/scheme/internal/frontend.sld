@@ -22,7 +22,7 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1003 names; regenerate with tools/gen_frontend_exports.py
+    ; 1004 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
@@ -169,6 +169,7 @@
     curly-items
     parse-curly-datum
     parse-source-identifier
+    check-bytevector-items
     parse-quote-plain
     parse-quote-datum
     parse-quasiquote-abbreviation
