@@ -6,3 +6,4 @@
                  (syntax-rules ()
                    ((right) 42))))
     (left)))
+(main)

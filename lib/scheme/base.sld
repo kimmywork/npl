@@ -67,7 +67,18 @@
             (npl_number_gcd raw-gcd) (npl_number_quotient raw-quotient)
             (npl_number_remainder raw-remainder)
             (number->string raw-number->string) (append raw-append)
-            (string=? raw-string=?)))
+            (string=? raw-string=?)
+            (set-car! raw-set-car!) (set-cdr! raw-set-cdr!)
+            (list->vector raw-list->vector)
+            (bytevector-length raw-bytevector-length)
+            (bytevector-u8-ref raw-bytevector-u8-ref)
+            (bytevector-u8-set! raw-bytevector-u8-set!)
+            (string-length raw-string-length)
+            (string-ref raw-string-ref) (string-set! raw-string-set!)
+            (substring raw-substring)
+            (char->integer raw-char->integer) (integer->char raw-integer->char)
+            (symbol->string raw-symbol->string)
+            (string->symbol raw-string->symbol)))
   ; Core list procedures first: error.scm runs code at load.
   (begin
     (define (call-with-port port proc)
@@ -105,7 +116,7 @@
           (else
            (let ((fast (cdr (cdr fast))) (slow (cdr slow)))
              (if (eq? fast slow) #f (loop fast slow))))))))
-  (include "ordered-chain.scm"
+  (include "primitives.scm" "ordered-chain.scm"
            "integer.scm" "rational.scm" "complex.scm" "real.scm" "list.scm"
            "vector.scm" "string.scm"
            "error.scm" "text-io.scm")

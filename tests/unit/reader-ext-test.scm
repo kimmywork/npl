@@ -3,6 +3,7 @@
         (scheme eval)
         (scheme read)
         (scheme char)
+        (npl keyword)
         (npl test)
         (npl reader)
         (npl parse peg))
@@ -154,6 +155,151 @@
   (and (guard (e (else #t)) (current-readtable 123) #f)
        (guard (e (else #t)) (copy-readtable "not-rt") #f)
        (guard (e (else #t)) (set-macro-character! 'bad #\@ (lambda (p c) c)) #f)))
+
+(test-assert "define-reader-directive-extensible"
+  (begin
+    ;; 1. State-mutating directive: #!strict-mode enables colon-keyword + custom state flag
+    (define-reader-directive (strict-mode st port)
+      (reader-state-colon-keyword-set! st #t)
+      (reader-state-set! st 'strict? #t)
+      (reader-skip))
+    ;; 2. Value-producing directive: #!magic -> 'abracadabra
+    (define-reader-directive (magic st port)
+      'abracadabra)
+    ;; 3. Parameterized directive: #!(repeat n val) -> list of n copies of val
+    (define-reader-directive (repeat st port args)
+      (let ((n (car args)) (v (cadr args)))
+        (let loop ((i 0) (acc '()))
+          (if (= i n) acc (loop (+ i 1) (cons v acc))))))
+    (let* ((p (open-input-string "#!strict-mode foo: #!magic #!(repeat 3 x)"))
+           (d1 (read p))
+           (d2 (read p))
+           (d3 (read p))
+           (st (port-reader-state p))
+           (has-magic (procedure? (reader-directive-ref 'magic)))
+           (in-list (and (memq 'magic (reader-directives)) #t))
+           (fold-ok (begin (reader-state-fold-case-set! st #t)
+                           (let ((v (reader-state-fold-case? st)))
+                             (reader-state-fold-case-set! st #f)
+                             v)))
+           (colon-ok (reader-state-colon-keyword? st))
+           (neot-ok (begin (reader-state-neoteric-set! st #t)
+                           (let ((v (reader-state-neoteric? st)))
+                             (reader-state-neoteric-set! st #f)
+                             v)))
+           (reg-ok (begin
+                     (register-reader-directive! 'direct-reg (lambda (s pt a) 99))
+                     (let ((v (read (open-input-string "#!direct-reg"))))
+                       (unregister-reader-directive! 'direct-reg)
+                       (= v 99)))))
+      (unregister-reader-directive! 'strict-mode)
+      (unregister-reader-directive! 'magic)
+      (unregister-reader-directive! 'repeat)
+      (let ((gone (not (reader-directive-ref 'magic)))
+            (unknown-fails
+              (guard (e ((read-error? e) #t))
+                (read (open-input-string "#!magic"))
+                #f)))
+        (and (keyword? d1)
+             (string=? (keyword->string d1) "foo")
+             (eq? d2 'abracadabra)
+             (equal? d3 '(x x x))
+             (reader-state? st)
+             (eq? (reader-state-ref st 'strict?) #t)
+             fold-ok
+             colon-ok
+             neot-ok
+             reg-ok
+             has-magic
+             in-list
+             gone
+             unknown-fails)))))
+
+
+;; ---- PR #66 review regression tests ----
+(test-equal "quote/unquote delimiters"
+  '(a (unquote b))
+  (read (open-input-string "(a,b)")))
+
+(test-equal "quote/quasiquote delimiters"
+  '(a (quote b) (quasiquote c))
+  (read (open-input-string "(a'b`c)")))
+
+(test-equal "nul char alias"
+  #\null
+  (read (open-input-string "#\\nul")))
+
+(test-assert "cyclic datum label"
+  (let ((v (read (open-input-string "#1=(a b c #1#)"))))
+    (eq? v (car (cdr (cdr (cdr v)))))))
+
+(test-equal "dot char macro in list"
+  '(a dot-macro b)
+  (let ((rt (make-readtable)))
+    (set-macro-character! rt #\. (lambda (p c) 'dot-macro))
+    (read-with-readtable rt (open-input-string "(a . b)"))))
+
+(test-equal "dotted tail block comment"
+  '(a . b)
+  (read (open-input-string "(a . b #|note|#)")))
+
+(test-equal "dotted tail datum comment"
+  '(a . b)
+  (read (open-input-string "(a . b #;ignored)")))
+
+(test-equal "array prefix comment"
+  #(1 2)
+  (let ((a (read (open-input-string "#2a #|r2|# ((1 2))"))))
+    (vector-ref a 2)))
+
+(test-equal "neoteric paren leading dot"
+  '(f . x)
+  (read (open-input-string "#!curly-infix f(. x)")))
+
+(test-assert "neoteric bracket leading dot rejected"
+  (guard (e ((read-error? e) #t) (else #f))
+    (read (open-input-string "#!curly-infix f[. x]"))
+    #f))
+
+(test-equal "neoteric empty curly suffix"
+  '(f)
+  (read (open-input-string "#!curly-infix f{}")))
+
+(test-equal "char macro neoteric suffix"
+  '(f 1)
+  (let ((rt (make-readtable)))
+    (set-macro-character! rt #\@ (lambda (p c) 'f))
+    (read-with-readtable rt (open-input-string "#!curly-infix @(1)"))))
+
+(test-equal "curly explicit dot"
+  '($nfx$ a b)
+  (read (open-input-string "{a . (b)}")))
+
+(test-assert "whole-datum reader closed port rejected"
+  (let ((rt (make-readtable))
+        (closed (open-input-string "hello")))
+    (set-readtable-reader! rt (lambda (p) 'bad))
+    (close-input-port closed)
+    (guard (e ((error-object? e) #t) (else #f))
+      (read-with-readtable rt closed)
+      #f)))
+
+(test-assert "whole-datum reader binary port rejected"
+  (let ((rt (make-readtable))
+        (bin (open-input-bytevector #u8(1 2 3))))
+    (set-readtable-reader! rt (lambda (p) 'bad))
+    (guard (e ((error-object? e) #t) (else #f))
+      (read-with-readtable rt bin)
+      #f)))
+
+(test-equal "char macro mutates port-reader-state"
+  '(foo bar)
+  (let ((rt (make-readtable)))
+    (set-macro-character! rt #\@
+      (lambda (p c)
+        (reader-state-fold-case-set! (port-reader-state p) #t)
+        (reader-skip)))
+    (read-with-readtable rt (open-input-string "(@ FOO BAR)"))))
 
 (test-end "npl-reader-ext")
 (finish-tests "npl-reader-ext")

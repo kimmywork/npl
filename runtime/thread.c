@@ -105,7 +105,6 @@ static void init_context(NplThreadContext *context, uintptr_t stack_bottom)
     context->next_wind_id = 1;
     context->next_escape_id = 1;
     context->next_sync_id = 1;
-    context->read_recovery = NULL;
 }
 
 static NplThreadContext *attach_context(uintptr_t stack_bottom)
@@ -249,7 +248,6 @@ void npl_thread_detach(void)
     npl_cleanup_release_all();
     context->tail_context = NULL;
     context->sync_frame = NULL;
-    context->read_recovery = NULL;
     npl_handle_free_thread_blocks_internal(context);
     free(context->roots);
     context->roots = NULL;

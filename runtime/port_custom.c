@@ -51,13 +51,11 @@ NplVal npl_make_custom_port(NplVal mode_val, NplVal callbacks)
     port->header.tag = BOX_PORT;
     port->stream = NULL;
     port->buffer = callbacks;
+    port->reader_state = npl_false();
     port->mode = mode;
     port->position = 0;
     port->length = 0;
     port->pushed = 0;
-    port->read_fold_case = 0;
-    port->read_keyword_colon = 0;
-    port->read_neoteric = 0;
     npl_gc_write_barrier(port, callbacks);
     return (NplVal)(uintptr_t)port | TAG_BOXED;
 }

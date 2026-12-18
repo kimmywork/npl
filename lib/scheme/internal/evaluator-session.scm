@@ -12,6 +12,7 @@
 (define EVAL-NATIVE-LIBRARIES
   (%library-definitions
     (npl internal primitive) (npl internal script-path)
+    (scheme internal reader)
     (scheme base) (scheme case-lambda) (scheme char)
     (scheme complex) (scheme cxr) (scheme file) (scheme inexact)
     (scheme lazy) (scheme process-context) (scheme read) (scheme time)

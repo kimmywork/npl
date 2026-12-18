@@ -157,8 +157,7 @@
     ;; Shared numeric-tag AST node predicate (Core AST and MIR nodes).
     (define (compiler-tagged-node? node tag)
       (and (pair? node)
-           (number? (car node))
-           (= (car node) tag)))
+           (eq? (car node) tag)))
 
     ;; Shared path helpers for backend/driver.
     (define (compiler-path-base-name path)

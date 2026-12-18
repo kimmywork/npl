@@ -55,9 +55,6 @@ NplVal npl_write_port(NplVal value, NplVal port);
 NplVal npl_write_shared_port(NplVal value, NplVal port);
 NplVal npl_write_simple_port(NplVal value, NplVal port);
 NplVal npl_newline_port(NplVal port);
-NplVal npl_read_datum(NplVal port);
-NplVal npl_read_result(NplVal port);
-NplVal npl_current_readtable_param(NplVal ignored);
 
 
 /* Initialize the runtime (call once at startup) */
@@ -500,6 +497,8 @@ NplVal npl_executable_path(void);
 NplVal npl_try_open_file(NplVal path, NplVal kind); /* port or #f */
 NplVal npl_port_parameter(NplVal kind); /* current-*-port parameter */
 NplVal npl_port_fileno(NplVal port);
+NplVal npl_port_reader_state(NplVal port);
+NplVal npl_port_reader_state_set(NplVal port, NplVal state);
 NplVal npl_port_from_fd(int fd, int input, int output, int textual);
 NplVal npl_port_ready_p(NplVal port);     /* char-ready? (a whole character) */
 NplVal npl_make_custom_port(NplVal mode_val, NplVal callbacks);
@@ -575,6 +574,8 @@ int npl_car_status(NplVal v, NplVal *out);
 int npl_cdr_status(NplVal v, NplVal *out);
 int npl_vector_length_status(NplVal value, NplVal *out);
 int npl_vector_ref_status(NplVal value, NplVal index, NplVal *out);
+int npl_vector_set_status(NplVal value, NplVal index, NplVal element,
+                          NplVal *out);
 int npl_record_ref_status(NplVal value, NplVal type, NplVal index, NplVal *out);
 /* SRFI 230 (atomic.c). Orders are 0=relaxed, 1=acquire, 2=release,
  * 3=acquire-release, 4=sequentially-consistent; the NPL wrapper validates
@@ -722,7 +723,6 @@ void npl_primitive_file_error(const char *who, const char *message,
                               NplVal irritant);
 /* kind "posix" with the symbolic errno name as the first irritant. */
 void npl_primitive_posix_error(const char *who, int code, NplVal irritant);
-void npl_primitive_read_error(const char *message);
 void npl_symbol_mark_roots(void);
 void npl_symbol_mark_minor_roots(void);
 void npl_io_init(void);

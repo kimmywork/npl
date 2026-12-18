@@ -1,8 +1,9 @@
-;; (npl reader) — Dynamically Extensible Reader & Readtables.
+;; (npl reader) — Dynamically Extensible Reader, Readtables, and #!... Directives.
 ;;
 ;; Allows registering Scheme procedures as character reader macros,
-;; # dispatch macros (e.g. #j{ ... } for embedded JS-in-Scheme), or
-;; full custom datum readers scoped via (current-readtable) / (with-readtable).
+;; # dispatch macros (e.g. #j{ ... } for embedded JS-in-Scheme),
+;; extensible #!... reader directives via (define-reader-directive ...),
+;; or full custom datum readers scoped via (current-readtable) / (with-readtable).
 (define-library (npl reader)
   (export make-readtable
           copy-readtable
@@ -17,16 +18,38 @@
           remove-dispatch-macro-character!
           readtable-reader
           set-readtable-reader!
-          read-with-readtable)
+          read-with-readtable
+          define-reader-directive
+          register-reader-directive!
+          unregister-reader-directive!
+          reader-directive-ref
+          reader-directives
+          reader-skip
+          reader-state?
+          reader-state-fold-case?
+          reader-state-fold-case-set!
+          reader-state-colon-keyword?
+          reader-state-colon-keyword-set!
+          reader-state-neoteric?
+          reader-state-neoteric-set!
+          reader-state-ref
+          reader-state-set!
+          port-reader-state)
   (import (scheme base)
           (scheme read)
           (scheme case-lambda)
-          (npl ffi))
+          (scheme internal reader))
   (begin
-    (define-c-primitive (%current-readtable-param (ignored any)) any
-      "npl_current_readtable_param")
+    (define-syntax define-reader-directive
+      (syntax-rules ()
+        ((_ (name state port args) body ...)
+         (register-reader-directive! 'name (lambda (state port args) body ...)))
+        ((_ (name state port) body ...)
+         (register-reader-directive! 'name (lambda (state port _args) body ...)))
+        ((_ name handler)
+         (register-reader-directive! 'name handler))))
 
-    (define *readtable-param* (%current-readtable-param #f))
+    (define *readtable-param* current-readtable-parameter)
 
     (define (current-readtable . maybe-rt)
       (if (null? maybe-rt)

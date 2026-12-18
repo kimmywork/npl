@@ -13,7 +13,7 @@
           (scheme repl)
           (scheme internal evaluator)
           (only (scheme internal frontend) package-meta-shared-files)
-          (npl internal repl-io)
+          (only (scheme internal reader) read-result)
           (npl internal script-path)
           (only (npl internal primitive) read-file))
   (include "../compiler/version.scm")

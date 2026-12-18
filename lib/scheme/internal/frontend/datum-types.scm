@@ -14,12 +14,12 @@
 
 (define (sym-atom? x)
   (if (pair? x)
-      (if (number? (car x)) (= (car x) 100) #f)
+      (eq? (car x) 100)
       #f))
 
 (define (str-atom? x)
   (if (pair? x)
-      (if (number? (car x)) (= (car x) 101) #f)
+      (eq? (car x) 101)
       #f))
 
 (define (datum-symbol name) (cons DATUM-SYMBOL-TAG name))

@@ -2,7 +2,7 @@
 ; first: called through the raw (npl internal primitive) names, each must raise a
 ; catchable error object with its who, message, and irritant, instead of
 ; exiting the process. Run natively and under npli (tools/check_repl.sh).
-(import (scheme base) (scheme write) (scheme process-context)
+(import (scheme base) (scheme read) (scheme write) (scheme process-context)
         (prefix (npl internal primitive) p:))
 
 (include "framework.scm")
@@ -44,10 +44,10 @@
   (check "multiple values in a single-value context"
          (lambda () (+ (values 20 22) 0))
          '("value context: expected 1 value" (2)))
-  (check "raw read syntax error"
+  (check "read syntax error"
          (lambda ()
            (guard (e ((read-error? e) (raise (list 'read-error))))
-             (p:read (p:open-input-string ")"))))
+             (read (p:open-input-string ")"))))
          '(not-an-error-object (read-error)))
   ; The process survives every error above.
   (test-identity "still running" (lambda () 'alive) 'alive)

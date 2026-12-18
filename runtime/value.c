@@ -41,13 +41,6 @@ NplVal npl_float(double v) {
     return (NplVal)(uintptr_t)f | TAG_BOXED;
 }
 
-static NplVector *require_vector(NplVal value, const char *who)
-{
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_VECTOR)
-        npl_primitive_error(who, "expected a vector", value);
-    return (NplVector *)npl_header(value);
-}
-
 /* (record type field ...): a record instance; data[0] holds the type. */
 NplVal npl_make_record(int64_t argc, NplVal *argv)
 {
@@ -273,20 +266,44 @@ NplVal npl_vector_ref(NplVal value, NplVal index)
     return out;
 }
 
-NplVal npl_vector_set(NplVal value, NplVal index, NplVal element)
+int npl_vector_set_status(NplVal value, NplVal index, NplVal element,
+                          NplVal *out)
 {
-    NplVector *vector = require_vector(value, "vector-set!");
-    if (npl_header_is_immutable(&vector->header))
-        npl_primitive_error("vector-set!", "cannot mutate a literal", value);
-    if (!npl_is_fixnum(index))
-        npl_primitive_error("vector-set!", "expected an exact integer index",
-                            index);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_VECTOR) {
+        *out = npl_make_error_object_internal("error", "vector-set!",
+                                              "expected a vector", value);
+        return 1;
+    }
+    NplVector *vector = (NplVector *)npl_header(value);
+    if (npl_header_is_immutable(&vector->header)) {
+        *out = npl_make_error_object_internal("error", "vector-set!",
+                                              "cannot mutate a literal", value);
+        return 1;
+    }
+    if (!npl_is_fixnum(index)) {
+        *out = npl_make_error_object_internal("error", "vector-set!",
+                                              "expected an exact integer index",
+                                              index);
+        return 1;
+    }
     int64_t i = npl_fixnum_value(index);
-    if (i < 0 || (uint64_t)i >= vector->length)
-        npl_primitive_error("vector-set!", "index out of range", index);
+    if (i < 0 || (uint64_t)i >= vector->length) {
+        *out = npl_make_error_object_internal("error", "vector-set!",
+                                              "index out of range", index);
+        return 1;
+    }
     vector->data[i] = element;
     npl_gc_write_barrier(vector, element);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_vector_set(NplVal value, NplVal index, NplVal element)
+{
+    NplVal out = npl_nil();
+    if (npl_vector_set_status(value, index, element, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_vector_p(NplVal value)

@@ -44,12 +44,6 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/port-ready.c
   ${RUNTIME_SRC_DIR}/prompt.c
   ${RUNTIME_SRC_DIR}/qbe-stub.c
-  ${RUNTIME_SRC_DIR}/read-array.c
-  ${RUNTIME_SRC_DIR}/read.c
-  ${RUNTIME_SRC_DIR}/read-buffer.c
-  ${RUNTIME_SRC_DIR}/read-directive.c
-  ${RUNTIME_SRC_DIR}/read-ext.c
-  ${RUNTIME_SRC_DIR}/read-neoteric.c
   ${RUNTIME_SRC_DIR}/segment.c
   ${RUNTIME_SRC_DIR}/shared-lock.c
   ${RUNTIME_SRC_DIR}/stack.c
@@ -96,6 +90,11 @@ target_compile_options(npl_runtime_objects PRIVATE
   -Wno-unused-parameter
   -fno-omit-frame-pointer
 )
+if(NOT APPLE AND NOT WIN32)
+  target_compile_options(npl_runtime_objects PRIVATE
+    -ffunction-sections -fdata-sections
+  )
+endif()
 set_target_properties(npl_runtime_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(npl_runtime STATIC $<TARGET_OBJECTS:npl_runtime_objects>)

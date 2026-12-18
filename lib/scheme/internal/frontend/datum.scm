@@ -301,6 +301,17 @@
     (advance! cur)
     id))
 
+(define (check-bytevector-items items)
+  (let loop ((rest items))
+    (if (null? rest)
+        items
+        (let ((v (car rest)))
+          (if (not (npl_integer_p v))
+              (fatal "bytevector literal needs exact integer bytes"))
+          (if (or (< v 0) (> v 255))
+              (fatal "bytevector literal byte out of range"))
+          (loop (cdr rest))))))
+
 (define (parse-quote-plain cur)
   (let ((k (peek-kind cur)))
     (case k
@@ -328,7 +339,9 @@
               (advance! cur)
               (datum-char code)))
       ((14) (begin (advance! cur) (datum-vector (datum-proper-items cur 1))))
-      ((15) (begin (advance! cur) (datum-bytevector (datum-proper-items cur 1))))
+      ((15) (begin (advance! cur)
+                   (datum-bytevector
+                     (check-bytevector-items (datum-proper-items cur 1)))))
       ((20) (let ((rank (peek-payload cur)))
               (advance! cur)
               (if (= (peek-kind cur) 1)

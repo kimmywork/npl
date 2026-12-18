@@ -29,13 +29,11 @@ static NplVal make_port(FILE *stream, uint32_t mode)
     port->header.tag = BOX_PORT;
     port->stream = stream;
     port->buffer = npl_nil();
+    port->reader_state = npl_false();
     port->mode = mode;
     port->position = 0;
     port->length = 0;
     port->pushed = 0;
-    port->read_fold_case = 0;
-    port->read_keyword_colon = 0;
-    port->read_neoteric = 0;
     return (NplVal)(uintptr_t)port | TAG_BOXED;
 }
 
@@ -225,6 +223,23 @@ NplVal npl_port_fileno(NplVal value)
     port = (NplPort *)npl_header(value);
     if (!port->stream) return npl_false();
     return npl_fixnum((int64_t)fileno(port->stream));
+}
+
+NplVal npl_port_reader_state(NplVal value)
+{
+    NPL_PORT_GUARD(value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PORT)
+        return npl_false();
+    return ((NplPort *)npl_header(value))->reader_state;
+}
+
+NplVal npl_port_reader_state_set(NplVal value, NplVal state)
+{
+    NPL_PORT_GUARD(value);
+    NplPort *port = port_value(value, "port-reader-state");
+    port->reader_state = state;
+    npl_gc_write_barrier(port, state);
+    return npl_unspecified();
 }
 
 static void cleanup_fclose(void *pointer)

@@ -6,7 +6,7 @@
 
 (define (require-char-code who c)
   (if (char? c)
-      (char->integer c)
+      (raw-char->integer c)
       (argument-error who "expected a character" c)))
 
 (define (char-codes who characters)
@@ -68,14 +68,15 @@
   (if (raw-equal start end)
       output
       (string-slice->list source start (raw-subtract end 1)
-        (cons (string-ref source (raw-subtract end 1)) output))))
+        (cons (raw-string-ref source (raw-subtract end 1)) output))))
 
 (define (string->list source . range)
   (let ((bounds (checked-range "string->list" (string-length source) range)))
     (string-slice->list source (car bounds) (cdr bounds) '())))
 
 (define (string-copy source . range)
-  (list->string (apply string->list source range)))
+  (let ((bounds (checked-range "string-copy" (string-length source) range)))
+    (raw-substring source (car bounds) (cdr bounds))))
 
 (define (string-copy! target at source . range)
   (let ((characters (apply string->list source range)))
@@ -115,17 +116,19 @@
 
 ; Lexicographic order on character codes; a proper prefix sorts first.
 (define (string-compare left right)
-  (let loop ((index 0))
-    (cond
-      ((raw-equal index (string-length left))
-       (if (raw-equal index (string-length right)) 0 -1))
-      ((raw-equal index (string-length right)) 1)
-      (else
-       (let ((a (char->integer (string-ref left index)))
-             (b (char->integer (string-ref right index))))
-         (cond ((raw-less a b) -1)
-               ((raw-less b a) 1)
-               (else (loop (raw-add index 1)))))))))
+  (let ((n1 (raw-string-length left))
+        (n2 (raw-string-length right)))
+    (let loop ((index 0))
+      (cond
+        ((raw-equal index n1)
+         (if (raw-equal index n2) 0 -1))
+        ((raw-equal index n2) 1)
+        (else
+         (let ((a (raw-char->integer (raw-string-ref left index)))
+               (b (raw-char->integer (raw-string-ref right index))))
+           (cond ((raw-less a b) -1)
+                 ((raw-less b a) 1)
+                 (else (loop (raw-add index 1))))))))))
 
 (define (strings-ordered? who accept? strings)
   (for-each (lambda (s)
@@ -140,8 +143,10 @@
             #f))))
 
 (define (string=? a b . rest)
-  (strings-ordered? "string=?" (lambda (o) (raw-equal o 0))
-                    (cons a (cons b rest))))
+  (if (and (null? rest) (string? a) (string? b))
+      (raw-string=? a b)
+      (strings-ordered? "string=?" (lambda (o) (raw-equal o 0))
+                        (cons a (cons b rest)))))
 (define (string<? a b . rest)
   (strings-ordered? "string<?" (lambda (o) (raw-less o 0))
                     (cons a (cons b rest))))
