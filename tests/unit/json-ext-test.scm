@@ -67,7 +67,7 @@
     (let ((caught #f))
       (guard (e ((json-pointer-error? e) (set! caught #t)))
         (json-pointer-get doc "/nope"))
-      (test-assert caught))
+      (test-equal #t caught))
     ;; Invalid pointer syntax rejected
     (test-error (json-pointer-parse "no-leading-slash"))
     (test-error (json-pointer-parse "/bad~2escape"))))

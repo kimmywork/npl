@@ -10,7 +10,7 @@
           pvector-fold pvector-map pvector-for-each pvector=?)
   (import (scheme base))
   (begin
-    (define POW32
+    (define PV-RADIX
       (vector 1 32 1024 32768 1048576 33554432 1073741824))
 
     (define-record-type <pvector>
@@ -51,7 +51,7 @@
           (vector (new-path (- level 1) node))))
 
     (define (push-tail cnt level parent tail-node)
-      (let* ((subidx (remainder (quotient (- cnt 1) (vector-ref POW32 level)) 32))
+      (let* ((subidx (remainder (quotient (- cnt 1) (vector-ref PV-RADIX level)) 32))
              (n (vector-length parent)))
         (if (= level 1)
             (if (< subidx n)
@@ -72,7 +72,7 @@
         (if (< tlen 32)
             (%make-pvec (+ cnt 1) shift root (vec-push tail val))
             ;; Tail is full (32 elements): push tail into trie
-            (if (> (quotient cnt 32) (vector-ref POW32 shift))
+            (if (> (quotient cnt 32) (vector-ref PV-RADIX shift))
                 ;; Root overflow: increase trie height by 1
                 (%make-pvec (+ cnt 1) (+ shift 1)
                             (vector root (new-path shift tail))
@@ -103,7 +103,7 @@
             (let loop ((node (pvec-root pv)) (level (pvec-shift pv)))
               (if (= level 0)
                   node
-                  (loop (vector-ref node (remainder (quotient idx (vector-ref POW32 level)) 32))
+                  (loop (vector-ref node (remainder (quotient idx (vector-ref PV-RADIX level)) 32))
                         (- level 1)))))))
 
     (define (pvector-ref pv idx)
@@ -113,7 +113,7 @@
     (define (do-assoc level node idx val)
       (if (= level 0)
           (vec-with node (remainder idx 32) val)
-          (let ((subidx (remainder (quotient idx (vector-ref POW32 level)) 32)))
+          (let ((subidx (remainder (quotient idx (vector-ref PV-RADIX level)) 32)))
             (vec-with node subidx
                       (do-assoc (- level 1) (vector-ref node subidx) idx val)))))
 
@@ -130,7 +130,7 @@
                         (pvec-tail pv)))))
 
     (define (pop-tail cnt level node)
-      (let ((subidx (remainder (quotient (- cnt 2) (vector-ref POW32 level)) 32)))
+      (let ((subidx (remainder (quotient (- cnt 2) (vector-ref PV-RADIX level)) 32)))
         (cond
           ((> level 1)
            (let ((new-child (pop-tail cnt (- level 1) (vector-ref node subidx))))

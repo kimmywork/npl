@@ -236,11 +236,89 @@
 
     ; ---- definitions -----------------------------------------------------
 
-    (define (collect-defs forms base)
+    ; Local syntax-rules macros seen while scanning a library body, so
+    ; definition-generating macros (e.g. define-typed-vector) expose their
+    ; generated top-level definitions to export-origin and coverage checks.
+    (define local-syntax-rules (make-parameter #f))
+    (define macro-expand-depth (make-parameter 0))
+
+    (define (register-local-syntax-rules! form)
+      (let ((box (local-syntax-rules)))
+        (when (and box (pair? (cdr form)) (pair? (cdr (cdr form))))
+          (let ((name (car (cdr form)))
+                (rhs (car (cdr (cdr form)))))
+            (when (and (symbol? name)
+                       (pair? rhs)
+                       (eq? (car rhs) 'syntax-rules)
+                       (pair? (cdr rhs)))
+              (let ((literals (car (cdr rhs)))
+                    (rules (cdr (cdr rhs))))
+                (when (list? literals)
+                  (set-car! box
+                            (cons (list name literals rules) (car box))))))))))
+
+    (define (match-syntax-pattern pat form literals env)
+      (cond
+        ((eq? pat '_) env)
+        ((symbol? pat)
+         (if (memq pat literals)
+             (if (eq? form pat) env #f)
+             (cons (cons pat form) env)))
+        ((null? pat) (if (null? form) env #f))
+        ((pair? pat)
+         (if (pair? form)
+             (let ((env1 (match-syntax-pattern (car pat) (car form) literals env)))
+               (if env1
+                   (match-syntax-pattern (cdr pat) (cdr form) literals env1)
+                   #f))
+             #f))
+        (else (if (equal? pat form) env #f))))
+
+    (define (subst-syntax-template tmpl env)
+      (cond
+        ((symbol? tmpl)
+         (let ((hit (assq tmpl env)))
+           (if hit (cdr hit) tmpl)))
+        ((pair? tmpl)
+         (cons (subst-syntax-template (car tmpl) env)
+               (subst-syntax-template (cdr tmpl) env)))
+        (else tmpl)))
+
+    (define (expand-local-syntax-call form)
+      (let ((box (local-syntax-rules)))
+        (if (or (not box) (>= (macro-expand-depth) 16))
+            #f
+            (let ((entry (assq (car form) (car box))))
+              (if (not entry)
+                  #f
+                  (let ((literals (car (cdr entry)))
+                        (rules (car (cdr (cdr entry)))))
+                    (let loop ((rest rules))
+                      (if (null? rest)
+                          #f
+                          (let ((rule (car rest)))
+                            (if (and (pair? rule)
+                                     (pair? (car rule))
+                                     (pair? (cdr rule)))
+                                (let ((env (match-syntax-pattern
+                                             (cdr (car rule)) (cdr form)
+                                             literals '())))
+                                  (if env
+                                      (subst-syntax-template (car (cdr rule)) env)
+                                      (loop (cdr rest))))
+                                (loop (cdr rest))))))))))))
+
+    (define (collect-defs-in forms base)
       (let loop ((rest forms) (defs '()))
         (if (null? rest)
             defs
             (loop (cdr rest) (append (form-defs (car rest) base) defs)))))
+
+    (define (collect-defs forms base)
+      (if (local-syntax-rules)
+          (collect-defs-in forms base)
+          (parameterize ((local-syntax-rules (list '())))
+            (collect-defs-in forms base))))
 
     ; A definition entry is (name . kind), where kind is the form that
     ; introduced the binding.  Keeping the kind makes the final origin
@@ -264,6 +342,7 @@
                                  (name-string target) "define"))))
                    '()))
               ((eq? head 'define-syntax)
+               (register-local-syntax-rules! form)
                (if (pair? (cdr form))
                    (list (definition-entry
                            (name-string (car (cdr form))) "define-syntax"))
@@ -304,7 +383,12 @@
                (collect-defs (read-included (cdr form) base) base))
               ((eq? head 'cond-expand)
                (collect-cond-defs (cdr form) base))
-              (else '())))))
+              (else
+               (let ((expanded (expand-local-syntax-call form)))
+                 (if expanded
+                     (parameterize ((macro-expand-depth (+ (macro-expand-depth) 1)))
+                       (form-defs expanded base))
+                     '())))))))
 
     (define (record-defs form)
       (if (< (length form) 4)

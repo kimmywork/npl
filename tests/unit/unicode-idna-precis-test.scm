@@ -102,5 +102,16 @@
   ;; Arabic dual-joining + ZWNJ + dual-joining MUST be accepted
   (test-assert (idna-valid? "\x0645;\x06cc;\x200c;\x062e;.example")))
 
+;; Direct symbol coverage for (npl unicode) and (npl precis)
+(test-equal 230 (char-combining-class (integer->char #x0301)))
+(test-equal '(L L L) (string-bidi-class "abc"))
+(test-equal #t (or (string? (string-uts46-map "EXAMPLE.COM")) (pair? (string-uts46-map "EXAMPLE.COM"))))
+(test-equal "alice" (precis-prepare 'identifier "alice"))
+(test-equal #t
+  (guard (e ((precis-error? e)
+             (and (symbol? (precis-error-reason e))
+                  (string? (precis-error-message e)))))
+    (precis-enforce 'identifier "")
+    #f))
 (test-end "npl-unicode-idna-precis")
 (finish-tests "npl-unicode-idna-precis")

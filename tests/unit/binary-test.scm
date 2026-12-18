@@ -114,5 +114,37 @@
   (test-error (utf8->string/strict #u8(#xff)))
   (test-equal "a\xfffd;b" (utf8->string/replace #u8(97 #xff 98))))
 
+;; Direct symbol coverage for (npl binary)
+(test-equal -2
+  (let ((bv (make-bytevector 2 0)))
+    (bytevector-s16-set! bv 0 -2 'big)
+    (bytevector-s16-ref bv 0 'big)))
+(test-equal 305419896
+  (let ((bv (make-bytevector 4 0)))
+    (bytevector-u32-set! bv 0 #x12345678 'big)
+    (bytevector-u32-ref bv 0 'big)))
+(test-equal -123456
+  (let ((bv (make-bytevector 4 0)))
+    (bytevector-s32-set! bv 0 -123456 'little)
+    (bytevector-s32-ref bv 0 'little)))
+(test-equal #x0102030405060708
+  (let ((bv (make-bytevector 8 0)))
+    (bytevector-u64-set! bv 0 #x0102030405060708 'big)
+    (bytevector-u64-ref bv 0 'big)))
+(test-equal -9876543210
+  (let ((bv (make-bytevector 8 0)))
+    (bytevector-s64-set! bv 0 -9876543210 'little)
+    (bytevector-s64-ref bv 0 'little)))
+(test-equal #u8(#x01 #x00) (integer->bytevector 256 2 'big))
+(test-equal #u8(#x00 #x01 #x00 #x00 #x00 #x02 #x00 #x00 #x00 #x00 #x00 #x00 #x00 #x03 #xaa #xbb 104 105)
+  (let ((b (make-bytevector-builder)))
+    (write-u16 b 1 'big)
+    (write-u32 b 2 'big)
+    (write-u64 b 3 'big)
+    (write-bytes b #u8(#xaa #xbb))
+    (write-string-utf8 b "hi")
+    (let ((out (bytevector-builder->bytevector b)))
+      (bytevector-builder-reset! b)
+      out)))
 (test-end "npl-binary")
 (finish-tests "npl-binary")

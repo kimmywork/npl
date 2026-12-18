@@ -100,7 +100,7 @@
          (sig (crypto-sign 'ed25519 priv-pem #u8())))
     (test-equal "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
                 (hex-encode sig))
-    (test-assert (crypto-verify 'ed25519 pub-pem #u8() sig))
+    (test-equal #t (crypto-verify 'ed25519 pub-pem #u8() sig))
     (test-assert (not (crypto-verify 'ed25519 pub-pem #u8(1) sig))))
 
   ;; Ed25519 keygen + sign/verify
@@ -109,7 +109,7 @@
          (pub  (cdr (assq 'public-key-pem kp)))
          (sig  (crypto-sign 'ed25519 priv "hello ed25519")))
     (test-equal pub (crypto-public-key-from-private priv))
-    (test-assert (crypto-verify 'ed25519 pub "hello ed25519" sig))
+    (test-equal #t (crypto-verify 'ed25519 pub "hello ed25519" sig))
     (test-assert (not (crypto-verify 'ed25519 pub "tampered" sig))))
 
   ;; ECDSA P-256 keygen + sign/verify
@@ -118,7 +118,7 @@
          (pub  (cdr (assq 'public-key-pem kp)))
          (sig  (crypto-sign 'ecdsa-p256-sha256 priv "hello ecdsa")))
     (test-equal pub (crypto-public-key-from-private priv))
-    (test-assert (crypto-verify 'ecdsa-p256-sha256 pub "hello ecdsa" sig))
+    (test-equal #t (crypto-verify 'ecdsa-p256-sha256 pub "hello ecdsa" sig))
     (test-assert (not (crypto-verify 'ecdsa-p256-sha256 pub "bad" sig))))
 
   ;; RSA-2048 keygen + PKCS1 & PSS sign/verify
@@ -128,9 +128,9 @@
          (sig1 (crypto-sign 'rsa-pkcs1-sha256 priv "hello rsa pkcs1"))
          (sig2 (crypto-sign 'rsa-pss-sha256 priv "hello rsa pss")))
     (test-equal pub (crypto-public-key-from-private priv))
-    (test-assert (crypto-verify 'rsa-pkcs1-sha256 pub "hello rsa pkcs1" sig1))
+    (test-equal #t (crypto-verify 'rsa-pkcs1-sha256 pub "hello rsa pkcs1" sig1))
     (test-assert (not (crypto-verify 'rsa-pkcs1-sha256 pub "tampered" sig1)))
-    (test-assert (crypto-verify 'rsa-pss-sha256 pub "hello rsa pss" sig2))
+    (test-equal #t (crypto-verify 'rsa-pss-sha256 pub "hello rsa pss" sig2))
     (test-assert (not (crypto-verify 'rsa-pss-sha256 pub "tampered" sig2)))
     ;; Malformed key raises error
     (test-error (crypto-verify 'rsa-pkcs1-sha256 "NOT A KEY" "x" sig1))))
@@ -174,5 +174,18 @@
     (test-assert (string? (cdr (assq 'public-key-pem info))))
     (test-error (crypto-certificate-info "NOT A CERT"))))
 
+;; Direct symbol coverage for (npl crypto)
+(test-equal #u8(102 111 111) (crypto-base64-decode "Zm9v"))
+(test-equal #t (pair? (crypto-key-generate 'ed25519)))
+(test-equal #t
+  (let ((kp (crypto-key-generate 'ed25519)))
+    (bytevector? (crypto-sign 'ed25519 (cdr (assq 'private-key-pem kp)) "msg"))))
+(test-equal #t
+  (guard (e ((crypto-error? e)
+             (and (symbol? (crypto-error-kind e))
+                  (string? (crypto-error-message e)))))
+    (crypto-aead-decrypt 'aes-256-gcm (make-bytevector 32 0) (make-bytevector 12 0)
+                         (make-bytevector 16 0) #u8())
+    #f))
 (test-end "npl-crypto")
 (finish-tests "npl-crypto")

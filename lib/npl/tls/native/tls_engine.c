@@ -929,7 +929,7 @@ NplVal npl_tls_async_feed(NplVal h_val, NplVal bv_val, NplVal start_val, NplVal 
     NplBytevector *bv = npl_as_bytevector(bv_val);
     int64_t start = npl_fixnum_value(start_val);
     int64_t len = npl_fixnum_value(len_val);
-    if (start < 0 || len < 0 || (uint64_t)start + (uint64_t)len > bv->length)
+    if (start < 0 || len < 0 || (uint64_t)start > bv->length || (uint64_t)len > bv->length - (uint64_t)start)
         return npl_fixnum(NPL_TLS_BAD_ARG);
     if (ebq_push(&s->in_q, bv->data + start, (size_t)len) != 0)
         return npl_fixnum(NPL_TLS_OOM);
@@ -951,7 +951,7 @@ NplVal npl_tls_async_drain(NplVal h_val, NplVal bv_val, NplVal start_val, NplVal
     NplBytevector *bv = npl_as_bytevector(bv_val);
     int64_t start = npl_fixnum_value(start_val);
     int64_t len = npl_fixnum_value(len_val);
-    if (start < 0 || len < 0 || (uint64_t)start + (uint64_t)len > bv->length)
+    if (start < 0 || len < 0 || (uint64_t)start > bv->length || (uint64_t)len > bv->length - (uint64_t)start)
         return npl_fixnum(NPL_TLS_BAD_ARG);
     size_t n = ebq_pop(&s->out_q, bv->data + start, (size_t)len);
     return npl_fixnum((int64_t)n);
@@ -980,7 +980,7 @@ NplVal npl_tls_async_read(NplVal h_val, NplVal bv_val, NplVal start_val, NplVal 
     NplBytevector *bv = npl_as_bytevector(bv_val);
     int64_t start = npl_fixnum_value(start_val);
     int64_t len = npl_fixnum_value(len_val);
-    if (start < 0 || len < 0 || (uint64_t)start + (uint64_t)len > bv->length)
+    if (start < 0 || len < 0 || (uint64_t)start > bv->length || (uint64_t)len > bv->length - (uint64_t)start)
         return npl_fixnum(NPL_TLS_BAD_ARG);
     if (len == 0) return npl_fixnum(0);
     int rc = mbedtls_ssl_read(&s->ssl, bv->data + start, (size_t)len);
@@ -1005,7 +1005,7 @@ NplVal npl_tls_async_write(NplVal h_val, NplVal bv_val, NplVal start_val, NplVal
     NplBytevector *bv = npl_as_bytevector(bv_val);
     int64_t start = npl_fixnum_value(start_val);
     int64_t len = npl_fixnum_value(len_val);
-    if (start < 0 || len < 0 || (uint64_t)start + (uint64_t)len > bv->length)
+    if (start < 0 || len < 0 || (uint64_t)start > bv->length || (uint64_t)len > bv->length - (uint64_t)start)
         return npl_fixnum(NPL_TLS_BAD_ARG);
     if (len == 0) return npl_fixnum(0);
     if (ebq_len(&s->out_q) >= TLS_OUT_BUF_LIMIT)

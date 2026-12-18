@@ -198,7 +198,7 @@ qIId8hOxKoZvHNXHwHhI0LsF+itOMccI2g==
                          #:certificate-chain "NOT A CERT"
                          #:private-key srv1-key-pem)))
           (tls-server-config-free! bad-cfg)))
-      (test-assert caught))
+      (test-equal #t caught))
     ;; Valid reload succeeds
     (tls-server-config-reload! scfg)
     (let ((cli (make-tls-session ccfg #:hostname "localhost"))
@@ -238,7 +238,7 @@ qIId8hOxKoZvHNXHwHhI0LsF+itOMccI2g==
                  (test-assert (tls-error-fatal? e))
                  (set! failed #t)))
         (drive-handshake! cli srv 1024))
-      (test-assert failed)
+      (test-equal #t failed)
       (tls-session-free! cli)
       (tls-session-free! srv))
     (tls-server-config-free! scfg)
@@ -318,7 +318,7 @@ qIId8hOxKoZvHNXHwHhI0LsF+itOMccI2g==
             (if (eq? r 'busy)
                 (set! saw-busy #t)
                 (bloop (+ k 1))))))
-      (test-assert saw-busy))
+      (test-equal #t saw-busy))
     ;; Clean up
     (poll-set-close! ps)
     (tls-session-free! cli)
@@ -338,7 +338,7 @@ qIId8hOxKoZvHNXHwHhI0LsF+itOMccI2g==
     (tls-session-feed! srv (string->utf8 "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))
     (guard (e ((tls-error? e) (set! caught #t)))
       (tls-session-handshake! srv))
-    (test-assert caught)
+    (test-equal #t caught)
     (tls-session-free! srv)
     (tls-server-config-free! scfg)))
 
@@ -346,5 +346,59 @@ qIId8hOxKoZvHNXHwHhI0LsF+itOMccI2g==
 (test-group "unknown-keyword-rejected"
   (test-error (make-tls-server-config #:certificate-chain "x" #:private-key "y" #:unknown-opt 1)))
 
+;; Direct symbol coverage for (npl tls)
+(test-equal #t
+  (let ((c (make-tls-config)))
+    (tls-config-verify-set! c #f)
+    (tls-config-set-alpn! c '("http/1.1"))
+    (tls-config-set-min-version! c 'tls1.2)
+    (tls-config-free! c)
+    #t))
+(test-equal #t
+  (guard (e (else (or (tls-error? e) (error-object? e))))
+    (let ((c (make-tls-config)))
+      (dynamic-wind
+        (lambda () (values))
+        (lambda () (tls-config-add-ca-pem! c "not-a-pem"))
+        (lambda () (tls-config-free! c))))
+    #f))
+(test-equal #t
+  (guard (e (else (or (tls-error? e) (error-object? e))))
+    (let ((c (make-tls-config)))
+      (dynamic-wind
+        (lambda () (values))
+        (lambda () (tls-config-add-ca-file! c "/nonexistent/ca.pem"))
+        (lambda () (tls-config-free! c))))
+    #f))
+(test-equal #t
+  (guard (e (else (or (tls-error? e) (error-object? e))))
+    (let ((c (make-tls-config)))
+      (dynamic-wind
+        (lambda () (values))
+        (lambda () (tls-config-set-client-cert! c "/nonexistent/c.pem" "/nonexistent/k.pem"))
+        (lambda () (tls-config-free! c))))
+    #f))
+(test-equal #t
+  (let* ((c (make-tls-config))
+         (s (make-tls-session c "localhost")))
+    (tls-session-handshake! s)
+    (let ((pend (tls-session-output-pending s))
+          (out (tls-session-drain! s (make-bytevector 16384 0))))
+      (tls-session-feed! s #u8())
+      (tls-session-close! s)
+      (tls-session-free! s)
+      (tls-config-free! c)
+      (and (> pend 0) (integer? out) (> out 0)))))
+(test-equal #t
+  (guard (e (else (or (tls-error? e) (error-object? e))))
+    (let* ((c (make-tls-config))
+           (s (make-tls-session c "localhost")))
+      (dynamic-wind
+        (lambda () (values))
+        (lambda () (tls-session-channel-binding s 'tls-unique))
+        (lambda ()
+          (tls-session-free! s)
+          (tls-config-free! c))))
+    #f))
 (test-end "npl-tls-engine")
 (finish-tests "npl-tls-engine")

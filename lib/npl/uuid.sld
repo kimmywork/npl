@@ -12,7 +12,7 @@
           uuid->bytevector uuid->string string->uuid
           uuid-version uuid-time uuid=?)
   (import (scheme base)
-          (npl binary)
+          (only (npl binary) hex-encode hex-decode)
           (npl crypto)
           (npl time)
           (only (npl thread) make-mutex mutex-lock! mutex-unlock!))

@@ -186,7 +186,7 @@ NplVal npl_tv_endian_copy(NplVal dst_val, NplVal src_val, NplVal start_val,
     int64_t blen = npl_fixnum_value(blen_val);
     int64_t w = npl_fixnum_value(width_val);
     int64_t swap = npl_fixnum_value(swap_val);
-    if (start < 0 || blen < 0 || start + blen > (int64_t)src->length ||
+    if (start < 0 || blen < 0 || start > (int64_t)src->length || blen > (int64_t)src->length - start ||
         blen > (int64_t)dst->length || (w != 1 && w != 2 && w != 4 && w != 8) ||
         (blen % w) != 0)
         npl_primitive_error("typed-vector-endian-copy", "invalid bounds or width", blen_val);

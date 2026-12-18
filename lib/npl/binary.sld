@@ -61,7 +61,7 @@
       (unless (bytevector? bv)
         (error (string-append who ": expected bytevector") bv)))
 
-    (define (check-slice bv start end who)
+    (define (bv-check-slice bv start end who)
       (check-bv bv who)
       (let ((n (bytevector-length bv)))
         (unless (and (exact-integer? start) (exact-integer? end)
@@ -215,7 +215,7 @@
       (b64-decode-impl str b64-url-dec "base64url-decode"))
 
     ;; ---- Hex (lowercase output, case-insensitive strict input) ----
-    (define hex-digits "0123456789abcdef")
+    (define binary-hex-digits "0123456789abcdef")
 
     (define (hex-encode bv)
       (check-bv bv "hex-encode")
@@ -224,8 +224,8 @@
         (do ((i 0 (+ i 1)))
             ((= i n) out)
           (let ((b (bytevector-u8-ref bv i)))
-            (string-set! out (* i 2)       (string-ref hex-digits (quotient b 16)))
-            (string-set! out (+ (* i 2) 1) (string-ref hex-digits (remainder b 16)))))))
+            (string-set! out (* i 2)       (string-ref binary-hex-digits (quotient b 16)))
+            (string-set! out (+ (* i 2) 1) (string-ref binary-hex-digits (remainder b 16)))))))
 
     (define (hex-nibble c)
       (let ((cp (char->integer c)))
@@ -449,7 +449,7 @@
         ((bv target) (bytevector-index bv target 0 (bytevector-length bv)))
         ((bv target start) (bytevector-index bv target start (bytevector-length bv)))
         ((bv target start end)
-         (check-slice bv start end "bytevector-index")
+         (bv-check-slice bv start end "bytevector-index")
          (let ((pred (cond
                        ((procedure? target) target)
                        ((and (exact-integer? target) (<= 0 target 255))
@@ -466,7 +466,7 @@
         ((hay needle) (bytevector-search hay needle 0 (bytevector-length hay)))
         ((hay needle start) (bytevector-search hay needle start (bytevector-length hay)))
         ((hay needle start end)
-         (check-slice hay start end "bytevector-search")
+         (bv-check-slice hay start end "bytevector-search")
          (check-bv needle "bytevector-search")
          (let ((nlen (bytevector-length needle)))
            (cond
@@ -489,18 +489,18 @@
 
     ;; ---- Growable <bytevector-builder> (amortized O(1) append) ----
     (define-record-type <bytevector-builder>
-      (%make-builder buf len)
+      (%make-bv-builder buf len)
       bytevector-builder?
       (buf builder-buf builder-buf-set!)
       (len builder-len builder-len-set!))
 
     (define make-bytevector-builder
       (case-lambda
-        (() (%make-builder (make-bytevector 64) 0))
+        (() (%make-bv-builder (make-bytevector 64) 0))
         ((cap)
          (unless (and (exact-integer? cap) (>= cap 0))
            (error "make-bytevector-builder: non-negative capacity required" cap))
-         (%make-builder (make-bytevector (max 16 cap)) 0))))
+         (%make-bv-builder (make-bytevector (max 16 cap)) 0))))
 
     (define (builder-ensure! b extra)
       (let* ((len (builder-len b))
@@ -580,7 +580,7 @@
          (write-bytes b bv start (bytevector-length bv)))
         ((b bv start end)
          (check-builder b "write-bytes")
-         (check-slice bv start end "write-bytes")
+         (bv-check-slice bv start end "write-bytes")
          (let ((n (- end start)))
            (when (> n 0)
              (builder-ensure! b n)
@@ -664,7 +664,7 @@
         ((bv) (utf8-valid? bv 0 (bytevector-length bv)))
         ((bv start) (utf8-valid? bv start (bytevector-length bv)))
         ((bv start end)
-         (check-slice bv start end "utf8-valid?")
+         (bv-check-slice bv start end "utf8-valid?")
          (let loop ((i start))
            (if (>= i end)
                #t
@@ -676,7 +676,7 @@
         ((bv) (utf8->string/strict bv 0 (bytevector-length bv)))
         ((bv start) (utf8->string/strict bv start (bytevector-length bv)))
         ((bv start end)
-         (check-slice bv start end "utf8->string/strict")
+         (bv-check-slice bv start end "utf8->string/strict")
          (unless (utf8-valid? bv start end)
            (error "utf8->string/strict: invalid UTF-8 byte sequence"))
          (utf8->string bv start end))))
@@ -686,7 +686,7 @@
         ((bv) (utf8->string/replace bv 0 (bytevector-length bv)))
         ((bv start) (utf8->string/replace bv start (bytevector-length bv)))
         ((bv start end)
-         (check-slice bv start end "utf8->string/replace")
+         (bv-check-slice bv start end "utf8->string/replace")
          (let ((out (open-output-string)))
            (let loop ((i start))
              (if (>= i end)

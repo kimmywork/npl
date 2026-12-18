@@ -588,6 +588,37 @@ install(TARGETS npl_unicode npl_unicode_static
   LIBRARY DESTINATION lib/npl/native)
 npl_native_meta(npl_unicode external)
 
+# External typed-vector native package (compact contiguous numeric buffer ops).
+add_library(npl_typed_vector_objects OBJECT
+  ${CMAKE_CURRENT_SOURCE_DIR}/npl/data/native/typed_vector.c
+)
+target_include_directories(npl_typed_vector_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+set_target_properties(npl_typed_vector_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(npl_typed_vector_static STATIC $<TARGET_OBJECTS:npl_typed_vector_objects>)
+set_target_properties(npl_typed_vector_static PROPERTIES
+  PREFIX "lib"
+  OUTPUT_NAME npl_typed_vector
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+add_library(npl_typed_vector SHARED $<TARGET_OBJECTS:npl_typed_vector_objects>)
+if(WIN32)
+  target_link_libraries(npl_typed_vector PRIVATE npl_runtime_shared)
+  target_link_options(npl_typed_vector PRIVATE -Wl,--export-all-symbols)
+else()
+  target_link_libraries(npl_typed_vector PRIVATE npl_runtime_shared)
+endif()
+set_target_properties(npl_typed_vector PROPERTIES
+  PREFIX "lib"
+  OUTPUT_NAME npl_typed_vector
+  LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+  RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+install(TARGETS npl_typed_vector npl_typed_vector_static
+  RUNTIME DESTINATION bin
+  ARCHIVE DESTINATION lib/npl/native
+  LIBRARY DESTINATION lib/npl/native)
+npl_native_meta(npl_typed_vector external)
+
 file(APPEND ${NPL_NATIVE_DIR}/native.meta ")\n")
 
 # nplc reads these beside libnpl_runtime.a.
@@ -610,34 +641,3 @@ else()
 endif()
 install(FILES ${NPL_NATIVE_DIR}/core.meta ${NPL_NATIVE_DIR}/native.meta
   DESTINATION lib/npl/native)
-
-# External typed-vector native package (compact contiguous numeric buffer ops).
-add_library(npl_typed_vector_objects OBJECT
-  ${CMAKE_CURRENT_SOURCE_DIR}/npl/data/native/typed_vector.c
-)
-target_include_directories(npl_typed_vector_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
-set_target_properties(npl_typed_vector_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
-add_library(npl_typed_vector SHARED $<TARGET_OBJECTS:npl_typed_vector_objects>)
-if(WIN32)
-  target_link_libraries(npl_typed_vector PRIVATE npl_runtime_shared)
-  target_link_options(npl_typed_vector PRIVATE -Wl,--export-all-symbols)
-else()
-  if(APPLE)
-    target_link_options(npl_typed_vector PRIVATE -undefined dynamic_lookup)
-  endif()
-endif()
-set_target_properties(npl_typed_vector PROPERTIES
-  OUTPUT_NAME npl_typed_vector
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/npl/native"
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/npl/native"
-)
-add_library(npl_typed_vector_static STATIC $<TARGET_OBJECTS:npl_typed_vector_objects>)
-set_target_properties(npl_typed_vector_static PROPERTIES
-  OUTPUT_NAME npl_typed_vector
-  ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib/npl/native"
-)
-install(TARGETS npl_typed_vector
-  RUNTIME DESTINATION lib/npl/native
-  LIBRARY DESTINATION lib/npl/native)
-npl_native_meta(npl_typed_vector external)

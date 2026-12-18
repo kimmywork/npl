@@ -844,7 +844,7 @@
                  (cp (char->integer ch)))
             (cond
               ((char=? ch #\") (write-string "\\\"" out))
-              ((char=? ch #\\) (write-string "\\\\" out))
+              ((= (char->integer ch) #x5c) (write-string "\\\\" out))
               ((= cp #x08) (write-string "\\b" out))
               ((= cp #x0C) (write-string "\\f" out))
               ((= cp #x0A) (write-string "\\n" out))

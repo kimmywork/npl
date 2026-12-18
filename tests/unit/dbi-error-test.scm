@@ -64,7 +64,7 @@
               (dbi-exec c "INSERT INTO users (id, email, age, pid) VALUES (10, 'tx@example.com', 40, 1)")
               ;; Trigger unique error to roll back
               (dbi-exec c "INSERT INTO users (id, email, age, pid) VALUES (11, 'a@example.com', 40, 1)"))))
-        (test-assert rolled-back)
+        (test-equal #t rolled-back)
         (test-equal #f (dbi-query-one conn "SELECT id FROM users WHERE id = 10")))
 
       ;; 7. Parameter binding types: #f, integer, float, UTF-8, empty string, bytevector

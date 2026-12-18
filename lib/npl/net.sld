@@ -581,11 +581,11 @@
         ((eqv? (caar alist) key) (cons (cons key val) (cdr alist)))
         (else (cons (car alist) (alist-put (cdr alist) key val)))))
 
-    (define (alist-remove alist key)
+    (define (poll-alist-remove alist key)
       (cond
         ((null? alist) '())
         ((eqv? (caar alist) key) (cdr alist))
-        (else (cons (car alist) (alist-remove (cdr alist) key)))))
+        (else (cons (car alist) (poll-alist-remove (cdr alist) key)))))
 
     (define (poll-set-add! ps sock events)
       (unless (poll-set? ps) (error "poll-set-add!: expected a poll-set" ps))
@@ -600,7 +600,7 @@
       (let ((sid (socket-id-of sock "poll-set-remove!")))
         (unless (ps-closed? ps)
           (%net-ps-remove (ps-id ps) sid))
-        (ps-socks-set! ps (alist-remove (ps-socks ps) sid))))
+        (ps-socks-set! ps (poll-alist-remove (ps-socks ps) sid))))
 
     (define (poll-set-add-waker! ps w)
       (unless (poll-set? ps) (error "poll-set-add-waker!: expected a poll-set" ps))
@@ -616,7 +616,7 @@
       (let ((wid (waker-id w)))
         (unless (ps-closed? ps)
           (%net-ps-remove-waker (ps-id ps) wid))
-        (ps-wakers-set! ps (alist-remove (ps-wakers ps) wid))))
+        (ps-wakers-set! ps (poll-alist-remove (ps-wakers ps) wid))))
 
     (define (decode-ready ps raw)
       (let ((socks (ps-socks ps))

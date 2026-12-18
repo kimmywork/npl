@@ -25,7 +25,7 @@
         (do ((i 1 (+ i 1))) ((= i 33) v)
           (vector-set! v i (* (vector-ref v (- i 1)) 2)))))
 
-    (define POW32
+    (define HM-RADIX
       (vector 1 32 1024 32768 1048576 33554432 1073741824))
 
     (define POPCOUNT8
@@ -52,7 +52,7 @@
       (- bm (vector-ref POW2 pos)))
 
     (define (hash-chunk h level)
-      (remainder (quotient h (vector-ref POW32 level)) 32))
+      (remainder (quotient h (vector-ref HM-RADIX level)) 32))
 
     (define (normalize-hash hfn key)
       (let ((h (hfn key)))
@@ -392,18 +392,18 @@
 
     ;; ---- Transient Builder ----
     (define-record-type <hash-map-builder>
-      (%make-builder current finished?)
+      (%make-hm-builder current finished?)
       hash-map-builder?
       (current bld-cur bld-cur-set!)
       (finished? bld-fin? bld-fin-set!))
 
     (define hash-map-builder
       (case-lambda
-        (() (%make-builder (hash-map) #f))
+        (() (%make-hm-builder (hash-map) #f))
         ((cmp-or-map)
          (cond
-           ((hash-map? cmp-or-map) (%make-builder cmp-or-map #f))
-           ((comparator? cmp-or-map) (%make-builder (hash-map cmp-or-map) #f))
+           ((hash-map? cmp-or-map) (%make-hm-builder cmp-or-map #f))
+           ((comparator? cmp-or-map) (%make-hm-builder (hash-map cmp-or-map) #f))
            (else (error "hash-map-builder: expected hash-map or comparator" cmp-or-map))))))
 
     (define (hash-map-builder-set! b key val)

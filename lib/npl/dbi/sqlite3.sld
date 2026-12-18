@@ -104,24 +104,23 @@
                 ((string=? (substring hay i (+ i nlen)) needle) #t)
                 (else (loop (+ i 1))))))))
 
-    (define (str-index-char s ch start)
-      (let ((n (string-length s)))
-        (let loop ((i start))
-          (cond
-            ((>= i n) #f)
-            ((char=? (string-ref s i) ch) i)
-            (else (loop (+ i 1)))))))
-
     ;; Extract constraint/table from messages like "UNIQUE constraint failed: users.email"
     (define (extract-constraint-and-table msg)
-      (let ((colon (str-index-char msg #\: 0)))
-        (if (and colon (< (+ colon 2) (string-length msg)))
-            (let* ((rest (substring msg (+ colon 2) (string-length msg)))
-                   (dot  (str-index-char rest #\. 0)))
+      (let ((find-ch (lambda (s ch)
+                       (let ((n (string-length s)))
+                         (let loop ((i 0))
+                           (cond
+                             ((>= i n) #f)
+                             ((char=? (string-ref s i) ch) i)
+                             (else (loop (+ i 1)))))))))
+        (let ((colon (find-ch msg #\:)))
+          (if (and colon (< (+ colon 2) (string-length msg)))
+              (let* ((rest (substring msg (+ colon 2) (string-length msg)))
+                     (dot  (find-ch rest #\.)))
               (if dot
                   (values rest (substring rest 0 dot))
-                  (values rest #f)))
-            (values #f #f))))
+                    (values rest #f)))
+              (values #f #f)))))
 
     (define (sqlite3-code->sqlstate ext-code msg)
       (let ((primary (remainder ext-code 256)))

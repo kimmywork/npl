@@ -23,7 +23,7 @@
           crypto-certificate-info)
   (import (scheme base)
           (scheme case-lambda)
-          (npl binary)
+          (only (npl binary) bytevector-constant-time=? base64-encode base64-decode base64url-encode base64url-decode)
           (npl ffi)
           (npl native))
   (begin
@@ -338,7 +338,7 @@
                       (cons (utf8->string (bytevector-copy bv start i)) acc))
                 (loop (+ i 1) start acc)))))
 
-    (define (split-lines s)
+    (define (crypto-split-lines s)
       (if (= (string-length s) 0)
           '()
           (let ((len (string-length s)))
@@ -361,6 +361,6 @@
                 (cons 'issuer (list-ref fields 1))
                 (cons 'not-before (list-ref fields 2))
                 (cons 'not-after (list-ref fields 3))
-                (cons 'san (split-lines (list-ref fields 4)))
+                (cons 'san (crypto-split-lines (list-ref fields 4)))
                 (cons 'key-type (string->symbol (list-ref fields 5)))
                 (cons 'public-key-pem (list-ref fields 6))))))))

@@ -156,11 +156,11 @@
       (unless (and (exact-integer? n) (>= n 0))
         (error (string-append who ": length must be a non-negative exact integer") n)))
 
-    (define (check-index who idx len)
+    (define (tv-check-index who idx len)
       (unless (and (exact-integer? idx) (>= idx 0) (< idx len))
         (error (string-append who ": index out of range") idx len)))
 
-    (define (check-slice who len start end)
+    (define (tv-check-slice who len start end)
       (unless (and (exact-integer? start) (exact-integer? end)
                    (>= start 0) (<= start end) (<= end len))
         (error (string-append who ": invalid slice bounds") start end len)))
@@ -206,12 +206,12 @@
 
     (define (u8vector-ref bv i)
       (unless (bytevector? bv) (error "u8vector-ref: expected u8vector" bv))
-      (check-index "u8vector-ref" i (bytevector-length bv))
+      (tv-check-index "u8vector-ref" i (bytevector-length bv))
       (bytevector-u8-ref bv i))
 
     (define (u8vector-set! bv i v)
       (unless (bytevector? bv) (error "u8vector-set!: expected u8vector" bv))
-      (check-index "u8vector-set!" i (bytevector-length bv))
+      (tv-check-index "u8vector-set!" i (bytevector-length bv))
       (check-u8 "u8vector-set!" v)
       (bytevector-u8-set! bv i v))
 
@@ -234,7 +234,7 @@
         ((bv fill start end)
          (unless (bytevector? bv) (error "u8vector-fill!: expected u8vector" bv))
          (check-u8 "u8vector-fill!" fill)
-         (check-slice "u8vector-fill!" (bytevector-length bv) start end)
+         (tv-check-slice "u8vector-fill!" (bytevector-length bv) start end)
          (let loop ((i start))
            (when (< i end)
              (bytevector-u8-set! bv i fill)
@@ -390,7 +390,7 @@
                 (tv-copy x start (tv-len x)))
                ((x start end)
                 (unless (pred? x) (error (string-append name-str "-copy: wrong type") x))
-                (check-slice (string-append name-str "-copy") (tv-len x) start end)
+                (tv-check-slice (string-append name-str "-copy") (tv-len x) start end)
                 (raw-ctor (bytevector-copy (raw-bv x) (* start width) (* end width))))))
 
            (define tv-copy!
@@ -402,7 +402,7 @@
                ((to at from start end)
                 (unless (and (pred? to) (pred? from))
                   (error (string-append name-str "-copy!: wrong type") to from))
-                (check-slice (string-append name-str "-copy!") (tv-len from) start end)
+                (tv-check-slice (string-append name-str "-copy!") (tv-len from) start end)
                 (let ((cnt (- end start)))
                   (unless (and (exact-integer? at) (>= at 0) (<= (+ at cnt) (tv-len to)))
                     (error (string-append name-str "-copy!: target index out of range") at cnt (tv-len to)))
@@ -521,7 +521,7 @@
                ((bv start end endian)
                 (unless (bytevector? bv)
                   (error (string-append "bytevector->" name-str ": expected bytevector") bv))
-                (check-slice (string-append "bytevector->" name-str) (bytevector-length bv) start end)
+                (tv-check-slice (string-append "bytevector->" name-str) (bytevector-length bv) start end)
                 (let ((blen (- end start)))
                   (unless (= (remainder blen width) 0)
                     (error (string-append "bytevector->" name-str ": byte length not a multiple of element width")
