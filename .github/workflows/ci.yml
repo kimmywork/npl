@@ -50,7 +50,7 @@ jobs:
 
       - name: Prepare verified bootstrap seed
         env:
-          NPL_SEED_PUBLICATION_WAIT: "3600"
+          NPL_SEED_PUBLICATION_WAIT: "30"
           BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
         run: |
           if [[ "$BASE" == 0000000000000000000000000000000000000000 ]]; then
