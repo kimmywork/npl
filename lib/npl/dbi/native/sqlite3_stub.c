@@ -21,3 +21,5 @@ NplVal npl_sqlite3_step(NplVal stmt) { return unavailable("sqlite3-step"); }
 NplVal npl_sqlite3_column_names(NplVal stmt) { return unavailable("sqlite3-column-names"); }
 NplVal npl_sqlite3_changes(NplVal db) { return unavailable("sqlite3-changes"); }
 NplVal npl_sqlite3_last_insert_rowid(NplVal db) { return unavailable("sqlite3-last-insert-rowid"); }
+NplVal npl_sqlite3_extended_errcode(NplVal db) { (void)db; return npl_fixnum(0); }
+NplVal npl_sqlite3_errmsg(NplVal db) { (void)db; return npl_string_from_utf8((const uint8_t *)"", 0, BOX_STRING); }
