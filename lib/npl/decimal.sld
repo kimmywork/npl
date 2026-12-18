@@ -44,9 +44,14 @@
       (check-exact-int n "integer->decimal")
       (%make-decimal n 0))
 
+    (define (check-rounding-mode mode who)
+      (unless (memq mode '(half-even half-up half-down floor ceiling truncate unnecessary))
+        (error (string-append who ": unknown rounding mode") mode)))
+
     ;; Exact integer division with 7 rounding modes:
     ;; Computes round(num / den) where den > 0, num exact integer.
     (define (round-quotient num den mode who)
+      (check-rounding-mode mode who)
       (let* ((neg? (< num 0))
              (anum (if neg? (- num) num))
              (q (quotient anum den))
@@ -237,6 +242,7 @@
         ((d target-scale mode)
          (check-decimal d "decimal-quantize")
          (check-scale target-scale "decimal-quantize")
+         (check-rounding-mode mode "decimal-quantize")
          (let ((s (decimal-scale d))
                (c (decimal-coefficient d)))
            (cond
@@ -254,6 +260,7 @@
          (check-decimal a "decimal-divide")
          (check-decimal b "decimal-divide")
          (check-scale scale "decimal-divide")
+         (check-rounding-mode mode "decimal-divide")
          (when (= (decimal-coefficient b) 0)
            (error "decimal-divide: division by zero"))
          ;; (ca * 10^-sa) / (cb * 10^-sb) = (ca * 10^(scale + sb - sa)) / cb * 10^-scale
@@ -278,6 +285,7 @@
          (unless (and (rational? r) (exact? r))
            (error "rational->decimal: expected exact rational (inexact rejected)" r))
          (check-scale scale "rational->decimal")
+         (check-rounding-mode mode "rational->decimal")
          (let* ((num (* (numerator r) (expt 10 scale)))
                 (den (denominator r)))
            (%make-decimal (round-quotient num den mode "rational->decimal") scale)))))

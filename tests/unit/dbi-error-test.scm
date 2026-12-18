@@ -49,12 +49,29 @@
         (test-assert (dbi-error? caught))
         (test-equal "23503" (dbi-error-sqlstate caught)))
 
-      ;; 5. Syntax error -> 42601
+      ;; 5. Syntax error -> 42601, and constraint metadata must be #f
       (let ((caught #f))
         (guard (e ((dbi-error? e) (set! caught e)))
           (dbi-exec conn "SELEC * FROM users"))
         (test-assert (dbi-error? caught))
-        (test-equal "42601" (dbi-error-sqlstate caught)))
+        (test-equal "42601" (dbi-error-sqlstate caught))
+        (test-equal #f (dbi-error-constraint caught)))
+
+      ;; 5b. CHECK with decimal literal must not split expression as table.column
+      (dbi-exec conn "CREATE TABLE checks (age REAL CHECK(age > 0.5))")
+      (let ((caught #f))
+        (guard (e ((dbi-error? e) (set! caught e)))
+          (dbi-exec conn "INSERT INTO checks (age) VALUES (0)"))
+        (test-assert (dbi-error? caught))
+        (test-equal "23514" (dbi-error-sqlstate caught))
+        (test-equal #f (cdr (assq 'table (dbi-error-info caught)))))
+
+      ;; 5c. Bridge-side validation error (empty SQL) preserves original error message
+      (let ((caught-msg #f))
+        (guard (e ((error-object? e) (set! caught-msg (error-object-message e))))
+          (dbi-prepare conn ""))
+        (test-assert (string? caught-msg))
+        (test-assert (not (string=? caught-msg "not an error"))))
 
       ;; 6. Transaction rollback on structured error
       (let ((rolled-back #f))
@@ -79,13 +96,15 @@
         (test-equal "" (vector-ref row 4))))))
 
 (test-group "transient-and-legacy-driver-compat"
-  ;; Direct transient error check
+  ;; Direct transient error check (based on SQLSTATE, not raw SQLite numeric codes)
   (let ((e-busy (make-dbi-error '((code . 5) (sqlstate . "40001") (message . "busy"))))
         (e-lock (make-dbi-error '((code . 6) (sqlstate . "55P03") (message . "locked"))))
-        (e-uniq (make-dbi-error '((code . 2067) (sqlstate . "23505") (message . "unique")))))
+        (e-uniq (make-dbi-error '((code . 2067) (sqlstate . "23505") (message . "unique"))))
+        (e-other-drv (make-dbi-error '((code . 5) (sqlstate . "42000") (message . "other")))))
     (test-assert (dbi-error-transient? e-busy))
     (test-assert (dbi-error-transient? e-lock))
-    (test-assert (not (dbi-error-transient? e-uniq))))
+    (test-assert (not (dbi-error-transient? e-uniq)))
+    (test-assert (not (dbi-error-transient? e-other-drv))))
   ;; Legacy driver without error-info callback raises plain error (dbi-error? -> #f)
   (dbi-register-driver!
     (make-dbi-driver 'legacy-dummy

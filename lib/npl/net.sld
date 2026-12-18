@@ -593,7 +593,7 @@
       (let ((sid (socket-id-of sock "poll-set-add!"))
             (mask (events->mask events "poll-set-add!")))
         (%net-ps-add (ps-id ps) sid mask)
-        (ps-socks-set! ps (alist-put (ps-socks ps) sid sock))))
+        (ps-socks-set! ps (alist-put (ps-socks ps) sid (cons sock mask)))))
 
     (define (poll-set-remove! ps sock)
       (unless (poll-set? ps) (error "poll-set-remove!: expected a poll-set" ps))
@@ -618,12 +618,39 @@
           (%net-ps-remove-waker (ps-id ps) wid))
         (ps-wakers-set! ps (poll-alist-remove (ps-wakers ps) wid))))
 
+    (define (tcp-has-buffered-read? sock)
+      (and (tcp-socket? sock)
+           (< (tcp-socket-rpos sock) (tcp-socket-rlen sock))))
+
+    (define (merge-buffered-reads ps decoded)
+      (let loop ((rest (ps-socks ps)) (out decoded))
+        (if (null? rest)
+            out
+            (let* ((entry (cdar rest))
+                   (sock (car entry))
+                   (mask (cdr entry)))
+              (if (and (= (modulo mask 2) 1) (tcp-has-buffered-read? sock))
+                  (let ((existing (assq sock out)))
+                    (cond
+                      ((not existing)
+                       (loop (cdr rest) (cons (list sock '(read)) out)))
+                      ((memq 'read (cadr existing))
+                       (loop (cdr rest) out))
+                      (else
+                       (loop (cdr rest)
+                             (map (lambda (item)
+                                    (if (eq? (car item) sock)
+                                        (list sock (cons 'read (cadr item)))
+                                        item))
+                                  out)))))
+                  (loop (cdr rest) out))))))
+
     (define (decode-ready ps raw)
       (let ((socks (ps-socks ps))
             (wakers (ps-wakers ps)))
         (let loop ((rest raw) (out '()))
           (if (null? rest)
-              out
+              (merge-buffered-reads ps out)
               (let* ((entry (car rest))
                      (kind (car entry))
                      (handle (cadr entry))
@@ -633,7 +660,7 @@
                    (let ((p (assv handle socks)))
                      (loop (cdr rest)
                            (if p
-                               (cons (list (cdr p) (mask->events mask)) out)
+                               (cons (list (cadr p) (mask->events mask)) out)
                                out))))
                   ((= kind 1)
                    (let ((p (assv handle wakers)))
@@ -642,6 +669,8 @@
                                (cons (list (cdr p) 'wake) out)
                                out))))
                   (else (loop (cdr rest) out))))))))
+
+    (define MAX-POLL-WAIT-MS 2147483647)
 
     (define (timeout->ms timeout)
       (cond
@@ -654,20 +683,23 @@
         (else (error "poll-set-wait!: invalid timeout" timeout))))
 
     (define (wait-fd-once fd timeout-ms)
-      (if (current-virtual-thread)
-          (begin
-            (%io-arm-wait fd IO-READ timeout-ms)
-            (virtual-thread-yield!))
-          (%io-wait-native fd IO-READ timeout-ms)))
+      (let ((capped (if (and timeout-ms (> timeout-ms MAX-POLL-WAIT-MS))
+                        MAX-POLL-WAIT-MS
+                        timeout-ms)))
+        (if (current-virtual-thread)
+            (begin
+              (%io-arm-wait fd IO-READ capped)
+              (virtual-thread-yield!))
+            (%io-wait-native fd IO-READ capped))))
 
     (define (poll-set-wait! ps timeout)
       (unless (poll-set? ps) (error "poll-set-wait!: expected a poll-set" ps))
       (when (ps-closed? ps) (error "poll-set-wait!: poll-set is closed"))
       (let* ((pid (ps-id ps))
              (t-ms (timeout->ms timeout))
-             (first (%net-ps-poll pid)))
+             (first (decode-ready ps (%net-ps-poll pid))))
         (cond
-          ((pair? first) (decode-ready ps first))
+          ((pair? first) first)
           ((and t-ms (= t-ms 0)) #f)
           (else
            (let ((deadline (and t-ms (+ (%net-monotonic-ms #f) t-ms)))
@@ -676,9 +708,9 @@
                (lambda () (%net-ps-acquire-leases pid))
                (lambda ()
                  (let loop ()
-                   (let ((ready (%net-ps-poll pid)))
+                   (let ((ready (decode-ready ps (%net-ps-poll pid))))
                      (if (pair? ready)
-                         (decode-ready ps ready)
+                         ready
                          (let ((rem (if deadline
                                         (- deadline (%net-monotonic-ms #f))
                                         #f)))
@@ -687,12 +719,16 @@
                                (let ((w (wait-fd-once ps-fd rem)))
                                  (cond
                                    ((= w -3) (error "poll-set-wait!: interrupted"))
+                                   ((= w -2) (error "poll-set-wait!: poller error"))
                                    ((= w -1) (error "poll-set-wait!: poll-set closed"))
                                    (else
-                                    (let ((after (%net-ps-poll pid)))
+                                    (let ((after (decode-ready ps (%net-ps-poll pid))))
                                       (cond
-                                        ((pair? after) (decode-ready ps after))
-                                        ((= w 0) #f)
+                                        ((pair? after) after)
+                                        ((and (= w 0)
+                                              (or (not deadline)
+                                                  (<= (- deadline (%net-monotonic-ms #f)) 0)))
+                                         #f)
                                         (else (loop)))))))))))))
                (lambda () (%net-ps-release-leases pid))))))))
 

@@ -152,9 +152,16 @@
         ((or (eq? e 'little) (eq? e 'big)) e)
         (else (error "typed-vector: invalid endianness (expected 'native, 'big, or 'little)" e))))
 
-    (define (check-length who n)
+    ;; Cap backing bytevector allocations safely below the 2 GiB output-port hard limit
+    ;; so oversized requests raise a catchable error instead of aborting on OOM.
+    (define MAX-TYPED-VECTOR-BYTES 1073741824)
+
+    (define (check-length who n width)
       (unless (and (exact-integer? n) (>= n 0))
-        (error (string-append who ": length must be a non-negative exact integer") n)))
+        (error (string-append who ": length must be a non-negative exact integer") n))
+      (when (> (* n width) MAX-TYPED-VECTOR-BYTES)
+        (error (string-append who ": requested byte size exceeds maximum supported limit")
+               n (* n width) MAX-TYPED-VECTOR-BYTES)))
 
     (define (tv-check-index who idx len)
       (unless (and (exact-integer? idx) (>= idx 0) (< idx len))
@@ -183,10 +190,10 @@
     (define make-u8vector
       (case-lambda
         ((n)
-         (check-length "make-u8vector" n)
+         (check-length "make-u8vector" n 1)
          (make-bytevector n 0))
         ((n fill)
-         (check-length "make-u8vector" n)
+         (check-length "make-u8vector" n 1)
          (check-u8 "make-u8vector" fill)
          (make-bytevector n fill))))
 
@@ -350,11 +357,11 @@
            (define make-tv
              (case-lambda
                ((n)
-                (check-length (string-append "make-" name-str) n)
+                (check-length (string-append "make-" name-str) n width)
                 (ensure-tv!)
                 (raw-ctor (make-bytevector (* n width) 0)))
                ((n fill)
-                (check-length (string-append "make-" name-str) n)
+                (check-length (string-append "make-" name-str) n width)
                 (ensure-tv!)
                 (let ((bv (make-bytevector (* n width) 0)))
                   (%tv-fill! bv tid fill 0 n)

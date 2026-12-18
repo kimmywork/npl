@@ -38,20 +38,20 @@
              (unless path (error "npl_unicode native library not found"))
              (let ((r (ffi-load-library path)))
                (when (string? r) (error "failed to load npl_unicode" r)))
-             (set! %uni-norm (ffi-procedure "npl_unicode_normalize" 2))
-             (set! %uni-gc (ffi-procedure "npl_unicode_gc_index" 1))
-             (set! %uni-bidi (ffi-procedure "npl_unicode_bidi_index" 1))
-             (set! %uni-ccc (ffi-procedure "npl_unicode_ccc" 1))
-             (set! %uni-ver (ffi-procedure "npl_unicode_version" 1))
-             (set! %uni-uts46 (ffi-procedure "npl_unicode_uts46_map" 1))
-             (set! %uni-jt (ffi-procedure "npl_unicode_joining_type" 1))
+             (set! %uni-norm (native-procedure "npl_unicode_normalize" 2))
+             (set! %uni-gc (native-procedure "npl_unicode_gc_index" 1))
+             (set! %uni-bidi (native-procedure "npl_unicode_bidi_index" 1))
+             (set! %uni-ccc (native-procedure "npl_unicode_ccc" 1))
+             (set! %uni-ver (native-procedure "npl_unicode_version" 1))
+             (set! %uni-uts46 (native-procedure "npl_unicode_uts46_map" 1))
+             (set! %uni-jt (native-procedure "npl_unicode_joining_type" 1))
              (set! %uni-loaded? #t)))
          #t))))
   (begin
     (define GC-SYMS
       '#(Cn Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So Zs Zl Zp Cc Cf Cs Co))
 
-    (define JT-SYMS '#(U L R D T))
+    (define JT-SYMS '#(U C L R D T))
 
     (define BIDI-SYMS
       '#(L R AL EN ES ET AN CS NSM BN B S WS ON LRE LRO RLE RLO PDF LRI RLI FSI PDI))

@@ -431,6 +431,8 @@
               ((= i n) out)
             (bytevector-u8-set! out i (u8-xor (bytevector-u8-ref a i) (bytevector-u8-ref b i)))))))
 
+    ;; Constant-work byte loop: runs one fixed sequence of arithmetic operations
+    ;; per byte without value-dependent bit loops or early exit.
     (define (bytevector-constant-time=? a b)
       (check-bv a "bytevector-constant-time=?")
       (check-bv b "bytevector-constant-time=?")
@@ -440,9 +442,9 @@
             (let loop ((i 0) (diff 0))
               (if (= i n)
                   (= diff 0)
-                  (loop (+ i 1)
-                        (u8-ior diff (u8-xor (bytevector-u8-ref a i)
-                                             (bytevector-u8-ref b i)))))))))
+                  (let ((d (- (bytevector-u8-ref a i)
+                              (bytevector-u8-ref b i))))
+                    (loop (+ i 1) (+ diff (* d d)))))))))
 
     (define bytevector-index
       (case-lambda

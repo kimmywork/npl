@@ -61,8 +61,10 @@ NplVal npl_net_monotonic_ms(NplVal ignored)
 
 typedef struct {
     uint64_t gen;
-    volatile int signaled;
-    volatile int closed;
+    int signaled;
+    int closed;
+    int active_users;
+    int fds_closed;
 #ifdef __linux__
     int efd;
 #elif !defined(_WIN32)
@@ -132,15 +134,46 @@ static void waker_drain_fd(NplWaker *w)
 #endif
 }
 
-static NplWaker *waker_lookup(int64_t handle)
+static void waker_close_fds_once(NplWaker *w)
+{
+    if (__atomic_exchange_n(&w->fds_closed, 1, __ATOMIC_ACQ_REL) == 0) {
+#ifdef __linux__
+        if (w->efd >= 0) { close(w->efd); w->efd = -1; }
+#elif !defined(_WIN32)
+        if (w->pipefd[0] >= 0) { close(w->pipefd[0]); w->pipefd[0] = -1; }
+        if (w->pipefd[1] >= 0) { close(w->pipefd[1]); w->pipefd[1] = -1; }
+#else
+        (void)w;
+#endif
+    }
+}
+
+static NplWaker *waker_acquire(int64_t handle)
 {
     int idx = HANDLE_IDX(handle);
     uint64_t gen = HANDLE_GEN(handle);
     if (handle <= 0 || idx <= 0 || idx >= WAKER_MAX_SLOTS) return NULL;
     NplWaker *w = __atomic_load_n(&g_wakers[idx], __ATOMIC_ACQUIRE);
-    if (!w || w->gen != gen || __atomic_load_n(&w->closed, __ATOMIC_ACQUIRE))
+    if (!w) return NULL;
+    __atomic_add_fetch(&w->active_users, 1, __ATOMIC_ACQ_REL);
+    if (__atomic_load_n(&w->closed, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&w->gen, __ATOMIC_ACQUIRE) != gen) {
+        if (__atomic_sub_fetch(&w->active_users, 1, __ATOMIC_ACQ_REL) == 0 &&
+            __atomic_load_n(&w->closed, __ATOMIC_ACQUIRE)) {
+            waker_close_fds_once(w);
+        }
         return NULL;
+    }
     return w;
+}
+
+static void waker_release(NplWaker *w)
+{
+    if (!w) return;
+    if (__atomic_sub_fetch(&w->active_users, 1, __ATOMIC_ACQ_REL) == 0 &&
+        __atomic_load_n(&w->closed, __ATOMIC_ACQUIRE)) {
+        waker_close_fds_once(w);
+    }
 }
 
 NplVal npl_net_waker_create(NplVal ignored)
@@ -149,26 +182,28 @@ NplVal npl_net_waker_create(NplVal ignored)
 #ifdef _WIN32
     npl_primitive_error("make-waker", "waker not supported on this platform", npl_false());
 #else
-    NplWaker *w = (NplWaker *)calloc(1, sizeof(NplWaker));
-    if (!w) npl_runtime_oom_internal();
 #ifdef __linux__
-    w->efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (w->efd < 0) {
-        free(w);
+    int efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (efd < 0)
         npl_primitive_error("make-waker", "eventfd failed", npl_fixnum(errno));
-    }
 #else
-    if (pipe(w->pipefd) < 0) {
-        free(w);
+    int pipefd[2];
+    if (pipe(pipefd) < 0)
         npl_primitive_error("make-waker", "pipe failed", npl_fixnum(errno));
-    }
-    set_fd_nonblock_cloexec(w->pipefd[0]);
-    set_fd_nonblock_cloexec(w->pipefd[1]);
+    set_fd_nonblock_cloexec(pipefd[0]);
+    set_fd_nonblock_cloexec(pipefd[1]);
 #endif
     pthread_mutex_lock(&g_waker_alloc_lock);
     int idx = -1;
     for (int i = 1; i < WAKER_MAX_SLOTS; i++) {
-        if (!g_wakers[i]) {
+        NplWaker *slot = g_wakers[i];
+        if (!slot) {
+            idx = i;
+            break;
+        }
+        if (__atomic_load_n(&slot->closed, __ATOMIC_ACQUIRE) &&
+            __atomic_load_n(&slot->active_users, __ATOMIC_ACQUIRE) == 0 &&
+            __atomic_load_n(&slot->fds_closed, __ATOMIC_ACQUIRE)) {
             idx = i;
             break;
         }
@@ -176,17 +211,40 @@ NplVal npl_net_waker_create(NplVal ignored)
     if (idx < 0) {
         pthread_mutex_unlock(&g_waker_alloc_lock);
 #ifdef __linux__
-        close(w->efd);
+        close(efd);
 #else
-        close(w->pipefd[0]);
-        close(w->pipefd[1]);
+        close(pipefd[0]);
+        close(pipefd[1]);
 #endif
-        free(w);
         npl_primitive_error("make-waker", "waker table capacity exceeded", npl_false());
     }
+    NplWaker *w = g_wakers[idx];
+    if (!w) {
+        w = (NplWaker *)calloc(1, sizeof(NplWaker));
+        if (!w) {
+            pthread_mutex_unlock(&g_waker_alloc_lock);
+#ifdef __linux__
+            close(efd);
+#else
+            close(pipefd[0]);
+            close(pipefd[1]);
+#endif
+            npl_runtime_oom_internal();
+        }
+        __atomic_store_n(&w->closed, 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_wakers[idx], w, __ATOMIC_RELEASE);
+    }
     uint64_t gen = g_waker_next_gen++;
-    w->gen = gen;
-    __atomic_store_n(&g_wakers[idx], w, __ATOMIC_RELEASE);
+#ifdef __linux__
+    w->efd = efd;
+#else
+    w->pipefd[0] = pipefd[0];
+    w->pipefd[1] = pipefd[1];
+#endif
+    __atomic_store_n(&w->signaled, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&w->fds_closed, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&w->gen, gen, __ATOMIC_RELAXED);
+    __atomic_store_n(&w->closed, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_waker_alloc_lock);
     return npl_fixnum(MAKE_HANDLE(gen, idx));
 #endif
@@ -196,17 +254,18 @@ NplVal npl_net_waker_create(NplVal ignored)
 NplVal npl_net_waker_set(NplVal handle_val)
 {
     int64_t h = npl_net_require_handle(handle_val, "waker-set!");
-    NplWaker *w = waker_lookup(h);
+    NplWaker *w = waker_acquire(h);
     if (!w) return npl_unspecified();
     __atomic_store_n(&w->signaled, 1, __ATOMIC_RELEASE);
     waker_signal_fd(w);
+    waker_release(w);
     return npl_unspecified();
 }
 
 NplVal npl_net_waker_clear(NplVal handle_val)
 {
     int64_t h = npl_net_require_handle(handle_val, "waker-clear!");
-    NplWaker *w = waker_lookup(h);
+    NplWaker *w = waker_acquire(h);
     if (!w) return npl_unspecified();
     __atomic_store_n(&w->signaled, 0, __ATOMIC_SEQ_CST);
     waker_drain_fd(w);
@@ -214,15 +273,18 @@ NplVal npl_net_waker_clear(NplVal handle_val)
      * no wakeup is ever lost. */
     if (__atomic_load_n(&w->signaled, __ATOMIC_ACQUIRE))
         waker_signal_fd(w);
+    waker_release(w);
     return npl_unspecified();
 }
 
 NplVal npl_net_waker_signaled(NplVal handle_val)
 {
     int64_t h = npl_net_require_handle(handle_val, "waker-signaled?");
-    NplWaker *w = waker_lookup(h);
+    NplWaker *w = waker_acquire(h);
     if (!w) return npl_false();
-    return __atomic_load_n(&w->signaled, __ATOMIC_ACQUIRE) ? npl_true() : npl_false();
+    int sig = __atomic_load_n(&w->signaled, __ATOMIC_ACQUIRE);
+    waker_release(w);
+    return sig ? npl_true() : npl_false();
 }
 
 NplVal npl_net_waker_close(NplVal handle_val)
@@ -233,21 +295,11 @@ NplVal npl_net_waker_close(NplVal handle_val)
     if (h <= 0 || idx <= 0 || idx >= WAKER_MAX_SLOTS) return npl_unspecified();
     pthread_mutex_lock(&g_waker_alloc_lock);
     NplWaker *w = g_wakers[idx];
-    if (w && w->gen == gen) {
-        __atomic_store_n(&w->closed, 1, __ATOMIC_RELEASE);
-        __atomic_store_n(&g_wakers[idx], NULL, __ATOMIC_RELEASE);
-        pthread_mutex_unlock(&g_waker_alloc_lock);
-#ifdef __linux__
-        close(w->efd);
-#elif !defined(_WIN32)
-        close(w->pipefd[0]);
-        close(w->pipefd[1]);
-#endif
-        /* Note: intentionally keep small struct or free after unregistering;
-         * since Scheme callers close wakers only after removing them from
-         * poll-sets, freeing here is safe. */
-        free(w);
-        return npl_unspecified();
+    if (w && w->gen == gen && !__atomic_load_n(&w->closed, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&w->closed, 1, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&w->active_users, __ATOMIC_SEQ_CST) == 0) {
+            waker_close_fds_once(w);
+        }
     }
     pthread_mutex_unlock(&g_waker_alloc_lock);
     return npl_unspecified();
@@ -384,23 +436,37 @@ static int ps_backend_ctl(NplPollSet *ps, int fd, int events, int is_add, int is
     }
     return 0;
 #elif defined(__APPLE__)
-    struct kevent evs[2];
-    int n = 0;
+    struct kevent ev;
     if (is_del) {
-        EV_SET(&evs[n++], fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
-        EV_SET(&evs[n++], fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
-        (void)kevent(ps->kqfd, evs, n, NULL, 0, NULL);
+        /* Delete each filter independently so ENOENT on one does not abort the other. */
+        EV_SET(&ev, fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+        (void)kevent(ps->kqfd, &ev, 1, NULL, 0, NULL);
+        EV_SET(&ev, fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
+        (void)kevent(ps->kqfd, &ev, 1, NULL, 0, NULL);
         return 0;
     }
-    if (events & PS_EV_READ)
-        EV_SET(&evs[n++], fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
-    else if (!is_add)
-        EV_SET(&evs[n++], fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
-    if (events & PS_EV_WRITE)
-        EV_SET(&evs[n++], fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, NULL);
-    else if (!is_add)
-        EV_SET(&evs[n++], fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
-    if (n > 0) (void)kevent(ps->kqfd, evs, n, NULL, 0, NULL);
+    int added_read = 0;
+    if (events & PS_EV_READ) {
+        EV_SET(&ev, fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+        if (kevent(ps->kqfd, &ev, 1, NULL, 0, NULL) < 0) return -1;
+        added_read = 1;
+    } else if (!is_add) {
+        EV_SET(&ev, fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+        if (kevent(ps->kqfd, &ev, 1, NULL, 0, NULL) < 0 && errno != ENOENT) return -1;
+    }
+    if (events & PS_EV_WRITE) {
+        EV_SET(&ev, fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, NULL);
+        if (kevent(ps->kqfd, &ev, 1, NULL, 0, NULL) < 0) {
+            if (is_add && added_read) {
+                EV_SET(&ev, fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+                (void)kevent(ps->kqfd, &ev, 1, NULL, 0, NULL);
+            }
+            return -1;
+        }
+    } else if (!is_add) {
+        EV_SET(&ev, fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
+        if (kevent(ps->kqfd, &ev, 1, NULL, 0, NULL) < 0 && errno != ENOENT) return -1;
+    }
     return 0;
 #else
     (void)ps; (void)fd; (void)events; (void)is_add; (void)is_del;
@@ -432,7 +498,13 @@ NplVal npl_net_ps_create(NplVal ignored)
     memset(&wev, 0, sizeof(wev));
     wev.events = EPOLLIN;
     wev.data.fd = ps->wake_fd;
-    (void)epoll_ctl(ps->epfd, EPOLL_CTL_ADD, ps->wake_fd, &wev);
+    if (epoll_ctl(ps->epfd, EPOLL_CTL_ADD, ps->wake_fd, &wev) < 0) {
+        int err = errno;
+        close(ps->wake_fd);
+        close(ps->epfd);
+        free(ps);
+        npl_primitive_error("make-poll-set", "epoll_ctl wake registration failed", npl_fixnum(err));
+    }
 #elif defined(__APPLE__)
     ps->kqfd = kqueue();
     if (ps->kqfd < 0) {
@@ -449,7 +521,14 @@ NplVal npl_net_ps_create(NplVal ignored)
     set_fd_nonblock_cloexec(ps->wake_pipe[1]);
     struct kevent wev;
     EV_SET(&wev, ps->wake_pipe[0], EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
-    (void)kevent(ps->kqfd, &wev, 1, NULL, 0, NULL);
+    if (kevent(ps->kqfd, &wev, 1, NULL, 0, NULL) < 0) {
+        int err = errno;
+        close(ps->wake_pipe[0]);
+        close(ps->wake_pipe[1]);
+        close(ps->kqfd);
+        free(ps);
+        npl_primitive_error("make-poll-set", "kevent wake registration failed", npl_fixnum(err));
+    }
 #endif
     pthread_mutex_lock(&g_ps_lock);
     uint64_t gen = g_ps_next_gen++;
@@ -512,9 +591,11 @@ NplVal npl_net_ps_add(NplVal ps_val, NplVal sock_val, NplVal events_val)
     }
     int rc = 0;
     if (found >= 0) {
-        ps->socks[found].events = events;
-        ps->socks[found].fd = fd;
         rc = ps_backend_ctl(ps, (int)fd, events, 0, 0);
+        if (rc == 0) {
+            ps->socks[found].events = events;
+            ps->socks[found].fd = fd;
+        }
     } else {
         if (ps->sock_len == ps->sock_cap) {
             int ncap = ps->sock_cap ? ps->sock_cap * 2 : 16;
@@ -528,12 +609,14 @@ NplVal npl_net_ps_add(NplVal ps_val, NplVal sock_val, NplVal events_val)
             ps->socks = grown;
             ps->sock_cap = ncap;
         }
-        ps->socks[ps->sock_len].sock_handle = sock_h;
-        ps->socks[ps->sock_len].fd = fd;
-        ps->socks[ps->sock_len].events = events;
-        ps->socks[ps->sock_len].lease = NULL;
-        ps->sock_len++;
         rc = ps_backend_ctl(ps, (int)fd, events, 1, 0);
+        if (rc == 0) {
+            ps->socks[ps->sock_len].sock_handle = sock_h;
+            ps->socks[ps->sock_len].fd = fd;
+            ps->socks[ps->sock_len].events = events;
+            ps->socks[ps->sock_len].lease = NULL;
+            ps->sock_len++;
+        }
     }
     pthread_mutex_unlock(&g_ps_lock);
     npl_net_slot_release(slot);
@@ -546,22 +629,30 @@ NplVal npl_net_ps_remove(NplVal ps_val, NplVal sock_val)
 {
     int64_t ps_h = npl_net_require_handle(ps_val, "poll-set-remove!");
     int64_t sock_h = npl_net_require_handle(sock_val, "poll-set-remove!");
+    NplNetSlot *slot = NULL;
+    int alive = npl_net_slot_try_acquire(sock_h, &slot);
     pthread_mutex_lock(&g_ps_lock);
     NplPollSet *ps = ps_lookup_locked(ps_h);
     if (!ps) {
         pthread_mutex_unlock(&g_ps_lock);
+        if (alive && slot) npl_net_slot_release(slot);
         return npl_unspecified();
     }
     for (int i = 0; i < ps->sock_len; i++) {
         if (ps->socks[i].sock_handle == sock_h) {
-            os_sock_t fd = ps->socks[i].fd;
-            ps_backend_ctl(ps, (int)fd, 0, 0, 1);
+            /* Only issue kernel DEL while holding a live handle lease;
+             * a closed handle's fd may have been reused for another socket. */
+            if (alive && slot) {
+                os_sock_t fd = npl_net_slot_fd(slot);
+                ps_backend_ctl(ps, (int)fd, 0, 0, 1);
+            }
             ps->socks[i] = ps->socks[ps->sock_len - 1];
             ps->sock_len--;
             break;
         }
     }
     pthread_mutex_unlock(&g_ps_lock);
+    if (alive && slot) npl_net_slot_release(slot);
     return npl_unspecified();
 }
 
@@ -569,7 +660,7 @@ NplVal npl_net_ps_add_waker(NplVal ps_val, NplVal waker_val)
 {
     int64_t ps_h = npl_net_require_handle(ps_val, "poll-set-add-waker!");
     int64_t w_h = npl_net_require_handle(waker_val, "poll-set-add-waker!");
-    NplWaker *w = waker_lookup(w_h);
+    NplWaker *w = waker_acquire(w_h);
     if (!w) npl_primitive_error("poll-set-add-waker!", "waker is closed or invalid", waker_val);
     int wfd = waker_read_fd(w);
 
@@ -577,11 +668,13 @@ NplVal npl_net_ps_add_waker(NplVal ps_val, NplVal waker_val)
     NplPollSet *ps = ps_lookup_locked(ps_h);
     if (!ps) {
         pthread_mutex_unlock(&g_ps_lock);
+        waker_release(w);
         npl_primitive_error("poll-set-add-waker!", "poll-set is closed or invalid", ps_val);
     }
     for (int i = 0; i < ps->waker_len; i++) {
         if (ps->wakers[i].waker_handle == w_h) {
             pthread_mutex_unlock(&g_ps_lock);
+            waker_release(w);
             return npl_unspecified();
         }
     }
@@ -591,16 +684,22 @@ NplVal npl_net_ps_add_waker(NplVal ps_val, NplVal waker_val)
             ps->wakers, (size_t)ncap * sizeof(PsWakerEntry));
         if (!grown) {
             pthread_mutex_unlock(&g_ps_lock);
+            waker_release(w);
             npl_runtime_oom_internal();
         }
         ps->wakers = grown;
         ps->waker_cap = ncap;
     }
-    ps->wakers[ps->waker_len].waker_handle = w_h;
-    ps->wakers[ps->waker_len].fd = wfd;
-    ps->waker_len++;
-    (void)ps_backend_ctl(ps, wfd, PS_EV_READ, 1, 0);
+    int rc = ps_backend_ctl(ps, wfd, PS_EV_READ, 1, 0);
+    if (rc == 0) {
+        ps->wakers[ps->waker_len].waker_handle = w_h;
+        ps->wakers[ps->waker_len].fd = wfd;
+        ps->waker_len++;
+    }
     pthread_mutex_unlock(&g_ps_lock);
+    waker_release(w);
+    if (rc < 0)
+        npl_primitive_error("poll-set-add-waker!", "failed to register waker", npl_fixnum(errno));
     return npl_unspecified();
 }
 
@@ -608,22 +707,26 @@ NplVal npl_net_ps_remove_waker(NplVal ps_val, NplVal waker_val)
 {
     int64_t ps_h = npl_net_require_handle(ps_val, "poll-set-remove-waker!");
     int64_t w_h = npl_net_require_handle(waker_val, "poll-set-remove-waker!");
+    NplWaker *w = waker_acquire(w_h);
     pthread_mutex_lock(&g_ps_lock);
     NplPollSet *ps = ps_lookup_locked(ps_h);
     if (!ps) {
         pthread_mutex_unlock(&g_ps_lock);
+        waker_release(w);
         return npl_unspecified();
     }
     for (int i = 0; i < ps->waker_len; i++) {
         if (ps->wakers[i].waker_handle == w_h) {
-            int wfd = ps->wakers[i].fd;
-            ps_backend_ctl(ps, wfd, 0, 0, 1);
+            if (w) {
+                ps_backend_ctl(ps, waker_read_fd(w), 0, 0, 1);
+            }
             ps->wakers[i] = ps->wakers[ps->waker_len - 1];
             ps->waker_len--;
             break;
         }
     }
     pthread_mutex_unlock(&g_ps_lock);
+    waker_release(w);
     return npl_unspecified();
 }
 
@@ -759,14 +862,23 @@ NplVal npl_net_ps_poll(NplVal ps_val)
     free(sock_ready);
 
     for (int i = 0; i < ps->waker_len; i++) {
-        NplWaker *w = waker_lookup(ps->wakers[i].waker_handle);
-        if (w && __atomic_load_n(&w->signaled, __ATOMIC_ACQUIRE)) {
-            NplVal item = npl_cons(npl_fixnum(0), npl_nil());
-            npl_gc_root(&item);
-            item = npl_cons(npl_fixnum(ps->wakers[i].waker_handle), item);
-            item = npl_cons(npl_fixnum(1), item);
-            result = npl_cons(item, result);
-            npl_gc_unroot(&item);
+        NplWaker *w = waker_acquire(ps->wakers[i].waker_handle);
+        if (w) {
+            if (__atomic_load_n(&w->signaled, __ATOMIC_ACQUIRE)) {
+                NplVal item = npl_cons(npl_fixnum(0), npl_nil());
+                npl_gc_root(&item);
+                item = npl_cons(npl_fixnum(ps->wakers[i].waker_handle), item);
+                item = npl_cons(npl_fixnum(1), item);
+                result = npl_cons(item, result);
+                npl_gc_unroot(&item);
+            } else {
+                /* Drain any stale byte left by a concurrent waker-set!/clear! race
+                 * so level-triggered epoll/kqueue does not spin without events. */
+                waker_drain_fd(w);
+                if (__atomic_load_n(&w->signaled, __ATOMIC_ACQUIRE))
+                    waker_signal_fd(w);
+            }
+            waker_release(w);
         }
     }
 

@@ -89,6 +89,19 @@
         (raise-precis 'bidi
                       (string-append "precis (" (symbol->string profile) "): violates RFC 5893 Bidi rule"))))
 
+    ;; RFC 8265 §3.3 width mapping: map fullwidth/halfwidth (<wide>/<narrow>)
+    ;; characters only (U+3000 and U+FF01..U+FFEE), without applying general NFKC
+    ;; decompositions such as circled digits (U+2460).
+    (define (precis-width-map str)
+      (let ((n (string-length str))
+            (out (open-output-string)))
+        (do ((i 0 (+ i 1))) ((= i n) (get-output-string out))
+          (let* ((ch (string-ref str i))
+                 (cp (char->integer ch)))
+            (if (or (= cp #x3000) (and (>= cp #xFF01) (<= cp #xFFEE)))
+                (write-string (string-normalize (string ch) 'nfkc) out)
+                (write-char ch out))))))
+
     (define (precis-prepare profile str)
       (unless (string? str)
         (error "precis-prepare: expected string" str))
@@ -103,9 +116,9 @@
            (check-class s freeform-char-allowed? 'freeform)
            s))
         ((eq? profile 'username)
-         ;; RFC 8265 §3.3 UsernameCaseMapped: width/compat (NFKC) -> casefold -> NFC -> IdentifierClass -> Bidi
-         (let* ((s1 (string-normalize str 'nfkc))
-                (s2 (string-foldcase s1))
+         ;; RFC 8265 §3.3 UsernameCaseMapped: width mapping -> lowercase -> NFC -> IdentifierClass -> Bidi
+         (let* ((s1 (precis-width-map str))
+                (s2 (string-downcase s1))
                 (s3 (string-normalize s2 'nfc)))
            (check-class s3 identifier-char-allowed? 'username)
            (check-bidi s3 'username)
@@ -125,13 +138,15 @@
         (else
          (error "precis-prepare: unknown PRECIS profile" profile))))
 
-    ;; RFC 8264 §7: Enforce applies preparation twice to guarantee idempotence
+    ;; RFC 8264 §7 / RFC 8266 §2.1: repeatedly apply preparation until output stabilizes
+    ;; (initial pass + up to 3 additional passes for nickname stabilization).
     (define (precis-enforce profile str)
-      (let* ((once (precis-prepare profile str))
-             (twice (precis-prepare profile once)))
-        (unless (string=? once twice)
-          (raise-precis 'not-idempotent "precis-enforce: profile output is not idempotent"))
-        twice))
+      (let loop ((prev (precis-prepare profile str)) (remaining 3))
+        (let ((next (precis-prepare profile prev)))
+          (cond
+            ((string=? prev next) next)
+            ((> remaining 1) (loop next (- remaining 1)))
+            (else (raise-precis 'not-idempotent "precis-enforce: profile output is not idempotent"))))))
 
     (define (precis-valid? profile str)
       (and (string? str)

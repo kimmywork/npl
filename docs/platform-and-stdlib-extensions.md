@@ -38,28 +38,49 @@ All existing synchronous client APIs (`tls-connect`, `tls-wrap-client`, `tls-rea
 ### Server config options
 `(make-tls-server-config #:certificate-chain ... #:private-key ... [#:private-key-password ...] [#:sni-certificates ((host . cert-src) ...)] [#:ca-certificates ...] [#:verify-client 'none|'optional|'required] [#:min-version 'tls1.2|'tls1.3] [#:alpn (list-of-strings)])`
 
-Unknown keyword arguments raise an error. `tls-server-config-reload!` atomically reloads certificate/key material for new handshakes and preserves the previous configuration on error.
+Unknown keyword arguments raise an error. `tls-server-config-reload!` atomically reloads and validates certificate/key pairs for **newly created sessions** (existing sessions, including pre-created ones that have not started their handshake yet, retain the snapshot active at session creation) and preserves the previous configuration on error.
 
 ### Async session engine rules & minimal event loop
-Sessions perform **no blocking I/O**, spawn **no internal threads**, hold **no hidden global locks**, and are single-owner. Output buffers are bounded (`tls-session-write!` returns `'busy` when full; drain and retry). `tls-session-free!` zeroes sensitive key material. Channel bindings support `'tls-server-end-point` (RFC 5929) and `'tls-exporter` (RFC 9266).
+Sessions perform **no blocking I/O**, spawn **no internal threads**, hold **no hidden global locks**, and are single-owner. Output buffers are bounded (`tls-session-write!` returns `'busy` when full or `'want-read` if an incomplete handshake needs peer input before accepting plaintext; drain/feed and retry with the same plaintext arguments). `tls-session-free!` zeroes sensitive key material. Verified client sessions require a non-empty `#:hostname`. Channel bindings support `'tls-server-end-point` (RFC 5929) on TLS 1.2/1.3 and `'tls-exporter` (RFC 5705/9266) on TLS 1.2 (Mbed TLS 3.6 does not expose TLS 1.3 `exporter_master_secret`, so TLS 1.3 reports an explicit unsupported error).
 
 ```scheme
 (import (scheme base) (npl net) (npl tls))
 
-(define (drive-tls-step ps sock sess)
-  ;; 1. Drain pending TLS ciphertext to non-blocking socket
-  (let ((out (make-bytevector 16384)))
-    (let drain-loop ()
-      (when (> (tls-session-output-pending sess) 0)
-        (let ((n (tls-session-drain! sess out 0 (bytevector-length out))))
-          (when (> n 0)
-            (let ((w (socket-write-available sock out 0 n)))
-              (unless (eq? w 'would-block)
-                (drain-loop))))))))
-  ;; 2. Register socket interest based on pending output
-  (poll-set-add! ps sock
-    (if (> (tls-session-output-pending sess) 0) '(read write) '(read)))
-  ;; 3. Wait for readiness, feed ciphertext, and advance handshake/read
+;; Per-connection output state: (vector buf off len) retains drained ciphertext
+;; across 'would-block and short writes so no bytes are ever dropped.
+(define (flush-tls-out! sock sess out-state)
+  (let ((buf (vector-ref out-state 0)))
+    (let loop ()
+      (let ((off (vector-ref out-state 1))
+            (len (vector-ref out-state 2)))
+        (cond
+          ((< off len)
+           (let ((w (socket-write-available sock buf off len)))
+             (when (and (integer? w) (> w 0))
+               (let ((next (+ off w)))
+                 (if (= next len)
+                     (begin (vector-set! out-state 1 0)
+                            (vector-set! out-state 2 0)
+                            (loop))
+                     (vector-set! out-state 1 next))))))
+          ((> (tls-session-output-pending sess) 0)
+           (let ((n (tls-session-drain! sess buf 0 (bytevector-length buf))))
+             (when (> n 0)
+               (vector-set! out-state 1 0)
+               (vector-set! out-state 2 n)
+               (loop)))))))))
+
+(define (drive-tls-step ps sock sess out-state)
+  ;; 1. Advance local handshake before waiting (so clients emit ClientHello)
+  (when (eq? (tls-session-state sess) 'handshake)
+    (tls-session-handshake! sess))
+  ;; 2. Flush retained + newly drained TLS ciphertext to non-blocking socket
+  (flush-tls-out! sock sess out-state)
+  ;; 3. Register write interest if either out-state or TLS queue has pending bytes
+  (let ((want-write? (or (< (vector-ref out-state 1) (vector-ref out-state 2))
+                         (> (tls-session-output-pending sess) 0))))
+    (poll-set-add! ps sock (if want-write? '(read write) '(read))))
+  ;; 4. Wait for readiness, feed ciphertext, and advance handshake/read
   (let ((ready (poll-set-wait! ps 1.0)))
     (when ready
       (let ((in (make-bytevector 16384)))
@@ -90,7 +111,7 @@ Backed by Mbed TLS 3.6 plus self-contained RFC 8032 Ed25519 and RFC 9106 Argon2i
 
 ### New exports
 - Conditions: `make-dbi-error`, `dbi-error?`, `dbi-error-info` (alist with `code`, `sqlstate`, `message`, `constraint`, `table`, `detail`), `dbi-error-sqlstate`, `dbi-error-code`, `dbi-error-message`, `dbi-error-constraint`, `dbi-error-transient?`
-- Driver contract: `dbi-driver-set-error-info!` — registers a structured error-info callback `(conn -> alist)` on a driver; legacy drivers without this callback remain fully compatible.
+- Driver contract: `dbi-driver-set-error-info!` — registers a structured error-info callback `(db-handle raw-err -> alist)` on a driver (receiving the native connection handle and the caught raw error); legacy drivers without this callback remain fully compatible.
 - SQLite3 (`(npl dbi sqlite3)`): maps SQLite extended error codes to SQLSTATE (`23505` unique/PK, `23503` foreign key, `23502` NOT NULL, `23514` CHECK, `40001`/`55P03` BUSY/LOCKED with `transient? = #t`).
 
 ---

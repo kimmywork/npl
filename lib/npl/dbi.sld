@@ -96,21 +96,16 @@
     (define (dbi-error-transient? err)
       (if (not (dbi-error? err))
           #f
-          (let ((ss (dbi-error-sqlstate err))
-                (code (dbi-error-code err)))
-            (or (and (string? ss)
-                     (or (string=? ss "40001")  ;; serialization failure
-                         (string=? ss "40P01")  ;; deadlock detected
-                         (string=? ss "55P03")  ;; lock not available
-                         (string=? ss "53300")  ;; too many connections
-                         (string=? ss "57P01")  ;; admin shutdown
-                         (string=? ss "57P02")  ;; crash shutdown
-                         (string=? ss "57P03")  ;; cannot connect now
-                         (string-prefix? "08" ss))) ;; connection exception class
-                (and (exact-integer? code)
-                     (let ((primary (remainder code 256)))
-                       (or (= primary 5)        ;; SQLITE_BUSY
-                           (= primary 6)))))))) ;; SQLITE_LOCKED
+          (let ((ss (dbi-error-sqlstate err)))
+            (and (string? ss)
+                 (or (string=? ss "40001")      ;; serialization failure / SQLITE_BUSY
+                     (string=? ss "40P01")      ;; deadlock detected
+                     (string=? ss "55P03")      ;; lock not available / SQLITE_LOCKED
+                     (string=? ss "53300")      ;; too many connections
+                     (string=? ss "57P01")      ;; admin shutdown
+                     (string=? ss "57P02")      ;; crash shutdown
+                     (string=? ss "57P03")      ;; cannot connect now
+                     (string-prefix? "08" ss)))))) ;; connection exception class
 
     ;; ---- Driver Descriptor & Registry ----
 
@@ -201,10 +196,11 @@
             (guard (err
                     ((dbi-error? err) (raise err))
                     (else
-                     (let ((info (guard (_ (else #f))
-                                   (fn (%conn-handle conn) err))))
-                       (if (list? info)
-                           (raise (make-dbi-error info))
+                     (let ((dbi-err (guard (_ (else #f))
+                                      (let ((info (fn (%conn-handle conn) err)))
+                                        (and (list? info) (make-dbi-error info))))))
+                       (if dbi-err
+                           (raise dbi-err)
                            (raise err)))))
               (thunk)))))
 

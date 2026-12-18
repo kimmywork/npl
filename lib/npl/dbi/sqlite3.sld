@@ -104,23 +104,32 @@
                 ((string=? (substring hay i (+ i nlen)) needle) #t)
                 (else (loop (+ i 1))))))))
 
-    ;; Extract constraint/table from messages like "UNIQUE constraint failed: users.email"
-    (define (extract-constraint-and-table msg)
-      (let ((find-ch (lambda (s ch)
-                       (let ((n (string-length s)))
-                         (let loop ((i 0))
-                           (cond
-                             ((>= i n) #f)
-                             ((char=? (string-ref s i) ch) i)
-                             (else (loop (+ i 1)))))))))
-        (let ((colon (find-ch msg #\:)))
-          (if (and colon (< (+ colon 2) (string-length msg)))
-              (let* ((rest (substring msg (+ colon 2) (string-length msg)))
-                     (dot  (find-ch rest #\.)))
-              (if dot
-                  (values rest (substring rest 0 dot))
-                    (values rest #f)))
-              (values #f #f)))))
+    ;; Extract constraint/table only for SQLITE_CONSTRAINT (primary code 19).
+    ;; Parse table.column only for constraint types that emit that format (UNIQUE/PK/NOT NULL),
+    ;; not CHECK expressions like "age > 0.5".
+    (define (extract-constraint-and-table ext-code msg)
+      (if (not (= (remainder ext-code 256) 19))
+          (values #f #f)
+          (let ((find-ch (lambda (s ch)
+                           (let ((n (string-length s)))
+                             (let loop ((i 0))
+                               (cond
+                                 ((>= i n) #f)
+                                 ((char=? (string-ref s i) ch) i)
+                                 (else (loop (+ i 1)))))))))
+            (let ((colon (find-ch msg #\:)))
+              (if (and colon (< (+ colon 2) (string-length msg)))
+                  (let ((rest (substring msg (+ colon 2) (string-length msg)))
+                        (table-col-code? (or (= ext-code 2067)   ;; UNIQUE
+                                             (= ext-code 1555)   ;; PRIMARYKEY
+                                             (= ext-code 1299)))) ;; NOTNULL
+                    (if table-col-code?
+                        (let ((dot (find-ch rest #\.)))
+                          (if dot
+                              (values rest (substring rest 0 dot))
+                              (values rest #f)))
+                        (values rest #f)))
+                  (values #f #f))))))
 
     (define (sqlite3-code->sqlstate ext-code msg)
       (let ((primary (remainder ext-code 256)))
@@ -146,19 +155,23 @@
           (else "HY000"))))
 
     (define (sqlite3-extract-error-info db-handle raw-err)
-      (let* ((code (if db-handle (%sqlite3-ext-errcode db-handle) 0))
-             (msg  (let ((m (if db-handle (%sqlite3-errmsg db-handle) "")))
-                     (if (> (string-length m) 0)
-                         m
-                         (if (error-object? raw-err) (error-object-message raw-err) "SQLite3 error"))))
-             (ss   (sqlite3-code->sqlstate code msg)))
-        (let-values (((constraint table) (extract-constraint-and-table msg)))
-          (list (cons 'code code)
-                (cons 'sqlstate ss)
-                (cons 'message msg)
-                (cons 'constraint constraint)
-                (cons 'table table)
-                (cons 'detail msg)))))
+      (let ((code (if db-handle (%sqlite3-ext-errcode db-handle) 0)))
+        ;; Code 0 (SQLITE_OK) means the failure was bridge-side validation (e.g. empty SQL
+        ;; or invalid parameter container), not a SQLite error: return #f to preserve raw-err.
+        (if (= code 0)
+            #f
+            (let* ((msg (let ((m (%sqlite3-errmsg db-handle)))
+                          (if (> (string-length m) 0)
+                              m
+                              (if (error-object? raw-err) (error-object-message raw-err) "SQLite3 error"))))
+                   (ss  (sqlite3-code->sqlstate code msg)))
+              (let-values (((constraint table) (extract-constraint-and-table code msg)))
+                (list (cons 'code code)
+                      (cons 'sqlstate ss)
+                      (cons 'message msg)
+                      (cons 'constraint constraint)
+                      (cons 'table table)
+                      (cons 'detail msg)))))))
 
     (define %sqlite3-driver
       (make-dbi-driver

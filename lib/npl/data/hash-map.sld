@@ -379,16 +379,21 @@
                    (hash-map-set acc k (combine k v1 v2)))))
            m1 m2))))
 
+    (define (hash-map-subset? m1 m2)
+      (hash-map-fold
+        (lambda (k v acc)
+          (and acc
+               (let ((v2 (hash-map-ref/default m2 k NOT-FOUND)))
+                 (and (not (eq? v2 NOT-FOUND)) (equal? v v2)))))
+        #t m1))
+
     (define (hash-map=? m1 m2)
       (check-hm m1 "hash-map=?")
       (check-hm m2 "hash-map=?")
       (and (= (hash-map-size m1) (hash-map-size m2))
-           (hash-map-fold
-             (lambda (k v acc)
-               (and acc
-                    (let ((v2 (hash-map-ref/default m2 k NOT-FOUND)))
-                      (and (not (eq? v2 NOT-FOUND)) (equal? v v2)))))
-             #t m1)))
+           (hash-map-subset? m1 m2)
+           (or (eq? (hm-eq m1) (hm-eq m2))
+               (hash-map-subset? m2 m1))))
 
     ;; ---- Transient Builder ----
     (define-record-type <hash-map-builder>

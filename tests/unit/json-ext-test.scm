@@ -25,7 +25,25 @@
       (test-assert (json-raw-number? rn))
       (test-equal "1.2300e+2" (json-raw-number-string rn))
       (test-equal "123.00" (decimal->string (json-raw-number->decimal rn)))
-      (test-equal "1.2300e+2" (json->string rn)))))
+      (test-equal "1.2300e+2" (json->string rn))))
+  ;; Raw number grammar validation & immutability
+  (test-error (make-json-raw-number "+1"))
+  (test-error (make-json-raw-number ".5"))
+  (test-error (make-json-raw-number "01"))
+  (test-error (make-json-raw-number "1."))
+  (let* ((buf (string-copy "12"))
+         (rn (make-json-raw-number buf)))
+    (string-set! buf 0 #\x)
+    (test-equal "12" (json-raw-number-string rn))
+    (let ((s (json-raw-number-string rn)))
+      (string-set! s 0 #\y)
+      (test-equal "12" (json->string rn))))
+  ;; Exact mode scale overflow raises json-error?
+  (parameterize ((json-number-type 'exact))
+    (let ((caught #f))
+      (guard (e ((json-error? e) (set! caught #t)))
+        (string->json "0.01e-9999"))
+      (test-equal #t caught))))
 
 (test-group "rfc8785-jcs-canonicalization"
   ;; Key sorting (including UTF-16 code unit ordering: U+E000 vs U+1D11E surrogate 0xD834)
@@ -41,9 +59,24 @@
                    (cons 'a "hi\n\t\x0001;\"\\"))))
     (test-equal "{\"a\":\"hi\\n\\t\\u0001\\\"\\\\\",\"z\":[0,1,true,false,null]}"
                 (json->canonical-string obj)))
-  ;; Non-finite numbers rejected
+  ;; Non-finite numbers rejected (including overflowing exact rationals)
   (test-error (json-canonicalize (/ 1.0 0.0)))
-  (test-error (json-canonicalize (/ 0.0 0.0))))
+  (test-error (json-canonicalize (/ 0.0 0.0)))
+  (test-error (json-canonicalize (/ (+ (expt 10 400) 1) 3)))
+  ;; RFC 8785 number canonicalization for flonums, decimals, raw numbers
+  (test-equal "0.1" (json-canonicalize (string->decimal "0.10")))
+  (test-equal "123" (json-canonicalize (make-json-raw-number "1.2300e+2")))
+  (test-equal "1e+21" (json-canonicalize 1e21))
+  (test-equal "1e+30" (json-canonicalize 1.0e30))
+  (test-equal "0.000001" (json-canonicalize 1e-6))
+  (test-equal "1e-7" (json-canonicalize 1e-7))
+  ;; Duplicate keys rejected (including symbol/string collision)
+  (test-error (json-canonicalize (list (cons 'a 1) (cons "a" 2))))
+  (test-error (json-canonicalize (string->json "{\"a\":1,\"a\":2}")))
+  ;; Cyclic alist spine rejected
+  (let ((cyc (list (cons 'a 1))))
+    (set-cdr! cyc cyc)
+    (test-error (json-canonicalize cyc))))
 
 (test-group "rfc6901-json-pointer"
   ;; RFC 6901 §5 document example
@@ -70,7 +103,18 @@
       (test-equal #t caught))
     ;; Invalid pointer syntax rejected
     (test-error (json-pointer-parse "no-leading-slash"))
-    (test-error (json-pointer-parse "/bad~2escape"))))
+    (test-error (json-pointer-parse "/bad~2escape"))
+    ;; Duplicate member name fails lookup (RFC 6901)
+    (let ((dup (string->json "{\"a\":1,\"a\":2}")))
+      (test-equal 'miss (json-pointer-get dup "/a" 'miss))
+      (test-error (json-pointer-get dup "/a")))
+    (let ((dup2 (list (cons 'a 1) (cons "a" 2))))
+      (test-equal 'miss (json-pointer-get dup2 "/a" 'miss)))
+    ;; Configured json-null sentinel is scalar, not traversable
+    (let ((null-vec (vector 'my-null)))
+      (parameterize ((json-null null-vec))
+        (test-equal null-vec (json-pointer-get null-vec ""))
+        (test-equal 'miss (json-pointer-get null-vec "/0" 'miss))))))
 
 (test-end "npl-json-ext")
 (finish-tests "npl-json-ext")

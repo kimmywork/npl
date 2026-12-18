@@ -1,5 +1,7 @@
 (import (scheme base)
+        (scheme char)
         (npl comparator)
+        (npl hash)
         (npl hashtable)
         (npl data hash-map)
         (npl data hash-set)
@@ -62,7 +64,7 @@
               (lambda (k v)
                 (test-equal v (hash-map-ref pm k)))
               oracle))
-          (let ((k (remainder (* i 37) 500)))
+          (let ((k (remainder (* i 37) 499)))
             (if (= (remainder i 5) 0)
                 (begin
                   (hash-table-delete! oracle k)
@@ -83,6 +85,20 @@
     (test-equal 2 (hash-set-size si))
     (test-assert (hash-set=? si (hash-set 3 4)))
     (test-assert (hash-set=? sd (hash-set 1 2)))
+    ;; Intersection preserves input comparator
+    (let* ((ci (make-comparator string? string-ci=? #f
+                                (lambda (s) (hash (string-downcase s)))))
+           (cs (hash-set ci "A" "B"))
+           (inter (hash-set-intersection cs cs)))
+      (test-assert (hash-set-contains? inter "a"))
+      (test-assert (hash-set-contains? inter "b")))
+    ;; hash-map=? is symmetric across incompatible comparators
+    (let* ((ci (make-comparator string? string-ci=? #f
+                                (lambda (s) (hash (string-downcase s)))))
+           (m1 (hash-map "A" 1 "a" 1))
+           (m2 (hash-map ci "a" 1 "b" 1)))
+      (test-assert (not (hash-map=? m1 m2)))
+      (test-assert (not (hash-map=? m2 m1))))
     (let ((s3 (hash-set-delete s1 2)))
       (test-equal 3 (hash-set-size s3))
       (test-assert (hash-set-contains? s1 2))

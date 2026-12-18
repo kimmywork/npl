@@ -1,4 +1,8 @@
-;; (srfi 4) — Homogeneous numeric vector datatypes (thin wrapper over (npl data typed-vector))
+;; (srfi 4) — Homogeneous numeric vector datatypes (procedures-only subset).
+;; Thin wrapper over (npl data typed-vector).
+;; Note: Reader/writer external syntax `#TAG(...)` is currently supported for
+;; `#u8(...)` (unified with R7RS bytevectors); other tags do not have reader
+;; literal syntax yet.
 (define-library (srfi 4)
   (export
     s8vector? make-s8vector s8vector s8vector-length s8vector-ref s8vector-set! s8vector->list list->s8vector

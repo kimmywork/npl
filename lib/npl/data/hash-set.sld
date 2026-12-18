@@ -14,22 +14,26 @@
           (npl data hash-map))
   (begin
     (define-record-type <hash-set>
-      (%make-hash-set map)
+      (%make-hash-set map cmp)
       hash-set?
-      (map hs-map))
+      (map hs-map)
+      (cmp hs-cmp))
 
     (define (check-hs s who)
       (unless (hash-set? s)
         (error (string-append who ": expected hash-set") s)))
 
+    (define (empty-hash-set-with cmp)
+      (%make-hash-set (if cmp (hash-map cmp) (hash-map)) cmp))
+
     (define (hash-set . args)
-      (let-values (((base elems)
+      (let-values (((cmp base elems)
                     (if (and (pair? args) (comparator? (car args)))
-                        (values (hash-map (car args)) (cdr args))
-                        (values (hash-map) args))))
+                        (values (car args) (hash-map (car args)) (cdr args))
+                        (values #f (hash-map) args))))
         (let loop ((xs elems) (m base))
           (if (null? xs)
-              (%make-hash-set m)
+              (%make-hash-set m cmp)
               (loop (cdr xs) (hash-map-set m (car xs) #t))))))
 
     (define (hash-set-size s)
@@ -48,14 +52,14 @@
       (check-hs s "hash-set-adjoin")
       (let loop ((xs elems) (m (hs-map s)))
         (if (null? xs)
-            (%make-hash-set m)
+            (%make-hash-set m (hs-cmp s))
             (loop (cdr xs) (hash-map-set m (car xs) #t)))))
 
     (define (hash-set-delete s . elems)
       (check-hs s "hash-set-delete")
       (let loop ((xs elems) (m (hs-map s)))
         (if (null? xs)
-            (%make-hash-set m)
+            (%make-hash-set m (hs-cmp s))
             (loop (cdr xs) (hash-map-delete m (car xs))))))
 
     (define (hash-set-fold proc init s)
@@ -73,13 +77,13 @@
          (let ((base (if cmp (hash-map cmp) (hash-map))))
            (let loop ((rest xs) (m base))
              (if (null? rest)
-                 (%make-hash-set m)
+                 (%make-hash-set m cmp)
                  (loop (cdr rest) (hash-map-set m (car rest) #t))))))))
 
     (define (hash-set-union s1 s2)
       (check-hs s1 "hash-set-union")
       (check-hs s2 "hash-set-union")
-      (%make-hash-set (hash-map-union (hs-map s1) (hs-map s2))))
+      (%make-hash-set (hash-map-union (hs-map s1) (hs-map s2)) (hs-cmp s1)))
 
     (define (hash-set-intersection s1 s2)
       (check-hs s1 "hash-set-intersection")
@@ -91,7 +95,7 @@
         (hash-set-fold
           (lambda (e acc)
             (if (hash-set-contains? larger e) (hash-set-adjoin acc e) acc))
-          (hash-set)
+          (empty-hash-set-with (hs-cmp s1))
           smaller)))
 
     (define (hash-set-difference s1 s2)
@@ -106,4 +110,7 @@
       (check-hs s2 "hash-set=?")
       (and (= (hash-set-size s1) (hash-set-size s2))
            (hash-set-fold (lambda (e acc) (and acc (hash-set-contains? s2 e)))
-                          #t s1)))))
+                          #t s1)
+           (or (eq? (hs-cmp s1) (hs-cmp s2))
+               (hash-set-fold (lambda (e acc) (and acc (hash-set-contains? s1 e)))
+                              #t s2))))))

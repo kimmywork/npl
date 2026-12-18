@@ -734,9 +734,12 @@
           (%tls-code->message x)))
 
     (define (raise-structured-tls-error who code)
-      (raise (make-tls-error code
-                             (string-append who ": " (%tls-code->message code))
-                             #t)))
+      (let ((msg (if (= code -7)
+                     "TLS 1.3 tls-exporter is unsupported by Mbed TLS 3.6 (exporter_master_secret not exposed)"
+                     (%tls-code->message code))))
+        (raise (make-tls-error code
+                               (string-append who ": " msg)
+                               #t))))
 
     ;; ---- Client Config Async Extensions ----
 
@@ -1004,6 +1007,7 @@
              ((>= rc 0) rc)
              ((= rc TLS-BUSY) 'busy)
              ((= rc TLS-WANT-WRITE) 'busy)
+             ((= rc TLS-WANT-READ) 'want-read)
              (else (raise-structured-tls-error "tls-session-write!" rc)))))))
 
     (define tls-session-drain!
@@ -1091,7 +1095,7 @@
                 (raise-structured-tls-error "tls-session-channel-binding" n))
               (bytevector-copy buf 0 n)))
            ((eq? kind 'tls-exporter)
-            (tls-session-channel-binding sess 'tls-exporter "EXPORTER-Channel-Binding" #u8() 32))
+            (tls-session-channel-binding sess 'tls-exporter "EXPORTER-Channel-Binding" #f 32))
            (else
             (error "tls-session-channel-binding: invalid kind or missing arguments" kind))))
         ((sess kind label context length)

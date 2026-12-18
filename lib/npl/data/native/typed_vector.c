@@ -117,7 +117,9 @@ static void encode_elem(int64_t tid, NplVal val, uint8_t out[8], const char *who
             break;
         }
         case TV_F32: {
-            float v = (float)npl_ffi_to_double(val, who);
+            float v = npl_is_fixnum(val)
+                ? (float)npl_fixnum_value(val)
+                : (float)npl_ffi_to_double(val, who);
             memcpy(out, &v, 4);
             break;
         }

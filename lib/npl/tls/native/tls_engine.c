@@ -140,6 +140,7 @@ typedef struct {
 
 typedef struct {
     volatile int refcount;
+    uint64_t staging_gen;
     mbedtls_x509_crt cert;
     mbedtls_pk_context key;
     mbedtls_x509_crt ca_chain;
@@ -394,6 +395,10 @@ static int parse_snapshot_cert_key(ServerSnapshot *snap,
     rc = mbedtls_pk_parse_key(&snap->key, key_buf, key_len,
                               pwd_buf, pwd_buf ? pwd_len - 1 : 0,
                               mbedtls_ctr_drbg_random, &drbg);
+    if (rc == 0) {
+        rc = mbedtls_pk_check_pair(&snap->cert.pk, &snap->key,
+                                   mbedtls_ctr_drbg_random, &drbg);
+    }
     mbedtls_ctr_drbg_free(&drbg);
     mbedtls_entropy_free(&ent);
     mbedtls_platform_zeroize(key_buf, key_len);
@@ -441,17 +446,28 @@ NplVal npl_tls_snap_new(NplVal cert_bv, NplVal key_bv, NplVal pwd_bv)
         g_staging_cap = ncap;
         idx = old_cap > 0 ? old_cap : 1;
     }
+    uint64_t gen = g_eng_next_gen++;
+    snap->staging_gen = gen;
     g_staging[idx] = snap;
     pthread_mutex_unlock(&g_eng_lock);
-    return npl_fixnum(idx);
+    return npl_fixnum(ENG_HANDLE(gen, idx));
+}
+
+static ServerSnapshot *staging_lookup_locked(int64_t h)
+{
+    int idx = ENG_IDX(h);
+    if (idx <= 0 || idx >= g_staging_cap) return NULL;
+    ServerSnapshot *s = g_staging[idx];
+    if (!s || s->staging_gen != ENG_GEN(h)) return NULL;
+    return s;
 }
 
 static ServerSnapshot *staging_get(NplVal h_val)
 {
     if (!npl_is_fixnum(h_val)) return NULL;
-    int idx = (int)npl_fixnum_value(h_val);
+    int64_t h = npl_fixnum_value(h_val);
     pthread_mutex_lock(&g_eng_lock);
-    ServerSnapshot *s = (idx > 0 && idx < g_staging_cap) ? g_staging[idx] : NULL;
+    ServerSnapshot *s = staging_lookup_locked(h);
     pthread_mutex_unlock(&g_eng_lock);
     return s;
 }
@@ -459,10 +475,10 @@ static ServerSnapshot *staging_get(NplVal h_val)
 NplVal npl_tls_snap_abort(NplVal h_val)
 {
     if (!npl_is_fixnum(h_val)) return npl_fixnum(0);
-    int idx = (int)npl_fixnum_value(h_val);
+    int64_t h = npl_fixnum_value(h_val);
     pthread_mutex_lock(&g_eng_lock);
-    ServerSnapshot *s = (idx > 0 && idx < g_staging_cap) ? g_staging[idx] : NULL;
-    if (s) g_staging[idx] = NULL;
+    ServerSnapshot *s = staging_lookup_locked(h);
+    if (s) g_staging[ENG_IDX(h)] = NULL;
     pthread_mutex_unlock(&g_eng_lock);
     if (s) snapshot_release(s);
     return npl_fixnum(0);
@@ -507,6 +523,10 @@ NplVal npl_tls_snap_add_sni(NplVal h_val, NplVal host_bv, NplVal cert_bv, NplVal
                                     (const unsigned char *)pers, strlen(pers));
         rc = mbedtls_pk_parse_key(&e->key, kbuf, klen, NULL, 0,
                                   mbedtls_ctr_drbg_random, &drbg);
+        if (rc == 0) {
+            rc = mbedtls_pk_check_pair(&e->cert.pk, &e->key,
+                                       mbedtls_ctr_drbg_random, &drbg);
+        }
         mbedtls_ctr_drbg_free(&drbg);
         mbedtls_entropy_free(&ent);
     }
@@ -575,25 +595,19 @@ NplVal npl_tls_snap_add_alpn(NplVal h_val, NplVal proto_bv)
 NplVal npl_tls_srv_config_commit(NplVal snap_h_val)
 {
     if (!npl_is_fixnum(snap_h_val)) return npl_fixnum(NPL_TLS_BAD_ARG);
-    int sidx = (int)npl_fixnum_value(snap_h_val);
+    int64_t sh = npl_fixnum_value(snap_h_val);
     pthread_mutex_lock(&g_eng_lock);
-    ServerSnapshot *snap = (sidx > 0 && sidx < g_staging_cap) ? g_staging[sidx] : NULL;
+    ServerSnapshot *snap = staging_lookup_locked(sh);
     if (!snap) {
         pthread_mutex_unlock(&g_eng_lock);
         return npl_fixnum(NPL_TLS_BAD_ARG);
     }
-    g_staging[sidx] = NULL;
 
     NplTlsServerConfig *cfg = (NplTlsServerConfig *)calloc(1, sizeof(NplTlsServerConfig));
     if (!cfg) {
         pthread_mutex_unlock(&g_eng_lock);
-        snapshot_release(snap);
         return npl_fixnum(NPL_TLS_OOM);
     }
-    pthread_mutex_init(&cfg->lock, NULL);
-    cfg->snap = snap;
-    uint64_t gen = g_eng_next_gen++;
-    cfg->gen = gen;
     int idx = -1;
     for (int i = 1; i < g_srv_configs_cap; i++) {
         if (!g_srv_configs[i]) { idx = i; break; }
@@ -604,8 +618,6 @@ NplVal npl_tls_srv_config_commit(NplVal snap_h_val)
         NplTlsServerConfig **grown = (NplTlsServerConfig **)calloc((size_t)ncap, sizeof(NplTlsServerConfig *));
         if (!grown) {
             pthread_mutex_unlock(&g_eng_lock);
-            pthread_mutex_destroy(&cfg->lock);
-            snapshot_release(snap);
             free(cfg);
             return npl_fixnum(NPL_TLS_OOM);
         }
@@ -617,6 +629,11 @@ NplVal npl_tls_srv_config_commit(NplVal snap_h_val)
         g_srv_configs_cap = ncap;
         idx = old_cap > 0 ? old_cap : 1;
     }
+    g_staging[ENG_IDX(sh)] = NULL;
+    pthread_mutex_init(&cfg->lock, NULL);
+    cfg->snap = snap;
+    uint64_t gen = g_eng_next_gen++;
+    cfg->gen = gen;
     g_srv_configs[idx] = cfg;
     pthread_mutex_unlock(&g_eng_lock);
     return npl_fixnum(ENG_HANDLE(gen, idx));
@@ -628,15 +645,15 @@ NplVal npl_tls_srv_config_swap(NplVal cfg_h_val, NplVal snap_h_val)
     if (!npl_is_fixnum(cfg_h_val) || !npl_is_fixnum(snap_h_val))
         return npl_fixnum(NPL_TLS_BAD_ARG);
     int64_t cfg_h = npl_fixnum_value(cfg_h_val);
-    int sidx = (int)npl_fixnum_value(snap_h_val);
+    int64_t sh = npl_fixnum_value(snap_h_val);
     pthread_mutex_lock(&g_eng_lock);
     NplTlsServerConfig *cfg = srv_cfg_lookup_locked(cfg_h);
-    ServerSnapshot *snap = (sidx > 0 && sidx < g_staging_cap) ? g_staging[sidx] : NULL;
+    ServerSnapshot *snap = staging_lookup_locked(sh);
     if (!cfg || !snap) {
         pthread_mutex_unlock(&g_eng_lock);
         return npl_fixnum(NPL_TLS_BAD_ARG);
     }
-    g_staging[sidx] = NULL;
+    g_staging[ENG_IDX(sh)] = NULL;
     pthread_mutex_lock(&cfg->lock);
     ServerSnapshot *old_snap = cfg->snap;
     cfg->snap = snap;
@@ -823,6 +840,10 @@ NplVal npl_tls_async_new_client(NplVal cli_cfg_val, NplVal host_bv,
     int verify = 1;
     int has_ca = npl_tls_client_config_copy_ca(cfg_h, &s->client_ca, &verify);
     if (has_ca < 0) { async_session_destroy(s); return npl_fixnum(NPL_TLS_BAD_ARG); }
+    if (verify && (!npl_is_bytevector(host_bv) || npl_as_bytevector(host_bv)->length == 0)) {
+        async_session_destroy(s);
+        return npl_fixnum(NPL_TLS_BAD_ARG);
+    }
     s->has_client_ca = has_ca;
 
     const char *pers = "npl_tls_cli";
@@ -852,6 +873,9 @@ NplVal npl_tls_async_new_client(NplVal cli_cfg_val, NplVal host_bv,
             if (rc == 0)
                 rc = mbedtls_pk_parse_key(&s->client_key, kbuf, klen, NULL, 0,
                                           mbedtls_ctr_drbg_random, &s->ctr_drbg);
+            if (rc == 0)
+                rc = mbedtls_pk_check_pair(&s->client_cert.pk, &s->client_key,
+                                           mbedtls_ctr_drbg_random, &s->ctr_drbg);
             if (rc == 0) {
                 s->has_client_cert = 1;
                 rc = mbedtls_ssl_conf_own_cert(&s->conf, &s->client_cert, &s->client_key);
@@ -1161,28 +1185,8 @@ NplVal npl_tls_async_cb_exporter(NplVal h_val, NplVal label_bv,
         return npl_fixnum((int64_t)obv->length);
     }
 
-    /* TLS 1.3 symmetric exporter derivation via HKDF using both traffic secrets */
-    mbedtls_md_type_t md_type = (s->tls13_client_len == 48)
-        ? MBEDTLS_MD_SHA384 : MBEDTLS_MD_SHA256;
-    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(md_type);
-    unsigned char ikm[128];
-    size_t ikm_len = s->tls13_client_len + s->tls13_server_len;
-    memcpy(ikm, s->tls13_client_secret, s->tls13_client_len);
-    memcpy(ikm + s->tls13_client_len, s->tls13_server_secret, s->tls13_server_len);
-
-    size_t info_len = 64 + lbv->length + (has_ctx ? cbv->length : 0);
-    unsigned char *info = (unsigned char *)malloc(info_len);
-    if (!info) { mbedtls_platform_zeroize(ikm, sizeof(ikm)); return npl_fixnum(NPL_TLS_OOM); }
-    memcpy(info, s->client_random, 32);
-    memcpy(info + 32, s->server_random, 32);
-    memcpy(info + 64, lbv->data, lbv->length);
-    if (has_ctx && cbv->length > 0)
-        memcpy(info + 64 + lbv->length, cbv->data, cbv->length);
-
-    int rc = mbedtls_hkdf(md, NULL, 0, ikm, ikm_len, info, info_len,
-                          obv->data, obv->length);
-    mbedtls_platform_zeroize(ikm, sizeof(ikm));
-    free(info);
-    if (rc != 0) return npl_fixnum(rc);
-    return npl_fixnum((int64_t)obv->length);
+    /* TLS 1.3 RFC 8446 §7.5 / RFC 9266 requires exporter_master_secret, which
+     * Mbed TLS 3.6 does not expose via a public API. Report unsupported rather
+     * than returning a non-standard derivation. */
+    return npl_fixnum(-7);
 }

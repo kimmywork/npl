@@ -185,8 +185,15 @@ NplVal npl_crypto_random_bytes(NplVal out_val) {
     if (out->length == 0) return npl_fixnum(0);
     ThreadRng *rng = get_thread_rng();
     if (!rng) return npl_fixnum(-2);
-    int rc = mbedtls_ctr_drbg_random(&rng->drbg, out->data, out->length);
-    return npl_fixnum(rc == 0 ? 0 : -3);
+    size_t done = 0;
+    while (done < out->length) {
+        size_t n = out->length - done;
+        if (n > MBEDTLS_CTR_DRBG_MAX_REQUEST) n = MBEDTLS_CTR_DRBG_MAX_REQUEST;
+        if (mbedtls_ctr_drbg_random(&rng->drbg, out->data + done, n) != 0)
+            return npl_fixnum(-3);
+        done += n;
+    }
+    return npl_fixnum(0);
 }
 
 NplVal npl_crypto_digest(NplVal alg_val, NplVal in_val, NplVal out_val) {
@@ -296,7 +303,11 @@ NplVal npl_crypto_argon2id(NplVal pwd_val, NplVal salt_val,
     size_t pwd_len = as_bv(pwd_val)->length;
     size_t salt_len = as_bv(salt_val)->length;
     size_t out_len = as_bv(out_val)->length;
-    if (m_cost < 8 || t_cost < 1 || para < 1 || out_len < 4 || salt_len < 8)
+    if (m_cost < 8 || m_cost > (int64_t)UINT32_MAX ||
+        t_cost < 1 || t_cost > (int64_t)UINT32_MAX ||
+        para < 1 || para > 16777215 ||
+        m_cost < 8 * para ||
+        out_len < 4 || salt_len < 8)
         return npl_fixnum(-2);
 
     uint8_t *pwd_c = (uint8_t *)malloc(pwd_len > 0 ? pwd_len : 1);

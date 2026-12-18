@@ -23,6 +23,7 @@ UCD_URLS = {
     "CompositionExclusions.txt": f"https://www.unicode.org/Public/{VERSION}/ucd/CompositionExclusions.txt",
     "IdnaMappingTable.txt": f"https://www.unicode.org/Public/idna/{VERSION}/IdnaMappingTable.txt",
     "ArabicShaping.txt": f"https://www.unicode.org/Public/{VERSION}/ucd/ArabicShaping.txt",
+    "DerivedBidiClass.txt": f"https://www.unicode.org/Public/{VERSION}/ucd/extracted/DerivedBidiClass.txt",
 }
 
 GC_NAMES = [
@@ -60,9 +61,20 @@ def ensure_ucd(ucd_dir):
         path = os.path.join(ucd_dir, name)
         if not os.path.exists(path):
             req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                with open(path, "wb") as out:
-                    out.write(resp.read())
+            tmp_path = path + ".tmp"
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    data = resp.read()
+                with open(tmp_path, "wb") as out:
+                    out.write(data)
+                os.replace(tmp_path, path)
+            except Exception:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                raise
 
 
 def compress_ranges(vals):
@@ -136,7 +148,79 @@ def parse_unicode_data(path):
 
 
 
-JT_MAP = {"U": 0, "C": 0, "L": 1, "R": 2, "D": 3, "T": 4}
+BIDI_LONG_TO_SHORT = {
+    "Left_To_Right": "L",
+    "Right_To_Left": "R",
+    "Arabic_Letter": "AL",
+    "European_Number": "EN",
+    "European_Separator": "ES",
+    "European_Terminator": "ET",
+    "Arabic_Number": "AN",
+    "Common_Separator": "CS",
+    "Nonspacing_Mark": "NSM",
+    "Boundary_Neutral": "BN",
+    "Paragraph_Separator": "B",
+    "Segment_Separator": "S",
+    "White_Space": "WS",
+    "Other_Neutral": "ON",
+    "Left_To_Right_Embedding": "LRE",
+    "Left_To_Right_Override": "LRO",
+    "Right_To_Left_Embedding": "RLE",
+    "Right_To_Left_Override": "RLO",
+    "Pop_Directional_Format": "PDF",
+    "Left_To_Right_Isolate": "LRI",
+    "Right_To_Left_Isolate": "RLI",
+    "First_Strong_Isolate": "FSI",
+    "Pop_Directional_Isolate": "PDI",
+}
+
+
+def parse_derived_bidi_class(path):
+    """Parse DerivedBidiClass.txt applying @missing defaults first, then explicit ranges."""
+    bidi = [BIDI_MAP["L"]] * 0x110000
+    missing_entries = []
+    explicit_entries = []
+    with open(path, encoding="utf-8") as f:
+        for raw in f:
+            line = raw.strip()
+            if line.startswith("# @missing:"):
+                rest = line[len("# @missing:"):].strip()
+                parts = [p.strip() for p in rest.split(";")]
+                if len(parts) >= 2:
+                    rng, cls_name = parts[0], parts[1]
+                    short = BIDI_LONG_TO_SHORT.get(cls_name, cls_name)
+                    if short in BIDI_MAP:
+                        if ".." in rng:
+                            a, b = (int(x, 16) for x in rng.split(".."))
+                        else:
+                            a = b = int(rng, 16)
+                        missing_entries.append((a, b, BIDI_MAP[short]))
+                continue
+            code = line.split("#")[0].strip()
+            if not code:
+                continue
+            parts = [p.strip() for p in code.split(";")]
+            if len(parts) < 2:
+                continue
+            rng, cls_name = parts[0], parts[1]
+            short = BIDI_LONG_TO_SHORT.get(cls_name, cls_name)
+            if short not in BIDI_MAP:
+                continue
+            if ".." in rng:
+                a, b = (int(x, 16) for x in rng.split(".."))
+            else:
+                a = b = int(rng, 16)
+            explicit_entries.append((a, b, BIDI_MAP[short]))
+    for a, b, val in missing_entries:
+        for cp in range(a, b + 1):
+            bidi[cp] = val
+    for a, b, val in explicit_entries:
+        for cp in range(a, b + 1):
+            bidi[cp] = val
+    return bidi
+
+
+JT_MAP = {"U": 0, "C": 1, "L": 2, "R": 3, "D": 4, "T": 5}
 
 def parse_arabic_shaping(path, gc):
     # Per UAX #44 / RFC 5892: Mn, Me, Cf default to Joining_Type=T (Transparent)
@@ -145,7 +229,7 @@ def parse_arabic_shaping(path, gc):
     t_cats = {GC_MAP["Mn"], GC_MAP["Me"], GC_MAP["Cf"]}
     for cp in range(0x110000):
         if gc[cp] in t_cats:
-            jt[cp] = 4  # T
+            jt[cp] = JT_MAP["T"]
     with open(path, encoding="utf-8") as f:
         for line in f:
             line = line.split("#")[0].strip()
@@ -207,7 +291,8 @@ def main():
         ensure_ucd(ucd_dir)
 
     excl = parse_composition_exclusions(os.path.join(ucd_dir, "CompositionExclusions.txt"))
-    gc, bidi, ccc, canon_raw, compat_raw = parse_unicode_data(os.path.join(ucd_dir, "UnicodeData.txt"))
+    gc, _bidi_ud, ccc, canon_raw, compat_raw = parse_unicode_data(os.path.join(ucd_dir, "UnicodeData.txt"))
+    bidi = parse_derived_bidi_class(os.path.join(ucd_dir, "DerivedBidiClass.txt"))
     uts46_status, uts46_mappings = parse_idna_mapping_table(os.path.join(ucd_dir, "IdnaMappingTable.txt"))
     jt = parse_arabic_shaping(os.path.join(ucd_dir, "ArabicShaping.txt"), gc)
     jt_ranges = compress_ranges([(cp, v) for cp, v in enumerate(jt) if v != 0])

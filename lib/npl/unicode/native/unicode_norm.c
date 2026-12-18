@@ -118,20 +118,69 @@ static int decompose_cp(CpBuf *out, uint32_t cp, int compat) {
     return 0;
 }
 
-/* Canonical ordering (stable insertion sort by CCC on combining sequences) */
+/* Canonical ordering (UAX #15): stable O(n) ordering by CCC on each
+ * combining sequence (fast insertion sort for runs <= 16, stable 256-bucket
+ * counting sort for longer runs to avoid quadratic shifts). */
 static void canonical_order(uint32_t *buf, size_t n) {
-    for (size_t i = 1; i < n; i++) {
-        uint8_t ccc = lookup_ccc(buf[i]);
-        if (ccc == 0) continue;
-        uint32_t cur = buf[i];
-        size_t j = i;
-        while (j > 0) {
-            uint8_t pccc = lookup_ccc(buf[j - 1]);
-            if (pccc == 0 || pccc <= ccc) break;
-            buf[j] = buf[j - 1];
-            j--;
+    size_t i = 0;
+    while (i < n) {
+        if (lookup_ccc(buf[i]) == 0) {
+            i++;
+            continue;
         }
-        buf[j] = cur;
+        size_t start = i;
+        while (i < n && lookup_ccc(buf[i]) != 0) i++;
+        size_t len = i - start;
+        if (len <= 1) continue;
+        if (len <= 16) {
+            for (size_t k = start + 1; k < i; k++) {
+                uint32_t cur = buf[k];
+                uint8_t ccc = lookup_ccc(cur);
+                size_t j = k;
+                while (j > start && lookup_ccc(buf[j - 1]) > ccc) {
+                    buf[j] = buf[j - 1];
+                    j--;
+                }
+                buf[j] = cur;
+            }
+        } else {
+            size_t counts[256] = {0};
+            uint8_t *cccs = (uint8_t *)malloc(len);
+            uint32_t *tmp = (uint32_t *)malloc(len * sizeof(uint32_t));
+            if (!cccs || !tmp) {
+                free(cccs);
+                free(tmp);
+                /* Fallback to insertion sort if temporary buffers cannot be allocated */
+                for (size_t k = start + 1; k < i; k++) {
+                    uint32_t cur = buf[k];
+                    uint8_t ccc = lookup_ccc(cur);
+                    size_t j = k;
+                    while (j > start && lookup_ccc(buf[j - 1]) > ccc) {
+                        buf[j] = buf[j - 1];
+                        j--;
+                    }
+                    buf[j] = cur;
+                }
+                continue;
+            }
+            for (size_t k = 0; k < len; k++) {
+                uint8_t c = lookup_ccc(buf[start + k]);
+                cccs[k] = c;
+                counts[c]++;
+            }
+            size_t offsets[256];
+            size_t sum = 0;
+            for (int b = 0; b < 256; b++) {
+                offsets[b] = sum;
+                sum += counts[b];
+            }
+            for (size_t k = 0; k < len; k++) {
+                tmp[offsets[cccs[k]]++] = buf[start + k];
+            }
+            memcpy(buf + start, tmp, len * sizeof(uint32_t));
+            free(tmp);
+            free(cccs);
+        }
     }
 }
 
@@ -209,17 +258,19 @@ static size_t utf8_encode_cp(uint32_t cp, uint8_t *out) {
 
 /* form: 0=NFD, 1=NFC, 2=NFKD, 3=NFKC */
 NplVal npl_unicode_normalize(NplVal str_val, NplVal form_val) {
-    npl_ffi_check_string(str_val, "string-normalize");
+    if (!npl_is_ptr(str_val) || npl_header(str_val)->tag != BOX_STRING)
+        npl_primitive_error("string-normalize", "expected string", str_val);
     if (!npl_is_fixnum(form_val))
         npl_primitive_error("string-normalize", "invalid normalization form", form_val);
     int64_t form = npl_fixnum_value(form_val);
     if (form < 0 || form > 3)
         npl_primitive_error("string-normalize", "invalid normalization form", form_val);
 
-    char *utf8 = npl_ffi_copy_string(str_val);
-    size_t slen = strlen(utf8);
+    size_t slen = 0;
+    int owned = 0;
+    const char *utf8 = npl_string_utf8((const NplString *)npl_header(str_val), &slen, &owned);
     if (slen == 0) {
-        npl_ffi_free(utf8);
+        if (owned) free((void *)utf8);
         return npl_string_from_utf8((const uint8_t *)"", 0, BOX_STRING);
     }
 
@@ -233,11 +284,11 @@ NplVal npl_unicode_normalize(NplVal str_val, NplVal form_val) {
         i = utf8_decode_next((const uint8_t *)utf8, slen, i, &cp);
         if (decompose_cp(&buf, cp, compat) != 0) {
             free(buf.data);
-            npl_ffi_free(utf8);
+            if (owned) free((void *)utf8);
             npl_primitive_error("string-normalize", "out of memory", npl_false());
         }
     }
-    npl_ffi_free(utf8);
+    if (owned) free((void *)utf8);
 
     canonical_order(buf.data, buf.len);
     if (compose) {
@@ -289,11 +340,13 @@ NplVal npl_unicode_version(NplVal ignored) {
 /* UTS #46 non-transitional mapping (Unicode 15.1.0 IdnaMappingTable.txt).
  * Returns mapped string, or #f if any disallowed code point is present. */
 NplVal npl_unicode_uts46_map(NplVal str_val) {
-    npl_ffi_check_string(str_val, "uts46-map");
-    char *utf8 = npl_ffi_copy_string(str_val);
-    size_t slen = strlen(utf8);
+    if (!npl_is_ptr(str_val) || npl_header(str_val)->tag != BOX_STRING)
+        npl_primitive_error("uts46-map", "expected string", str_val);
+    size_t slen = 0;
+    int owned = 0;
+    const char *utf8 = npl_string_utf8((const NplString *)npl_header(str_val), &slen, &owned);
     if (slen == 0) {
-        npl_ffi_free(utf8);
+        if (owned) free((void *)utf8);
         return npl_string_from_utf8((const uint8_t *)"", 0, BOX_STRING);
     }
 
@@ -307,7 +360,8 @@ NplVal npl_unicode_uts46_map(NplVal str_val) {
                                   ARR_LEN(NPL_UTS46_STATUS_RANGES), cp);
         if (st == NPL_UTS46_VALID) {
             if (cpbuf_push(&buf, cp) != 0) {
-                free(buf.data); npl_ffi_free(utf8);
+                free(buf.data);
+                if (owned) free((void *)utf8);
                 npl_primitive_error("uts46-map", "out of memory", npl_false());
             }
         } else if (st == NPL_UTS46_IGNORED) {
@@ -318,7 +372,8 @@ NplVal npl_unicode_uts46_map(NplVal str_val) {
             if (e) {
                 for (uint8_t k = 0; k < e->len; k++) {
                     if (cpbuf_push(&buf, NPL_UTS46_MAP_POOL[e->off + k]) != 0) {
-                        free(buf.data); npl_ffi_free(utf8);
+                        free(buf.data);
+                        if (owned) free((void *)utf8);
                         npl_primitive_error("uts46-map", "out of memory", npl_false());
                     }
                 }
@@ -328,7 +383,7 @@ NplVal npl_unicode_uts46_map(NplVal str_val) {
             break;
         }
     }
-    npl_ffi_free(utf8);
+    if (owned) free((void *)utf8);
     if (disallowed) {
         free(buf.data);
         return npl_false();

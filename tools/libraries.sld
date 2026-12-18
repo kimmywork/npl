@@ -257,14 +257,75 @@
                   (set-car! box
                             (cons (list name literals rules) (car box))))))))))
 
+    (define *hyg-counter* 0)
+
+    (define *core-def-forms*
+      '(define define-syntax define-values define-record-type
+        define-c-primitive define-c-struct begin cond-expand
+        include include-ci syntax-rules else))
+
+    (define (proper-list-length xs)
+      (let loop ((rest xs) (n 0))
+        (cond
+          ((null? rest) n)
+          ((pair? rest) (loop (cdr rest) (+ n 1)))
+          (else #f))))
+
+    (define (split-list-at xs k)
+      (let loop ((rest xs) (i 0) (acc '()))
+        (if (= i k)
+            (values (reverse acc) rest)
+            (loop (cdr rest) (+ i 1) (cons (car rest) acc)))))
+
+    (define (pattern-vars pat literals)
+      (cond
+        ((eq? pat '_) '())
+        ((symbol? pat)
+         (if (or (memq pat literals) (eq? pat '...)) '() (list pat)))
+        ((pair? pat)
+         (if (and (pair? (cdr pat)) (eq? (cadr pat) '...) (not (memq '... literals)))
+             (append (pattern-vars (car pat) literals)
+                     (pattern-vars (cddr pat) literals))
+             (append (pattern-vars (car pat) literals)
+                     (pattern-vars (cdr pat) literals))))
+        (else '())))
+
     (define (match-syntax-pattern pat form literals env)
       (cond
         ((eq? pat '_) env)
         ((symbol? pat)
          (if (memq pat literals)
              (if (eq? form pat) env #f)
-             (cons (cons pat form) env)))
+             (cons (cons pat (cons 'scalar form)) env)))
         ((null? pat) (if (null? form) env #f))
+        ((and (pair? pat)
+              (pair? (cdr pat))
+              (eq? (cadr pat) '...)
+              (not (memq '... literals)))
+         (let* ((subpat (car pat))
+                (tail (cddr pat))
+                (tail-len (proper-list-length tail))
+                (form-len (proper-list-length form)))
+           (if (or (not tail-len) (not form-len) (< form-len tail-len))
+               #f
+               (let-values (((prefix suffix) (split-list-at form (- form-len tail-len))))
+                 (let ((vars (pattern-vars subpat literals)))
+                   (let loop ((items prefix) (per-item '()))
+                     (if (null? items)
+                         (let* ((ordered (reverse per-item))
+                                (rep-env
+                                  (let vloop ((vs vars) (acc env))
+                                    (if (null? vs)
+                                        acc
+                                        (let* ((v (car vs))
+                                               (vals (map (lambda (e) (cdr (cdr (assq v e)))) ordered)))
+                                          (vloop (cdr vs)
+                                                 (cons (cons v (cons 'repeat vals)) acc)))))))
+                           (match-syntax-pattern tail suffix literals rep-env))
+                         (let ((sub-env (match-syntax-pattern subpat (car items) literals '())))
+                           (if sub-env
+                               (loop (cdr items) (cons sub-env per-item))
+                               #f)))))))))
         ((pair? pat)
          (if (pair? form)
              (let ((env1 (match-syntax-pattern (car pat) (car form) literals env)))
@@ -274,14 +335,51 @@
              #f))
         (else (if (equal? pat form) env #f))))
 
-    (define (subst-syntax-template tmpl env)
+    (define (template-repeat-vars tmpl env)
       (cond
         ((symbol? tmpl)
          (let ((hit (assq tmpl env)))
-           (if hit (cdr hit) tmpl)))
+           (if (and hit (eq? (cadr hit) 'repeat)) (list tmpl) '())))
         ((pair? tmpl)
-         (cons (subst-syntax-template (car tmpl) env)
-               (subst-syntax-template (cdr tmpl) env)))
+         (append (template-repeat-vars (car tmpl) env)
+                 (template-repeat-vars (cdr tmpl) env)))
+        (else '())))
+
+    (define (hygienic-rename sym tag local-macros)
+      (if (or (memq sym *core-def-forms*)
+              (and local-macros (assq sym local-macros)))
+          sym
+          (string->symbol
+            (string-append "__npl_hyg_" (number->string tag) "_" (symbol->string sym)))))
+
+    (define (subst-syntax-template tmpl env tag local-macros)
+      (cond
+        ((symbol? tmpl)
+         (let ((hit (assq tmpl env)))
+           (if hit
+               (cddr hit)
+               (hygienic-rename tmpl tag local-macros))))
+        ((and (pair? tmpl) (pair? (cdr tmpl)) (eq? (cadr tmpl) '...))
+         (let* ((sub (car tmpl))
+                (rest (subst-syntax-template (cddr tmpl) env tag local-macros))
+                (rvars (template-repeat-vars sub env)))
+           (if (null? rvars)
+               rest
+               (let ((n (length (cddr (assq (car rvars) env)))))
+                 (let loop ((i (- n 1)) (acc rest))
+                   (if (< i 0)
+                       acc
+                       (let ((slice-env
+                               (map (lambda (b)
+                                      (if (memq (car b) rvars)
+                                          (cons (car b) (cons 'scalar (list-ref (cddr b) i)))
+                                          b))
+                                    env)))
+                         (loop (- i 1)
+                               (cons (subst-syntax-template sub slice-env tag local-macros) acc)))))))))
+        ((pair? tmpl)
+         (cons (subst-syntax-template (car tmpl) env tag local-macros)
+               (subst-syntax-template (cdr tmpl) env tag local-macros)))
         (else tmpl)))
 
     (define (expand-local-syntax-call form)
@@ -304,7 +402,9 @@
                                              (cdr (car rule)) (cdr form)
                                              literals '())))
                                   (if env
-                                      (subst-syntax-template (car (cdr rule)) env)
+                                      (begin
+                                        (set! *hyg-counter* (+ *hyg-counter* 1))
+                                        (subst-syntax-template (car (cdr rule)) env *hyg-counter* (car box)))
                                       (loop (cdr rest))))
                                 (loop (cdr rest))))))))))))
 
@@ -443,13 +543,15 @@
                 (definition-name-list (cdr entries)))))
 
     (define (collect-cond-defs clauses base)
-      (let loop ((rest clauses) (out '()))
-        (if (null? rest)
-            out
-            (let ((branch (collect-defs (cdr (car rest)) base)))
-              (loop (cdr rest)
-                    (append out (new-branch-names
-                                  branch (definition-name-list out))))))))
+      (let ((incoming (if (local-syntax-rules) (car (local-syntax-rules)) '())))
+        (let loop ((rest clauses) (out '()))
+          (if (null? rest)
+              out
+              (let ((branch (parameterize ((local-syntax-rules (list incoming)))
+                              (collect-defs-in (cdr (car rest)) base))))
+                (loop (cdr rest)
+                      (append out (new-branch-names
+                                    branch (definition-name-list out)))))))))
 
     ; counts: (name count kind), one entry per name.  A duplicate
     ; definition is an error; the kind is used for a unique definition's

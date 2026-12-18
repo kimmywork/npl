@@ -34,11 +34,16 @@
     (define-record-type <currency>
       (%make-currency code exponent kind name builtin?)
       currency?
-      (code currency-code)
+      (code %currency-code)
       (exponent currency-exponent)
       (kind currency-kind)
       (name currency-name)
       (builtin? currency-builtin?))
+
+    (define (currency-code c)
+      (unless (currency? c)
+        (error "currency-code: expected currency" c))
+      (string-copy (%currency-code c)))
 
     (define (normalize-code code who)
       (unless (and (string? code) (> (string-length code) 0))
@@ -57,15 +62,15 @@
              (error "make-currency: kind must be a symbol" kind))
            (unless (string? name)
              (error "make-currency: name must be a string" name))
-           (%make-currency uc exponent kind name #f)))))
+           (%make-currency (string-copy uc) exponent kind (string-copy name) #f)))))
 
     ;; Active ISO 4217 currency table
     (define iso-4217-table
       '(("AED" 2 "UAE Dirham") ("AFN" 2 "Afghani") ("ALL" 2 "Lek") ("AMD" 2 "Armenian Dram")
-        ("ANG" 2 "Netherlands Antillean Guilder") ("AOA" 2 "Kwanza") ("ARS" 2 "Argentine Peso")
+        ("AOA" 2 "Kwanza") ("ARS" 2 "Argentine Peso")
         ("AUD" 2 "Australian Dollar") ("AWG" 2 "Aruban Florin") ("AZN" 2 "Azerbaijan Manat")
         ("BAM" 2 "Convertible Mark") ("BBD" 2 "Barbados Dollar") ("BDT" 2 "Taka")
-        ("BGN" 2 "Bulgarian Lev") ("BHD" 3 "Bahraini Dinar") ("BIF" 0 "Burundi Franc")
+        ("BHD" 3 "Bahraini Dinar") ("BIF" 0 "Burundi Franc")
         ("BMD" 2 "Bermudian Dollar") ("BND" 2 "Brunei Dollar") ("BOB" 2 "Boliviano")
         ("BRL" 2 "Brazilian Real") ("BSD" 2 "Bahamian Dollar") ("BTN" 2 "Ngultrum")
         ("BWP" 2 "Pula") ("BYN" 2 "Belarusian Ruble") ("BZD" 2 "Belize Dollar")
@@ -109,7 +114,8 @@
         ("UGX" 0 "Uganda Shilling") ("USD" 2 "US Dollar") ("UYU" 2 "Peso Uruguayo")
         ("UYW" 4 "Unidad Previsional") ("UZS" 2 "Uzbekistan Sum") ("VED" 2 "Bolivar Soberano")
         ("VND" 0 "Dong") ("VUV" 0 "Vatu") ("WST" 2 "Tala") ("XAF" 0 "CFA Franc BEAC")
-        ("XCD" 2 "East Caribbean Dollar") ("XOF" 0 "CFA Franc BCEAO") ("XPF" 0 "CFP Franc")
+        ("XCD" 2 "East Caribbean Dollar") ("XCG" 2 "Caribbean Guilder")
+        ("XOF" 0 "CFA Franc BCEAO") ("XPF" 0 "CFP Franc")
         ("YER" 2 "Yemeni Rial") ("ZAR" 2 "Rand") ("ZMW" 2 "Zambian Kwacha") ("ZWG" 2 "Zimbabwe Gold")))
 
     (define registry-mutex (make-mutex))
@@ -121,9 +127,10 @@
     (define (currency-by-code code)
       (let ((uc (normalize-code code "currency-by-code")))
         (mutex-lock! registry-mutex)
-        (let ((entry (assoc uc registry)))
+        (let* ((entry (assoc uc registry))
+               (res (if entry (cdr entry) #f)))
           (mutex-unlock! registry-mutex)
-          (if entry (cdr entry) #f))))
+          res)))
 
     (define (register-currency! cur)
       (unless (currency? cur)
@@ -293,13 +300,59 @@
                          i))))
           (if (>= start end) "" (substring s start end)))))
 
-    (define (strip-commas s)
-      (let ((out (open-output-string))
-            (n (string-length s)))
-        (do ((i 0 (+ i 1))) ((= i n) (get-output-string out))
-          (let ((ch (string-ref s i)))
-            (unless (char=? ch #\,)
-              (write-char ch out))))))
+    ;; Validate thousands comma grouping in the integer part only, then remove commas.
+    ;; Rejects commas in fractional/exponent parts or malformed groups like "12,34".
+    (define (validate-and-strip-commas s)
+      (let ((n (string-length s)))
+        (define (d? ch) (and (char>=? ch #\0) (char<=? ch #\9)))
+        ;; Find end of integer part (before '.' or 'e'/'E')
+        (let* ((start (if (and (> n 0)
+                               (or (char=? (string-ref s 0) #\+)
+                                   (char=? (string-ref s 0) #\-)))
+                          1 0))
+               (int-end
+                 (let loop ((i start))
+                   (cond
+                     ((>= i n) n)
+                     ((or (char=? (string-ref s i) #\.)
+                          (char=? (string-ref s i) #\e)
+                          (char=? (string-ref s i) #\E))
+                      i)
+                     (else (loop (+ i 1)))))))
+          ;; Reject any comma after integer part
+          (do ((i int-end (+ i 1))) ((>= i n))
+            (when (char=? (string-ref s i) #\,)
+              (error "money-parse: comma not allowed outside integer part" s)))
+          ;; Validate comma grouping in [start, int-end) if any comma is present
+          (let ((has-comma?
+                  (let loop ((i start))
+                    (cond
+                      ((>= i int-end) #f)
+                      ((char=? (string-ref s i) #\,) #t)
+                      (else (loop (+ i 1)))))))
+            (when has-comma?
+              (let loop ((i start) (group-len 0) (first? #t))
+                (cond
+                  ((>= i int-end)
+                   (unless (= group-len 3)
+                     (error "money-parse: invalid thousands grouping" s)))
+                  ((char=? (string-ref s i) #\,)
+                   (unless (if first?
+                               (and (>= group-len 1) (<= group-len 3))
+                               (= group-len 3))
+                     (error "money-parse: invalid thousands grouping" s))
+                   (loop (+ i 1) 0 #f))
+                  ((d? (string-ref s i))
+                   (loop (+ i 1) (+ group-len 1) first?))
+                  (else
+                   (error "money-parse: invalid character in integer part" s)))))
+            (if (not has-comma?)
+                s
+                (let ((out (open-output-string)))
+                  (do ((i 0 (+ i 1))) ((= i n) (get-output-string out))
+                    (let ((ch (string-ref s i)))
+                      (unless (char=? ch #\,)
+                        (write-char ch out))))))))))
 
     (define (money-parse cur str)
       (unless (string? str)
@@ -308,16 +361,19 @@
              (code (currency-code c))
              (clen (string-length code))
              (s0 (trim-spaces str))
-             ;; Strip optional leading or trailing currency code
+             (s0len (string-length s0))
+             ;; Strip optional leading or trailing currency code only at a whitespace boundary
              (s1 (cond
-                   ((and (>= (string-length s0) clen)
+                   ((and (> s0len clen)
+                         (char=? (string-ref s0 clen) #\space)
                          (string=? (string-upcase (substring s0 0 clen)) code))
-                    (trim-spaces (substring s0 clen (string-length s0))))
-                   ((and (>= (string-length s0) clen)
-                         (string=? (string-upcase (substring s0 (- (string-length s0) clen) (string-length s0))) code))
-                    (trim-spaces (substring s0 0 (- (string-length s0) clen))))
+                    (trim-spaces (substring s0 clen s0len)))
+                   ((and (> s0len clen)
+                         (char=? (string-ref s0 (- s0len clen 1)) #\space)
+                         (string=? (string-upcase (substring s0 (- s0len clen) s0len)) code))
+                    (trim-spaces (substring s0 0 (- s0len clen))))
                    (else s0)))
-             (clean (strip-commas s1))
+             (clean (validate-and-strip-commas s1))
              (dec (string->decimal clean)))
         (money-of-decimal dec c 'unnecessary)))
 

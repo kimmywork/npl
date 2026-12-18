@@ -100,7 +100,27 @@
   (test-assert (idna-valid? "\x0915;\x094d;\x200d;\x0937;.example"))
   (test-assert (idna-valid? "\x0915;\x094d;\x200c;\x0937;.example"))
   ;; Arabic dual-joining + ZWNJ + dual-joining MUST be accepted
-  (test-assert (idna-valid? "\x0645;\x06cc;\x200c;\x062e;.example")))
+  (test-assert (idna-valid? "\x0645;\x06cc;\x200c;\x062e;.example"))
+  ;; Regression checks: Joining_Type C, Bidi defaults, embedded NUL, IDNA/PRECIS edge cases
+  (test-equal 'C (char-joining-type (integer->char #x0640)))
+  (test-equal 'C (char-joining-type (integer->char #x200D)))
+  (test-equal 'R (char-bidi-class (integer->char #x0590)))
+  (test-equal 'R (char-bidi-class (integer->char #x05FF)))
+  (test-equal "a\x0;b" (string-normalize "a\x0;b" 'nfc))
+  (test-equal #f (string-uts46-map "a\x0;b"))
+  ;; Leading Mc combining mark with CCC=0 rejected
+  (test-assert (not (idna-valid? "\x0903;a.example")))
+  ;; A-label decoding to ASCII-only or unmapped/disallowed UTS #46 rejected
+  (test-assert (not (idna-valid? "xn--abc-.example")))
+  (test-assert (not (idna-valid? "xn--ph7c.example")))
+  ;; Bidi domain validates all labels including ASCII labels
+  (test-assert (not (idna-valid? "123.\x05d0;")))
+  (test-assert (idna-valid? "123.example"))
+  ;; PRECIS username: lowercase without case-folding ß -> ss, width-only (reject ①)
+  (test-equal "straße" (precis-enforce 'username "Straße"))
+  (test-assert (not (precis-valid? 'username "\x2460;")))
+  ;; PRECIS nickname: multi-pass stabilization for leading U+00A8
+  (test-equal "\x0308;x" (precis-enforce 'nickname "\x00a8;x")))
 
 ;; Direct symbol coverage for (npl unicode) and (npl precis)
 (test-equal 230 (char-combining-class (integer->char #x0301)))

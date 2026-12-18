@@ -22,7 +22,7 @@
 | SRFI | 规范 | 规范库（`lib/npl`） | 说明 |
 |---:|---|---|---|
 | **1** | ✅ [List Library](srfi-1.html) | `(npl list)`（`lib/npl/list.sld`） | 列表库 |
-| **4** | ✅ Homogeneous numeric vector datatypes | `(npl data typed-vector)`（`lib/npl/data/typed-vector.sld`） | 定宽同质数值向量（`u8` 与 `bytevector` 统一） |
+| **4** | 🟡 Homogeneous numeric vector datatypes | `(npl data typed-vector)`（`lib/npl/data/typed-vector.sld`） | 过程接口子集（`u8` 与 `bytevector` 统一，暂不含非 `#u8` 字面量读/写语法） |
 | **13** | ✅ [String Libraries](srfi-13.html) | `(npl string)`（`lib/npl/string.sld`） | 字符串库 |
 | **18** | ✅ [Multithreading support](srfi-18.html) | `(npl thread)`（`lib/npl/thread.sld`） | 1:1 pthread 线程、互斥量、条件变量 |
 | **19** | ✅ [Time Data Types and Procedures](srfi-19.html) | `(npl time)`（`lib/npl/time.sld`） | 时间与日期 |

@@ -15,7 +15,8 @@
           (only (npl binary) hex-encode hex-decode)
           (npl crypto)
           (npl time)
-          (only (npl thread) make-mutex mutex-lock! mutex-unlock!))
+          (only (npl thread) make-mutex mutex-lock! mutex-unlock!
+                             abandoned-mutex-exception?))
   (begin
     (define-record-type <uuid>
       (%make-uuid bytes)
@@ -57,29 +58,37 @@
         (+ (* (time-second t) 1000)
            (quotient (time-nanosecond t) 1000000))))
 
+    (define (with-v7-lock thunk)
+      (guard (e ((abandoned-mutex-exception? e) #t))
+        (mutex-lock! v7-mutex))
+      (dynamic-wind
+        (lambda () #f)
+        thunk
+        (lambda () (mutex-unlock! v7-mutex))))
+
     (define (uuid-v7)
       (let ((bv (crypto-random-bytes 16))
             (ts 0)
             (seq 0))
-        (mutex-lock! v7-mutex)
-        (let ((now (current-unix-ms)))
-          (cond
-            ((> now v7-last-ms)
-             (set! v7-last-ms now)
-             ;; Seed 12-bit rand_a with top bit 0 to leave >= 2048 increments per ms
-             (let ((r (+ (* (remainder (bytevector-u8-ref bv 6) 8) 256)
-                         (bytevector-u8-ref bv 7))))
-               (set! v7-seq r)))
-            (else
-             ;; Same ms or clock rollback: advance monotonic counter
-             (if (< v7-seq 4095)
-                 (set! v7-seq (+ v7-seq 1))
-                 (begin
-                   (set! v7-last-ms (+ v7-last-ms 1))
-                   (set! v7-seq 0)))))
-          (set! ts v7-last-ms)
-          (set! seq v7-seq))
-        (mutex-unlock! v7-mutex)
+        (with-v7-lock
+          (lambda ()
+            (let ((now (current-unix-ms)))
+              (cond
+                ((> now v7-last-ms)
+                 (set! v7-last-ms now)
+                 ;; Seed 12-bit rand_a with top bit 0 to leave >= 2048 increments per ms
+                 (let ((r (+ (* (remainder (bytevector-u8-ref bv 6) 8) 256)
+                             (bytevector-u8-ref bv 7))))
+                   (set! v7-seq r)))
+                (else
+                 ;; Same ms or clock rollback: advance monotonic counter
+                 (if (< v7-seq 4095)
+                     (set! v7-seq (+ v7-seq 1))
+                     (begin
+                       (set! v7-last-ms (+ v7-last-ms 1))
+                       (set! v7-seq 0)))))
+              (set! ts v7-last-ms)
+              (set! seq v7-seq))))
         ;; Bytes 0..5: 48-bit big-endian Unix timestamp in ms
         (let loop ((i 5) (v ts))
           (when (>= i 0)

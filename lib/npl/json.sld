@@ -43,25 +43,64 @@
     (define-record-type <json-raw-number>
       (%make-json-raw-number lexeme)
       json-raw-number?
-      (lexeme json-raw-number-string))
+      (lexeme %json-raw-number-lexeme))
+
+    (define (json-raw-number-string rn)
+      (unless (json-raw-number? rn)
+        (error "json-raw-number-string: expected json-raw-number" rn))
+      (string-copy (%json-raw-number-lexeme rn)))
+
+    ;; RFC 8259 §6 number grammar: [ "-" ] int [ frac ] [ exp ]
+    (define (valid-json-number-string? str)
+      (let ((n (string-length str)))
+        (define (d? ch) (and (char>=? ch #\0) (char<=? ch #\9)))
+        (define (scan-digits i)
+          (if (and (< i n) (d? (string-ref str i)))
+              (scan-digits (+ i 1))
+              i))
+        (if (= n 0)
+            #f
+            (let* ((i (if (char=? (string-ref str 0) #\-) 1 0)))
+              (and (< i n)
+                   (let ((i (cond
+                              ((char=? (string-ref str i) #\0) (+ i 1))
+                              ((and (char>=? (string-ref str i) #\1)
+                                    (char<=? (string-ref str i) #\9))
+                               (scan-digits (+ i 1)))
+                              (else #f))))
+                     (and i
+                          (let ((i (if (and (< i n) (char=? (string-ref str i) #\.))
+                                       (let ((j (scan-digits (+ i 1))))
+                                         (if (> j (+ i 1)) j #f))
+                                       i)))
+                            (and i
+                                 (let ((i (if (and (< i n)
+                                                   (or (char=? (string-ref str i) #\e)
+                                                       (char=? (string-ref str i) #\E)))
+                                              (let* ((j (+ i 1))
+                                                     (j (if (and (< j n)
+                                                                 (or (char=? (string-ref str j) #\+)
+                                                                     (char=? (string-ref str j) #\-)))
+                                                            (+ j 1) j))
+                                                     (k (scan-digits j)))
+                                                (if (> k j) k #f))
+                                              i)))
+                                   (and i (= i n))))))))))))
 
     (define (make-json-raw-number str)
-      (unless (and (string? str) (> (string-length str) 0))
-        (json-raise "make-json-raw-number: expected non-empty JSON number string"))
-      ;; Validate syntax via string->decimal
-      (guard (_ (else (json-raise "make-json-raw-number: invalid JSON number syntax")))
-        (string->decimal str))
-      (%make-json-raw-number str))
+      (unless (and (string? str) (valid-json-number-string? str))
+        (json-raise "make-json-raw-number: invalid JSON number syntax"))
+      (%make-json-raw-number (string-copy str)))
 
     (define (json-raw-number->decimal rn)
       (unless (json-raw-number? rn)
         (error "json-raw-number->decimal: expected json-raw-number" rn))
-      (string->decimal (json-raw-number-string rn)))
+      (string->decimal (%json-raw-number-lexeme rn)))
 
     (define (json-raw-number->number rn)
       (unless (json-raw-number? rn)
         (error "json-raw-number->number: expected json-raw-number" rn))
-      (string->number (json-raw-number-string rn)))
+      (string->number (%json-raw-number-lexeme rn)))
 
     ;; ---- Input source abstraction (port or char generator) ----
 
@@ -323,7 +362,10 @@
                (%make-json-raw-number s))
               ((eq? mode 'exact)
                (if is-float
-                   (string->decimal s)
+                   (guard (e (else (json-raise (if (error-object? e)
+                                                   (error-object-message e)
+                                                   "failed to parse exact JSON number"))))
+                     (string->decimal s))
                    (let ((n (string->number s)))
                      (unless n (json-raise "failed to parse JSON integer"))
                      n)))
@@ -858,28 +900,87 @@
               (else (write-char ch out))))))
       (write-char #\" out))
 
+    ;; RFC 8785 §3.2.2.3 (ECMAScript Number::toString) for finite IEEE 754 binary64.
+    (define (jcs-format-flonum x)
+      (unless (finite? x)
+        (json-raise "json-canonicalize: non-finite number"))
+      (if (= x 0.0)
+          "0"
+          (let* ((neg? (< x 0.0))
+                 (ax (if neg? (- x) x))
+                 (raw (number->string ax))
+                 (rlen (string-length raw)))
+            ;; Parse raw shortest-roundtrip representation into significant digits and exp10.
+            (let loop ((i 0) (digits '()) (dot-pos #f) (exp-pos #f))
+              (cond
+                ((= i rlen)
+                 (let* ((exp-val (if exp-pos
+                                     (string->number (substring raw (+ exp-pos 1) rlen))
+                                     0))
+                        (dlist (reverse digits))
+                        ;; Count leading zeros before first non-zero digit
+                        (frac-digits (if dot-pos
+                                         (- (or exp-pos rlen) dot-pos 1)
+                                         0))
+                        ;; Strip leading zeros
+                        (trimmed-lead
+                          (let lp ((ds dlist))
+                            (if (and (pair? ds) (char=? (car ds) #\0))
+                                (lp (cdr ds))
+                                ds)))
+                        ;; Strip trailing zeros and count them
+                        (rtrim
+                          (let lp ((ds (reverse trimmed-lead)) (tz 0))
+                            (if (and (pair? ds) (char=? (car ds) #\0))
+                                (lp (cdr ds) (+ tz 1))
+                                (cons (reverse ds) tz))))
+                        (sig-chars (car rtrim))
+                        (tz (cdr rtrim))
+                        (k (length sig-chars))
+                        (d (list->string sig-chars))
+                        ;; Value = (integer d) * 10^(exp-val - frac-digits + tz)
+                        ;; In ES2015 notation: value = 0.d * 10^n where n = exp-val - frac-digits + tz + k
+                        (n (+ exp-val (- frac-digits) tz k))
+                        (prefix (if neg? "-" "")))
+                   (cond
+                     ((and (<= k n) (<= n 21))
+                      (string-append prefix d (make-string (- n k) #\0)))
+                     ((and (> n 0) (<= n 21))
+                      (string-append prefix (substring d 0 n) "." (substring d n k)))
+                     ((and (> n -6) (<= n 0))
+                      (string-append prefix "0." (make-string (- n) #\0) d))
+                     (else
+                      (let* ((e (- n 1))
+                             (es (string-append (if (>= e 0) "e+" "e-")
+                                                (number->string (abs e)))))
+                        (if (= k 1)
+                            (string-append prefix d es)
+                            (string-append prefix (substring d 0 1) "." (substring d 1 k) es)))))))
+                (else
+                 (let ((ch (string-ref raw i)))
+                   (cond
+                     ((or (char=? ch #\e) (char=? ch #\E))
+                      (loop rlen digits dot-pos i))
+                     ((char=? ch #\.)
+                      (loop (+ i 1) digits i exp-pos))
+                     (else
+                      (loop (+ i 1) (cons ch digits) dot-pos exp-pos))))))))))
+
     (define (jcs-format-number n)
       (cond
-        ((decimal? n) (decimal->string n))
-        ((json-raw-number? n) (json-raw-number-string n))
-        ((and (exact-integer? n)) (number->string n))
+        ((decimal? n)
+         (jcs-format-flonum (inexact (decimal->exact-rational n))))
+        ((json-raw-number? n)
+         (let ((v (string->number (%json-raw-number-lexeme n))))
+           (unless (and (real? v) (finite? v))
+             (json-raise "json-canonicalize: non-finite or unsupported raw number"))
+           (jcs-format-flonum (inexact v))))
+        ((exact-integer? n)
+         (if (and (>= n -9007199254740991) (<= n 9007199254740991))
+             (number->string n)
+             (jcs-format-flonum (inexact n))))
         ((and (real? n) (finite? n))
-         (if (= n 0)
-             "0"
-             (let* ((x (inexact n))
-                    (s (number->string x)))
-               ;; Normalize trailing ".0" on integer-valued IEEE floats (e.g. 1.0 -> 1)
-               (let ((len (string-length s)))
-                 (if (and (>= len 2)
-                          (char=? (string-ref s (- len 2)) #\.)
-                          (char=? (string-ref s (- len 1)) #\0)
-                          (let loop ((i 0))
-                            (if (= i (- len 2))
-                                #t
-                                (let ((c (string-ref s i)))
-                                  (if (or (char=? c #\e) (char=? c #\E)) #f (loop (+ i 1)))))))
-                     (substring s 0 (- len 2))
-                     s)))))
+         (jcs-format-flonum (inexact n)))
         (else (json-raise "json-canonicalize: non-finite or unsupported number"))))
 
     (define (jcs-write-val obj out null-val seen)
@@ -902,15 +1003,30 @@
         ((null? obj) (write-string "{}" out))
         ((pair? obj)
          (when (memq obj seen) (json-raise "json-canonicalize: cyclic structure detected"))
-         ;; Validate proper alist with symbol/string keys
-         (let loop ((xs obj))
-           (unless (null? xs)
-             (unless (and (pair? xs) (pair? (car xs))
-                          (or (symbol? (caar xs)) (string? (caar xs))))
+         ;; Validate cycle-free proper alist with symbol/string keys
+         (let loop ((slow obj) (fast obj))
+           (unless (null? fast)
+             (unless (and (pair? fast) (pair? (car fast))
+                          (or (symbol? (caar fast)) (string? (caar fast))))
                (json-raise "json-canonicalize: object must be an alist of symbol/string keys"))
-             (loop (cdr xs))))
+             (let ((next (cdr fast)))
+               (unless (null? next)
+                 (unless (and (pair? next) (pair? (car next))
+                              (or (symbol? (caar next)) (string? (caar next))))
+                   (json-raise "json-canonicalize: object must be an alist of symbol/string keys"))
+                 (let ((fast2 (cdr next))
+                       (slow2 (cdr slow)))
+                   (when (eq? fast2 slow2)
+                     (json-raise "json-canonicalize: cyclic object list detected"))
+                   (loop slow2 fast2))))))
          (let ((sorted (sort-entries-jcs obj))
                (nseen (cons obj seen)))
+           ;; RFC 8785 requires unique property names after key normalization
+           (let dup-check ((xs sorted))
+             (when (and (pair? xs) (pair? (cdr xs)))
+               (when (string=? (caar xs) (caar (cdr xs)))
+                 (json-raise "json-canonicalize: duplicate object key"))
+               (dup-check (cdr xs))))
            (write-char #\{ out)
            (let loop ((xs sorted) (first? #t))
              (unless (null? xs)
@@ -1016,16 +1132,24 @@
                        (loop (+ i 1) (+ (* acc 10) (- cp 48)))
                        #f))))))))
 
+    ;; Compare keys without interning query tokens, and fail on duplicate names (RFC 6901).
     (define (jp-obj-lookup alist key-str not-found)
-      (let ((key-sym (string->symbol key-str)))
-        (let loop ((xs alist))
-          (cond
-            ((null? xs) not-found)
-            ((not (pair? (car xs))) not-found)
-            ((or (and (string? (caar xs)) (string=? (caar xs) key-str))
-                 (and (symbol? (caar xs)) (eq? (caar xs) key-sym)))
-             (cdar xs))
-            (else (loop (cdr xs)))))))
+      (let loop ((xs alist) (found? #f) (val not-found))
+        (cond
+          ((null? xs) (if found? val not-found))
+          ((not (pair? xs)) not-found)
+          ((not (pair? (car xs))) not-found)
+          (else
+           (let* ((k (caar xs))
+                  (match? (cond
+                            ((string? k) (string=? k key-str))
+                            ((symbol? k) (string=? (symbol->string k) key-str))
+                            (else #f))))
+             (if match?
+                 (if found?
+                     not-found ;; ambiguous duplicate member name
+                     (loop (cdr xs) #t (cdar xs)))
+                 (loop (cdr xs) found? val)))))))
 
     (define json-pointer-get
       (case-lambda
@@ -1038,12 +1162,14 @@
                res)))
         ((doc ptr default)
          (let ((tokens (if (string? ptr) (json-pointer-parse ptr) ptr))
-               (sentinel (list 'not-found)))
+               (sentinel (list 'not-found))
+               (null-val (json-null)))
            (let loop ((cur doc) (ts tokens))
              (if (null? ts)
                  cur
                  (let ((tok (car ts)))
                    (cond
+                     ((eq? cur null-val) default)
                      ((vector? cur)
                       (let ((idx (jp-parse-array-index tok)))
                         (if (and idx (< idx (vector-length cur)))

@@ -116,7 +116,13 @@
     (test-equal 0 (u32vector-byte-length z))
     (test-equal '() (u32vector->list z))
     (test-equal '(99) (u32vector->list one))
-    (test-error (make-u32vector -1)))
+    (test-error (make-u32vector -1))
+    ;; Oversized byte-size allocations raise catchable error before allocating
+    (test-error (make-u64vector 536870912))
+    (test-error (make-u8vector 2147483648))
+    ;; Direct exact fixnum -> binary32 rounding (no intermediate double-rounding)
+    (let ((v (f32vector 18014399583223809)))
+      (test-equal 18014400656965632.0 (f32vector-ref v 0))))
 
   ;; Overlapping copy! (both directions, memmove semantics)
   (let ((v (u16vector 1 2 3 4 5)))

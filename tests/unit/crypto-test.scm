@@ -5,20 +5,40 @@
 
 (test-begin "npl-crypto")
 
-(test-group "availability-and-random"
-  (test-assert (crypto-available?))
-  (test-assert (crypto-argon2id-available?))
-  (let ((r1 (crypto-random-bytes 32))
-        (r2 (crypto-random-bytes 32)))
-    (test-equal 32 (bytevector-length r1))
-    (test-assert (not (equal? r1 r2))))
-  (test-equal 0 (bytevector-length (crypto-random-bytes 0)))
+(test-group "backend-independent"
+  (test-assert (boolean? (crypto-available?)))
+  (test-assert (boolean? (crypto-argon2id-available?)))
   (test-assert (crypto-constant-time=? #u8(1 2 3) #u8(1 2 3)))
   (test-assert (not (crypto-constant-time=? #u8(1 2 3) #u8(1 2 4))))
   ;; Cross-consistency with (npl binary)
   (test-equal (base64-encode #u8(1 2 3 4 5)) (crypto-base64-encode #u8(1 2 3 4 5)))
+  (test-equal #u8(102 111 111) (crypto-base64-decode "Zm9v"))
   (test-equal (base64url-encode #u8(#xfb #xff #xfe)) (crypto-base64url-encode #u8(#xfb #xff #xfe)))
   (test-equal #u8(#xfb #xff #xfe) (crypto-base64url-decode (crypto-base64url-encode #u8(#xfb #xff #xfe)))))
+
+(if (not (crypto-available?))
+    ;; Stub build (-DNPL_ENABLE_TLS=OFF): verify clean unavailable errors.
+    (test-group "crypto-disabled-raises"
+      (test-equal 'unavailable
+        (guard (e ((crypto-error? e) (crypto-error-kind e)))
+          (crypto-random-bytes 16) #f))
+      (test-equal 'unavailable
+        (guard (e ((crypto-error? e) (crypto-error-kind e)))
+          (crypto-digest 'sha256 "abc") #f))
+      (test-equal 'unavailable
+        (guard (e ((crypto-error? e) (crypto-error-kind e)))
+          (crypto-key-generate 'ed25519) #f)))
+    (begin
+      (test-group "availability-and-random"
+        (test-assert (crypto-available?))
+        (test-assert (crypto-argon2id-available?))
+        (let ((r1 (crypto-random-bytes 32))
+              (r2 (crypto-random-bytes 32)))
+          (test-equal 32 (bytevector-length r1))
+          (test-assert (not (equal? r1 r2))))
+        (test-equal 0 (bytevector-length (crypto-random-bytes 0)))
+        ;; Chunked CTR-DRBG requests above 1024 bytes
+        (test-equal 2048 (bytevector-length (crypto-random-bytes 2048))))
 
 (test-group "digests-known-vectors"
   ;; FIPS 180-4 / RFC 3174 "abc"
@@ -59,7 +79,12 @@
     (test-assert (not (equal? h1 h3)))
     ;; Known-answer check (m=64 KiB, t=2, p=1, outlen=32)
     (test-equal "16a1a498734609dd01456da406de9f3d9da93e6c86c300a12fc1465214ce4922"
-                (hex-encode (crypto-argon2id "password" "somesalt" 64 2 1 32)))))
+                (hex-encode (crypto-argon2id "password" "somesalt" 64 2 1 32)))
+    ;; Reject 32-bit overflow cost parameters before native cast
+    (test-error (crypto-argon2id "password" "somesalt" (+ (expt 2 32) 64) 1 1 32))
+    (test-error (crypto-argon2id "password" "somesalt" 64 (+ (expt 2 32) 1) 1 32))
+    (test-error (crypto-argon2id "password" "somesalt" 64 1 (+ (expt 2 32) 1) 32))
+    (test-error (crypto-argon2id "password" "somesalt" 8 1 2 32))))
 
 (test-group "aead-aes256gcm-and-chacha20poly1305"
   (let ((key   (crypto-random-bytes 32))
@@ -175,7 +200,6 @@
     (test-error (crypto-certificate-info "NOT A CERT"))))
 
 ;; Direct symbol coverage for (npl crypto)
-(test-equal #u8(102 111 111) (crypto-base64-decode "Zm9v"))
 (test-equal #t (pair? (crypto-key-generate 'ed25519)))
 (test-equal #t
   (let ((kp (crypto-key-generate 'ed25519)))
@@ -186,6 +210,6 @@
                   (string? (crypto-error-message e)))))
     (crypto-aead-decrypt 'aes-256-gcm (make-bytevector 32 0) (make-bytevector 12 0)
                          (make-bytevector 16 0) #u8())
-    #f))
+    #f))))
 (test-end "npl-crypto")
 (finish-tests "npl-crypto")
