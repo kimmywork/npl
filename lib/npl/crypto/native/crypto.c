@@ -27,9 +27,6 @@
 #include "mbedtls/sha256.h"
 #include "mbedtls/x509_crt.h"
 
-#ifdef NPL_HAVE_LIBSODIUM
-#include <sodium.h>
-#endif
 
 static inline int is_bv(NplVal v) {
     return npl_is_ptr(v) && npl_header(v)->tag == BOX_BYTEVECTOR;
@@ -58,9 +55,6 @@ static void rng_destroy(void *p) {
 
 static void rng_init_key(void) {
     pthread_key_create(&g_rng_key, rng_destroy);
-#ifdef NPL_HAVE_LIBSODIUM
-    (void)sodium_init();
-#endif
 }
 
 static ThreadRng *get_thread_rng(void) {

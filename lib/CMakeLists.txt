@@ -452,11 +452,6 @@ else()
 endif()
 
 # External crypto package backed by Mbed TLS 3.6 + RFC 8032 Ed25519 + RFC 9106 Argon2id.
-# Optional libsodium detection: never fails builds when absent.
-find_package(PkgConfig QUIET)
-if(PkgConfig_FOUND)
-  pkg_check_modules(LIBSODIUM QUIET libsodium)
-endif()
 
 if(NPL_ENABLE_TLS)
   add_library(npl_crypto_objects OBJECT
@@ -466,17 +461,10 @@ if(NPL_ENABLE_TLS)
   )
   target_include_directories(npl_crypto_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
   target_link_libraries(npl_crypto_objects PRIVATE ${_npl_tls_mbed_targets})
-  if(LIBSODIUM_FOUND)
-    target_compile_definitions(npl_crypto_objects PRIVATE NPL_HAVE_LIBSODIUM=1)
-    target_include_directories(npl_crypto_objects PRIVATE ${LIBSODIUM_INCLUDE_DIRS})
-  endif()
   set_target_properties(npl_crypto_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
   add_library(npl_crypto SHARED $<TARGET_OBJECTS:npl_crypto_objects>)
   target_link_libraries(npl_crypto PRIVATE ${_npl_tls_mbed_targets})
-  if(LIBSODIUM_FOUND)
-    target_link_libraries(npl_crypto PRIVATE ${LIBSODIUM_LIBRARIES})
-  endif()
   if(WIN32)
     target_link_libraries(npl_crypto PRIVATE crypt32 bcrypt npl_runtime_shared)
     target_link_options(npl_crypto PRIVATE -Wl,--export-all-symbols)

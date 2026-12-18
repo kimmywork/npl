@@ -56,7 +56,10 @@
          (h3 (crypto-argon2id "password" "otherslt" 32 1 1 32)))
     (test-equal 32 (bytevector-length h1))
     (test-equal h1 h2)
-    (test-assert (not (equal? h1 h3)))))
+    (test-assert (not (equal? h1 h3)))
+    ;; Known-answer check (m=64 KiB, t=2, p=1, outlen=32)
+    (test-equal "16a1a498734609dd01456da406de9f3d9da93e6c86c300a12fc1465214ce4922"
+                (hex-encode (crypto-argon2id "password" "somesalt" 64 2 1 32)))))
 
 (test-group "aead-aes256gcm-and-chacha20poly1305"
   (let ((key   (crypto-random-bytes 32))
@@ -131,6 +134,45 @@
     (test-assert (not (crypto-verify 'rsa-pss-sha256 pub "tampered" sig2)))
     ;; Malformed key raises error
     (test-error (crypto-verify 'rsa-pkcs1-sha256 "NOT A KEY" "x" sig1))))
+
+
+(test-group "aes256gcm-nist-kat-and-x509-cert-info"
+  ;; NIST SP 800-38D Test Case 13 (AES-256-GCM, all-zero 32-byte key & 12-byte IV, empty PT/AAD)
+  (test-equal "530f8afbc74536b9a963b4f1c4cb738b"
+              (hex-encode (crypto-aead-encrypt 'aes-256-gcm
+                                               (make-bytevector 32 0)
+                                               (make-bytevector 12 0)
+                                               #u8() #u8())))
+  ;; X.509 certificate parsing
+  (let* ((pem (string-append
+                "-----BEGIN CERTIFICATE-----
+"
+                "MIIBpjCCAU2gAwIBAgIUXRGcNgJ4UQAp6TTj+5uz2+0J9tswCgYIKoZIzj0EAwIw
+"
+                "KTEZMBcGA1UEAwwQdGVzdC5ucGwuZXhhbXBsZTEMMAoGA1UECgwDTlBMMB4XDTI2
+"
+                "MTIxODAyNTYyMloXDTM2MTIxNTAyNTYyMlowKTEZMBcGA1UEAwwQdGVzdC5ucGwu
+"
+                "ZXhhbXBsZTEMMAoGA1UECgwDTlBMMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE
+"
+                "Vl2FOlOgrkGeOOEsFCJn0lD7avSIWKnsZkPGsIppGELrw/6IdNJR1EKLVUQSC3av
+"
+                "yDRCt91zxVhihIb3Ktmv1qNTMFEwHQYDVR0OBBYEFJwCgJ+02PVSHhOgQUDseacn
+"
+                "5e3HMB8GA1UdIwQYMBaAFJwCgJ+02PVSHhOgQUDseacn5e3HMA8GA1UdEwEB/wQF
+"
+                "MAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgLja9g72+urSHJxmFjB6lxX4uhmAg9nvz
+"
+                "fn5UVczVNd4CIGmFsPuXPDk+FtBf4eNTw8YjbwLVcONuiG9rDXJu+3Si
+"
+                "-----END CERTIFICATE-----
+"))
+         (info (crypto-certificate-info pem)))
+    (test-equal "CN=test.npl.example, O=NPL" (cdr (assq 'subject info)))
+    (test-equal "CN=test.npl.example, O=NPL" (cdr (assq 'issuer info)))
+    (test-equal 'ecdsa (cdr (assq 'key-type info)))
+    (test-assert (string? (cdr (assq 'public-key-pem info))))
+    (test-error (crypto-certificate-info "NOT A CERT"))))
 
 (test-end "npl-crypto")
 (finish-tests "npl-crypto")
