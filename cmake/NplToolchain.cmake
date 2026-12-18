@@ -4,8 +4,7 @@
 #   <prefix>/bin/nplc, <prefix>/bin/npli
 #   <prefix>/libexec/npl/qbe
 #   <prefix>/lib/npl/libnpl_runtime.a
-#   <prefix>/share/npl/lib/...        standard and (npl ...) libraries
-#   <prefix>/share/npl/src/compiler/  frontend sources included by (npl internal frontend)
+#   <prefix>/share/npl/lib/...        standard, compiler, REPL, and (npl ...) libraries
 #   <prefix>/include/npl/npl.h        runtime ABI for C functions (docs/ffi.md)
 #
 # nplc and npli have no build-time paths compiled in except npli's REPL-STDLIB
@@ -207,8 +206,6 @@ add_dependencies(npl_c_struct_layouts nplc)
     ${CMAKE_SOURCE_DIR}/runtime/npl-gc.h
     DESTINATION include/npl)
   install(DIRECTORY ${CMAKE_SOURCE_DIR}/lib/ DESTINATION share/npl/lib)
-  install(DIRECTORY ${CMAKE_SOURCE_DIR}/src/compiler/ DESTINATION share/npl/src/compiler
-          PATTERN tests EXCLUDE)
 else()
 # Build-time define-c-struct layouts.  The generator imports the core native
 # packages once; later imports read this file instead of invoking the host C
@@ -355,6 +352,4 @@ install(FILES
   ${CMAKE_SOURCE_DIR}/runtime/npl-gc.h
   DESTINATION include/npl)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/lib/ DESTINATION share/npl/lib)
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/src/compiler/ DESTINATION share/npl/src/compiler
-        PATTERN tests EXCLUDE)
 endif()

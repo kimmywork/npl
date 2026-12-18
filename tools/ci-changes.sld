@@ -54,8 +54,8 @@
     (define (ci-core-infra-path? path)
       (cond
         ((ci-any-prefix? path
-           '("src/compiler/" "external/" "cmake/"
-             "tools/toolchain/" "tools/build_"))
+           '("src/compiler/" "lib/scheme/internal/frontend" "lib/npl/compiler/"
+             "external/" "cmake/" "tools/toolchain/" "tools/build_"))
          #t)
         ((ci-any-exact? path
            '("bootstrap/seed.lock" "CMakeLists.txt" "VERSION"
@@ -89,9 +89,10 @@
                (ci-add-flags '("libraries" "compiler" "toolchain"
                                "repl" "fixtures" "unit_property")
                              enabled))
-              ((string-prefix? "src/repl/" path)
+              ((or (string-prefix? "src/repl/" path)
+                   (string-prefix? "tests/repl/" path))
                (ci-add-flags '("repl" "fixtures" "toolchain") enabled))
-              ((string-prefix? "src/evaluator/" path)
+              ((string-prefix? "tests/evaluator/" path)
                (ci-add-flags '("repl" "fixtures" "toolchain" "libraries")
                              enabled))
               ((string-prefix? "tests/fixtures/core-bindings/" path)

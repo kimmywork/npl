@@ -5,7 +5,7 @@
         (npl test)
         (npl compiler support)
         (npl compiler mir-effects)
-        (only (npl internal frontend) display-name-of))
+        (only (scheme internal frontend) display-name-of))
 
 (test-begin "compiler-mir-effects")
 
@@ -296,3 +296,4 @@
 (test-assert "number-list=-eq" (compiler-number-list=? '(0 -1 42) '(0 -1 42)))
 
 (test-end "compiler-mir-effects")
+(finish-tests "compiler-mir-effects")

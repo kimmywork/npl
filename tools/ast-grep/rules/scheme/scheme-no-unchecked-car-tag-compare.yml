@@ -12,5 +12,7 @@ note: >-
   src/compiler/common/base.scm and src/compiler/backend/module.scm already use.
 files:
   - src/compiler/**/*.scm
+  - lib/scheme/internal/frontend/**/*.scm
+  - lib/npl/compiler/**/*.scm
 rule:
   pattern: (if (pair-shape? $X) (= (car $X) $N) $ELSE)

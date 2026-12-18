@@ -99,13 +99,20 @@ Use the library graph, not directory labels, to keep dependencies acyclic:
 | Layer | Libraries | May import |
 |---|---|---|
 | L0 runtime | `(npl internal primitive)` | nothing |
-| L1 core | `(npl internal frontend)`, `(npl internal repl-io)` | L0 |
+| L1 core | `(scheme internal frontend)`, `(npl internal repl-io)` | L0; `(scheme internal frontend)` may also import `(scheme base)` |
 | L2 standard | `(scheme *)` and `(scheme internal *)` | L0, L1, lower `(scheme *)` |
 | L3 extensions | `(npl list)`, `(npl string)`, `(npl string cursor)`, `(npl string immutable)`, `(npl vector)`, `(npl hashtable)`, `(npl comparator)`, `(npl sort)`, `(npl data ...)`, `(npl time)`, `(npl unix)`, `(npl fs)`, `(npl net)`, `(npl tls)`, `(npl ffi)`, `(npl native)`, `(npl platform)`, `(npl lambda)`, `(npl keyword)`, `(npl format)`, `(npl infix)`, `(npl match)`, `(npl record)`, `(npl process)`, `(npl test)` | L0-L2, lower L3 |
 | L4 SRFI aliases | `(srfi *)` | L3 only |
 
-- `(npl internal *)` must not import `(scheme *)`. `(npl internal primitive)`,
-  `(npl internal frontend)`, and `(npl internal repl-io)` satisfy this.
+- `(npl internal *)` must not import `(scheme *)`. `(npl internal primitive)`
+  and `(npl internal repl-io)` satisfy this.
+- The reader and expansion frontend is one library, `(scheme internal frontend)`,
+  imported by nplc, `(scheme internal evaluator)` and the LSP analyzer. It is
+  no longer an `(npl internal *)` library: it may import `(scheme base)` and
+  the standard library, which is what lets `src/compiler/common/base.scm` drop
+  its bootstrap-era hand-written helpers. It must stay below
+  `(scheme internal evaluator)` in the DAG: that library is its only
+  `(scheme *)` importer, and no standard library may import it.
 - The evaluator and its eval/load adapter implement `(scheme eval)`,
   `(scheme load)`, and `(scheme repl)`, so they live under
   `(scheme internal evaluator)` and `(scheme internal eval-runtime)`. They may
@@ -209,7 +216,7 @@ Existing forms: `%record-index`, `%record-make`, `%match-length`,
 `missing primitive syntax binding`. Optionally add a shim library
 (`lib/npl/match.sld`) and a fixture.
 
-**Ordering constraint.** npli compiles the frontend as the `(npl internal frontend)`
+**Ordering constraint.** npli compiles the frontend as the `(scheme internal frontend)`
 library, and in a library body a name produced by macro output is not bound
 before the macro use. So a record type — or anything a macro defines — must
 appear **before its first use** in the frontend sources. This is why

@@ -130,6 +130,7 @@
     (rename (only (npl compiler support)
                   compiler-bitmask-ior
                   compiler-bitmask-bit?
+                  compiler-tagged-node?
                   compiler-string-assoc
                   compiler-string-member?
                   make-compiler-name-table
@@ -138,6 +139,7 @@
                   compiler-name-table-set!
                   compiler-name-table-contains?)
             (compiler-bitmask-ior mir-eff-or)
-            (compiler-bitmask-bit? mir-eff-bit?)))
-  (include "../../../src/compiler/mir/ir.scm")
-  (include "../../../src/compiler/mir/effects.scm"))
+            (compiler-bitmask-bit? mir-eff-bit?)
+            (compiler-tagged-node? mir-tagged?)))
+  (include "mir/ir.scm")
+  (include "mir/effects.scm"))

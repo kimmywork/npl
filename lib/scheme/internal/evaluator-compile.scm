@@ -315,7 +315,7 @@
 
 (define (eval-compile-body body scope environment tail)
   (eval-compile
-    (eval-tail-mark (frontend-core-body-expression body) tail)
+    (eval-tail-mark (core-body-expression body) tail)
     scope environment tail))
 
 ; ---------------- applications ----------------
@@ -343,7 +343,7 @@
 
 (define (eval-unredefined-primitive? name scope environment)
   (and (not (string=? name "apply"))
-       (frontend-primitive-row name)
+       (primitive-row name)
        (not (eval-scope-lookup name scope 0))
        (or (eval-internal-primitive name)
            (let ((cell (eval-environment-cell environment name)))
@@ -761,7 +761,7 @@
     ((= tag 217) (eval-compile-set form scope environment))
     ((= tag 220)
      (eval-compile
-       (frontend-expand-core-letstar (car (cdr form)) (car (cdr (cdr form))))
+       (core-expand-letstar (car (cdr form)) (car (cdr (cdr form))))
        scope environment tail))
     ((= tag 221) (eval-compile-letrec form scope environment #f tail))
     ((= tag 222) (eval-compile-letrec form scope environment #t tail))

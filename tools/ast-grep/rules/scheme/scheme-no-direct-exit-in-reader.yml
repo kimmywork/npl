@@ -8,7 +8,8 @@ note: >-
   directly terminates the host REPL process on syntax errors in imported or
   included files instead of raising a catchable error via FRONTEND-ERROR-HANDLER.
 files:
-  - src/compiler/reader/**/*.scm
+  - lib/scheme/internal/frontend/lexer.scm
+  - lib/scheme/internal/frontend/datum.scm
 rule:
   kind: list
   all:

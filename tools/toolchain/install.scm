@@ -16,8 +16,8 @@
                          (path-join prefix "lib/npl/native/native.meta")
                          (path-join prefix "lib/npl/native/c-struct-layouts.meta")
                          (path-join prefix "share/npl/lib/scheme/base.sld")
-                         (path-join prefix "share/npl/lib/npl/internal/frontend.sld")
-                         (path-join prefix "share/npl/src/compiler/main.scm")
+                         (path-join prefix "share/npl/lib/scheme/internal/frontend.sld")
+                         (path-join prefix "share/npl/lib/npl/compiler/driver.sld")
                          (path-join prefix "include/npl/npl.h"))))
         (cond
           ((null? rest) #t)
@@ -46,8 +46,7 @@
                     (= (run-command "cmake" "--install" build "--prefix" prefix) 0))
               (step "install files" (install-files-present? prefix))
               (step "tests installed"
-                    (not (file-exists? (path-join prefix
-                                                  "share/npl/src/compiler/tests"))))
+                    (not (file-exists? (path-join prefix "share/npl/src"))))
               (let ((hello (path-join project "hello.scm"))
                     (script (path-join project "script.scm")))
                 (write-text hello (read-text-file source))

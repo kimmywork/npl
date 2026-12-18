@@ -18,7 +18,7 @@ note: >-
 files:
   - src/compiler/tests/**/*.scm
   - tests/**/*.scm
-  - src/repl/tests/**/*.scm
+  - tests/repl/**/*.scm
 ignores:
   - lib/npl/test/core.scm
   # The SRFI 64 framework self-test deliberately drives pass/fail/skip counts

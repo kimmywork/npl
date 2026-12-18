@@ -24,7 +24,7 @@ note: >-
   they must stay portable and standalone.
 files:
   - src/compiler/tests/**/*.scm
-  - src/evaluator/**/*.scm
+  - tests/evaluator/**/*.scm
   - tests/unit/**/*.scm
 rule:
   kind: list

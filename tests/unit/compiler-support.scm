@@ -1,7 +1,8 @@
-; Verify (npl compiler support) capabilities:
-; define-library, import, define-record-type, pattern matching,
-; multiple return values, and bootstrap-safe stdlib subset.
+; Verify (npl compiler support) capabilities and shared base helpers in
+; (scheme internal frontend): define-library, import, define-record-type,
+; pattern matching, multiple return values, path helpers, and stdlib subset.
 (import (scheme base)
+        (scheme internal frontend)
         (npl test)
         (npl compiler support))
 
@@ -32,10 +33,33 @@
 (test-equal "list-reverse" '(3 2 1) (compiler-list-reverse '(1 2 3)))
 (test-assert "string-member-t" (compiler-string-member? "b" '("a" "b" "c")))
 (test-assert "string-member-f" (not (compiler-string-member? "z" '("a" "b" "c"))))
+(test-assert "tagged-node-match" (compiler-tagged-node? '(301 x) 301))
+(test-assert "tagged-node-mismatch" (not (compiler-tagged-node? '(301 x) 302)))
+(test-assert "tagged-node-non-numeric" (not (compiler-tagged-node? '(foo x) 301)))
 (test-equal "string-assoc-t" '("b" . 2) (compiler-string-assoc "b" '(("a" . 1) ("b" . 2))))
 (test-equal "string-assoc-f" '() (compiler-string-assoc "z" '(("a" . 1))))
 (test-assert "number-list=-t" (compiler-number-list=? '(1 2 3) '(1 2 3)))
+(test-assert "number-list=-mixed-exactness" (compiler-number-list=? '(1 2) '(1.0 2.0)))
 (test-assert "number-list=-f" (not (compiler-number-list=? '(1 2) '(1 3))))
+
+;; Shared base helpers in (scheme internal frontend)
+(test-equal "string-assoc-value-hit" 2 (string-assoc-value "b" '(("a" . 1) ("b" . 2))))
+(test-assert "string-assoc-value-miss" (not (string-assoc-value "z" '(("a" . 1)))))
+(test-assert "assoc-string-hit" (assoc-string? "a" '(("a" . 1))))
+(test-assert "assoc-string-miss" (not (assoc-string? "z" '(("a" . 1)))))
+(test-assert "ascii-digit-true" (ascii-digit? 53))
+(test-assert "ascii-digit-false" (not (ascii-digit? 65)))
+(test-assert "ascii-upper-true" (ascii-upper? 65))
+(test-assert "ascii-upper-false" (not (ascii-upper? 97)))
+(test-assert "ascii-lower-true" (ascii-lower? 97))
+(test-assert "ascii-lower-false" (not (ascii-lower? 65)))
+
+(test-equal "path-base-name-nested" "foo.scm" (compiler-path-base-name "a/b/foo.scm"))
+(test-equal "path-base-name-plain" "hello.scm" (compiler-path-base-name "hello.scm"))
+(test-equal "path-stem-scm" "foo" (compiler-path-stem "a/b/foo.scm"))
+(test-equal "path-stem-multi-dot" "foo.bar" (compiler-path-stem "dir/foo.bar.scm"))
+(test-equal "path-stem-no-ext" "Makefile" (compiler-path-stem "dir/Makefile"))
+(test-equal "path-stem-hidden" ".hidden" (compiler-path-stem "dir/.hidden"))
 
 (test-equal "split-pair"
   '(left right)
@@ -50,3 +74,4 @@
     (lambda (matches rest) (list matches rest))))
 
 (test-end "compiler-support")
+(finish-tests "compiler-support")

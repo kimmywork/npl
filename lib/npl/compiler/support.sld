@@ -12,24 +12,31 @@
     compiler-name-table-set!
     compiler-name-table-contains?
     compiler-name-table-count
-    ;; Bitmask operations backed by SRFI 178 bitvectors
+    ;; Bitmask operations
     compiler-bitmask-width
     compiler-bitmask-ior
     compiler-bitmask-and
     compiler-bitmask-clear
     compiler-bitmask-bit?
-    ;; List & vector helpers backed by SRFI 1 and SRFI 133
-    compiler-list-reverse
-    compiler-string-member?
-    compiler-string-assoc
-    compiler-number-list=?
+    ;; Shared list helpers re-exported from (scheme internal frontend)
+    (rename rev compiler-list-reverse)
+    (rename string-member? compiler-string-member?)
+    (rename string-assoc compiler-string-assoc)
+    (rename number-list=? compiler-number-list=?)
+    ;; Shared numeric-tag AST node predicate
+    compiler-tagged-node?
+    ;; Shared path helpers for backend/driver
+    compiler-path-base-name
+    compiler-path-stem
     ;; Pattern matching ((npl match)) + multiple return values (values)
     compiler-split-pair
     compiler-partition-strings)
   (import
     (scheme base)
     (npl match)
-    (only (npl list) list= fold)
+    (only (scheme internal frontend)
+          rev string-member? string-assoc number-list=? path-dir)
+    (only (npl list) fold)
     (only (npl hashtable) make-hash-table hash-table-ref/default hash-table-set!
                           hash-table-size)
     (only (npl comparator) make-default-comparator)
@@ -147,19 +154,24 @@
           #f
           (= (compiler-bitmask-and mask bit) bit)))
 
-    ;; List & vector helpers delegating to SRFI 1 and SRFI 133.
-    (define (compiler-list-reverse xs)
-      (reverse xs))
+    ;; Shared numeric-tag AST node predicate (Core AST and MIR nodes).
+    (define (compiler-tagged-node? node tag)
+      (and (pair? node)
+           (number? (car node))
+           (= (car node) tag)))
 
-    (define (compiler-string-member? name names)
-      (if (member name names string=?) #t #f))
+    ;; Shared path helpers for backend/driver.
+    (define (compiler-path-base-name path)
+      (let ((directory (path-dir path)))
+        (substring path (string-length directory) (string-length path))))
 
-    (define (compiler-string-assoc key entries)
-      (let ((hit (assoc key entries string=?)))
-        (if hit hit '())))
-
-    (define (compiler-number-list=? left right)
-      (list= = left right))
+    (define (compiler-path-stem path)
+      (let ((name (compiler-path-base-name path)))
+        (let loop ((index (- (string-length name) 1)))
+          (cond
+            ((< index 1) name)
+            ((char=? (string-ref name index) #\.) (substring name 0 index))
+            (else (loop (- index 1)))))))
 
     ;; Pattern matching + multiple return values.
     (define (compiler-split-pair value)
