@@ -451,6 +451,124 @@ else()
   npl_native_meta(npl_sqlite3 external)
 endif()
 
+# External crypto package backed by Mbed TLS 3.6 + RFC 8032 Ed25519 + RFC 9106 Argon2id.
+# Optional libsodium detection: never fails builds when absent.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(LIBSODIUM QUIET libsodium)
+endif()
+
+if(NPL_ENABLE_TLS)
+  add_library(npl_crypto_objects OBJECT
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/crypto/native/crypto.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/crypto/native/crypto_ed25519.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/crypto/native/crypto_argon2id.c
+  )
+  target_include_directories(npl_crypto_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+  target_link_libraries(npl_crypto_objects PRIVATE ${_npl_tls_mbed_targets})
+  if(LIBSODIUM_FOUND)
+    target_compile_definitions(npl_crypto_objects PRIVATE NPL_HAVE_LIBSODIUM=1)
+    target_include_directories(npl_crypto_objects PRIVATE ${LIBSODIUM_INCLUDE_DIRS})
+  endif()
+  set_target_properties(npl_crypto_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+  add_library(npl_crypto SHARED $<TARGET_OBJECTS:npl_crypto_objects>)
+  target_link_libraries(npl_crypto PRIVATE ${_npl_tls_mbed_targets})
+  if(LIBSODIUM_FOUND)
+    target_link_libraries(npl_crypto PRIVATE ${LIBSODIUM_LIBRARIES})
+  endif()
+  if(WIN32)
+    target_link_libraries(npl_crypto PRIVATE crypt32 bcrypt npl_runtime_shared)
+    target_link_options(npl_crypto PRIVATE -Wl,--export-all-symbols)
+  else()
+    target_link_libraries(npl_crypto PRIVATE pthread npl_runtime_shared)
+  endif()
+  set_target_properties(npl_crypto PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_crypto
+    LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+
+  if(_npl_tls_bundled)
+    add_library(npl_crypto_raw_static STATIC $<TARGET_OBJECTS:npl_crypto_objects>)
+    set(_npl_crypto_archive ${NPL_NATIVE_DIR}/libnpl_crypto${CMAKE_STATIC_LIBRARY_SUFFIX})
+    set(_npl_crypto_merge_targets npl_crypto_raw_static mbedx509 mbedcrypto)
+    if(TARGET everest)
+      list(APPEND _npl_crypto_merge_targets everest)
+    endif()
+    if(TARGET p256m)
+      list(APPEND _npl_crypto_merge_targets p256m)
+    endif()
+    set(_npl_crypto_merge_libs "")
+    foreach(_t IN LISTS _npl_crypto_merge_targets)
+      list(APPEND _npl_crypto_merge_libs "$<TARGET_FILE:${_t}>")
+    endforeach()
+    add_custom_command(
+      OUTPUT ${_npl_crypto_archive}
+      DEPENDS ${_npl_crypto_merge_targets}
+      COMMAND ${CMAKE_COMMAND}
+        -DOUT=${_npl_crypto_archive}
+        -DAR=${CMAKE_AR}
+        -DAPPLE=$<BOOL:${APPLE}>
+        "-DLIBS=${_npl_crypto_merge_libs}"
+        -P ${CMAKE_SOURCE_DIR}/cmake/MergeArchives.cmake
+      COMMENT "Bundling self-contained libnpl_crypto.a (Mbed TLS 3.6)"
+      VERBATIM
+    )
+    add_custom_target(npl_crypto_static ALL DEPENDS ${_npl_crypto_archive})
+    install(TARGETS npl_crypto
+      RUNTIME DESTINATION bin
+      ARCHIVE DESTINATION lib/npl/native
+      LIBRARY DESTINATION lib/npl/native)
+    install(FILES ${_npl_crypto_archive} DESTINATION lib/npl/native)
+    if(WIN32)
+      npl_native_meta(npl_crypto external crypt32 bcrypt)
+    else()
+      npl_native_meta(npl_crypto external)
+    endif()
+  else()
+    add_library(npl_crypto_static STATIC $<TARGET_OBJECTS:npl_crypto_objects>)
+    target_link_libraries(npl_crypto_static PUBLIC ${_npl_tls_mbed_targets})
+    set_target_properties(npl_crypto_static PROPERTIES
+      PREFIX "lib"
+      OUTPUT_NAME npl_crypto
+      ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+    install(TARGETS npl_crypto npl_crypto_static
+      RUNTIME DESTINATION bin
+      ARCHIVE DESTINATION lib/npl/native
+      LIBRARY DESTINATION lib/npl/native)
+    npl_native_meta(npl_crypto external mbedx509 mbedcrypto)
+  endif()
+else()
+  add_library(npl_crypto_objects OBJECT
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/crypto/native/crypto_stub.c
+  )
+  target_include_directories(npl_crypto_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+  set_target_properties(npl_crypto_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  add_library(npl_crypto_static STATIC $<TARGET_OBJECTS:npl_crypto_objects>)
+  set_target_properties(npl_crypto_static PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_crypto
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+  add_library(npl_crypto SHARED $<TARGET_OBJECTS:npl_crypto_objects>)
+  if(WIN32)
+    target_link_libraries(npl_crypto PRIVATE npl_runtime_shared)
+    target_link_options(npl_crypto PRIVATE -Wl,--export-all-symbols)
+  endif()
+  set_target_properties(npl_crypto PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_crypto
+    LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+  install(TARGETS npl_crypto npl_crypto_static
+    RUNTIME DESTINATION bin
+    ARCHIVE DESTINATION lib/npl/native
+    LIBRARY DESTINATION lib/npl/native)
+  npl_native_meta(npl_crypto external)
+endif()
+
 file(APPEND ${NPL_NATIVE_DIR}/native.meta ")\n")
 
 # nplc reads these beside libnpl_runtime.a.
