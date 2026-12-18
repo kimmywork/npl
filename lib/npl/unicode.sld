@@ -4,7 +4,8 @@
   (export unicode-version
           string-normalize string-normalized? string-canonical=?
           char-general-category char-combining-class
-          char-bidi-class string-bidi-class string-bidi-safe?)
+          char-bidi-class string-bidi-class string-bidi-safe?
+          string-uts46-map)
   (import (scheme base)
           (npl ffi)
           (npl native))
@@ -18,6 +19,7 @@
        (define-c-primitive (%uni-bidi (cp any)) any "npl_unicode_bidi_index")
        (define-c-primitive (%uni-ccc (cp any)) any "npl_unicode_ccc")
        (define-c-primitive (%uni-ver (u any)) any "npl_unicode_version")
+       (define-c-primitive (%uni-uts46 (s any)) any "npl_unicode_uts46_map")
        (define (ensure-uni!) #t)))
     (else
      (begin
@@ -27,6 +29,7 @@
        (define %uni-bidi #f)
        (define %uni-ccc #f)
        (define %uni-ver #f)
+       (define %uni-uts46 #f)
        (define (ensure-uni!)
          (unless %uni-loaded?
            (let ((path (native-library-path "npl_unicode")))
@@ -38,6 +41,7 @@
              (set! %uni-bidi (ffi-procedure "npl_unicode_bidi_index" 1))
              (set! %uni-ccc (ffi-procedure "npl_unicode_ccc" 1))
              (set! %uni-ver (ffi-procedure "npl_unicode_version" 1))
+             (set! %uni-uts46 (ffi-procedure "npl_unicode_uts46_map" 1))
              (set! %uni-loaded? #t)))
          #t))))
   (begin
@@ -50,6 +54,11 @@
     (define (unicode-version)
       (ensure-uni!)
       (%uni-ver 0))
+
+    (define (string-uts46-map str)
+      (unless (string? str) (error "string-uts46-map: expected string" str))
+      (ensure-uni!)
+      (%uni-uts46 str))
 
     (define (form->id form who)
       (cond

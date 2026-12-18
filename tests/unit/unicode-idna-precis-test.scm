@@ -71,5 +71,20 @@
       (precis-enforce 'username ""))
     (test-equal 'empty reason)))
 
+
+(test-group "unicode-15.1-and-uts46-nontransitional"
+  (test-equal "15.1.0" (unicode-version))
+  ;; UTS #46 non-transitional: deviation 'ß' (U+00DF) is preserved, NOT mapped to "ss"
+  (test-equal "xn--fa-hia.de" (domain->ascii "faß.de"))
+  (test-equal "faß.de" (domain->unicode "xn--fa-hia.de"))
+  ;; UTS #46 fullwidth compatibility mapping: 'Ｂ' (U+FF22) -> 'b'
+  (test-equal "xn--bcher-kva.example" (domain->ascii "Ｂücher.example"))
+  (test-equal "bücher.example" (domain->unicode "xn--bcher-kva.example"))
+  ;; UTS #46 non-transitional: deviation Greek final sigma 'ς' (U+03C2) preserved
+  (test-equal "xn--mxa8a.gr" (domain->ascii "ας.gr"))
+  ;; Disallowed characters rejected
+  (test-assert (not (idna-valid? "bad!domain.example")))
+  (test-error (domain->ascii "bad!domain.example")))
+
 (test-end "npl-unicode-idna-precis")
 (finish-tests "npl-unicode-idna-precis")

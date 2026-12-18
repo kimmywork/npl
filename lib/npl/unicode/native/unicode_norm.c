@@ -285,3 +285,66 @@ NplVal npl_unicode_version(NplVal ignored) {
     return npl_string_from_utf8((const uint8_t *)NPL_UNICODE_VERSION,
                                 strlen(NPL_UNICODE_VERSION), BOX_STRING);
 }
+
+/* UTS #46 non-transitional mapping (Unicode 15.1.0 IdnaMappingTable.txt).
+ * Returns mapped string, or #f if any disallowed code point is present. */
+NplVal npl_unicode_uts46_map(NplVal str_val) {
+    npl_ffi_check_string(str_val, "uts46-map");
+    char *utf8 = npl_ffi_copy_string(str_val);
+    size_t slen = strlen(utf8);
+    if (slen == 0) {
+        npl_ffi_free(utf8);
+        return npl_string_from_utf8((const uint8_t *)"", 0, BOX_STRING);
+    }
+
+    CpBuf buf = {0};
+    size_t i = 0;
+    int disallowed = 0;
+    while (i < slen) {
+        uint32_t cp = 0;
+        i = utf8_decode_next((const uint8_t *)utf8, slen, i, &cp);
+        uint8_t st = lookup_range(NPL_UTS46_STATUS_RANGES,
+                                  ARR_LEN(NPL_UTS46_STATUS_RANGES), cp);
+        if (st == NPL_UTS46_VALID) {
+            if (cpbuf_push(&buf, cp) != 0) {
+                free(buf.data); npl_ffi_free(utf8);
+                npl_primitive_error("uts46-map", "out of memory", npl_false());
+            }
+        } else if (st == NPL_UTS46_IGNORED) {
+            /* drop */
+        } else if (st == NPL_UTS46_MAPPED) {
+            const NplDecompEntry *e = lookup_decomp_tbl(
+                NPL_UTS46_MAP_TABLE, ARR_LEN(NPL_UTS46_MAP_TABLE), cp);
+            if (e) {
+                for (uint8_t k = 0; k < e->len; k++) {
+                    if (cpbuf_push(&buf, NPL_UTS46_MAP_POOL[e->off + k]) != 0) {
+                        free(buf.data); npl_ffi_free(utf8);
+                        npl_primitive_error("uts46-map", "out of memory", npl_false());
+                    }
+                }
+            }
+        } else {
+            disallowed = 1;
+            break;
+        }
+    }
+    npl_ffi_free(utf8);
+    if (disallowed) {
+        free(buf.data);
+        return npl_false();
+    }
+
+    uint8_t *out = (uint8_t *)malloc(buf.len * 4 + 1);
+    if (!out) {
+        free(buf.data);
+        npl_primitive_error("uts46-map", "out of memory", npl_false());
+    }
+    size_t olen = 0;
+    for (size_t k = 0; k < buf.len; k++) {
+        olen += utf8_encode_cp(buf.data[k], out + olen);
+    }
+    free(buf.data);
+    NplVal res = npl_string_from_utf8(out, olen, BOX_STRING);
+    free(out);
+    return res;
+}

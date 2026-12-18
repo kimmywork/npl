@@ -192,13 +192,19 @@
         (do ((i 0 (+ i 1))) ((= i n))
           (let* ((ch (string-ref label i))
                  (gc (char-general-category ch)))
-            (when (memq gc '(Cc Cf Cs Co Cn Zs Zl Zp))
+            (when (and (memq gc '(Cc Cf Cs Co Cn Zs Zl Zp)) (not (= (char->integer ch) #x200C)) (not (= (char->integer ch) #x200D)))
               (error "idna: disallowed character in label" ch))))
         (unless (string-bidi-safe? label)
           (error "idna: label violates RFC 5893 Bidi rule" label))))
 
+    (define (uts46-prepare str who)
+      (let ((mapped (string-uts46-map str)))
+        (unless mapped
+          (error (string-append who ": contains UTS #46 disallowed character") str))
+        (string-normalize mapped 'nfc)))
+
     (define (label->ascii raw-label)
-      (let ((mapped (string-normalize (string-foldcase raw-label) 'nfc)))
+      (let ((mapped (uts46-prepare raw-label "domain->ascii")))
         (when (= (string-length mapped) 0)
           (error "domain->ascii: empty label"))
         (cond
@@ -248,7 +254,8 @@
       (unless (string? domain) (error "domain->ascii: expected string" domain))
       (when (= (string-length domain) 0)
         (error "domain->ascii: empty domain"))
-      (let* ((labels (split-labels domain))
+      (let* ((prepared (uts46-prepare domain "domain->ascii"))
+             (labels (split-labels prepared))
              (ascii-labels (map label->ascii labels))
              (res (join-with-dots ascii-labels)))
         (when (> (string-length res) 253)
@@ -259,7 +266,8 @@
       (unless (string? domain) (error "domain->unicode: expected string" domain))
       (when (= (string-length domain) 0)
         (error "domain->unicode: empty domain"))
-      (let* ((labels (split-labels domain))
+      (let* ((prepared (uts46-prepare domain "domain->unicode"))
+             (labels (split-labels prepared))
              (u-labels (map label->unicode labels)))
         ;; Also verify ASCII length <= 253
         (domain->ascii domain)
