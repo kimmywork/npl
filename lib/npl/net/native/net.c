@@ -40,6 +40,7 @@ typedef int os_sock_t;
 #endif
 
 #include "io-poller.h"
+#include "net_internal.h"
 #include "npl.h"
 #include "thread-sched.h"
 #include "virtual-thread-sched.h"
@@ -50,7 +51,7 @@ typedef int os_sock_t;
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
+struct NplNetSlot {
     os_sock_t fd;
     uint64_t gen;
     /* Its own table index, so a lease can be released from the slot pointer
@@ -61,7 +62,7 @@ typedef struct {
     int closing;
     int family;
     int is_udp;
-} NplNetSlot;
+};
 
 static pthread_mutex_t g_net_lock = PTHREAD_MUTEX_INITIALIZER;
 static NplNetSlot **g_slots;
@@ -726,6 +727,7 @@ NplVal npl_net_close(NplVal id_val)
             (void)shutdown(fd_to_cancel, OS_SHUT_RDWR);
         npl_io_poller_cancel_fd((npl_io_fd_t)fd_to_cancel);
         npl_vthread_cancel_armed_io((npl_io_fd_t)fd_to_cancel);
+        npl_net_pollset_notify_close(handle);
     }
     if (slot_held)
         slot_release(slot_held);
@@ -886,4 +888,30 @@ NplVal npl_net_udp_recv_from(NplVal id_val, NplVal bv_val,
     NplVal vec = npl_make_vector(3, elems);
     npl_gc_unroot(&hstr);
     return vec;
+}
+
+/* Internal bridge for poll_set.c */
+int npl_net_slot_try_acquire(int64_t handle, NplNetSlot **out)
+{
+    return slot_try_acquire(handle, out);
+}
+
+void npl_net_slot_release(NplNetSlot *s)
+{
+    slot_release(s);
+}
+
+int npl_net_slot_is_closing(NplNetSlot *s)
+{
+    return slot_closing(s);
+}
+
+os_sock_t npl_net_slot_fd(NplNetSlot *s)
+{
+    return s->fd;
+}
+
+int64_t npl_net_require_handle(NplVal v, const char *who)
+{
+    return require_handle(v, who);
 }

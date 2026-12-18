@@ -15,11 +15,30 @@
           tls-timeout tls-timeout-set!
           tls-close
           tls-peer-verified? tls-protocol-version tls-cipher-suite
-          tls-open-session-count)
+          tls-open-session-count
+          ;; Structured TLS error condition
+          tls-error? tls-error-code tls-error-message tls-error-fatal?
+          ;; Client config async helpers
+          tls-config-set-alpn! tls-config-set-min-version!
+          tls-config-set-client-cert!
+          ;; Server configuration
+          make-tls-server-config tls-server-config?
+          tls-server-config-reload! tls-server-config-free!
+          ;; Async memory-BIO TLS session engine (client & server)
+          make-tls-session tls-session?
+          tls-session-feed! tls-session-handshake!
+          tls-session-read! tls-session-write!
+          tls-session-drain! tls-session-output-pending
+          tls-session-close! tls-session-free!
+          tls-session-state tls-session-peer-verified?
+          tls-session-protocol-version tls-session-cipher-suite
+          tls-session-sni tls-session-alpn
+          tls-session-peer-certificate tls-session-channel-binding)
   (import (scheme base)
           (scheme case-lambda)
           (npl ffi)
           (npl fs)
+          (npl keyword)
           (npl native)
           (npl net)
           (npl thread virtual))
@@ -80,6 +99,56 @@
          "npl_tls_error_string")
        (define-c-primitive (%tls-open-count (ignored any)) fixnum
          "npl_tls_open_count")
+       (define-c-primitive (%tls-snap-new (cert bytevector) (key bytevector) (pwd any)) fixnum
+         "npl_tls_snap_new")
+       (define-c-primitive (%tls-snap-abort (h fixnum)) fixnum
+         "npl_tls_snap_abort")
+       (define-c-primitive (%tls-snap-add-sni (h fixnum) (host bytevector) (cert bytevector) (key bytevector)) fixnum
+         "npl_tls_snap_add_sni")
+       (define-c-primitive (%tls-snap-add-ca (h fixnum) (pem bytevector)) fixnum
+         "npl_tls_snap_add_ca")
+       (define-c-primitive (%tls-snap-set-opts (h fixnum) (verify fixnum) (minv fixnum)) fixnum
+         "npl_tls_snap_set_opts")
+       (define-c-primitive (%tls-snap-add-alpn (h fixnum) (proto bytevector)) fixnum
+         "npl_tls_snap_add_alpn")
+       (define-c-primitive (%tls-srv-config-commit (h fixnum)) fixnum
+         "npl_tls_srv_config_commit")
+       (define-c-primitive (%tls-srv-config-swap (cfg fixnum) (snap fixnum)) fixnum
+         "npl_tls_srv_config_swap")
+       (define-c-primitive (%tls-srv-config-free (cfg fixnum)) fixnum
+         "npl_tls_srv_config_free")
+       (define-c-primitive (%tls-async-new-server (cfg fixnum)) fixnum
+         "npl_tls_async_new_server")
+       (define-c-primitive (%tls-async-new-client (cfg fixnum) (host any) (minv fixnum) (alpn any) (cert any) (key any)) fixnum
+         "npl_tls_async_new_client")
+       (define-c-primitive (%tls-async-feed (s fixnum) (bv bytevector) (start fixnum) (len fixnum)) fixnum
+         "npl_tls_async_feed")
+       (define-c-primitive (%tls-async-out-pending (s fixnum)) fixnum
+         "npl_tls_async_out_pending")
+       (define-c-primitive (%tls-async-drain (s fixnum) (bv bytevector) (start fixnum) (len fixnum)) fixnum
+         "npl_tls_async_drain")
+       (define-c-primitive (%tls-async-handshake (s fixnum)) fixnum
+         "npl_tls_async_handshake")
+       (define-c-primitive (%tls-async-read (s fixnum) (bv bytevector) (start fixnum) (len fixnum)) fixnum
+         "npl_tls_async_read")
+       (define-c-primitive (%tls-async-write (s fixnum) (bv bytevector) (start fixnum) (len fixnum)) fixnum
+         "npl_tls_async_write")
+       (define-c-primitive (%tls-async-close (s fixnum)) fixnum
+         "npl_tls_async_close")
+       (define-c-primitive (%tls-async-free (s fixnum)) fixnum
+         "npl_tls_async_free")
+       (define-c-primitive (%tls-async-state (s fixnum)) fixnum
+         "npl_tls_async_state")
+       (define-c-primitive (%tls-async-peer-verified (s fixnum)) fixnum
+         "npl_tls_async_peer_verified")
+       (define-c-primitive (%tls-async-info (s fixnum) (kind fixnum) (buf bytevector)) fixnum
+         "npl_tls_async_info")
+       (define-c-primitive (%tls-async-peer-cert-pem (s fixnum) (buf bytevector)) fixnum
+         "npl_tls_async_peer_cert_pem")
+       (define-c-primitive (%tls-async-cb-server-ep (s fixnum) (out bytevector)) fixnum
+         "npl_tls_async_cb_server_ep")
+       (define-c-primitive (%tls-async-cb-exporter (s fixnum) (label bytevector) (ctx any) (out bytevector)) fixnum
+         "npl_tls_async_cb_exporter")
 
        (define (ensure-loaded!)
          (if (%tls-available 0) #t #f))))
@@ -108,6 +177,31 @@
        (define %tls-info #f)
        (define %tls-error-string #f)
        (define %tls-open-count #f)
+       (define %tls-snap-new #f)
+       (define %tls-snap-abort #f)
+       (define %tls-snap-add-sni #f)
+       (define %tls-snap-add-ca #f)
+       (define %tls-snap-set-opts #f)
+       (define %tls-snap-add-alpn #f)
+       (define %tls-srv-config-commit #f)
+       (define %tls-srv-config-swap #f)
+       (define %tls-srv-config-free #f)
+       (define %tls-async-new-server #f)
+       (define %tls-async-new-client #f)
+       (define %tls-async-feed #f)
+       (define %tls-async-out-pending #f)
+       (define %tls-async-drain #f)
+       (define %tls-async-handshake #f)
+       (define %tls-async-read #f)
+       (define %tls-async-write #f)
+       (define %tls-async-close #f)
+       (define %tls-async-free #f)
+       (define %tls-async-state #f)
+       (define %tls-async-peer-verified #f)
+       (define %tls-async-info #f)
+       (define %tls-async-peer-cert-pem #f)
+       (define %tls-async-cb-server-ep #f)
+       (define %tls-async-cb-exporter #f)
 
        (define (ensure-loaded!)
          (if tls-lib-loaded?
@@ -163,6 +257,31 @@
                                  (ffi-procedure "npl_tls_error_string" 2))
                            (set! %tls-open-count
                                  (ffi-procedure "npl_tls_open_count" 1))
+                           (set! %tls-snap-new (ffi-procedure "npl_tls_snap_new" 3))
+                           (set! %tls-snap-abort (ffi-procedure "npl_tls_snap_abort" 1))
+                           (set! %tls-snap-add-sni (ffi-procedure "npl_tls_snap_add_sni" 4))
+                           (set! %tls-snap-add-ca (ffi-procedure "npl_tls_snap_add_ca" 2))
+                           (set! %tls-snap-set-opts (ffi-procedure "npl_tls_snap_set_opts" 3))
+                           (set! %tls-snap-add-alpn (ffi-procedure "npl_tls_snap_add_alpn" 2))
+                           (set! %tls-srv-config-commit (ffi-procedure "npl_tls_srv_config_commit" 1))
+                           (set! %tls-srv-config-swap (ffi-procedure "npl_tls_srv_config_swap" 2))
+                           (set! %tls-srv-config-free (ffi-procedure "npl_tls_srv_config_free" 1))
+                           (set! %tls-async-new-server (ffi-procedure "npl_tls_async_new_server" 1))
+                           (set! %tls-async-new-client (ffi-procedure "npl_tls_async_new_client" 6))
+                           (set! %tls-async-feed (ffi-procedure "npl_tls_async_feed" 4))
+                           (set! %tls-async-out-pending (ffi-procedure "npl_tls_async_out_pending" 1))
+                           (set! %tls-async-drain (ffi-procedure "npl_tls_async_drain" 4))
+                           (set! %tls-async-handshake (ffi-procedure "npl_tls_async_handshake" 1))
+                           (set! %tls-async-read (ffi-procedure "npl_tls_async_read" 4))
+                           (set! %tls-async-write (ffi-procedure "npl_tls_async_write" 4))
+                           (set! %tls-async-close (ffi-procedure "npl_tls_async_close" 1))
+                           (set! %tls-async-free (ffi-procedure "npl_tls_async_free" 1))
+                           (set! %tls-async-state (ffi-procedure "npl_tls_async_state" 1))
+                           (set! %tls-async-peer-verified (ffi-procedure "npl_tls_async_peer_verified" 1))
+                           (set! %tls-async-info (ffi-procedure "npl_tls_async_info" 3))
+                           (set! %tls-async-peer-cert-pem (ffi-procedure "npl_tls_async_peer_cert_pem" 2))
+                           (set! %tls-async-cb-server-ep (ffi-procedure "npl_tls_async_cb_server_ep" 2))
+                           (set! %tls-async-cb-exporter (ffi-procedure "npl_tls_async_cb_exporter" 4))
                            (set! tls-lib-loaded?
                                  (and %tls-available %tls-version
                                       %tls-config-new %tls-session-new
@@ -184,7 +303,7 @@
       (unless (tls-available?)
         (error (string-append who ": TLS support not enabled (rebuild with -DNPL_ENABLE_TLS=ON)"))))
 
-    (define (tls-error-message code)
+    (define (%tls-code->message code)
       (let* ((buf (make-bytevector 256))
              (n (%tls-error-string code buf)))
         (if (> n 0)
@@ -192,7 +311,7 @@
             (string-append "TLS error " (number->string code)))))
 
     (define (raise-tls-error who code)
-      (error (string-append who ": " (tls-error-message code)) code))
+      (error (string-append who ": " (%tls-code->message code)) code))
 
     (define (tls-version)
       (if (not (tls-available?))
@@ -210,10 +329,14 @@
     ;; ---- Configuration ----
 
     (define-record-type <tls-config>
-      (%make-tls-config id closed?)
+      (%make-tls-config id closed? min-ver alpn client-cert client-key)
       tls-config?
       (id tls-config-id)
-      (closed? tls-config-closed? tls-config-closed-set!))
+      (closed? tls-config-closed? tls-config-closed-set!)
+      (min-ver tls-config-min-ver tls-config-min-ver-set!)
+      (alpn tls-config-alpn tls-config-alpn-set!)
+      (client-cert tls-config-client-cert tls-config-client-cert-set!)
+      (client-key tls-config-client-key tls-config-client-key-set!))
 
     (define (require-open-config cfg who)
       (unless (tls-config? cfg)
@@ -225,19 +348,28 @@
       (require-tls "make-tls-config")
       (let ((id (%tls-config-new 0)))
         (when (<= id 0) (raise-tls-error "make-tls-config" id))
-        (%make-tls-config id #f)))
+        (%make-tls-config id #f 2 #f #f #f)))
 
     (define cached-default-config #f)
 
+    (define-record-type <tls-server-config>
+      (%make-tls-server-config id closed? opts)
+      tls-server-config?
+      (id tls-srv-id)
+      (closed? tls-srv-closed? tls-srv-closed-set!)
+      (opts tls-srv-opts))
+
     (define (tls-config-free! cfg)
-      (unless (tls-config? cfg)
-        (error "tls-config-free!: expected a tls-config" cfg))
-      (when (eq? cfg cached-default-config)
-        (set! cached-default-config #f))
-      (unless (tls-config-closed? cfg)
-        (tls-config-closed-set! cfg #t)
-        (%tls-config-free (tls-config-id cfg)))
-      (values))
+      (cond
+        ((tls-server-config? cfg) (tls-server-config-free! cfg))
+        ((tls-config? cfg)
+         (when (eq? cfg cached-default-config)
+           (set! cached-default-config #f))
+         (unless (tls-config-closed? cfg)
+           (tls-config-closed-set! cfg #t)
+           (%tls-config-free (tls-config-id cfg)))
+         (values))
+        (else (error "tls-config-free!: expected a tls-config or tls-server-config" cfg))))
 
     (define (tls-config-verify-set! cfg verify?)
       (require-open-config cfg "tls-config-verify-set!")
@@ -583,4 +715,403 @@
       (tls-info-string sock 0 "tls-protocol-version"))
 
     (define (tls-cipher-suite sock)
-      (tls-info-string sock 1 "tls-cipher-suite"))))
+      (tls-info-string sock 1 "tls-cipher-suite"))
+
+    ;; ---- Structured TLS Error Condition ----
+
+    (define-record-type <tls-error>
+      (make-tls-error code message fatal?)
+      tls-error?
+      (code tls-error-code)
+      (message tls-error-message-field)
+      (fatal? tls-error-fatal?))
+
+    ;; Note: tls-error-message above is internal helper for code->string;
+    ;; export accessor under the same name that accepts either <tls-error> or fixnum.
+    (define (tls-error-message x)
+      (if (tls-error? x)
+          (tls-error-message-field x)
+          (%tls-code->message x)))
+
+    (define (raise-structured-tls-error who code)
+      (let ((msg (if (= code -7)
+                     "TLS 1.3 tls-exporter is unsupported by Mbed TLS 3.6 (exporter_master_secret not exposed)"
+                     (%tls-code->message code))))
+        (raise (make-tls-error code
+                               (string-append who ": " msg)
+                               #t))))
+
+    ;; ---- Client Config Async Extensions ----
+
+    (define (version-sym->int v who)
+      (cond
+        ((eq? v 'tls1.2) 2)
+        ((eq? v 'tls1.3) 3)
+        (else (error (string-append who ": expected 'tls1.2 or 'tls1.3") v))))
+
+    (define (tls-config-set-min-version! cfg ver)
+      (require-open-config cfg "tls-config-set-min-version!")
+      (tls-config-min-ver-set! cfg (version-sym->int ver "tls-config-set-min-version!"))
+      (values))
+
+    (define (tls-config-set-alpn! cfg protos)
+      (require-open-config cfg "tls-config-set-alpn!")
+      (unless (list? protos)
+        (error "tls-config-set-alpn!: expected list of strings" protos))
+      (tls-config-alpn-set! cfg protos)
+      (values))
+
+    (define (load-pem-bytes src who)
+      (cond
+        ((bytevector? src) src)
+        ((string? src)
+         (if (let ((n (string-length src)))
+               (and (>= n 10)
+                    (string=? (substring src 0 5) "-----")))
+             (string->utf8 src)
+             (read-file-bytevector src)))
+        (else (error (string-append who ": expected PEM string, bytevector, or file path") src))))
+
+    (define (tls-config-set-client-cert! cfg cert-src key-src)
+      (require-open-config cfg "tls-config-set-client-cert!")
+      (tls-config-client-cert-set! cfg (load-pem-bytes cert-src "tls-config-set-client-cert!"))
+      (tls-config-client-key-set! cfg (load-pem-bytes key-src "tls-config-set-client-cert!"))
+      (values))
+
+    ;; ---- Server Configuration ----
+
+
+    (define (kw-name k)
+      (cond
+        ((keyword? k) (keyword->string k))
+        ((symbol? k) (symbol->string k))
+        (else #f)))
+
+    (define *server-opt-names*
+      '("certificate-chain" "private-key" "private-key-password"
+        "sni-certificates" "ca-certificates" "verify-client"
+        "min-version" "alpn"))
+
+    (define (parse-server-opts args)
+      (let loop ((rest args) (acc '()))
+        (cond
+          ((null? rest) acc)
+          ((null? (cdr rest))
+           (error "make-tls-server-config: missing value for keyword" (car rest)))
+          (else
+           (let ((name (kw-name (car rest))))
+             (unless name
+               (error "make-tls-server-config: expected keyword argument" (car rest)))
+             (unless (member name *server-opt-names*)
+               (error "make-tls-server-config: unknown keyword argument" (car rest)))
+             (loop (cddr rest) (cons (cons name (cadr rest)) acc)))))))
+
+    (define (opt-get opts name default)
+      (let ((p (assoc name opts)))
+        (if p (cdr p) default)))
+
+    (define (verify-client->int v)
+      (cond
+        ((eq? v 'none) 0)
+        ((eq? v 'optional) 1)
+        ((eq? v 'required) 2)
+        (else (error "make-tls-server-config: invalid #:verify-client" v))))
+
+    (define (build-server-snapshot opts who)
+      (let ((cert-src (opt-get opts "certificate-chain" #f))
+            (key-src (opt-get opts "private-key" #f))
+            (pwd (opt-get opts "private-key-password" #f))
+            (sni-list (opt-get opts "sni-certificates" '()))
+            (ca-src (opt-get opts "ca-certificates" #f))
+            (verify (opt-get opts "verify-client" 'none))
+            (min-ver (opt-get opts "min-version" 'tls1.2))
+            (alpn (opt-get opts "alpn" '())))
+        (unless cert-src (error (string-append who ": #:certificate-chain is required")))
+        (unless key-src (error (string-append who ": #:private-key is required")))
+        (let* ((cert-bv (load-pem-bytes cert-src who))
+               (key-bv (load-pem-bytes key-src who))
+               (pwd-bv (if (string? pwd) (string->utf8 pwd) #f))
+               (snap (%tls-snap-new cert-bv key-bv pwd-bv)))
+          (when (<= snap 0)
+            (raise-structured-tls-error who snap))
+          (guard (exn (else (%tls-snap-abort snap) (raise exn)))
+            (let ((rc (%tls-snap-set-opts snap
+                                          (verify-client->int verify)
+                                          (version-sym->int min-ver who))))
+              (when (< rc 0) (raise-structured-tls-error who rc)))
+            (when ca-src
+              (let ((items (if (list? ca-src) ca-src (list ca-src))))
+                (for-each
+                  (lambda (c)
+                    (let ((rc (%tls-snap-add-ca snap (load-pem-bytes c who))))
+                      (when (< rc 0) (raise-structured-tls-error who rc))))
+                  items)))
+            (for-each
+              (lambda (entry)
+                (let* ((host (car entry))
+                       (src (cdr entry))
+                       (c-src (if (pair? src) (car src) src))
+                       (k-src (if (pair? src) (if (pair? (cdr src)) (cadr src) (cdr src)) src))
+                       (rc (%tls-snap-add-sni snap
+                                              (string->utf8 host)
+                                              (load-pem-bytes c-src who)
+                                              (load-pem-bytes k-src who))))
+                  (when (< rc 0) (raise-structured-tls-error who rc))))
+              sni-list)
+            (for-each
+              (lambda (proto)
+                (let ((rc (%tls-snap-add-alpn snap (string->utf8 proto))))
+                  (when (< rc 0) (raise-structured-tls-error who rc))))
+              alpn)
+            snap))))
+
+    (define (make-tls-server-config . args)
+      (require-tls "make-tls-server-config")
+      (let* ((opts (parse-server-opts args))
+             (snap (build-server-snapshot opts "make-tls-server-config"))
+             (cfg-id (%tls-srv-config-commit snap)))
+        (when (<= cfg-id 0)
+          (%tls-snap-abort snap)
+          (raise-structured-tls-error "make-tls-server-config" cfg-id))
+        (%make-tls-server-config cfg-id #f opts)))
+
+    (define (tls-server-config-reload! cfg)
+      (unless (tls-server-config? cfg)
+        (error "tls-server-config-reload!: expected a tls-server-config" cfg))
+      (when (tls-srv-closed? cfg)
+        (error "tls-server-config-reload!: config has been freed"))
+      (let* ((snap (build-server-snapshot (tls-srv-opts cfg) "tls-server-config-reload!"))
+             (rc (%tls-srv-config-swap (tls-srv-id cfg) snap)))
+        (when (< rc 0)
+          (%tls-snap-abort snap)
+          (raise-structured-tls-error "tls-server-config-reload!" rc))
+        (values)))
+
+    (define (tls-server-config-free! cfg)
+      (unless (tls-server-config? cfg)
+        (error "tls-server-config-free!: expected a tls-server-config" cfg))
+      (unless (tls-srv-closed? cfg)
+        (tls-srv-closed-set! cfg #t)
+        (%tls-srv-config-free (tls-srv-id cfg)))
+      (values))
+
+    ;; ---- Async Memory-BIO TLS Session Engine ----
+
+    (define TLS-BUSY -5)
+    (define TLS-EOF -6)
+
+    (define-record-type <tls-session>
+      (%make-tls-session id freed?)
+      tls-session?
+      (id tls-sess-id)
+      (freed? tls-sess-freed? tls-sess-freed-set!))
+
+    (define (encode-alpn-nul protos)
+      (if (or (not protos) (null? protos))
+          #f
+          (let ((out (open-output-bytevector)))
+            (for-each
+              (lambda (p)
+                (write-bytevector (string->utf8 p) out)
+                (write-u8 0 out))
+              protos)
+            (get-output-bytevector out))))
+
+    (define make-tls-session
+      (case-lambda
+        ((cfg) (make-tls-session cfg #f))
+        ((cfg k host)
+         (if (and (keyword? k) (string=? (keyword->string k) "hostname"))
+             (make-tls-session cfg host)
+             (error "make-tls-session: unknown keyword argument" k)))
+        ((cfg host)
+         (require-tls "make-tls-session")
+         (cond
+           ((tls-server-config? cfg)
+            (when (tls-srv-closed? cfg)
+              (error "make-tls-session: tls-server-config has been freed"))
+            (let ((sid (%tls-async-new-server (tls-srv-id cfg))))
+              (when (<= sid 0) (raise-structured-tls-error "make-tls-session" sid))
+              (%make-tls-session sid #f)))
+           ((tls-config? cfg)
+            (require-open-config cfg "make-tls-session")
+            (let* ((host-bv (if (string? host) (string->utf8 host) #f))
+                   (alpn-bv (encode-alpn-nul (tls-config-alpn cfg)))
+                   (sid (%tls-async-new-client (tls-config-id cfg)
+                                               host-bv
+                                               (tls-config-min-ver cfg)
+                                               alpn-bv
+                                               (tls-config-client-cert cfg)
+                                               (tls-config-client-key cfg))))
+              (when (<= sid 0) (raise-structured-tls-error "make-tls-session" sid))
+              (%make-tls-session sid #f)))
+           (else (error "make-tls-session: expected tls-config or tls-server-config" cfg))))))
+
+    (define (require-live-session sess who)
+      (unless (tls-session? sess)
+        (error (string-append who ": expected a tls-session") sess))
+      (when (tls-sess-freed? sess)
+        (error (string-append who ": tls-session has been freed"))))
+
+    (define (tls-check-slice bv start end who)
+      (unless (bytevector? bv)
+        (error (string-append who ": expected a bytevector") bv))
+      (let ((n (bytevector-length bv)))
+        (when (or (< start 0) (< end start) (> end n))
+          (error (string-append who ": slice out of bounds") start end n))))
+
+    (define tls-session-feed!
+      (case-lambda
+        ((sess bv) (tls-session-feed! sess bv 0 (bytevector-length bv)))
+        ((sess bv start) (tls-session-feed! sess bv start (bytevector-length bv)))
+        ((sess bv start end)
+         (require-live-session sess "tls-session-feed!")
+         (tls-check-slice bv start end "tls-session-feed!")
+         (let ((rc (%tls-async-feed (tls-sess-id sess) bv start (- end start))))
+           (when (< rc 0) (raise-structured-tls-error "tls-session-feed!" rc))
+           rc))))
+
+    (define (tls-session-handshake! sess)
+      (require-live-session sess "tls-session-handshake!")
+      (let ((rc (%tls-async-handshake (tls-sess-id sess))))
+        (cond
+          ((= rc 0) 'ok)
+          ((= rc TLS-WANT-READ) 'want-read)
+          ((= rc TLS-WANT-WRITE) 'want-write)
+          (else (raise-structured-tls-error "tls-session-handshake!" rc)))))
+
+    (define tls-session-read!
+      (case-lambda
+        ((sess bv) (tls-session-read! sess bv 0 (bytevector-length bv)))
+        ((sess bv start) (tls-session-read! sess bv start (bytevector-length bv)))
+        ((sess bv start end)
+         (require-live-session sess "tls-session-read!")
+         (tls-check-slice bv start end "tls-session-read!")
+         (let ((rc (%tls-async-read (tls-sess-id sess) bv start (- end start))))
+           (cond
+             ((>= rc 0) rc)
+             ((= rc TLS-WANT-READ) 'want-read)
+             ((= rc TLS-WANT-WRITE) 'want-write)
+             ((= rc TLS-EOF) 'eof)
+             (else (raise-structured-tls-error "tls-session-read!" rc)))))))
+
+    (define tls-session-write!
+      (case-lambda
+        ((sess bv) (tls-session-write! sess bv 0 (bytevector-length bv)))
+        ((sess bv start) (tls-session-write! sess bv start (bytevector-length bv)))
+        ((sess bv start end)
+         (require-live-session sess "tls-session-write!")
+         (tls-check-slice bv start end "tls-session-write!")
+         (let ((rc (%tls-async-write (tls-sess-id sess) bv start (- end start))))
+           (cond
+             ((>= rc 0) rc)
+             ((= rc TLS-BUSY) 'busy)
+             ((= rc TLS-WANT-WRITE) 'busy)
+             ((= rc TLS-WANT-READ) 'want-read)
+             (else (raise-structured-tls-error "tls-session-write!" rc)))))))
+
+    (define tls-session-drain!
+      (case-lambda
+        ((sess bv) (tls-session-drain! sess bv 0 (bytevector-length bv)))
+        ((sess bv start) (tls-session-drain! sess bv start (bytevector-length bv)))
+        ((sess bv start end)
+         (require-live-session sess "tls-session-drain!")
+         (tls-check-slice bv start end "tls-session-drain!")
+         (let ((rc (%tls-async-drain (tls-sess-id sess) bv start (- end start))))
+           (when (< rc 0) (raise-structured-tls-error "tls-session-drain!" rc))
+           rc))))
+
+    (define (tls-session-output-pending sess)
+      (unless (tls-session? sess)
+        (error "tls-session-output-pending: expected a tls-session" sess))
+      (if (tls-sess-freed? sess)
+          0
+          (%tls-async-out-pending (tls-sess-id sess))))
+
+    (define (tls-session-close! sess)
+      (unless (tls-session? sess)
+        (error "tls-session-close!: expected a tls-session" sess))
+      (unless (tls-sess-freed? sess)
+        (%tls-async-close (tls-sess-id sess)))
+      (values))
+
+    (define (tls-session-free! sess)
+      (unless (tls-session? sess)
+        (error "tls-session-free!: expected a tls-session" sess))
+      (unless (tls-sess-freed? sess)
+        (tls-sess-freed-set! sess #t)
+        (%tls-async-free (tls-sess-id sess)))
+      (values))
+
+    (define (tls-session-state sess)
+      (unless (tls-session? sess)
+        (error "tls-session-state: expected a tls-session" sess))
+      (if (tls-sess-freed? sess)
+          'closed
+          (let ((st (%tls-async-state (tls-sess-id sess))))
+            (cond
+              ((= st 0) 'handshake)
+              ((= st 1) 'open)
+              ((= st 2) 'closing)
+              (else 'closed)))))
+
+    (define (tls-session-peer-verified? sess)
+      (require-live-session sess "tls-session-peer-verified?")
+      (= (%tls-async-peer-verified (tls-sess-id sess)) 1))
+
+    (define (async-info-str sess kind who)
+      (require-live-session sess who)
+      (let* ((buf (make-bytevector 256))
+             (n (%tls-async-info (tls-sess-id sess) kind buf)))
+        (if (< n 0) #f (utf8->string (bytevector-copy buf 0 n)))))
+
+    (define (tls-session-protocol-version sess)
+      (async-info-str sess 0 "tls-session-protocol-version"))
+
+    (define (tls-session-cipher-suite sess)
+      (async-info-str sess 1 "tls-session-cipher-suite"))
+
+    (define (tls-session-sni sess)
+      (async-info-str sess 2 "tls-session-sni"))
+
+    (define (tls-session-alpn sess)
+      (async-info-str sess 3 "tls-session-alpn"))
+
+    (define (tls-session-peer-certificate sess)
+      (require-live-session sess "tls-session-peer-certificate")
+      (let* ((buf (make-bytevector 16384))
+             (n (%tls-async-peer-cert-pem (tls-sess-id sess) buf)))
+        (if (< n 0) #f (bytevector-copy buf 0 n))))
+
+    (define tls-session-channel-binding
+      (case-lambda
+        ((sess kind)
+         (require-live-session sess "tls-session-channel-binding")
+         (cond
+           ((eq? kind 'tls-server-end-point)
+            (let* ((buf (make-bytevector 64))
+                   (n (%tls-async-cb-server-ep (tls-sess-id sess) buf)))
+              (when (< n 0)
+                (raise-structured-tls-error "tls-session-channel-binding" n))
+              (bytevector-copy buf 0 n)))
+           ((eq? kind 'tls-exporter)
+            (tls-session-channel-binding sess 'tls-exporter "EXPORTER-Channel-Binding" #f 32))
+           (else
+            (error "tls-session-channel-binding: invalid kind or missing arguments" kind))))
+        ((sess kind label context length)
+         (require-live-session sess "tls-session-channel-binding")
+         (unless (eq? kind 'tls-exporter)
+           (error "tls-session-channel-binding: expected 'tls-exporter" kind))
+         (unless (and (integer? length) (> length 0))
+           (error "tls-session-channel-binding: positive length required" length))
+         (let* ((lbv (if (string? label) (string->utf8 label) label))
+                (cbv (cond
+                       ((not context) #f)
+                       ((string? context) (string->utf8 context))
+                       ((bytevector? context) context)
+                       (else (error "tls-session-channel-binding: invalid context" context))))
+                (out (make-bytevector length))
+                (n (%tls-async-cb-exporter (tls-sess-id sess) lbv cbv out)))
+           (when (< n 0)
+             (raise-structured-tls-error "tls-session-channel-binding" n))
+           out))))))

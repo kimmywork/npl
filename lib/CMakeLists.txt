@@ -64,6 +64,7 @@ npl_native_meta(npl_time core)
 
 add_library(npl_net_objects OBJECT
   ${CMAKE_CURRENT_SOURCE_DIR}/npl/net/native/net.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/npl/net/native/poll_set.c
 )
 target_include_directories(npl_net_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
 set_target_properties(npl_net_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -234,6 +235,7 @@ if(NPL_ENABLE_TLS)
 
   add_library(npl_tls_objects OBJECT
     ${CMAKE_CURRENT_SOURCE_DIR}/npl/tls/native/tls.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/tls/native/tls_engine.c
   )
   target_include_directories(npl_tls_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
   target_link_libraries(npl_tls_objects PRIVATE ${_npl_tls_mbed_targets})
@@ -448,6 +450,174 @@ else()
     LIBRARY DESTINATION lib/npl/native)
   npl_native_meta(npl_sqlite3 external)
 endif()
+
+# External crypto package backed by Mbed TLS 3.6 + RFC 8032 Ed25519 + RFC 9106 Argon2id.
+
+if(NPL_ENABLE_TLS)
+  add_library(npl_crypto_objects OBJECT
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/crypto/native/crypto.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/crypto/native/crypto_ed25519.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/crypto/native/crypto_argon2id.c
+  )
+  target_include_directories(npl_crypto_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+  target_link_libraries(npl_crypto_objects PRIVATE ${_npl_tls_mbed_targets})
+  set_target_properties(npl_crypto_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+  add_library(npl_crypto SHARED $<TARGET_OBJECTS:npl_crypto_objects>)
+  target_link_libraries(npl_crypto PRIVATE ${_npl_tls_mbed_targets})
+  if(WIN32)
+    target_link_libraries(npl_crypto PRIVATE crypt32 bcrypt npl_runtime_shared)
+    target_link_options(npl_crypto PRIVATE -Wl,--export-all-symbols)
+  else()
+    target_link_libraries(npl_crypto PRIVATE pthread npl_runtime_shared)
+  endif()
+  set_target_properties(npl_crypto PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_crypto
+    LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+
+  if(_npl_tls_bundled)
+    add_library(npl_crypto_raw_static STATIC $<TARGET_OBJECTS:npl_crypto_objects>)
+    set(_npl_crypto_archive ${NPL_NATIVE_DIR}/libnpl_crypto${CMAKE_STATIC_LIBRARY_SUFFIX})
+    set(_npl_crypto_merge_targets npl_crypto_raw_static mbedx509 mbedcrypto)
+    if(TARGET everest)
+      list(APPEND _npl_crypto_merge_targets everest)
+    endif()
+    if(TARGET p256m)
+      list(APPEND _npl_crypto_merge_targets p256m)
+    endif()
+    set(_npl_crypto_merge_libs "")
+    foreach(_t IN LISTS _npl_crypto_merge_targets)
+      list(APPEND _npl_crypto_merge_libs "$<TARGET_FILE:${_t}>")
+    endforeach()
+    add_custom_command(
+      OUTPUT ${_npl_crypto_archive}
+      DEPENDS ${_npl_crypto_merge_targets}
+      COMMAND ${CMAKE_COMMAND}
+        -DOUT=${_npl_crypto_archive}
+        -DAR=${CMAKE_AR}
+        -DAPPLE=$<BOOL:${APPLE}>
+        "-DLIBS=${_npl_crypto_merge_libs}"
+        -P ${CMAKE_SOURCE_DIR}/cmake/MergeArchives.cmake
+      COMMENT "Bundling self-contained libnpl_crypto.a (Mbed TLS 3.6)"
+      VERBATIM
+    )
+    add_custom_target(npl_crypto_static ALL DEPENDS ${_npl_crypto_archive})
+    install(TARGETS npl_crypto
+      RUNTIME DESTINATION bin
+      ARCHIVE DESTINATION lib/npl/native
+      LIBRARY DESTINATION lib/npl/native)
+    install(FILES ${_npl_crypto_archive} DESTINATION lib/npl/native)
+    if(WIN32)
+      npl_native_meta(npl_crypto external crypt32 bcrypt)
+    else()
+      npl_native_meta(npl_crypto external)
+    endif()
+  else()
+    add_library(npl_crypto_static STATIC $<TARGET_OBJECTS:npl_crypto_objects>)
+    target_link_libraries(npl_crypto_static PUBLIC ${_npl_tls_mbed_targets})
+    set_target_properties(npl_crypto_static PROPERTIES
+      PREFIX "lib"
+      OUTPUT_NAME npl_crypto
+      ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+    install(TARGETS npl_crypto npl_crypto_static
+      RUNTIME DESTINATION bin
+      ARCHIVE DESTINATION lib/npl/native
+      LIBRARY DESTINATION lib/npl/native)
+    npl_native_meta(npl_crypto external mbedx509 mbedcrypto)
+  endif()
+else()
+  add_library(npl_crypto_objects OBJECT
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/crypto/native/crypto_stub.c
+  )
+  target_include_directories(npl_crypto_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+  set_target_properties(npl_crypto_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  add_library(npl_crypto_static STATIC $<TARGET_OBJECTS:npl_crypto_objects>)
+  set_target_properties(npl_crypto_static PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_crypto
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+  add_library(npl_crypto SHARED $<TARGET_OBJECTS:npl_crypto_objects>)
+  if(WIN32)
+    target_link_libraries(npl_crypto PRIVATE npl_runtime_shared)
+    target_link_options(npl_crypto PRIVATE -Wl,--export-all-symbols)
+  endif()
+  set_target_properties(npl_crypto PROPERTIES
+    PREFIX "lib"
+    OUTPUT_NAME npl_crypto
+    LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+    ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+  install(TARGETS npl_crypto npl_crypto_static
+    RUNTIME DESTINATION bin
+    ARCHIVE DESTINATION lib/npl/native
+    LIBRARY DESTINATION lib/npl/native)
+  npl_native_meta(npl_crypto external)
+endif()
+
+# External Unicode normalization/properties package (zero external dependencies).
+add_library(npl_unicode_objects OBJECT
+  ${CMAKE_CURRENT_SOURCE_DIR}/npl/unicode/native/unicode_norm.c
+)
+target_include_directories(npl_unicode_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+set_target_properties(npl_unicode_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(npl_unicode_static STATIC $<TARGET_OBJECTS:npl_unicode_objects>)
+set_target_properties(npl_unicode_static PROPERTIES
+  PREFIX "lib"
+  OUTPUT_NAME npl_unicode
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+add_library(npl_unicode SHARED $<TARGET_OBJECTS:npl_unicode_objects>)
+if(WIN32)
+  target_link_libraries(npl_unicode PRIVATE npl_runtime_shared)
+  target_link_options(npl_unicode PRIVATE -Wl,--export-all-symbols)
+else()
+  target_link_libraries(npl_unicode PRIVATE npl_runtime_shared)
+endif()
+set_target_properties(npl_unicode PROPERTIES
+  PREFIX "lib"
+  OUTPUT_NAME npl_unicode
+  LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+  RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+install(TARGETS npl_unicode npl_unicode_static
+  RUNTIME DESTINATION bin
+  ARCHIVE DESTINATION lib/npl/native
+  LIBRARY DESTINATION lib/npl/native)
+npl_native_meta(npl_unicode external)
+
+# External typed-vector native package (compact contiguous numeric buffer ops).
+add_library(npl_typed_vector_objects OBJECT
+  ${CMAKE_CURRENT_SOURCE_DIR}/npl/data/native/typed_vector.c
+)
+target_include_directories(npl_typed_vector_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+set_target_properties(npl_typed_vector_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(npl_typed_vector_static STATIC $<TARGET_OBJECTS:npl_typed_vector_objects>)
+set_target_properties(npl_typed_vector_static PROPERTIES
+  PREFIX "lib"
+  OUTPUT_NAME npl_typed_vector
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+add_library(npl_typed_vector SHARED $<TARGET_OBJECTS:npl_typed_vector_objects>)
+if(WIN32)
+  target_link_libraries(npl_typed_vector PRIVATE npl_runtime_shared)
+  target_link_options(npl_typed_vector PRIVATE -Wl,--export-all-symbols)
+else()
+  target_link_libraries(npl_typed_vector PRIVATE npl_runtime_shared)
+endif()
+set_target_properties(npl_typed_vector PROPERTIES
+  PREFIX "lib"
+  OUTPUT_NAME npl_typed_vector
+  LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+  RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+install(TARGETS npl_typed_vector npl_typed_vector_static
+  RUNTIME DESTINATION bin
+  ARCHIVE DESTINATION lib/npl/native
+  LIBRARY DESTINATION lib/npl/native)
+npl_native_meta(npl_typed_vector external)
 
 file(APPEND ${NPL_NATIVE_DIR}/native.meta ")\n")
 

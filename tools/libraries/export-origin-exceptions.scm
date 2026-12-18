@@ -101,3 +101,4 @@
 (uri-query npl/uri npl/uri/rfc3986)
 (uri-scheme npl/uri npl/uri/rfc3986)
 (uri? npl/uri npl/uri/rfc3986)
+(write-u8 npl/binary primitive)

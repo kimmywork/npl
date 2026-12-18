@@ -61,6 +61,7 @@ NplVal npl_sqlite3_open(NplVal path_val)
         if (db) sqlite3_close(db);
         npl_primitive_error("sqlite3-open", msg, path_val);
     }
+    sqlite3_extended_result_codes(db, 1);
     return npl_pointer(db);
 }
 
@@ -295,4 +296,20 @@ NplVal npl_sqlite3_last_insert_rowid(NplVal db_val)
 {
     sqlite3 *db = require_db(db_val, "sqlite3-last-insert-rowid");
     return npl_ffi_from_int64((int64_t)sqlite3_last_insert_rowid(db));
+}
+
+NplVal npl_sqlite3_extended_errcode(NplVal db_val)
+{
+    void *ptr = npl_pointer_address(db_val, "sqlite3-extended-errcode");
+    if (!ptr) return npl_fixnum(0);
+    return npl_fixnum((int64_t)sqlite3_extended_errcode((sqlite3 *)ptr));
+}
+
+NplVal npl_sqlite3_errmsg(NplVal db_val)
+{
+    void *ptr = npl_pointer_address(db_val, "sqlite3-errmsg");
+    if (!ptr) return npl_string_from_utf8((const uint8_t *)"", 0, BOX_STRING);
+    const char *m = sqlite3_errmsg((sqlite3 *)ptr);
+    if (!m) m = "";
+    return npl_string_from_utf8((const uint8_t *)m, strlen(m), BOX_STRING);
 }

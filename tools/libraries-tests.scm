@@ -252,4 +252,47 @@
                             "(define-library (npl b) (export helper) (import (npl a)))")))))
   (test-identity "re-export passes the origin gate" (lambda () (car result)) #t))
 
+;; Regression: ellipsis pattern matching, hygienic macro-introduced bindings,
+;; and isolated cond-expand branch macro environments.
+(let* ((lib-ellipsis
+         (cons "lib/npl/e.sld"
+               "(define-library (npl e)
+                  (export car)
+                  (import (scheme base))
+                  (begin
+                    (define-syntax m
+                      (syntax-rules ()
+                        ((_ name ...) (begin))
+                        ((_ name) (define name 0))))
+                    (m car)))"))
+       (lib-hyg
+         (cons "lib/npl/h.sld"
+               "(define-library (npl h)
+                  (export helper f)
+                  (import (scheme base))
+                  (begin
+                    (define-syntax m
+                      (syntax-rules ()
+                        ((_ name) (begin (define helper 1) (define name helper)))))
+                    (m f)
+                    (define helper 2)))"))
+       (lib-cond
+         (cons "lib/npl/c.sld"
+               "(define-library (npl c)
+                  (export car)
+                  (import (scheme base))
+                  (cond-expand
+                    (unavailable-feature
+                      (define-syntax m
+                        (syntax-rules () ((_ name) (define name 1)))))
+                    (else
+                      (define (m x) x)
+                      (m car))))"))
+       (r1 (check-tree check-export-origins (list lib-ellipsis)))
+       (r2 (check-tree check-export-origins (list lib-hyg)))
+       (r3 (check-tree check-export-origins (list lib-cond))))
+  (test-identity "ellipsis rule matches before later rule" (lambda () (car r1)) #t)
+  (test-identity "hygienic macro helper does not collide with library define" (lambda () (car r2)) #t)
+  (test-identity "sibling cond-expand branches isolate macro env" (lambda () (car r3)) #t))
+
 (finish-tests "tools-libraries")

@@ -12,10 +12,19 @@
           socket-close socket-shutdown
           udp-open udp-bind! udp-local-port
           udp-send-to udp-receive-from udp-close
+          ;; Nonblocking I/O without parking
+          socket-read-available socket-write-available
+          ;; Multiplexed waiting & cross-thread wakers
+          make-poll-set poll-set?
+          poll-set-add! poll-set-remove!
+          poll-set-add-waker! poll-set-remove-waker!
+          poll-set-wait! poll-set-close!
+          make-waker waker? waker-set! waker-clear! waker-signaled? waker-close!
           ;; Diagnostic: sockets whose slot has not been closed and drained.
           ;; A leaked wait lease keeps one alive, so this must return to 0.
           net-open-socket-count)
   (import (scheme base)
+          (scheme inexact)
           (scheme case-lambda)
           (npl thread virtual))
   (begin
@@ -71,6 +80,38 @@
     (define-c-primitive (%net-udp-recv-from (id any) (bv any)
                                             (start any) (len any)) any
       "npl_net_udp_recv_from")
+    (define-c-primitive (%net-monotonic-ms (ignored any)) any
+      "npl_net_monotonic_ms")
+    (define-c-primitive (%net-waker-create (ignored any)) any
+      "npl_net_waker_create")
+    (define-c-primitive (%net-waker-set (id any)) any
+      "npl_net_waker_set")
+    (define-c-primitive (%net-waker-clear (id any)) any
+      "npl_net_waker_clear")
+    (define-c-primitive (%net-waker-signaled (id any)) any
+      "npl_net_waker_signaled")
+    (define-c-primitive (%net-waker-close (id any)) any
+      "npl_net_waker_close")
+    (define-c-primitive (%net-ps-create (ignored any)) any
+      "npl_net_ps_create")
+    (define-c-primitive (%net-ps-add (ps any) (sock any) (events any)) any
+      "npl_net_ps_add")
+    (define-c-primitive (%net-ps-remove (ps any) (sock any)) any
+      "npl_net_ps_remove")
+    (define-c-primitive (%net-ps-add-waker (ps any) (waker any)) any
+      "npl_net_ps_add_waker")
+    (define-c-primitive (%net-ps-remove-waker (ps any) (waker any)) any
+      "npl_net_ps_remove_waker")
+    (define-c-primitive (%net-ps-acquire-leases (ps any)) any
+      "npl_net_ps_acquire_leases")
+    (define-c-primitive (%net-ps-release-leases (ps any)) any
+      "npl_net_ps_release_leases")
+    (define-c-primitive (%net-ps-fd (ps any)) any
+      "npl_net_ps_fd")
+    (define-c-primitive (%net-ps-poll (ps any)) any
+      "npl_net_ps_poll")
+    (define-c-primitive (%net-ps-close (ps any)) any
+      "npl_net_ps_close")
 
     (define IO-READ 1)
     (define IO-WRITE 2)
@@ -429,4 +470,272 @@
                      (values (bytevector-copy bv 0 n) host port)))))))))
 
     (define (udp-close sock)
-      (%net-close (socket-id-of sock "udp-close")))))
+      (%net-close (socket-id-of sock "udp-close")))
+
+    ;; Nonblocking read/write without parking the calling thread.
+    ;; socket-read-available returns 'would-block if no data is ready, 0 on EOF,
+    ;; or a bytevector (2-arg form) / byte count (4-arg form).
+    (define socket-read-available
+      (case-lambda
+        ((sock count)
+         (when (< count 0)
+           (error "socket-read-available: negative count" count))
+         (if (= count 0)
+             #u8()
+             (let* ((bv (make-bytevector count))
+                    (res (socket-read-available sock bv 0 count)))
+               (cond
+                 ((eq? res 'would-block) 'would-block)
+                 ((= res 0) 0)
+                 ((= res count) bv)
+                 (else (bytevector-copy bv 0 res))))))
+        ((sock bv start len)
+         (let ((blen (bytevector-length bv)))
+           (when (or (< start 0) (< len 0) (> start blen) (> len (- blen start)))
+             (error "socket-read-available: buffer range out of bounds" start len blen)))
+         (cond
+           ((= len 0) 0)
+           ((and (tcp-socket? sock)
+                 (< (tcp-socket-rpos sock) (tcp-socket-rlen sock)))
+            (let* ((rpos (tcp-socket-rpos sock))
+                   (avail (- (tcp-socket-rlen sock) rpos))
+                   (take (if (< len avail) len avail)))
+              (bytevector-copy! bv start (tcp-socket-rbuf sock) rpos (+ rpos take))
+              (tcp-socket-rpos-set! sock (+ rpos take))
+              take))
+           (else
+            (%net-recv (socket-id-of sock "socket-read-available") bv start len))))))
+
+    (define socket-write-available
+      (case-lambda
+        ((sock data)
+         (let ((bv (if (string? data) (string->utf8 data) data)))
+           (socket-write-available sock bv 0 (bytevector-length bv))))
+        ((sock bv start len)
+         (let ((blen (bytevector-length bv)))
+           (when (or (< start 0) (< len 0) (> start blen) (> len (- blen start)))
+             (error "socket-write-available: buffer range out of bounds" start len blen)))
+         (%net-send (socket-id-of sock "socket-write-available") bv start len))))
+
+    ;; Cross-thread level-triggered waker.
+    (define-record-type <waker>
+      (%make-waker id)
+      waker?
+      (id waker-id))
+
+    (define (make-waker)
+      (%make-waker (%net-waker-create #f)))
+
+    (define (waker-set! w)
+      (unless (waker? w) (error "waker-set!: expected a waker" w))
+      (%net-waker-set (waker-id w)))
+
+    (define (waker-clear! w)
+      (unless (waker? w) (error "waker-clear!: expected a waker" w))
+      (%net-waker-clear (waker-id w)))
+
+    (define (waker-signaled? w)
+      (unless (waker? w) (error "waker-signaled?: expected a waker" w))
+      (%net-waker-signaled (waker-id w)))
+
+    (define (waker-close! w)
+      (unless (waker? w) (error "waker-close!: expected a waker" w))
+      (%net-waker-close (waker-id w)))
+
+    ;; Multiplexed poll-set (single-owner, non-thread-safe).
+    (define-record-type <poll-set>
+      (%make-poll-set id socks wakers closed?)
+      poll-set?
+      (id ps-id)
+      (socks ps-socks ps-socks-set!)
+      (wakers ps-wakers ps-wakers-set!)
+      (closed? ps-closed? ps-closed?-set!))
+
+    (define (make-poll-set)
+      (%make-poll-set (%net-ps-create #f) '() '() #f))
+
+    (define (events->mask events who)
+      (unless (and (pair? events) (list? events))
+        (error (string-append who ": expected non-empty event list") events))
+      (let loop ((rest events) (mask 0))
+        (if (null? rest)
+            (if (= mask 0)
+                (error (string-append who ": empty event mask") events)
+                mask)
+            (let ((e (car rest)))
+              (cond
+                ((eq? e 'read) (loop (cdr rest) (+ mask (if (= (modulo mask 2) 1) 0 1))))
+                ((eq? e 'write) (loop (cdr rest) (+ mask (if (>= mask 2) 0 2))))
+                (else (error (string-append who ": unknown event") e)))))))
+
+    (define (mask->events mask)
+      (cond
+        ((= mask 3) '(read write))
+        ((= mask 1) '(read))
+        ((= mask 2) '(write))
+        (else '())))
+
+    (define (alist-put alist key val)
+      (cond
+        ((null? alist) (list (cons key val)))
+        ((eqv? (caar alist) key) (cons (cons key val) (cdr alist)))
+        (else (cons (car alist) (alist-put (cdr alist) key val)))))
+
+    (define (poll-alist-remove alist key)
+      (cond
+        ((null? alist) '())
+        ((eqv? (caar alist) key) (cdr alist))
+        (else (cons (car alist) (poll-alist-remove (cdr alist) key)))))
+
+    (define (poll-set-add! ps sock events)
+      (unless (poll-set? ps) (error "poll-set-add!: expected a poll-set" ps))
+      (when (ps-closed? ps) (error "poll-set-add!: poll-set is closed"))
+      (let ((sid (socket-id-of sock "poll-set-add!"))
+            (mask (events->mask events "poll-set-add!")))
+        (%net-ps-add (ps-id ps) sid mask)
+        (ps-socks-set! ps (alist-put (ps-socks ps) sid (cons sock mask)))))
+
+    (define (poll-set-remove! ps sock)
+      (unless (poll-set? ps) (error "poll-set-remove!: expected a poll-set" ps))
+      (let ((sid (socket-id-of sock "poll-set-remove!")))
+        (unless (ps-closed? ps)
+          (%net-ps-remove (ps-id ps) sid))
+        (ps-socks-set! ps (poll-alist-remove (ps-socks ps) sid))))
+
+    (define (poll-set-add-waker! ps w)
+      (unless (poll-set? ps) (error "poll-set-add-waker!: expected a poll-set" ps))
+      (unless (waker? w) (error "poll-set-add-waker!: expected a waker" w))
+      (when (ps-closed? ps) (error "poll-set-add-waker!: poll-set is closed"))
+      (let ((wid (waker-id w)))
+        (%net-ps-add-waker (ps-id ps) wid)
+        (ps-wakers-set! ps (alist-put (ps-wakers ps) wid w))))
+
+    (define (poll-set-remove-waker! ps w)
+      (unless (poll-set? ps) (error "poll-set-remove-waker!: expected a poll-set" ps))
+      (unless (waker? w) (error "poll-set-remove-waker!: expected a waker" w))
+      (let ((wid (waker-id w)))
+        (unless (ps-closed? ps)
+          (%net-ps-remove-waker (ps-id ps) wid))
+        (ps-wakers-set! ps (poll-alist-remove (ps-wakers ps) wid))))
+
+    (define (tcp-has-buffered-read? sock)
+      (and (tcp-socket? sock)
+           (< (tcp-socket-rpos sock) (tcp-socket-rlen sock))))
+
+    (define (merge-buffered-reads ps decoded)
+      (let loop ((rest (ps-socks ps)) (out decoded))
+        (if (null? rest)
+            out
+            (let* ((entry (cdar rest))
+                   (sock (car entry))
+                   (mask (cdr entry)))
+              (if (and (= (modulo mask 2) 1) (tcp-has-buffered-read? sock))
+                  (let ((existing (assq sock out)))
+                    (cond
+                      ((not existing)
+                       (loop (cdr rest) (cons (list sock '(read)) out)))
+                      ((memq 'read (cadr existing))
+                       (loop (cdr rest) out))
+                      (else
+                       (loop (cdr rest)
+                             (map (lambda (item)
+                                    (if (eq? (car item) sock)
+                                        (list sock (cons 'read (cadr item)))
+                                        item))
+                                  out)))))
+                  (loop (cdr rest) out))))))
+
+    (define (decode-ready ps raw)
+      (let ((socks (ps-socks ps))
+            (wakers (ps-wakers ps)))
+        (let loop ((rest raw) (out '()))
+          (if (null? rest)
+              (merge-buffered-reads ps out)
+              (let* ((entry (car rest))
+                     (kind (car entry))
+                     (handle (cadr entry))
+                     (mask (car (cddr entry))))
+                (cond
+                  ((= kind 0)
+                   (let ((p (assv handle socks)))
+                     (loop (cdr rest)
+                           (if p
+                               (cons (list (cadr p) (mask->events mask)) out)
+                               out))))
+                  ((= kind 1)
+                   (let ((p (assv handle wakers)))
+                     (loop (cdr rest)
+                           (if p
+                               (cons (list (cdr p) 'wake) out)
+                               out))))
+                  (else (loop (cdr rest) out))))))))
+
+    (define MAX-POLL-WAIT-MS 2147483647)
+
+    (define (timeout->ms timeout)
+      (cond
+        ((not timeout) #f)
+        ((and (real? timeout) (finite? timeout) (>= timeout 0))
+         (if (= timeout 0)
+             0
+             (let ((ms (exact (ceiling (* timeout 1000)))))
+               (if (< ms 1) 1 ms))))
+        (else (error "poll-set-wait!: invalid timeout" timeout))))
+
+    (define (wait-fd-once fd timeout-ms)
+      (let ((capped (if (and timeout-ms (> timeout-ms MAX-POLL-WAIT-MS))
+                        MAX-POLL-WAIT-MS
+                        timeout-ms)))
+        (if (current-virtual-thread)
+            (begin
+              (%io-arm-wait fd IO-READ capped)
+              (virtual-thread-yield!))
+            (%io-wait-native fd IO-READ capped))))
+
+    (define (poll-set-wait! ps timeout)
+      (unless (poll-set? ps) (error "poll-set-wait!: expected a poll-set" ps))
+      (when (ps-closed? ps) (error "poll-set-wait!: poll-set is closed"))
+      (let* ((pid (ps-id ps))
+             (t-ms (timeout->ms timeout))
+             (first (decode-ready ps (%net-ps-poll pid))))
+        (cond
+          ((pair? first) first)
+          ((and t-ms (= t-ms 0)) #f)
+          (else
+           (let ((deadline (and t-ms (+ (%net-monotonic-ms #f) t-ms)))
+                 (ps-fd (%net-ps-fd pid)))
+             (dynamic-wind
+               (lambda () (%net-ps-acquire-leases pid))
+               (lambda ()
+                 (let loop ()
+                   (let ((ready (decode-ready ps (%net-ps-poll pid))))
+                     (if (pair? ready)
+                         ready
+                         (let ((rem (if deadline
+                                        (- deadline (%net-monotonic-ms #f))
+                                        #f)))
+                           (if (and rem (<= rem 0))
+                               #f
+                               (let ((w (wait-fd-once ps-fd rem)))
+                                 (cond
+                                   ((= w -3) (error "poll-set-wait!: interrupted"))
+                                   ((= w -2) (error "poll-set-wait!: poller error"))
+                                   ((= w -1) (error "poll-set-wait!: poll-set closed"))
+                                   (else
+                                    (let ((after (decode-ready ps (%net-ps-poll pid))))
+                                      (cond
+                                        ((pair? after) after)
+                                        ((and (= w 0)
+                                              (or (not deadline)
+                                                  (<= (- deadline (%net-monotonic-ms #f)) 0)))
+                                         #f)
+                                        (else (loop)))))))))))))
+               (lambda () (%net-ps-release-leases pid))))))))
+
+    (define (poll-set-close! ps)
+      (unless (poll-set? ps) (error "poll-set-close!: expected a poll-set" ps))
+      (unless (ps-closed? ps)
+        (ps-closed?-set! ps #t)
+        (%net-ps-close (ps-id ps))
+        (ps-socks-set! ps '())
+        (ps-wakers-set! ps '())))))
