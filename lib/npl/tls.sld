@@ -784,6 +784,11 @@
         ((symbol? k) (symbol->string k))
         (else #f)))
 
+    (define *server-opt-names*
+      '("certificate-chain" "private-key" "private-key-password"
+        "sni-certificates" "ca-certificates" "verify-client"
+        "min-version" "alpn"))
+
     (define (parse-server-opts args)
       (let loop ((rest args) (acc '()))
         (cond
@@ -794,6 +799,8 @@
            (let ((name (kw-name (car rest))))
              (unless name
                (error "make-tls-server-config: expected keyword argument" (car rest)))
+             (unless (member name *server-opt-names*)
+               (error "make-tls-server-config: unknown keyword argument" (car rest)))
              (loop (cddr rest) (cons (cons name (cadr rest)) acc)))))))
 
     (define (opt-get opts name default)

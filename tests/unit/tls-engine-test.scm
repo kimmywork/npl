@@ -342,5 +342,9 @@ qIId8hOxKoZvHNXHwHhI0LsF+itOMccI2g==
     (tls-session-free! srv)
     (tls-server-config-free! scfg)))
 
+
+(test-group "unknown-keyword-rejected"
+  (test-error (make-tls-server-config #:certificate-chain "x" #:private-key "y" #:unknown-opt 1)))
+
 (test-end "npl-tls-engine")
 (finish-tests "npl-tls-engine")

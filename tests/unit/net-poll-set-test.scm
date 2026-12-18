@@ -187,5 +187,5 @@
     (loop (+ i 1))))
 (test-assert #t)
 
-(test-end)
-(exit (if (= (test-runner-fail-count (test-runner-current)) 0) 0 1))
+(test-end "npl-net-poll-set")
+(finish-tests "npl-net-poll-set")
