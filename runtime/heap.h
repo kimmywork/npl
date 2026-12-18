@@ -50,6 +50,7 @@ struct NplChunk {
     size_t map_size;
     size_t used;
     size_t live_blocks;
+    uint8_t decommitted;
     unsigned char data[];
 };
 
@@ -115,6 +116,10 @@ extern size_t g_young_region_count;
 extern size_t g_allocated;
 extern size_t g_threshold;
 extern size_t g_min_threshold;
+extern size_t g_max_headroom;
+extern size_t g_old_promoted_since_full;
+extern int g_gc_requested;
+extern size_t g_chunk_reclaimed_bytes;
 extern size_t g_live_objects;
 extern size_t g_collections;
 extern size_t g_minor_collections;

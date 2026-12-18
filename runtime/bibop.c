@@ -38,6 +38,43 @@ static NplBibopPage *g_bibop_pages = NULL;
 static NplBibopPage *g_bibop_free_pages = NULL;
 static NplBibopPage *g_bibop_old_avail_pages = NULL;
 static NplBibopPage *g_bibop_locked_young_page = NULL;
+static NplBibopPage *g_bibop_young_pages = NULL;
+static NplBibopPage *g_bibop_rem_pages = NULL;
+static size_t g_bibop_mapped_pages = 0;
+static size_t g_bibop_reclaimed_bytes = 0;
+
+/* Keep up to 4 MiB (64 x 64 KiB) of free BIBOP pages committed for fast
+ * reuse; decommit excess free pages' 60 KiB bodies back to the OS on full
+ * sweep so long-running processes release physical memory. */
+#define BIBOP_MAX_WARM_FREE_PAGES 64u
+#define BIBOP_HEADER_COMMIT_BYTES 4096u
+
+static void bibop_decommit_page_tail(NplBibopPage *page)
+{
+    if (page->decommitted) return;
+    unsigned char *tail = (unsigned char *)page + BIBOP_HEADER_COMMIT_BYTES;
+    size_t len = NPL_BIBOP_PAGE_SIZE - BIBOP_HEADER_COMMIT_BYTES;
+#ifdef _WIN32
+    npl_win32_decommit(tail, len);
+#elif defined(__APPLE__)
+    (void)madvise(tail, len, MADV_FREE);
+#else
+    (void)madvise(tail, len, MADV_DONTNEED);
+#endif
+    page->decommitted = 1;
+    (void)__atomic_fetch_add(&g_bibop_reclaimed_bytes, len, __ATOMIC_RELAXED);
+}
+
+static void bibop_recommit_page_tail(NplBibopPage *page)
+{
+    if (!page->decommitted) return;
+#ifdef _WIN32
+    unsigned char *tail = (unsigned char *)page + BIBOP_HEADER_COMMIT_BYTES;
+    size_t len = NPL_BIBOP_PAGE_SIZE - BIBOP_HEADER_COMMIT_BYTES;
+    if (!npl_win32_recommit(tail, len)) npl_runtime_oom_internal();
+#endif
+    page->decommitted = 0;
+}
 
 /* Writers hold the heap lock. Readers may still be probing an older table
  * after publication, including on GC-excluded threads. Keep generations for
@@ -161,6 +198,7 @@ static void map_superblock_locked(void)
         g_bibop_free_pages = page;
         page_table_insert((uintptr_t)page);
     }
+    g_bibop_mapped_pages += BIBOP_SUPERBLOCK_PAGES;
 #else
     size_t total = BIBOP_SUPERBLOCK_BYTES + NPL_BIBOP_PAGE_SIZE;
     void *raw = mmap(NULL, total, PROT_READ | PROT_WRITE,
@@ -182,6 +220,7 @@ static void map_superblock_locked(void)
         g_bibop_free_pages = page;
         page_table_insert((uintptr_t)page);
     }
+    g_bibop_mapped_pages += BIBOP_SUPERBLOCK_PAGES;
 #endif
 }
 
@@ -191,12 +230,21 @@ static NplBibopPage *take_free_page_locked(uint8_t is_old)
     NplBibopPage *page = g_bibop_free_pages;
     g_bibop_free_pages = page->avail_next;
     page->avail_next = NULL;
+    bibop_recommit_page_tail(page);
     page->is_old = is_old;
     page->has_pinned = 0;
     page->live_count = 0;
     page->accounted_live = 0;
     page->bump_idx = NPL_BIBOP_FIRST_SLOT;
     page->free_head = NPL_BIBOP_NONE;
+    page->in_rem_list = 0;
+    page->rem_next = NULL;
+    if (!is_old) {
+        page->young_next = g_bibop_young_pages;
+        g_bibop_young_pages = page;
+    } else {
+        page->young_next = NULL;
+    }
     return page;
 }
 
@@ -307,9 +355,15 @@ NplPair *npl_bibop_alloc_pair(void)
         g_bibop_locked_young_page = page;
     }
     NplPair *p = alloc_from_page(page);
-    (void)__atomic_fetch_add(&g_young_bytes, sizeof(NplPair), __ATOMIC_RELAXED);
+    size_t young = __atomic_add_fetch(&g_young_bytes, sizeof(NplPair),
+                                      __ATOMIC_RELAXED);
     (void)__atomic_fetch_add(&g_live_objects, 1u, __ATOMIC_RELAXED);
-    (void)__atomic_fetch_add(&g_allocated, sizeof(NplPair), __ATOMIC_RELAXED);
+    size_t allocated = __atomic_add_fetch(&g_allocated, sizeof(NplPair),
+                                          __ATOMIC_RELAXED);
+    size_t threshold = __atomic_load_n(&g_threshold, __ATOMIC_RELAXED);
+    size_t nursery = __atomic_load_n(&g_nursery_bytes, __ATOMIC_RELAXED);
+    if (allocated >= threshold || (nursery != 0 && young >= nursery))
+        __atomic_store_n(&g_gc_requested, 1, __ATOMIC_RELEASE);
     npl_heap_unlock();
     return p;
 }
@@ -333,6 +387,15 @@ void npl_bibop_pair_set_literal(NplPair *pair)
 void npl_bibop_pair_remember(NplBibopPage *page, uint16_t idx)
 {
     npl_bibop_bit_set_atomic(page->remembered_bits, idx);
+    if (__atomic_exchange_n(&page->in_rem_list, 1u, __ATOMIC_ACQ_REL) == 0u) {
+        NplBibopPage *head =
+            __atomic_load_n(&g_bibop_rem_pages, __ATOMIC_RELAXED);
+        do {
+            page->rem_next = head;
+        } while (!__atomic_compare_exchange_n(&g_bibop_rem_pages, &head, page,
+                                              1, __ATOMIC_RELEASE,
+                                              __ATOMIC_RELAXED));
+    }
 }
 
 void npl_bibop_pair_write_barrier(NplPair *pair, NplVal value)
@@ -411,7 +474,9 @@ int npl_bibop_drain_step(void)
 
 void npl_bibop_mark_remembered(void)
 {
-    for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
+    NplBibopPage *head =
+        __atomic_load_n(&g_bibop_rem_pages, __ATOMIC_ACQUIRE);
+    for (NplBibopPage *page = head; page; page = page->rem_next) {
         if (!page->is_old) continue;
         for (size_t w = 0; w < NPL_BIBOP_WORDS; w++) {
             uint64_t bits = page->remembered_bits[w];
@@ -445,8 +510,8 @@ void npl_bibop_minor_evacuate_and_sweep(size_t *out_survivor_bytes)
 {
     size_t survivors = 0;
 
-    /* 1. Evacuate unpinned live young pairs to old BIBOP pages. */
-    for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
+    /* 1. Evacuate unpinned live young pairs to old BIBOP pages (O(young_pages)). */
+    for (NplBibopPage *page = g_bibop_young_pages; page; page = page->young_next) {
         if (page->is_old || page->live_count == 0) continue;
         for (size_t w = 0; w < NPL_BIBOP_WORDS; w++) {
             uint64_t bits = page->mark_bits[w] & page->alloc_bits[w];
@@ -481,24 +546,32 @@ void npl_bibop_minor_evacuate_and_sweep(size_t *out_survivor_bytes)
     /* 2. Forward all pointers in roots, handles, boxed objects, and pairs. */
     npl_gc_forward_all_slots_internal();
 
-    for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
-        if (!page->is_old) continue;
-        for (size_t w = 0; w < NPL_BIBOP_WORDS; w++) {
-            uint64_t bits = page->remembered_bits[w];
-            while (bits) {
-                unsigned bit = (unsigned)__builtin_ctzll(bits);
-                bits &= bits - 1u;
-                uint16_t idx = (uint16_t)(w * 64u + bit);
-                if (!npl_bibop_bit_test(page->alloc_bits, idx)) continue;
-                NplPair *p = npl_bibop_slot_ptr(page, idx);
-                npl_bibop_forward_slot(&p->car);
-                npl_bibop_forward_slot(&p->cdr);
+    /* 2a. Forward remembered old pairs (O(remembered_pages)) and drain rem_list. */
+    NplBibopPage *rem_page =
+        __atomic_exchange_n(&g_bibop_rem_pages, NULL, __ATOMIC_ACQ_REL);
+    while (rem_page) {
+        NplBibopPage *next_rem = rem_page->rem_next;
+        rem_page->rem_next = NULL;
+        rem_page->in_rem_list = 0;
+        if (rem_page->is_old) {
+            for (size_t w = 0; w < NPL_BIBOP_WORDS; w++) {
+                uint64_t bits = rem_page->remembered_bits[w];
+                while (bits) {
+                    unsigned bit = (unsigned)__builtin_ctzll(bits);
+                    bits &= bits - 1u;
+                    uint16_t idx = (uint16_t)(w * 64u + bit);
+                    if (!npl_bibop_bit_test(rem_page->alloc_bits, idx)) continue;
+                    NplPair *p = npl_bibop_slot_ptr(rem_page, idx);
+                    npl_bibop_forward_slot(&p->car);
+                    npl_bibop_forward_slot(&p->cdr);
+                }
+                rem_page->remembered_bits[w] = 0;
             }
-            page->remembered_bits[w] = 0;
         }
+        rem_page = next_rem;
     }
 
-    for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
+    for (NplBibopPage *page = g_bibop_young_pages; page; page = page->young_next) {
         if (page->is_old || !page->has_pinned) continue;
         for (size_t w = 0; w < NPL_BIBOP_WORDS; w++) {
             uint64_t bits = page->pin_bits[w] & page->alloc_bits[w];
@@ -519,11 +592,19 @@ void npl_bibop_minor_evacuate_and_sweep(size_t *out_survivor_bytes)
         npl_bibop_forward_slot(&p->cdr);
     }
 
-    /* 3. Reclaim empty young pages; promote pinned young pages to old. */
-    for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
+    /* 3. Reclaim empty young pages; promote pinned young pages to old (O(young_pages)). */
+    NplBibopPage *yp = g_bibop_young_pages;
+    g_bibop_young_pages = NULL;
+    while (yp) {
+        NplBibopPage *page = yp;
+        yp = yp->young_next;
+        page->young_next = NULL;
         if (page->is_old) continue;
-        if (page->bump_idx == NPL_BIBOP_FIRST_SLOT && page->live_count == 0)
+        if (page->bump_idx == NPL_BIBOP_FIRST_SLOT && page->live_count == 0) {
+            page->avail_next = g_bibop_free_pages;
+            g_bibop_free_pages = page;
             continue;
+        }
         uint16_t old_live = page->live_count;
         if (!page->has_pinned) {
             if (old_live > 0) {
@@ -592,10 +673,21 @@ void npl_bibop_full_sweep(void)
 {
     g_bibop_old_avail_pages = NULL;
     g_bibop_free_pages = NULL;
+    g_bibop_young_pages = NULL;
+    __atomic_store_n(&g_bibop_rem_pages, NULL, __ATOMIC_RELAXED);
+    size_t warm_free = 0;
 
     for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
+        page->young_next = NULL;
+        page->rem_next = NULL;
+        page->in_rem_list = 0;
         if (page->bump_idx == NPL_BIBOP_FIRST_SLOT && page->live_count == 0) {
             page->is_old = 0;
+            if (warm_free < BIBOP_MAX_WARM_FREE_PAGES) {
+                warm_free++;
+            } else {
+                bibop_decommit_page_tail(page);
+            }
             page->avail_next = g_bibop_free_pages;
             g_bibop_free_pages = page;
             continue;
@@ -634,6 +726,11 @@ void npl_bibop_full_sweep(void)
             page->accounted_live = 0;
             page->bump_idx = NPL_BIBOP_FIRST_SLOT;
             page->free_head = NPL_BIBOP_NONE;
+            if (warm_free < BIBOP_MAX_WARM_FREE_PAGES) {
+                warm_free++;
+            } else {
+                bibop_decommit_page_tail(page);
+            }
             page->avail_next = g_bibop_free_pages;
             g_bibop_free_pages = page;
         } else {
@@ -700,4 +797,31 @@ size_t npl_bibop_verify_heap(int report)
         }
     }
     return dangling;
+}
+
+void npl_bibop_diag_stats(NplBibopDiagStats *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->mapped_bytes = g_bibop_mapped_pages * NPL_BIBOP_PAGE_SIZE;
+    out->reclaimed_bytes =
+        __atomic_load_n(&g_bibop_reclaimed_bytes, __ATOMIC_RELAXED);
+    for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
+        if (page->decommitted) {
+            out->committed_bytes += BIBOP_HEADER_COMMIT_BYTES;
+            out->free_pages++;
+            continue;
+        }
+        out->committed_bytes += NPL_BIBOP_PAGE_SIZE;
+        if (page->is_old) {
+            out->old_pages++;
+            if (__atomic_load_n(&page->in_rem_list, __ATOMIC_RELAXED))
+                out->remembered_pages++;
+        } else if (page->live_count > 0 ||
+                   page->bump_idx > NPL_BIBOP_FIRST_SLOT) {
+            out->young_pages++;
+            if (page->has_pinned) out->pinned_pages++;
+        } else {
+            out->free_pages++;
+        }
+    }
 }

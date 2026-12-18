@@ -20,6 +20,7 @@
 #define _DARWIN_C_SOURCE
 #define _GNU_SOURCE
 
+#include "bibop.h"
 #include "diag.h"
 #include "dap.h"
 
@@ -148,9 +149,24 @@ void npl_diag_dump(int fd, const char *reason)
     write_metric(fd, "alloc.live_bytes", (uint64_t)npl_gc_allocated());
     write_metric(fd, "alloc.live_objects", (uint64_t)npl_gc_live_objects());
 
+    NplBibopDiagStats bibop;
+    npl_bibop_diag_stats(&bibop);
+    write_metric(fd, "bibop.mapped_bytes", (uint64_t)bibop.mapped_bytes);
+    write_metric(fd, "bibop.committed_bytes", (uint64_t)bibop.committed_bytes);
+    write_metric(fd, "bibop.young_pages", (uint64_t)bibop.young_pages);
+    write_metric(fd, "bibop.old_pages", (uint64_t)bibop.old_pages);
+    write_metric(fd, "bibop.free_pages", (uint64_t)bibop.free_pages);
+    write_metric(fd, "bibop.pinned_pages", (uint64_t)bibop.pinned_pages);
+    write_metric(fd, "bibop.remembered_pages",
+                 (uint64_t)bibop.remembered_pages);
+
     write_metric(fd, "gc.full_collections", (uint64_t)npl_gc_collections());
     write_metric(fd, "gc.minor_collections",
                  (uint64_t)npl_gc_minor_collections());
+    write_metric(fd, "gc.full_threshold", (uint64_t)npl_gc_threshold());
+    write_metric(fd, "gc.promoted_bytes_since_full",
+                 (uint64_t)npl_gc_promoted_since_full());
+    write_metric(fd, "gc.reclaimed_bytes", (uint64_t)npl_gc_reclaimed_bytes());
     write_metric(fd, "gc.stw_micros_total", c->stw_micros_total);
     write_metric(fd, "gc.stw_micros_max", c->stw_micros_max);
     write_metric(fd, "gc.stw_park_micros_total", c->stw_park_micros_total);

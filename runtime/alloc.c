@@ -76,6 +76,12 @@ NPL_STATIC_ASSERT(float_size, sizeof(NplFloat) == 16);
 #ifndef NPL_GC_MIN_THRESHOLD
 #define NPL_GC_MIN_THRESHOLD (128u * 1024u * 1024u)
 #endif
+#ifndef NPL_GC_MAX_HEADROOM_DEFAULT
+#define NPL_GC_MAX_HEADROOM_DEFAULT (256u * 1024u * 1024u)
+#endif
+#ifndef NPL_GC_PROMO_BUDGET_MIN
+#define NPL_GC_PROMO_BUDGET_MIN (64u * 1024u * 1024u)
+#endif
 #define NPL_CHUNK_SIZE (1024u * 1024u)
 #ifndef NPL_GC_NURSERY_DEFAULT
 #define NPL_GC_NURSERY_DEFAULT (1024u * 1024u)
@@ -96,6 +102,10 @@ size_t g_young_region_count = 0;
 size_t g_allocated = 0;
 size_t g_threshold = NPL_GC_MIN_THRESHOLD;
 size_t g_min_threshold = NPL_GC_MIN_THRESHOLD;
+size_t g_max_headroom = NPL_GC_MAX_HEADROOM_DEFAULT;
+size_t g_old_promoted_since_full = 0;
+int g_gc_requested = 0;
+size_t g_chunk_reclaimed_bytes = 0;
 size_t g_live_objects = 0;
 size_t npl_heap_chunk_count(void)
 {
@@ -211,6 +221,7 @@ static NplChunk *map_chunk(size_t need)
     chunk->map_size = map_size;
     chunk->used = NPL_CHUNK_HEADER;
     chunk->live_blocks = 0;
+    chunk->decommitted = 0;
     g_chunks = chunk;
     index_chunk(chunk);
     return chunk;
@@ -398,10 +409,36 @@ typedef struct {
 /* Carve one region of at least `want` bytes. Heap lock held. The newest
  * chunk's tail keeps new objects contiguous; a free run large enough is
  * reused next, and only then is a chunk mapped. */
+static void recommit_chunk_if_needed(NplChunk *chunk)
+{
+    if (!chunk->decommitted) return;
+#ifdef _WIN32
+    if (chunk->map_size > 4096u) {
+        if (!npl_win32_recommit((unsigned char *)chunk + 4096u,
+                                chunk->map_size - 4096u))
+            npl_runtime_oom_internal();
+    }
+#endif
+    chunk->decommitted = 0;
+}
+
+static NplChunk *find_empty_chunk_locked(size_t need)
+{
+    for (NplChunk *chunk = g_chunks; chunk; chunk = chunk->next) {
+        if (chunk->live_blocks == 0 && chunk->used == NPL_CHUNK_HEADER &&
+            chunk->used + need <= chunk->map_size) {
+            recommit_chunk_if_needed(chunk);
+            return chunk;
+        }
+    }
+    return NULL;
+}
+
 static void carve_region_locked(size_t want, NplRegion *out)
 {
     NplChunk *chunk = g_chunks;
     if (chunk && chunk->used + want <= chunk->map_size) {
+        recommit_chunk_if_needed(chunk);
         out->chunk = chunk;
         out->begin = (unsigned char *)chunk + chunk->used;
         out->end = out->begin + want;
@@ -415,7 +452,8 @@ static void carve_region_locked(size_t want, NplRegion *out)
         out->end = out->begin + NPL_META_SIZE + block->capacity;
         return;
     }
-    chunk = map_chunk(want);
+    chunk = find_empty_chunk_locked(want);
+    if (!chunk) chunk = map_chunk(want);
     out->chunk = chunk;
     out->begin = (unsigned char *)chunk + chunk->used;
     out->end = out->begin + want;
@@ -542,7 +580,12 @@ static void maybe_collect(const NplThreadContext *context, size_t size)
      * context's handed-out bytes are part of it, not on top of it. */
     size_t young = __atomic_load_n(&g_young_bytes, __ATOMIC_RELAXED);
     size_t nursery = __atomic_load_n(&g_nursery_bytes, __ATOMIC_RELAXED);
-    if (allocated + size >= threshold)
+    size_t promoted = __atomic_load_n(&g_old_promoted_since_full,
+                                      __ATOMIC_RELAXED);
+    size_t promo_budget = allocated / 2u;
+    if (promo_budget < NPL_GC_PROMO_BUDGET_MIN)
+        promo_budget = NPL_GC_PROMO_BUDGET_MIN;
+    if (allocated + size >= threshold || promoted >= promo_budget)
         npl_gc_collect();
     else if (nursery != 0 && young + size >= nursery)
         npl_gc_collect_minor_internal();
@@ -574,6 +617,7 @@ static void carve_buffer_locked(size_t total, size_t tlab, NplRegion *out)
     if (chunk) {
         size_t room = chunk->map_size - chunk->used;
         if (room >= tlab) {
+            recommit_chunk_if_needed(chunk);
             out->chunk = chunk;
             out->begin = (unsigned char *)chunk + chunk->used;
             out->end = out->begin + tlab;
@@ -581,6 +625,7 @@ static void carve_buffer_locked(size_t total, size_t tlab, NplRegion *out)
             return;
         }
         if (room >= floor) {
+            recommit_chunk_if_needed(chunk);
             out->chunk = chunk;
             out->begin = (unsigned char *)chunk + chunk->used;
             out->end = out->begin + room;
@@ -607,7 +652,8 @@ static void carve_buffer_locked(size_t total, size_t tlab, NplRegion *out)
         out->end = out->begin + NPL_META_SIZE + capacity;
         return;
     }
-    chunk = map_chunk(tlab);
+    chunk = find_empty_chunk_locked(tlab);
+    if (!chunk) chunk = map_chunk(tlab);
     out->chunk = chunk;
     out->begin = (unsigned char *)chunk + chunk->used;
     out->end = out->begin + tlab;
@@ -755,6 +801,8 @@ static void runtime_init_once(void)
      * NPL_TLAB_BYTES: bytes per thread-local buffer, 0 = none. */
     g_min_threshold = env_bytes("NPL_GC_THRESHOLD_BYTES",
                                 NPL_GC_MIN_THRESHOLD, 0);
+    g_max_headroom = env_bytes("NPL_GC_MAX_HEADROOM",
+                               NPL_GC_MAX_HEADROOM_DEFAULT, 1);
     g_nursery_floor = env_bytes("NPL_GC_NURSERY_BYTES",
                                 NPL_GC_NURSERY_DEFAULT, 1);
     __atomic_store_n(&g_nursery_bytes, g_nursery_floor, __ATOMIC_RELAXED);
@@ -794,3 +842,20 @@ size_t npl_gc_collections(void)
 { return __atomic_load_n(&g_collections, __ATOMIC_RELAXED); }
 size_t npl_gc_minor_collections(void)
 { return __atomic_load_n(&g_minor_collections, __ATOMIC_RELAXED); }
+size_t npl_gc_promoted_since_full(void)
+{ return __atomic_load_n(&g_old_promoted_since_full, __ATOMIC_RELAXED); }
+size_t npl_gc_reclaimed_bytes(void)
+{
+    NplBibopDiagStats bs;
+    npl_bibop_diag_stats(&bs);
+    return bs.reclaimed_bytes +
+           __atomic_load_n(&g_chunk_reclaimed_bytes, __ATOMIC_RELAXED);
+}
+void npl_gc_hint_idle(void)
+{
+    if (__atomic_load_n(&g_gc_running, __ATOMIC_RELAXED)) return;
+    size_t promoted = __atomic_load_n(&g_old_promoted_since_full,
+                                      __ATOMIC_RELAXED);
+    if (promoted >= (16u * 1024u * 1024u))
+        npl_gc_collect();
+}

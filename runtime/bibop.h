@@ -38,6 +38,10 @@ struct NplBibopPage {
     uint64_t literal_bits[NPL_BIBOP_WORDS];
     uint64_t remembered_bits[NPL_BIBOP_WORDS];
     uint64_t forwarded_bits[NPL_BIBOP_WORDS];
+    NplBibopPage *young_next; /* active young BIBOP pages */
+    NplBibopPage *rem_next;   /* old BIBOP pages with remembered bits */
+    uint8_t in_rem_list;      /* 1 when linked into g_bibop_rem_pages */
+    uint8_t decommitted;      /* 1 when page body (past 4 KiB header) was decommitted */
 };
 
 #define NPL_BIBOP_FIRST_SLOT \
@@ -114,5 +118,18 @@ size_t npl_bibop_verify_heap(int report);
 
 /* Monotonic epoch bumped whenever minor GC evacuates young pairs. */
 extern uint32_t npl_bibop_move_epoch;
+
+typedef struct NplBibopDiagStats {
+    size_t mapped_bytes;
+    size_t committed_bytes;
+    size_t young_pages;
+    size_t old_pages;
+    size_t free_pages;
+    size_t pinned_pages;
+    size_t remembered_pages;
+    size_t reclaimed_bytes;
+} NplBibopDiagStats;
+
+void npl_bibop_diag_stats(NplBibopDiagStats *out);
 
 #endif /* NPL_BIBOP_H */

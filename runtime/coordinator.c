@@ -387,9 +387,13 @@ void (npl_gc_block_begin)(void)
     npl_gc_block_begin_frame();
 }
 
+extern int g_gc_requested;
+void npl_gc_maybe_collect_bytes_internal(size_t size);
+
 void npl_gc_block_end(void)
 {
     NplThreadContext *context = npl_ctx();
+    int unblocked = 0;
     pthread_mutex_lock(&g_coord_lock);
     /* An unblocked mutator is not exempt from STW; waiting on g_resume_cond
  * here would deadlock npl_gc_stop_world(). Nested blocked regions remain
@@ -413,12 +417,17 @@ void npl_gc_block_end(void)
         context->blocked = 0;
         context->parked = 0;
         context->snapshot_valid = 0;
+        unblocked = 1;
         if (context->blocked_counted) {
             context->blocked_counted = 0;
             g_blocked_mutators--;
         }
     }
     pthread_mutex_unlock(&g_coord_lock);
+    if (unblocked && !context->gc_excluded &&
+        __atomic_exchange_n(&g_gc_requested, 0, __ATOMIC_ACQ_REL) != 0) {
+        npl_gc_maybe_collect_bytes_internal(0);
+    }
 }
 
 /* ---- Cooperative cancellation ---- */
