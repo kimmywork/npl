@@ -54,6 +54,7 @@ void npl_ffi_lock(void);
 void npl_ffi_unlock(void);
 void npl_port_lock(NplVal port);
 void npl_port_unlock(NplVal port);
+int npl_port_unlock_all(NplVal port);
 int npl_shared_depth(void);
 void npl_shared_release_to(int depth);
 void npl_shared_release_all(void);

@@ -27,6 +27,21 @@ static NplVal custom_cb(NplPort *port, int64_t slot)
     return npl_vector_ref(port->buffer, npl_fixnum(slot));
 }
 
+/* Custom-port callbacks run arbitrary Scheme code that may block on network
+ * I/O or operate on another port hashing to the same lock stripe. Release
+ * this port's stripe lock(s) across the callback and re-acquire them on
+ * normal return so outer NPL_PORT_GUARD cleanups remain balanced. */
+static NplVal apply_custom_cb_unlocked(NplPort *port, NplVal proc,
+                                       int64_t argc, NplVal *argv)
+{
+    NplVal port_val = (NplVal)(uintptr_t)port | TAG_BOXED;
+    int released = npl_port_unlock_all(port_val);
+    NplVal result = npl_apply_sync(proc, argc, argv);
+    for (int i = 0; i < released; i++)
+        npl_port_lock(port_val);
+    return result;
+}
+
 static NplVal alloc_bytevector(size_t size)
 {
     NplBytevector *bv = (NplBytevector *)npl_alloc_object(
@@ -77,7 +92,7 @@ size_t npl_custom_port_read_bytes_internal(NplPort *port, uint8_t *output,
         /* Read one character from the textual custom port and UTF-8 encode it. */
         NplVal str = npl_make_string(npl_fixnum(1), npl_char(0));
         NplVal args[3] = { str, npl_fixnum(0), npl_fixnum(1) };
-        NplVal res = npl_apply_sync(read_proc, 3, args);
+        NplVal res = apply_custom_cb_unlocked(port, read_proc, 3, args);
         if (!npl_is_fixnum(res)) return taken;
         int64_t got = npl_fixnum_value(res);
         if (got <= 0) return taken;
@@ -97,7 +112,7 @@ size_t npl_custom_port_read_bytes_internal(NplPort *port, uint8_t *output,
     size_t want = count - taken;
     NplVal bv_val = alloc_bytevector(want);
     NplVal args[3] = { bv_val, npl_fixnum(0), npl_fixnum((int64_t)want) };
-    NplVal res = npl_apply_sync(read_proc, 3, args);
+    NplVal res = apply_custom_cb_unlocked(port, read_proc, 3, args);
     if (!npl_is_fixnum(res)) return taken;
     int64_t got = npl_fixnum_value(res);
     if (got <= 0) return taken;
@@ -128,7 +143,7 @@ void npl_custom_port_write_bytes_internal(NplPort *port, const uint8_t *bytes,
                 npl_fixnum((int64_t)offset),
                 npl_fixnum((int64_t)(nchars - offset))
             };
-            NplVal res = npl_apply_sync(write_proc, 3, args);
+            NplVal res = apply_custom_cb_unlocked(port, write_proc, 3, args);
             if (!npl_is_fixnum(res) || npl_fixnum_value(res) <= 0)
                 npl_primitive_file_error(who, "custom textual write failed",
                                          (NplVal)(uintptr_t)port | TAG_BOXED);
@@ -147,7 +162,7 @@ void npl_custom_port_write_bytes_internal(NplPort *port, const uint8_t *bytes,
             npl_fixnum((int64_t)offset),
             npl_fixnum((int64_t)(count - offset))
         };
-        NplVal res = npl_apply_sync(write_proc, 3, args);
+        NplVal res = apply_custom_cb_unlocked(port, write_proc, 3, args);
         if (!npl_is_fixnum(res) || npl_fixnum_value(res) <= 0)
             npl_primitive_file_error(who, "custom binary write failed",
                                      (NplVal)(uintptr_t)port | TAG_BOXED);
@@ -159,14 +174,14 @@ void npl_custom_port_flush_internal(NplPort *port)
 {
     NplVal flush_proc = custom_cb(port, CB_FLUSH);
     if (flush_proc != npl_false())
-        npl_apply_sync(flush_proc, 0, NULL);
+        apply_custom_cb_unlocked(port, flush_proc, 0, NULL);
 }
 
 void npl_custom_port_close_internal(NplPort *port)
 {
     NplVal close_proc = custom_cb(port, CB_CLOSE);
     if (close_proc != npl_false())
-        npl_apply_sync(close_proc, 0, NULL);
+        apply_custom_cb_unlocked(port, close_proc, 0, NULL);
 }
 
 /* ---- SRFI 192: Port Positioning ---- */

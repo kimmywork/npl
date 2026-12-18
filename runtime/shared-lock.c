@@ -165,6 +165,23 @@ void npl_symbol_unlock(void) { npl_shared_unlock(); }
 void npl_ffi_unlock(void)    { npl_shared_unlock(); }
 void npl_port_unlock(NplVal port) { (void)port; npl_shared_unlock(); }
 
+/* Pop and unlock all consecutive acquisitions of port's stripe lock at the
+ * top of this thread's LIFO lock stack, returning how many were released.
+ * Used before invoking blocking/re-entrant Scheme custom-port callbacks so
+ * another thread touching a port on the same stripe cannot deadlock. */
+int npl_port_unlock_all(NplVal port)
+{
+    NplThreadContext *context = npl_ctx();
+    pthread_mutex_t *target = port_stripe_mutex(port);
+    int released = 0;
+    while (context->shared_depth > 0 &&
+           context->held_locks[context->shared_depth - 1] == (void *)target) {
+        npl_shared_unlock();
+        released++;
+    }
+    return released;
+}
+
 int npl_shared_depth(void)
 {
     return npl_ctx()->shared_depth;
