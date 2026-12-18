@@ -160,3 +160,29 @@ NplVal npl_tls_open_count(NplVal ignored)
     (void)ignored;
     return npl_fixnum(0);
 }
+
+NplVal npl_tls_snap_new(NplVal a, NplVal b, NplVal c) { (void)a;(void)b;(void)c; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_snap_abort(NplVal a) { (void)a; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_snap_add_sni(NplVal a, NplVal b, NplVal c, NplVal d) { (void)a;(void)b;(void)c;(void)d; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_snap_add_ca(NplVal a, NplVal b) { (void)a;(void)b; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_snap_set_opts(NplVal a, NplVal b, NplVal c) { (void)a;(void)b;(void)c; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_snap_add_alpn(NplVal a, NplVal b) { (void)a;(void)b; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_srv_config_commit(NplVal a) { (void)a; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_srv_config_swap(NplVal a, NplVal b) { (void)a;(void)b; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_srv_config_free(NplVal a) { (void)a; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_new_server(NplVal a) { (void)a; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_new_client(NplVal a, NplVal b, NplVal c, NplVal d, NplVal e, NplVal f) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_feed(NplVal a, NplVal b, NplVal c, NplVal d) { (void)a;(void)b;(void)c;(void)d; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_out_pending(NplVal a) { (void)a; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_drain(NplVal a, NplVal b, NplVal c, NplVal d) { (void)a;(void)b;(void)c;(void)d; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_handshake(NplVal a) { (void)a; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_read(NplVal a, NplVal b, NplVal c, NplVal d) { (void)a;(void)b;(void)c;(void)d; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_write(NplVal a, NplVal b, NplVal c, NplVal d) { (void)a;(void)b;(void)c;(void)d; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_close(NplVal a) { (void)a; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_free(NplVal a) { (void)a; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_state(NplVal a) { (void)a; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_peer_verified(NplVal a) { (void)a; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_info(NplVal a, NplVal b, NplVal c) { (void)a;(void)b;(void)c; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_peer_cert_pem(NplVal a, NplVal b) { (void)a;(void)b; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_cb_server_ep(NplVal a, NplVal b) { (void)a;(void)b; return npl_fixnum(NPL_TLS_UNSUPPORTED); }
+NplVal npl_tls_async_cb_exporter(NplVal a, NplVal b, NplVal c, NplVal d) { (void)a;(void)b;(void)c;(void)d; return npl_fixnum(NPL_TLS_UNSUPPORTED); }

@@ -826,3 +826,24 @@ NplVal npl_tls_open_count(NplVal ignored)
     pthread_mutex_unlock(&g_tls_lock);
     return npl_fixnum((int64_t)count);
 }
+
+/* Internal helper for tls_engine.c to clone CA chain & verify mode from a client config. */
+int npl_tls_client_config_copy_ca(int64_t cfg_handle, mbedtls_x509_crt *dst_ca, int *verify_out)
+{
+    pthread_mutex_lock(&g_tls_lock);
+    NplTlsConfig *cfg = config_lookup_locked(cfg_handle);
+    if (!cfg) {
+        pthread_mutex_unlock(&g_tls_lock);
+        return -1;
+    }
+    *verify_out = cfg->verify;
+    int has_ca = 0;
+    if (cfg->ca_count > 0) {
+        for (const mbedtls_x509_crt *c = &cfg->ca_chain; c != NULL && c->raw.p != NULL; c = c->next) {
+            if (mbedtls_x509_crt_parse_der(dst_ca, c->raw.p, c->raw.len) == 0)
+                has_ca = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_tls_lock);
+    return has_ca;
+}

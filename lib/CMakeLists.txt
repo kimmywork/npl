@@ -235,6 +235,7 @@ if(NPL_ENABLE_TLS)
 
   add_library(npl_tls_objects OBJECT
     ${CMAKE_CURRENT_SOURCE_DIR}/npl/tls/native/tls.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/npl/tls/native/tls_engine.c
   )
   target_include_directories(npl_tls_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
   target_link_libraries(npl_tls_objects PRIVATE ${_npl_tls_mbed_targets})
