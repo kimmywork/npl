@@ -215,5 +215,91 @@
              gone
              unknown-fails)))))
 
+
+;; ---- PR #66 review regression tests ----
+(test-equal "quote/unquote delimiters"
+  '(a (unquote b))
+  (read (open-input-string "(a,b)")))
+
+(test-equal "quote/quasiquote delimiters"
+  '(a (quote b) (quasiquote c))
+  (read (open-input-string "(a'b`c)")))
+
+(test-equal "nul char alias"
+  #\null
+  (read (open-input-string "#\\nul")))
+
+(test-assert "cyclic datum label"
+  (let ((v (read (open-input-string "#1=(a b c #1#)"))))
+    (eq? v (car (cdr (cdr (cdr v)))))))
+
+(test-equal "dot char macro in list"
+  '(a dot-macro b)
+  (let ((rt (make-readtable)))
+    (set-macro-character! rt #\. (lambda (p c) 'dot-macro))
+    (read-with-readtable rt (open-input-string "(a . b)"))))
+
+(test-equal "dotted tail block comment"
+  '(a . b)
+  (read (open-input-string "(a . b #|note|#)")))
+
+(test-equal "dotted tail datum comment"
+  '(a . b)
+  (read (open-input-string "(a . b #;ignored)")))
+
+(test-equal "array prefix comment"
+  #(1 2)
+  (let ((a (read (open-input-string "#2a #|r2|# ((1 2))"))))
+    (vector-ref a 2)))
+
+(test-equal "neoteric paren leading dot"
+  '(f . x)
+  (read (open-input-string "#!curly-infix f(. x)")))
+
+(test-assert "neoteric bracket leading dot rejected"
+  (guard (e ((read-error? e) #t) (else #f))
+    (read (open-input-string "#!curly-infix f[. x]"))
+    #f))
+
+(test-equal "neoteric empty curly suffix"
+  '(f)
+  (read (open-input-string "#!curly-infix f{}")))
+
+(test-equal "char macro neoteric suffix"
+  '(f 1)
+  (let ((rt (make-readtable)))
+    (set-macro-character! rt #\@ (lambda (p c) 'f))
+    (read-with-readtable rt (open-input-string "#!curly-infix @(1)"))))
+
+(test-equal "curly explicit dot"
+  '($nfx$ a b)
+  (read (open-input-string "{a . (b)}")))
+
+(test-assert "whole-datum reader closed port rejected"
+  (let ((rt (make-readtable))
+        (closed (open-input-string "hello")))
+    (set-readtable-reader! rt (lambda (p) 'bad))
+    (close-input-port closed)
+    (guard (e ((error-object? e) #t) (else #f))
+      (read-with-readtable rt closed)
+      #f)))
+
+(test-assert "whole-datum reader binary port rejected"
+  (let ((rt (make-readtable))
+        (bin (open-input-bytevector #u8(1 2 3))))
+    (set-readtable-reader! rt (lambda (p) 'bad))
+    (guard (e ((error-object? e) #t) (else #f))
+      (read-with-readtable rt bin)
+      #f)))
+
+(test-equal "char macro mutates port-reader-state"
+  '(foo bar)
+  (let ((rt (make-readtable)))
+    (set-macro-character! rt #\@
+      (lambda (p c)
+        (reader-state-fold-case-set! (port-reader-state p) #t)
+        (reader-skip)))
+    (read-with-readtable rt (open-input-string "(@ FOO BAR)"))))
+
 (test-end "npl-reader-ext")
 (finish-tests "npl-reader-ext")

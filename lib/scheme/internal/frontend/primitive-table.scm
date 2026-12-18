@@ -158,6 +158,8 @@
     ("current-error-port" fixed 0 0)
     ("npl_port_parameter" fixed 1 0)
     ("npl_port_ready_p" fixed 1 0)
+    ("npl_port_reader_state" fixed 1 0)
+    ("npl_port_reader_state_set" fixed 2 0)
     ("npl_byte_ready_p" fixed 1 0)
     ("npl_string_to_utf8" fixed 3 0)
     ("npl_utf8_to_string" fixed 3 0)

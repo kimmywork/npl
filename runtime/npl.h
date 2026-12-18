@@ -497,6 +497,8 @@ NplVal npl_executable_path(void);
 NplVal npl_try_open_file(NplVal path, NplVal kind); /* port or #f */
 NplVal npl_port_parameter(NplVal kind); /* current-*-port parameter */
 NplVal npl_port_fileno(NplVal port);
+NplVal npl_port_reader_state(NplVal port);
+NplVal npl_port_reader_state_set(NplVal port, NplVal state);
 NplVal npl_port_from_fd(int fd, int input, int output, int textual);
 NplVal npl_port_ready_p(NplVal port);     /* char-ready? (a whole character) */
 NplVal npl_make_custom_port(NplVal mode_val, NplVal callbacks);

@@ -58,37 +58,24 @@
         (set-cdr! hit val)
         (%reader-state-props-set! st (cons (cons key val) (%reader-state-props st))))))
 
-; Per-port reader state cache: only populated when a port actually mutates
-; state (via directives), and prunes closed ports on insertion so ports do
-; not leak across a long-lived process.
-(define *port-states* '())
-
-(define (port-reader-state-existing port)
-  (let loop ((xs *port-states*))
-    (cond
-      ((null? xs) #f)
-      ((eq? (caar xs) port) (cdar xs))
-      (else (loop (cdr xs))))))
-
-(define (prune-closed-port-states! entries)
-  (let loop ((xs entries) (acc '()))
-    (cond
-      ((null? xs) (reverse acc))
-      ((and (input-port? (caar xs)) (input-port-open? (caar xs)))
-       (loop (cdr xs) (cons (car xs) acc)))
-      (else (loop (cdr xs) acc)))))
-
-(define (port-reader-state port)
-  (or (port-reader-state-existing port)
-      (let ((st (make-reader-state)))
-        (set! *port-states*
-              (cons (cons port st) (prune-closed-port-states! *port-states*)))
-        st)))
-
+; Per-port reader state is stored directly on the port object (traced by GC)
+; so discarded ports are collected automatically without leaking memory and
+; lookups are O(1) and thread-safe per port.
 (define *default-reader-state* (make-reader-state))
 
+(define (port-reader-state port)
+  (unless (input-port? port)
+    (error 'port-reader-state "expected input port" port))
+  (let ((st (npl_port_reader_state port)))
+    (if (reader-state? st)
+        st
+        (let ((fresh (make-reader-state)))
+          (npl_port_reader_state_set port fresh)
+          fresh))))
+
 (define (port-reader-state-ro port)
-  (or (port-reader-state-existing port) *default-reader-state*))
+  (let ((st (npl_port_reader_state port)))
+    (if (reader-state? st) st *default-reader-state*)))
 
 ; ---- Extensible Reader Directive Registry ----
 ; Directives are keyed by lowercase symbol name.
@@ -188,3 +175,16 @@
     (check-no-directive-args "no-curly-infix" args)
     (reader-state-neoteric-set! st #f)
     (reader-skip)))
+
+(define-record-type <read-ctx>
+  (%make-read-ctx port state rt labels has-placeholder? in-directive? last-dotted? buf)
+  read-ctx?
+  (port ctx-port)
+  (state ctx-state ctx-state-set!)
+  (rt ctx-rt ctx-rt-set!)
+  (labels ctx-labels ctx-labels-set!)
+  (has-placeholder? ctx-has-placeholder? ctx-has-placeholder-set!)
+  (in-directive? ctx-in-directive?)
+  (last-dotted? ctx-last-dotted? ctx-last-dotted-set!)
+  (buf ctx-buf ctx-buf-set!))
+

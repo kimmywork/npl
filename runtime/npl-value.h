@@ -489,6 +489,7 @@ typedef struct {
     NplHeader header;
     FILE *stream;
     NplVal buffer;
+    NplVal reader_state;
     uint32_t mode;
     uint32_t position;
     uint32_t length;

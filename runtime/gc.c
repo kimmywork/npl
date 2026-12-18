@@ -354,6 +354,7 @@ void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot)
         case BOX_PORT: {
             NplPort *port = (NplPort *)header;
             visit_slot(&(port->buffer));
+            visit_slot(&(port->reader_state));
             break;
         }
         case BOX_THREAD: {

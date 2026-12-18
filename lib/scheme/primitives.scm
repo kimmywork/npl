@@ -5,20 +5,14 @@
 ; wrappers, keeping validation and R7RS error construction in Scheme rather
 ; than relying on C runtime longjmp (npl_primitive_error).
 ;
+; Validation uses npl_integer_p + raw-less-equal / raw-less (which nplc
+; inlines to fixnum comparisons without allocating variadic rest lists) so
+; hot loops stay fast.
+;
 ; Note: car, cdr, vector-length, and vector-ref stay bound to their
 ; (npl internal primitive) entries because nplc already inlines their fast
 ; paths and propagates errors via npl_*_status + npl_raise_record (no C
 ; longjmp) in lib/npl/compiler/backend/inline.scm.
-
-(define (valid-index? i len)
-  (and (exact-integer? i)
-       (integer-less-equal 0 i)
-       (integer-less i len)))
-
-(define (valid-byte? b)
-  (and (exact-integer? b)
-       (integer-less-equal 0 b)
-       (integer-less-equal b 255)))
 
 ; ---------------- pairs ----------------
 
@@ -35,12 +29,13 @@
 ; ---------------- vectors ----------------
 
 (define (vector-set! v i val)
-  (cond
-    ((not (vector? v))
-     (argument-error "vector-set!" "expected a vector" v))
-    ((not (valid-index? i (vector-length v)))
-     (argument-error "vector-set!" "index out of range" i))
-    (else (raw-vector-set! v i val))))
+  (if (vector? v)
+      (if (and (npl_integer_p i)
+               (raw-less-equal 0 i)
+               (raw-less i (vector-length v)))
+          (raw-vector-set! v i val)
+          (argument-error "vector-set!" "index out of range" i))
+      (argument-error "vector-set!" "expected a vector" v)))
 
 (define (list->vector xs)
   (if (list? xs)
@@ -55,22 +50,26 @@
       (argument-error "bytevector-length" "expected a bytevector" bv)))
 
 (define (bytevector-u8-ref bv i)
-  (cond
-    ((not (bytevector? bv))
-     (argument-error "bytevector-u8-ref" "expected a bytevector" bv))
-    ((not (valid-index? i (raw-bytevector-length bv)))
-     (argument-error "bytevector-u8-ref" "index out of range" i))
-    (else (raw-bytevector-u8-ref bv i))))
+  (if (bytevector? bv)
+      (if (and (npl_integer_p i)
+               (raw-less-equal 0 i)
+               (raw-less i (raw-bytevector-length bv)))
+          (raw-bytevector-u8-ref bv i)
+          (argument-error "bytevector-u8-ref" "index out of range" i))
+      (argument-error "bytevector-u8-ref" "expected a bytevector" bv)))
 
 (define (bytevector-u8-set! bv i b)
-  (cond
-    ((not (bytevector? bv))
-     (argument-error "bytevector-u8-set!" "expected a bytevector" bv))
-    ((not (valid-index? i (raw-bytevector-length bv)))
-     (argument-error "bytevector-u8-set!" "index out of range" i))
-    ((not (valid-byte? b))
-     (argument-error "bytevector-u8-set!" "expected an exact integer in 0..255" b))
-    (else (raw-bytevector-u8-set! bv i b))))
+  (if (bytevector? bv)
+      (if (and (npl_integer_p i)
+               (raw-less-equal 0 i)
+               (raw-less i (raw-bytevector-length bv)))
+          (if (and (npl_integer_p b)
+                   (raw-less-equal 0 b)
+                   (raw-less-equal b 255))
+              (raw-bytevector-u8-set! bv i b)
+              (argument-error "bytevector-u8-set!" "expected a byte" b))
+          (argument-error "bytevector-u8-set!" "index out of range" i))
+      (argument-error "bytevector-u8-set!" "expected a bytevector" bv)))
 
 ; ---------------- strings ----------------
 
@@ -80,33 +79,35 @@
       (argument-error "string-length" "expected a string" s)))
 
 (define (string-ref s i)
-  (cond
-    ((not (string? s))
-     (argument-error "string-ref" "expected a string" s))
-    ((not (valid-index? i (raw-string-length s)))
-     (argument-error "string-ref" "index out of range" i))
-    (else (raw-string-ref s i))))
+  (if (string? s)
+      (if (and (npl_integer_p i)
+               (raw-less-equal 0 i)
+               (raw-less i (raw-string-length s)))
+          (raw-string-ref s i)
+          (argument-error "string-ref" "index out of range" i))
+      (argument-error "string-ref" "expected a string" s)))
 
 (define (string-set! s i c)
-  (cond
-    ((not (string? s))
-     (argument-error "string-set!" "expected a string" s))
-    ((not (valid-index? i (raw-string-length s)))
-     (argument-error "string-set!" "index out of range" i))
-    ((not (char? c))
-     (argument-error "string-set!" "expected a character" c))
-    (else (raw-string-set! s i c))))
+  (if (string? s)
+      (if (and (npl_integer_p i)
+               (raw-less-equal 0 i)
+               (raw-less i (raw-string-length s)))
+          (if (char? c)
+              (raw-string-set! s i c)
+              (argument-error "string-set!" "expected a character" c))
+          (argument-error "string-set!" "index out of range" i))
+      (argument-error "string-set!" "expected a string" s)))
 
 (define (substring s start end)
-  (cond
-    ((not (string? s))
-     (argument-error "substring" "expected a string" s))
-    ((not (and (exact-integer? start) (exact-integer? end)
-               (integer-less-equal 0 start)
-               (integer-less-equal start end)
-               (integer-less-equal end (raw-string-length s))))
-     (argument-error "substring" "index out of range" (list start end)))
-    (else (raw-substring s start end))))
+  (if (string? s)
+      (if (and (npl_integer_p start)
+               (npl_integer_p end)
+               (raw-less-equal 0 start)
+               (raw-less-equal start end)
+               (raw-less-equal end (raw-string-length s)))
+          (raw-substring s start end)
+          (argument-error "substring" "index out of range" (list start end)))
+      (argument-error "substring" "expected a string" s)))
 
 ; ---------------- characters & symbols ----------------
 
@@ -116,11 +117,11 @@
       (argument-error "char->integer" "expected a character" c)))
 
 (define (integer->char n)
-  (if (and (exact-integer? n)
-           (integer-less-equal 0 n)
-           (integer-less-equal n #x10FFFF)
-           (not (and (integer-less-equal #xD800 n)
-                     (integer-less-equal n #xDFFF))))
+  (if (and (npl_integer_p n)
+           (raw-less-equal 0 n)
+           (raw-less-equal n #x10FFFF)
+           (not (and (raw-less-equal #xD800 n)
+                     (raw-less-equal n #xDFFF))))
       (raw-integer->char n)
       (argument-error "integer->char" "expected a Unicode scalar value" n)))
 
