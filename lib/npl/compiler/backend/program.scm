@@ -388,7 +388,7 @@
       (if rooted (direct-root-alloc-lines temps) 0)
       (let ((prologue (append (cell-get FUNC-BUF) before)))
         (cell-set! FUNC-BUF ())
-        (if bounded 0 (emit-direct-guard name ops slot rest))
+        (if bounded (emit-safepoint-poll) (emit-direct-guard name ops slot rest))
         (let ((guard (cell-get FUNC-BUF)))
           (cell-set! FUNC-BUF prologue)
           (cell-set! DIRECT-ENTRY #t)
