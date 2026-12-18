@@ -5,7 +5,7 @@
           string-normalize string-normalized? string-canonical=?
           char-general-category char-combining-class
           char-bidi-class string-bidi-class string-bidi-safe?
-          string-uts46-map)
+          string-uts46-map char-joining-type)
   (import (scheme base)
           (npl ffi)
           (npl native))
@@ -20,6 +20,7 @@
        (define-c-primitive (%uni-ccc (cp any)) any "npl_unicode_ccc")
        (define-c-primitive (%uni-ver (u any)) any "npl_unicode_version")
        (define-c-primitive (%uni-uts46 (s any)) any "npl_unicode_uts46_map")
+       (define-c-primitive (%uni-jt (cp any)) any "npl_unicode_joining_type")
        (define (ensure-uni!) #t)))
     (else
      (begin
@@ -30,6 +31,7 @@
        (define %uni-ccc #f)
        (define %uni-ver #f)
        (define %uni-uts46 #f)
+       (define %uni-jt #f)
        (define (ensure-uni!)
          (unless %uni-loaded?
            (let ((path (native-library-path "npl_unicode")))
@@ -42,11 +44,14 @@
              (set! %uni-ccc (ffi-procedure "npl_unicode_ccc" 1))
              (set! %uni-ver (ffi-procedure "npl_unicode_version" 1))
              (set! %uni-uts46 (ffi-procedure "npl_unicode_uts46_map" 1))
+             (set! %uni-jt (ffi-procedure "npl_unicode_joining_type" 1))
              (set! %uni-loaded? #t)))
          #t))))
   (begin
     (define GC-SYMS
       '#(Cn Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po Sm Sc Sk So Zs Zl Zp Cc Cf Cs Co))
+
+    (define JT-SYMS '#(U L R D T))
 
     (define BIDI-SYMS
       '#(L R AL EN ES ET AN CS NSM BN B S WS ON LRE LRO RLE RLO PDF LRI RLI FSI PDI))
@@ -93,6 +98,11 @@
       (unless (char? ch) (error "char-combining-class: expected char" ch))
       (ensure-uni!)
       (%uni-ccc (char->integer ch)))
+
+    (define (char-joining-type ch)
+      (unless (char? ch) (error "char-joining-type: expected char" ch))
+      (ensure-uni!)
+      (vector-ref JT-SYMS (%uni-jt (char->integer ch))))
 
     (define (char-bidi-class ch)
       (unless (char? ch) (error "char-bidi-class: expected char" ch))

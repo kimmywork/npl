@@ -86,5 +86,21 @@
   (test-assert (not (idna-valid? "bad!domain.example")))
   (test-error (domain->ascii "bad!domain.example")))
 
+
+(test-group "idna-rfc5892-contextj"
+  ;; Joining_Type lookup
+  (test-equal 'D (char-joining-type (integer->char #x0645))) ; ARABIC LETTER MEEM
+  (test-equal 'U (char-joining-type #\a))
+  ;; Standalone ZWNJ / ZWJ in Latin label MUST be rejected
+  (test-assert (not (idna-valid? "a\x200c;b.example")))
+  (test-assert (not (idna-valid? "a\x200d;b.example")))
+  (test-error (domain->ascii "a\x200c;b.example"))
+  (test-error (domain->ascii "a\x200d;b.example"))
+  ;; Virama (U+094D, CCC=9) + ZWJ / ZWNJ in Devanagari MUST be accepted
+  (test-assert (idna-valid? "\x0915;\x094d;\x200d;\x0937;.example"))
+  (test-assert (idna-valid? "\x0915;\x094d;\x200c;\x0937;.example"))
+  ;; Arabic dual-joining + ZWNJ + dual-joining MUST be accepted
+  (test-assert (idna-valid? "\x0645;\x06cc;\x200c;\x062e;.example")))
+
 (test-end "npl-unicode-idna-precis")
 (finish-tests "npl-unicode-idna-precis")

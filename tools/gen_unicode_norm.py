@@ -22,6 +22,7 @@ UCD_URLS = {
     "UnicodeData.txt": f"https://www.unicode.org/Public/{VERSION}/ucd/UnicodeData.txt",
     "CompositionExclusions.txt": f"https://www.unicode.org/Public/{VERSION}/ucd/CompositionExclusions.txt",
     "IdnaMappingTable.txt": f"https://www.unicode.org/Public/idna/{VERSION}/IdnaMappingTable.txt",
+    "ArabicShaping.txt": f"https://www.unicode.org/Public/{VERSION}/ucd/ArabicShaping.txt",
 }
 
 GC_NAMES = [
@@ -134,6 +135,27 @@ def parse_unicode_data(path):
     return gc, bidi, ccc, canon_raw, compat_raw
 
 
+
+JT_MAP = {"U": 0, "C": 0, "L": 1, "R": 2, "D": 3, "T": 4}
+
+def parse_arabic_shaping(path, gc):
+    # Per UAX #44 / RFC 5892: Mn, Me, Cf default to Joining_Type=T (Transparent)
+    # unless explicitly overridden in ArabicShaping.txt.
+    jt = [0] * 0x110000
+    t_cats = {GC_MAP["Mn"], GC_MAP["Me"], GC_MAP["Cf"]}
+    for cp in range(0x110000):
+        if gc[cp] in t_cats:
+            jt[cp] = 4  # T
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.split("#")[0].strip()
+            if not line:
+                continue
+            fields = [x.strip() for x in line.split(";")]
+            cp = int(fields[0], 16)
+            jt[cp] = JT_MAP.get(fields[2], 0)
+    return jt
+
 def parse_idna_mapping_table(path):
     status = [UTS46_DISALLOWED] * 0x110000
     mappings = []  # (cp, [mapped_cps])
@@ -187,6 +209,8 @@ def main():
     excl = parse_composition_exclusions(os.path.join(ucd_dir, "CompositionExclusions.txt"))
     gc, bidi, ccc, canon_raw, compat_raw = parse_unicode_data(os.path.join(ucd_dir, "UnicodeData.txt"))
     uts46_status, uts46_mappings = parse_idna_mapping_table(os.path.join(ucd_dir, "IdnaMappingTable.txt"))
+    jt = parse_arabic_shaping(os.path.join(ucd_dir, "ArabicShaping.txt"), gc)
+    jt_ranges = compress_ranges([(cp, v) for cp, v in enumerate(jt) if v != 0])
 
     ccc_entries = sorted(ccc.items())
 
@@ -310,6 +334,12 @@ def main():
             f.write("  " + ", ".join(f"{{0x{c:X},{o},{l}}}" for c, o, l in chunk) + ",\n")
         f.write("};\n\n")
 
+
+        f.write(f"static const NplPropRange NPL_JOINING_TYPE_RANGES[{len(jt_ranges)}] = {{\n")
+        for i in range(0, len(jt_ranges), 5):
+            chunk = jt_ranges[i:i+5]
+            f.write("  " + ", ".join(f"{{0x{a:X},0x{b:X},{v}}}" for a, b, v in chunk) + ",\n")
+        f.write("};\n\n")
         f.write("#endif\n")
 
     print(

@@ -348,3 +348,11 @@ NplVal npl_unicode_uts46_map(NplVal str_val) {
     free(out);
     return res;
 }
+
+NplVal npl_unicode_joining_type(NplVal cp_val) {
+    if (!npl_is_fixnum(cp_val)) return npl_fixnum(0);
+    int64_t cp = npl_fixnum_value(cp_val);
+    if (cp < 0 || cp > 0x10FFFF) return npl_fixnum(0);
+    return npl_fixnum((int64_t)lookup_range(
+        NPL_JOINING_TYPE_RANGES, ARR_LEN(NPL_JOINING_TYPE_RANGES), (uint32_t)cp));
+}

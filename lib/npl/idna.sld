@@ -177,6 +177,37 @@
       (and (>= (string-length s) (string-length pfx))
            (string=? (string-downcase (substring s 0 (string-length pfx))) pfx)))
 
+
+    ;; RFC 5892 Appendix A.1 (ZWNJ U+200C) and A.2 (ZWJ U+200D) ContextJ rules
+    (define (contextj-valid? label i cp)
+      (let ((n (string-length label)))
+        (cond
+          ((= cp #x200D)
+           ;; A.2 ZWJ: must be immediately preceded by Virama (CCC == 9)
+           (and (> i 0) (= (char-combining-class (string-ref label (- i 1))) 9)))
+          ((= cp #x200C)
+           ;; A.1 ZWNJ: either preceded by Virama (CCC == 9), OR
+           ;; RegExpMatch: ((Joining_Type:{L,D})(Joining_Type:T)*) ZWNJ ((Joining_Type:T)*(Joining_Type:{R,D}))
+           (or (and (> i 0) (= (char-combining-class (string-ref label (- i 1))) 9))
+               (and
+                 ;; Scan backward skipping T, must find L or D
+                 (let back ((j (- i 1)))
+                   (and (>= j 0)
+                        (let ((jt (char-joining-type (string-ref label j))))
+                          (cond
+                            ((eq? jt 'T) (back (- j 1)))
+                            ((or (eq? jt 'L) (eq? jt 'D)) #t)
+                            (else #f)))))
+                 ;; Scan forward skipping T, must find R or D
+                 (let fwd ((j (+ i 1)))
+                   (and (< j n)
+                        (let ((jt (char-joining-type (string-ref label j))))
+                          (cond
+                            ((eq? jt 'T) (fwd (+ j 1)))
+                            ((or (eq? jt 'R) (eq? jt 'D)) #t)
+                            (else #f))))))))
+          (else #t))))
+
     (define (validate-unicode-label label)
       (let ((n (string-length label)))
         (when (= n 0) (error "idna: empty domain label"))
@@ -192,8 +223,14 @@
         (do ((i 0 (+ i 1))) ((= i n))
           (let* ((ch (string-ref label i))
                  (gc (char-general-category ch)))
-            (when (and (memq gc '(Cc Cf Cs Co Cn Zs Zl Zp)) (not (= (char->integer ch) #x200C)) (not (= (char->integer ch) #x200D)))
-              (error "idna: disallowed character in label" ch))))
+            (let ((cp (char->integer ch)))
+              (when (and (memq gc '(Cc Cf Cs Co Cn Zs Zl Zp))
+                         (not (= cp #x200C))
+                         (not (= cp #x200D)))
+                (error "idna: disallowed character in label" ch))
+              (when (or (= cp #x200C) (= cp #x200D))
+                (unless (contextj-valid? label i cp)
+                  (error "idna: ContextJ rule violated for ZWJ/ZWNJ" label))))))
         (unless (string-bidi-safe? label)
           (error "idna: label violates RFC 5893 Bidi rule" label))))
 
