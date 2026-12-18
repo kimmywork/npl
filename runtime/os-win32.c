@@ -81,6 +81,18 @@ void *npl_win32_map_aligned(size_t size, size_t align)
     return raw;
 }
 
+void npl_win32_decommit(void *ptr, size_t size)
+{
+    if (ptr && size > 0)
+        (void)VirtualFree(ptr, size, MEM_DECOMMIT);
+}
+
+int npl_win32_recommit(void *ptr, size_t size)
+{
+    if (!ptr || size == 0) return 1;
+    return VirtualAlloc(ptr, size, MEM_COMMIT, PAGE_READWRITE) != NULL;
+}
+
 int npl_win32_set_env(const char *name, const char *value)
 {
     if (!name || name[0] == '\0' || strchr(name, '=') != NULL || !value) {

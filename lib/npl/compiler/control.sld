@@ -27,6 +27,7 @@
     arity-specialize-program
     ;; Direct-call analysis & .nplm direct entries
     direct-calls-analyze!
+    direct-bounded-dag-name?
     direct-entry
     direct-entry-for
     direct-rest-count

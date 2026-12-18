@@ -55,4 +55,45 @@ if(NOT WIN32)
     COMMAND ${CMAKE_BINARY_DIR}/bin/nplc ${check_dir}/checks.scm -o ${CMAKE_CURRENT_BINARY_DIR}/library-checks
     VERBATIM)
   add_custom_target(library_checks DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/library-checks)
+
+  # Precompile CI runner and checker scripts into native binaries so CI jobs
+  # do not pay npli interpretation overhead on every test harness invocation.
+  file(GLOB_RECURSE ci_tool_sources CONFIGURE_DEPENDS
+    ${CMAKE_SOURCE_DIR}/tools/*.scm ${CMAKE_SOURCE_DIR}/tools/*.sld
+    ${CMAKE_SOURCE_DIR}/lib/*.scm ${CMAKE_SOURCE_DIR}/lib/*.sld)
+
+  function(npl_add_ci_tool out_name source_rel)
+    set(stage_dir ${CMAKE_CURRENT_BINARY_DIR}/ci-src/${out_name})
+    set(out_bin ${CMAKE_CURRENT_BINARY_DIR}/${out_name})
+    add_custom_command(
+      OUTPUT ${out_bin}
+      DEPENDS nplc ${CMAKE_BINARY_DIR}/bin/nplc npl_fs npl_time npl_unix npl_net
+              npl_c_struct_layouts ${CMAKE_BINARY_DIR}/runtime/libnpl_runtime.a
+              $<TARGET_FILE:npl_fs> $<TARGET_FILE:npl_time>
+              $<TARGET_FILE:npl_unix> $<TARGET_FILE:npl_net>
+              ${CMAKE_SOURCE_DIR}/${source_rel} ${ci_tool_sources}
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${stage_dir}
+      COMMAND ${CMAKE_COMMAND} -E create_symlink ${CMAKE_SOURCE_DIR}/tools ${stage_dir}/tools
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/${source_rel} ${stage_dir}/entry.scm
+      COMMAND ${CMAKE_BINARY_DIR}/bin/nplc ${stage_dir}/entry.scm -o ${out_bin}
+      COMMENT "CI tool: ${source_rel} -> ${out_name}"
+      VERBATIM)
+  endfunction()
+
+  npl_add_ci_tool(ci-changes tools/ci-changes.scm)
+  npl_add_ci_tool(run-tests tools/run-tests.scm)
+  npl_add_ci_tool(check-separate-compilation tools/check-separate-compilation.scm)
+  npl_add_ci_tool(check-driver-deps tools/check-driver-deps.scm)
+  npl_add_ci_tool(check-optimizations tools/compiler-checks/optimizations.scm)
+  npl_add_ci_tool(check-phase tools/check-phase.scm)
+  npl_add_ci_tool(check-lsp tools/check-lsp.scm)
+
+  add_custom_target(ci_tools DEPENDS
+    ${CMAKE_CURRENT_BINARY_DIR}/ci-changes
+    ${CMAKE_CURRENT_BINARY_DIR}/run-tests
+    ${CMAKE_CURRENT_BINARY_DIR}/check-separate-compilation
+    ${CMAKE_CURRENT_BINARY_DIR}/check-driver-deps
+    ${CMAKE_CURRENT_BINARY_DIR}/check-optimizations
+    ${CMAKE_CURRENT_BINARY_DIR}/check-phase
+    ${CMAKE_CURRENT_BINARY_DIR}/check-lsp)
 endif()

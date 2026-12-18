@@ -16,6 +16,8 @@
 
 void *npl_win32_map_chunk(size_t size);
 void *npl_win32_map_aligned(size_t size, size_t align);
+void npl_win32_decommit(void *ptr, size_t size);
+int npl_win32_recommit(void *ptr, size_t size);
 void npl_win32_write_stderr(const char *msg, size_t len);
 void npl_win32_stack_bounds(uintptr_t *low, uintptr_t *high);
 int npl_win32_set_env(const char *name, const char *value);

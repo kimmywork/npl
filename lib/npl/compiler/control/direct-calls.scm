@@ -409,6 +409,39 @@
   (let ((entry (direct-find name)))
     (if entry (direct-safe? entry) #f)))
 
+; A fixed-arity, direct-safe local function whose call graph is a cycle-free
+; DAG of bounded depth (<= 8) cannot overflow the C stack. Its direct entry
+; skips the stack-limit fallback, and its CPS entry is a thin ABI thunk
+; forwarding to the direct entry instead of a duplicate CPS function body.
+(define DIRECT-BOUNDED-DEPTH-LIMIT 8)
+
+(define (direct-bounded-list? callees budget visited)
+  (if (null? callees)
+      #t
+      (if (direct-bounded-entry? (car callees) budget visited)
+          (direct-bounded-list? (cdr callees) budget visited)
+          #f)))
+
+(define (direct-bounded-entry? entry budget visited)
+  (cond
+    ((< budget 0) #f)
+    ((not (direct-safe? entry)) #f)
+    ((direct-rest? entry) #f)
+    ((< (direct-mark entry) 0) #f) ; external .nplm entry
+    ((memv entry visited) #f)
+    (else
+     (let ((next-visited (cons entry visited))
+           (next-budget (- budget 1)))
+       (if (direct-bounded-list? (direct-calls entry) next-budget next-visited)
+           (direct-bounded-list? (direct-tails entry) next-budget next-visited)
+           #f)))))
+
+(define (direct-bounded-dag-name? name)
+  (let ((entry (direct-find name)))
+    (if entry
+        (direct-bounded-entry? entry DIRECT-BOUNDED-DEPTH-LIMIT ())
+        #f)))
+
 ; Control conversion treats a call to a direct entry as it treats a
 ; primitive (control-simple?, control-cps-application), except while it
 ; converts the CPS entry of a direct-safe function: that entry is the
@@ -562,11 +595,31 @@
         (control-direct-definitions form name)
         (cons (control-transform-function form name ()) ()))))
 
+; Thin CPS ABI adapter for a bounded-DAG direct-safe function: unpacks
+; arguments via the generic CPS entry, calls the direct entry, and tail-calls
+; the continuation — avoiding a full duplicate CPS function body.
+(define (control-direct-thunk form name)
+  (let* ((signature (car (cdr form)))
+         (params (cdr signature))
+         (k-sym (control-symbol (control-fresh-name "_npl_return_")))
+         (call (cons (control-symbol name) params))
+         (body (cons (cons k-sym (cons call ())) ())))
+    (cons 211
+      (cons (cons (control-symbol name)
+                  (control-add-continuation-formal params k-sym))
+            (cons body ())))))
+
 (define (control-direct-definitions form name)
-  (cell-set! CONTROL-DIRECT-CALLS #f)
-  (let ((cps (control-transform-function form name ())))
-    (cell-set! CONTROL-DIRECT-CALLS #t)
-    (cons cps (cons (control-direct-function form) ()))))
+  (if (direct-bounded-dag-name? name)
+      (begin
+        (cell-set! CONTROL-DIRECT-CALLS #t)
+        (cons (control-direct-thunk form name)
+              (cons (control-direct-function form) ())))
+      (begin
+        (cell-set! CONTROL-DIRECT-CALLS #f)
+        (let ((cps (control-transform-function form name ())))
+          (cell-set! CONTROL-DIRECT-CALLS #t)
+          (cons cps (cons (control-direct-function form) ()))))))
 
 (define (nplm-direct-entries entries)
   (if (null? entries)
@@ -579,6 +632,7 @@
              (dsafe (car (cdr (cdr (cdr (cdr e)))))))
         (if (string=? kind "fn")
             (let ((de (direct-entry canon arity rest)))
+              (set-direct-mark! de -1)
               (if (not dsafe) (direct-unsafe! de "external") 0)
               (cons (cons canon de) (nplm-direct-entries (cdr entries))))
             (nplm-direct-entries (cdr entries))))))

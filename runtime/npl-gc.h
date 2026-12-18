@@ -100,6 +100,9 @@ size_t npl_gc_minor_collections(void);
 /* The young-bytes budget the next minor collection aims at. It follows the
  * survival rate of the previous one (see gc-sweep.c). */
 size_t npl_gc_nursery_bytes(void);
+size_t npl_gc_promoted_since_full(void);
+size_t npl_gc_reclaimed_bytes(void);
+void npl_gc_hint_idle(void);
 /* Hand a detaching thread's remembered set to the collector. Heap lock held. */
 void npl_gc_take_remembered_internal(NplHeader **entries, size_t count);
 /* Old objects holding a young pointer outside the remembered set (a missed

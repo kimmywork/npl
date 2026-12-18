@@ -89,7 +89,7 @@
 
 (define (check-stack-alloc-observers)
   (let ((ssa (emit (string-append test-dir "stack-alloc/probe.scm") "stack-alloc")))
-    (let ((body (lambda (name) (function-body ssa (string-append "_npl_fn_" name)))))
+    (let ((body (lambda (name) (function-body ssa (string-append "_npl_dfn_" name)))))
       ; Observers that cannot retain the operand keep the aggregate on the stack.
       (require-fixed (body "safe_2dpair") "alloc16")
       (match-check (body "safe_2dpair") "-F" "call $npl_cons(" #f)
@@ -103,10 +103,10 @@
 
 (define (check-stack-alloc-shadowing)
   (let ((ssa (emit (string-append test-dir "stack-alloc/shadowed.scm") "stack-shadow")))
-    (let ((body (function-body ssa "_npl_fn_user_2dstack_2dcons")))
+    (let ((body (function-body ssa "_npl_dfn_user_2dstack_2dcons")))
       ; A source binding of an intrinsic name keeps its own meaning: the unit
       ; disables the stack rewrite and the call reaches the user function.
-      (require-fixed body "$_npl_fn__25stack_2dcons")
+      (require-fixed body "$_npl_dfn__25stack_2dcons")
       (match-check body "-F" "alloc16" #f))
     (build-ssa ssa (tmp "stack-shadow"))
     (checked (list (tmp "stack-shadow")) (tmp "out") #f)

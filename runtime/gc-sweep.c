@@ -21,6 +21,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include "os-win32.h"
+#else
+#include <sys/mman.h>
+#endif
 
 typedef void (*NplSlotVisitor)(NplVal *slot);
 void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot);
@@ -519,6 +524,8 @@ void npl_gc_sweep_minor_internal(void)
         }
     }
     if (run) npl_heap_add_free_block(run);
+    (void)__atomic_fetch_add(&g_old_promoted_since_full, survivors,
+                             __ATOMIC_RELAXED);
     adapt_nursery(survivors);
     end_young_generation(1);
     g_minor_collections++;
@@ -575,19 +582,70 @@ size_t npl_gc_verify_heap_internal(void)
     return g_dangling;
 }
 
+#define CHUNK_MAX_WARM_EMPTY 4u
+
+static void decommit_empty_chunk(NplChunk *chunk)
+{
+    chunk->used = NPL_CHUNK_HEADER;
+    if (chunk->decommitted || chunk->map_size <= 4096u) return;
+    unsigned char *tail = (unsigned char *)chunk + 4096u;
+    size_t len = chunk->map_size - 4096u;
+#ifdef _WIN32
+    npl_win32_decommit(tail, len);
+#elif defined(__APPLE__)
+    (void)madvise(tail, len, MADV_FREE);
+#else
+    (void)madvise(tail, len, MADV_DONTNEED);
+#endif
+    chunk->decommitted = 1;
+    (void)__atomic_fetch_add(&g_chunk_reclaimed_bytes, len, __ATOMIC_RELAXED);
+}
+
 void npl_gc_sweep_internal(void)
 {
     memset(g_free_bins, 0, sizeof(g_free_bins));
     memset(g_free_bin_mask, 0, sizeof(g_free_bin_mask));
-    for (NplChunk *chunk = g_chunks; chunk; chunk = chunk->next)
+    size_t warm_empty = 0;
+    int any_decommitted = 0;
+    for (NplChunk *chunk = g_chunks; chunk; chunk = chunk->next) {
+        if (chunk->decommitted) continue;
         sweep_chunk(chunk);
+        if (chunk->live_blocks == 0 && chunk->used > NPL_CHUNK_HEADER) {
+            if (warm_empty < CHUNK_MAX_WARM_EMPTY) {
+                warm_empty++;
+            } else {
+                decommit_empty_chunk(chunk);
+                any_decommitted = 1;
+            }
+        }
+    }
+    if (any_decommitted) {
+        memset(g_free_bins, 0, sizeof(g_free_bins));
+        memset(g_free_bin_mask, 0, sizeof(g_free_bin_mask));
+        for (NplChunk *chunk = g_chunks; chunk; chunk = chunk->next) {
+            if (chunk->decommitted || chunk->used == NPL_CHUNK_HEADER) continue;
+            unsigned char *cursor = (unsigned char *)chunk + NPL_CHUNK_HEADER;
+            unsigned char *end = (unsigned char *)chunk + chunk->used;
+            while (cursor < end) {
+                NplAllocMeta *meta = (NplAllocMeta *)cursor;
+                cursor += NPL_META_SIZE + meta->capacity;
+                if (meta->magic == NPL_META_MAGIC_FREE)
+                    npl_heap_add_free_block(meta);
+            }
+        }
+    }
     npl_bibop_full_sweep();
     end_young_generation(0);
 
     size_t allocated = __atomic_load_n(&g_allocated, __ATOMIC_RELAXED);
     size_t next = allocated * 2;
+    if (g_max_headroom > 0 && allocated <= SIZE_MAX - g_max_headroom &&
+        allocated + g_max_headroom < next)
+        next = allocated + g_max_headroom;
     if (next < g_min_threshold) next = g_min_threshold;
     __atomic_store_n(&g_threshold, next, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_old_promoted_since_full, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_gc_requested, 0, __ATOMIC_RELAXED);
     g_collections++;
     __atomic_store_n(&g_gc_running, 0, __ATOMIC_RELAXED);
 }
