@@ -643,6 +643,7 @@ static NplVal orgasm_exec(NplVal init_chunk, NplVal init_env, NplVal unbound,
         case OP_NEW_ENV: {
             NplVal cur_env = ((NplVector *)npl_header(vm.env_vec))->data[fi];
             npl_gc_root(&cur_env);
+            orgasm_vec_set(vm.reg_vec, bp + a, cur_env);
             NplVal env_v = orgasm_alloc_vector((size_t)b + 1u, npl_false());
             orgasm_vec_set(env_v, 0, cur_env);
             NplVal *cur_regs = ((NplVector *)npl_header(vm.reg_vec))->data + bp;
@@ -650,7 +651,6 @@ static NplVal orgasm_exec(NplVal init_chunk, NplVal init_env, NplVal unbound,
                 orgasm_vec_set(env_v, (size_t)i + 1u, cur_regs[c + i]);
             }
             orgasm_vec_set(vm.env_vec, fi, env_v);
-            orgasm_vec_set(vm.reg_vec, bp + a, env_v);
             npl_gc_unroot(&cur_env);
             break;
         }
