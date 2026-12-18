@@ -569,6 +569,37 @@ else()
   npl_native_meta(npl_crypto external)
 endif()
 
+# External Unicode normalization/properties package (zero external dependencies).
+add_library(npl_unicode_objects OBJECT
+  ${CMAKE_CURRENT_SOURCE_DIR}/npl/unicode/native/unicode_norm.c
+)
+target_include_directories(npl_unicode_objects PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+set_target_properties(npl_unicode_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+add_library(npl_unicode_static STATIC $<TARGET_OBJECTS:npl_unicode_objects>)
+set_target_properties(npl_unicode_static PROPERTIES
+  PREFIX "lib"
+  OUTPUT_NAME npl_unicode
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+add_library(npl_unicode SHARED $<TARGET_OBJECTS:npl_unicode_objects>)
+if(WIN32)
+  target_link_libraries(npl_unicode PRIVATE npl_runtime_shared)
+  target_link_options(npl_unicode PRIVATE -Wl,--export-all-symbols)
+else()
+  target_link_libraries(npl_unicode PRIVATE npl_runtime_shared)
+endif()
+set_target_properties(npl_unicode PROPERTIES
+  PREFIX "lib"
+  OUTPUT_NAME npl_unicode
+  LIBRARY_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+  RUNTIME_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR}
+  ARCHIVE_OUTPUT_DIRECTORY ${NPL_NATIVE_DIR})
+install(TARGETS npl_unicode npl_unicode_static
+  RUNTIME DESTINATION bin
+  ARCHIVE DESTINATION lib/npl/native
+  LIBRARY DESTINATION lib/npl/native)
+npl_native_meta(npl_unicode external)
+
 file(APPEND ${NPL_NATIVE_DIR}/native.meta ")\n")
 
 # nplc reads these beside libnpl_runtime.a.
