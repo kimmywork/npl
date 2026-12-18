@@ -23,6 +23,7 @@ project overview, quick start, platform support, and license, see the
 - [POSIX and SRFI 170](posix.md)
 - [Threads: SRFI 18 and virtual threads](thread.md)
 - [Async I/O, networking, filesystem, and web/data libraries](net-and-web.md)
+- [Platform & standard library extensions (net/tls/crypto/dbi/decimal/money/data/unicode/binary/json/typed-vector)](platform-and-stdlib-extensions.md)
 - [Atomic operations: SRFI 230](atomic.md)
 - [Control features: SRFI 226 prototype](control.md)
 - [Procedure representations and the application paths](procedure-representations.md)
