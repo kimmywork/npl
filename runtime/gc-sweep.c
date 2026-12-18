@@ -25,6 +25,10 @@
 #include "os-win32.h"
 #else
 #include <sys/mman.h>
+#include <unistd.h>
+#if defined(__APPLE__) || defined(__GLIBC__)
+#include <execinfo.h>
+#endif
 #endif
 
 typedef void (*NplSlotVisitor)(NplVal *slot);
@@ -480,18 +484,93 @@ void npl_gc_forward_all_slots_internal(void)
     }
 }
 
+static const char *magic_hint(uint64_t magic)
+{
+    if (magic == 0u) return "ZEROED (unretired TLAB tail or decommitted page)";
+    if (magic == NPL_META_MAGIC_FREE) return "FREE (double-sweep or overlapping region)";
+    if (magic == 0xdbdbdbdbdbdbdbdbULL) return "POISONED (freed memory)";
+    return "CORRUPT (possible buffer overflow from preceding block)";
+}
+
+static void dump_thread_tlab_state(NplThreadContext *context, void *data)
+{
+    FILE *out = (FILE *)data;
+    fprintf(out,
+            "  thread id=%llu attached=%d blocked=%d gc_excluded=%d "
+            "tlab=[%p..%p) region=%zu\n",
+            (unsigned long long)context->id, context->attached,
+            context->blocked, context->gc_excluded,
+            (void *)context->tlab_cursor, (void *)context->tlab_limit,
+            context->tlab_region);
+    if (context->vm_state && context->vm_dump_fn) {
+        context->vm_dump_fn(context->vm_state);
+    }
+}
+
+static void dump_young_region_corruption(size_t index,
+                                         unsigned char *begin,
+                                         unsigned char *cursor,
+                                         unsigned char *end,
+                                         NplAllocMeta *meta,
+                                         NplAllocMeta *prev_meta)
+{
+    FILE *out = stderr;
+    fprintf(out, "\n=== NPL GC PANIC: young region holds a non-live block ===\n");
+    fprintf(out, "region: %zu/%zu [%p .. %p) offset=%zu page_size=%zu\n",
+            index, g_young_region_count, (void *)begin, (void *)end,
+            (size_t)(cursor - begin), npl_os_page_size());
+    fprintf(out, "block:  meta=%p magic=0x%016llx (%s) size=%zu capacity=%zu owner=%p\n",
+            (void *)meta, (unsigned long long)meta->magic, magic_hint(meta->magic),
+            meta->size, meta->capacity, (void *)meta->owner);
+    if (prev_meta) {
+        NplHeader *ph = (NplHeader *)npl_meta_object(prev_meta);
+        fprintf(out, "prev:   meta=%p magic=0x%016llx size=%zu capacity=%zu tag=%u flags=0x%x\n",
+                (void *)prev_meta, (unsigned long long)prev_meta->magic,
+                prev_meta->size, prev_meta->capacity,
+                (unsigned)ph->tag, (unsigned)ph->flags);
+    }
+    fprintf(out, "gc:     minor=%zu full=%zu allocated=%zu young_bytes=%zu\n",
+            g_minor_collections, g_collections,
+            __atomic_load_n(&g_allocated, __ATOMIC_RELAXED),
+            __atomic_load_n(&g_young_bytes, __ATOMIC_RELAXED));
+    unsigned char *win_start = (cursor >= begin + 32u) ? (cursor - 32u) : begin;
+    unsigned char *win_end = (cursor + 32u <= end) ? (cursor + 32u) : end;
+    fprintf(out, "bytes around cursor (%p .. %p):", (void *)win_start, (void *)win_end);
+    for (unsigned char *p = win_start; p < win_end; p++) {
+        if ((size_t)(p - win_start) % 16u == 0u) fprintf(out, "\n  %p:", (void *)p);
+        fprintf(out, " %02x", (unsigned)*p);
+    }
+    fprintf(out, "\nthreads:\n");
+    npl_thread_foreach(dump_thread_tlab_state, out);
+    fflush(out);
+#if !defined(_WIN32) && (defined(__APPLE__) || defined(__GLIBC__))
+    void *frames[32];
+    int nframes = backtrace(frames, 32);
+    if (nframes > 0) {
+        fprintf(out, "native backtrace:\n");
+        fflush(out);
+        backtrace_symbols_fd(frames, nframes, STDERR_FILENO);
+    }
+#endif
+}
+
 void npl_gc_sweep_minor_internal(void)
 {
     NplAllocMeta *run = NULL;
     size_t survivors = 0;
     npl_bibop_minor_evacuate_and_sweep(&survivors);
     for (size_t index = 0; index < g_young_region_count; index++) {
-        unsigned char *cursor = g_young_regions[index].begin;
+        unsigned char *begin = g_young_regions[index].begin;
+        unsigned char *cursor = begin;
         unsigned char *end = g_young_regions[index].end;
+        NplAllocMeta *prev_meta = NULL;
         while (cursor < end) {
             NplAllocMeta *meta = (NplAllocMeta *)(void *)cursor;
-            if (meta->magic != NPL_META_MAGIC_LIVE)
+            if (meta->magic != NPL_META_MAGIC_LIVE) {
+                dump_young_region_corruption(index, begin, cursor, end, meta, prev_meta);
                 npl_heap_fail_internal("young region holds a non-live block\n");
+            }
+            prev_meta = meta;
             cursor += NPL_META_SIZE + meta->capacity;
             NplHeader *header = (NplHeader *)npl_meta_object(meta);
             if (meta->marked) {
@@ -587,9 +666,11 @@ size_t npl_gc_verify_heap_internal(void)
 static void decommit_empty_chunk(NplChunk *chunk)
 {
     chunk->used = NPL_CHUNK_HEADER;
-    if (chunk->decommitted || chunk->map_size <= 4096u) return;
-    unsigned char *tail = (unsigned char *)chunk + 4096u;
-    size_t len = chunk->map_size - 4096u;
+    size_t page_size = npl_os_page_size();
+    if (chunk->decommitted || chunk->map_size <= page_size) return;
+    unsigned char *tail = (unsigned char *)chunk + page_size;
+    size_t len = (chunk->map_size - page_size) & ~(page_size - 1u);
+    if (len == 0) return;
 #ifdef _WIN32
     npl_win32_decommit(tail, len);
 #elif defined(__APPLE__)

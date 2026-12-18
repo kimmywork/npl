@@ -155,11 +155,20 @@ void npl_apply_tail(int64_t argc, NplVal *argv)
     free(arguments);
 }
 
+extern const char *npl_debug_lookup_name(uintptr_t fn_addr);
+extern const char *npl_debug_lookup_pc_name(uintptr_t pc);
+
 /* argc counts the trailing continuation of the CPS closure convention. */
 void npl_wrong_argument_count(int64_t argc)
 {
-    npl_primitive_error("procedure", "wrong number of arguments",
-                        npl_fixnum(argc - 1));
+    uintptr_t ret_pc = (uintptr_t)__builtin_return_address(0);
+    const char *name = ret_pc ? npl_debug_lookup_pc_name(ret_pc - 1u) : NULL;
+    if (!name) name = "procedure";
+    int64_t got = argc > 0 ? argc - 1 : 0;
+    char msg[96];
+    snprintf(msg, sizeof(msg), "wrong number of arguments (got %lld)",
+             (long long)got);
+    npl_primitive_error(name, msg, npl_fixnum(got));
 }
 
 static int closure_accepts_arity(const NplClosure *closure, int64_t argc)
@@ -174,10 +183,30 @@ static int closure_accepts_arity(const NplClosure *closure, int64_t argc)
 static void report_closure_arity(const char *who, const NplClosure *closure,
                                  int64_t argc)
 {
-    (void)who;
-    (void)closure;
-    npl_primitive_error("procedure", "wrong number of arguments",
-                        npl_fixnum(argc - 1));
+    int64_t got = argc > 0 ? argc - 1 : 0;
+    const char *name = NULL;
+    if (closure && closure->function) {
+        uintptr_t addr = 0;
+        memcpy(&addr, &closure->function, sizeof(addr));
+        name = npl_debug_lookup_name(addr);
+    }
+    if (!name) name = "procedure";
+    char msg[128];
+    if (closure && closure->arity >= 0) {
+        int64_t expected = closure->arity > 0 ? closure->arity - 1 : 0;
+        snprintf(msg, sizeof(msg),
+                 "wrong number of arguments (expected %lld, got %lld)",
+                 (long long)expected, (long long)got);
+    } else if (closure) {
+        int64_t min_expected = -closure->arity - 2;
+        if (min_expected < 0) min_expected = 0;
+        snprintf(msg, sizeof(msg),
+                 "wrong number of arguments (expected at least %lld, got %lld)",
+                 (long long)min_expected, (long long)got);
+    } else {
+        snprintf(msg, sizeof(msg), "wrong number of arguments");
+    }
+    npl_primitive_error(name, msg, npl_fixnum(got));
 }
 
 static int segment_frame_same(NplVal left, NplVal right)

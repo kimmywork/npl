@@ -404,9 +404,14 @@ NplVal npl_append(NplVal left, NplVal right)
 NplVal npl_rest_arguments(int64_t argc, NplVal *argv, int64_t fixed,
                           int64_t trailing)
 {
-    if (argc < 0 || fixed < 0 || trailing < 0 || fixed + trailing > argc)
-        npl_primitive_error("procedure", "wrong number of arguments",
-                            npl_fixnum(argc));
+    if (argc < 0 || fixed < 0 || trailing < 0 || fixed + trailing > argc) {
+        char msg[128];
+        int64_t got = (argc >= trailing) ? (argc - trailing) : argc;
+        snprintf(msg, sizeof(msg),
+                 "wrong number of arguments (expected at least %lld, got %lld)",
+                 (long long)fixed, (long long)got);
+        npl_primitive_error("procedure", msg, npl_fixnum(argc));
+    }
     NplVal rest = npl_nil();
     npl_gc_root(&rest);
     for (int64_t i = argc - trailing; i > fixed; i--)

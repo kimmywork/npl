@@ -1,0 +1,19 @@
+id: c-no-hardcoded-page-size-decommit
+language: c
+severity: error
+message: "Do not hardcode 4096 as the page-size offset for madvise/decommit; use npl_os_page_size()."
+note: >-
+  Apple Silicon (macOS arm64) uses 16 KiB hardware pages. Passing (base + 4096)
+  to madvise(..., MADV_FREE) aligns down to base + 0 and allows the kernel to
+  reclaim and zero page 0 (chunk/BIBOP metadata headers), causing
+  'young region holds a non-live block' panics under memory pressure.
+files:
+  - runtime/**/*.c
+ignores:
+  - runtime/*_test.c
+rule:
+  any:
+    - pattern: madvise($BASE + 4096u, $$$)
+    - pattern: madvise($BASE + 4096, $$$)
+    - pattern: npl_win32_decommit($BASE + 4096u, $$$)
+    - pattern: npl_win32_recommit($BASE + 4096u, $$$)

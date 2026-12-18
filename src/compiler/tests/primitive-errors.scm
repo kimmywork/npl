@@ -35,7 +35,7 @@
   (check "string-ref" (lambda () (string-ref "ab" 9))
          '("string-ref: index out of range" (9)))
   (check "arity" (lambda () (apply-to (lambda (x y) x) 1))
-         '("procedure: wrong number of arguments" (1)))
+         '("procedure: wrong number of arguments (expected 2, got 1)" (1)))
   (check "not a procedure" (lambda () (apply-to 1 2))
          '("application: not a procedure" (1)))
   (check "bytevector byte" (lambda () (bytevector 1 300))

@@ -1,0 +1,16 @@
+id: c-no-hardcoded-page-size-decommit
+valid:
+  - |
+    void f(unsigned char *chunk, size_t map_size) {
+        size_t page_size = npl_os_page_size();
+        madvise(chunk + page_size, map_size - page_size, MADV_FREE);
+    }
+invalid:
+  - |
+    void f(unsigned char *chunk, size_t map_size) {
+        madvise(chunk + 4096u, map_size - 4096u, MADV_FREE);
+    }
+  - |
+    void f(unsigned char *chunk, size_t map_size) {
+        npl_win32_recommit(chunk + 4096u, map_size - 4096u);
+    }

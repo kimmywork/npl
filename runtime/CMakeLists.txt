@@ -35,6 +35,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/model-trace.c
   ${RUNTIME_SRC_DIR}/number_read.c
   ${RUNTIME_SRC_DIR}/numeric.c
+  ${RUNTIME_SRC_DIR}/orgasm_vm.c
   ${RUNTIME_SRC_DIR}/parameter.c
   ${RUNTIME_SRC_DIR}/parameter-localize.c
   ${RUNTIME_SRC_DIR}/platform.c

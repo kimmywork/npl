@@ -218,7 +218,7 @@
         (eval-name-definition
           name
           (eval-compile-lambda-parts (cdr signature) (car (cdr (cdr form)))
-                                     scope environment))
+                                     scope environment name))
         scope environment))))
 
 ; ---------------- procedures ----------------
@@ -237,8 +237,15 @@
     (else (eval-rest-formal (cdr formals)))))
 
 ; The error object compiled code raises for a wrong argument count.
-(define (eval-arity-error count)
-  (error "procedure: wrong number of arguments" count))
+(define (eval-arity-error count . expected-info)
+  (if (and (pair? expected-info) (pair? (cdr expected-info)))
+      (let ((fixed (car expected-info)) (rest (cadr expected-info)))
+        (error (string-append "procedure: wrong number of arguments (expected "
+                              (if rest "at least " "")
+                              (number->string fixed)
+                              ", got " (number->string count) ")")
+               count))
+      (error "procedure: wrong number of arguments" count)))
 
 ; Frame #(parent fixed ... rest) for a procedure with more fixed parameters
 ; than eval-make-procedure spells out.
@@ -255,7 +262,7 @@
     (if (eval-arguments-accepted? count fixed rest)
         (list->vector
           (cons frame (if rest (eval-rest-list arguments fixed) arguments)))
-        (eval-arity-error count))))
+        (eval-arity-error count fixed rest))))
 
 ; Small arities become native procedures of the same shape, so the native
 ; arity check and its error apply unchanged.
@@ -299,15 +306,19 @@
     (lambda arguments
       (code (eval-spread-frame frame arguments fixed rest)))))
 
-(define (eval-compile-lambda-parts formals body scope environment)
-  (let ((fixed (eval-fixed-formals formals))
-        (rest (eval-rest-formal formals)))
-    (let ((make (eval-make-procedure
-                  (length fixed) rest
-                  (eval-compile-body body
-                    (cons (if rest (append fixed (list rest)) fixed) scope)
-                    environment #t))))
-      (lambda (frame) (%eval-callback (make frame))))))
+(define (eval-compile-lambda-parts formals body scope environment . name-opt)
+  (let* ((name (if (pair? name-opt) (car name-opt) #f))
+         (chunk (orgasm-try-compile-lambda formals body scope environment name)))
+    (if chunk
+        (lambda (frame) (%orgasm-closure chunk frame EVAL-UNBOUND))
+        (let ((fixed (eval-fixed-formals formals))
+              (rest (eval-rest-formal formals)))
+          (let ((make (eval-make-procedure
+                        (length fixed) rest
+                        (eval-compile-body body
+                          (cons (if rest (append fixed (list rest)) fixed) scope)
+                          environment #t))))
+            (lambda (frame) (%eval-callback (make frame))))))))
 
 (define (eval-compile-lambda form scope environment)
   (eval-compile-lambda-parts (car (cdr form)) (car (cdr (cdr form)))
