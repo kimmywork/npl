@@ -265,8 +265,21 @@ static NplVal find_initial_handler(NplVal chain)
     return npl_nil();
 }
 
+static uint64_t g_npl_cont_capture_epoch = 0;
+
+uint64_t npl_cont_capture_epoch(void)
+{
+    return __atomic_load_n(&g_npl_cont_capture_epoch, __ATOMIC_ACQUIRE);
+}
+
+void npl_bump_cont_capture_epoch(void)
+{
+    __atomic_add_fetch(&g_npl_cont_capture_epoch, 1u, __ATOMIC_RELEASE);
+}
+
 NplVal npl_capture_dynamic_context(void)
 {
+    npl_bump_cont_capture_epoch();
     NplDynamicContext *context = (NplDynamicContext *)
         npl_alloc_object(sizeof(NplDynamicContext));
     context->header.tag = BOX_DYNAMIC_CONTEXT;

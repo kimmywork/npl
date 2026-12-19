@@ -512,6 +512,7 @@ static void restore_dynamic_state(const NplCapturedStack *cap, intptr_t delta)
 
 NplVal npl_fiber_call_cc(NplVal proc)
 {
+    npl_bump_cont_capture_epoch();
     if (CTX->current_fiber == NULL) {
         return run_on_fresh_fiber(proc, 2);
     }

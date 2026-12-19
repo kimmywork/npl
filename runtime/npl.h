@@ -726,5 +726,8 @@ void npl_primitive_posix_error(const char *who, int code, NplVal irritant);
 void npl_symbol_mark_roots(void);
 void npl_symbol_mark_minor_roots(void);
 void npl_io_init(void);
+uint64_t npl_cont_capture_epoch(void);
+void npl_bump_cont_capture_epoch(void);
+NplVal npl_orgasm_bump_prim_epoch(void);
 
 #endif /* NPL_RUNTIME_H */

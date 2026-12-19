@@ -49,5 +49,7 @@
     (define-c-primitive (%orgasm-run (chunk any) (env any) (unbound any)) any
       "npl_orgasm_run_chunk")
     (define-c-primitive (%orgasm-closure? (val any)) any
-      "npl_orgasm_closure_p"))
+      "npl_orgasm_closure_p")
+    (define-c-primitive (%orgasm-bump-prim-epoch!) any
+      "npl_orgasm_bump_prim_epoch"))
   (include "../ordered-chain.scm" "evaluator-compile.scm" "orgasm.scm" "evaluator-session.scm"))

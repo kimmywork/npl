@@ -506,6 +506,7 @@ static void tail_buffers_release_to(NplTailBuffer *checkpoint);
  * keep it for C extensions that link the runtime directly. */
 NplVal npl_call_cc(NplVal procedure)
 {
+    npl_bump_cont_capture_epoch();
     if (CTX->escape_depth >= NPL_MAX_ESCAPE_DEPTH) {
         fprintf(stderr, "call/cc: escape nesting limit exceeded\n");
         exit(1);
