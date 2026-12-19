@@ -1,22 +1,5 @@
 ;; Two-phase paren-imbalance pinpointing, verified auto-fix, and Rust-style ANSI formatting.
 
-(define-record-type <rainbow-issue>
-  (make-rainbow-issue path kind severity line col offset
-                      expected open-line open-col open-head confidence message)
-  rainbow-issue?
-  (path rainbow-issue-path)
-  (kind rainbow-issue-kind)
-  (severity rainbow-issue-severity)
-  (line rainbow-issue-line)
-  (col rainbow-issue-col)
-  (offset rainbow-issue-offset)
-  (expected rainbow-issue-expected)
-  (open-line rainbow-issue-open-line)
-  (open-col rainbow-issue-open-col)
-  (open-head rainbow-issue-open-head)
-  (confidence rainbow-issue-confidence)
-  (message rainbow-issue-message))
-
 (define-record-type <rainbow-frame>
   (make-rainbow-frame open-char close-char line col offset head)
   rainbow-frame?

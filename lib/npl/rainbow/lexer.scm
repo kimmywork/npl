@@ -25,6 +25,23 @@
   (first-on-line? rainbow-token-first-on-line?)
   (prev-code-end rainbow-token-prev-code-end))
 
+(define-record-type <rainbow-issue>
+  (make-rainbow-issue path kind severity line col offset
+                      expected open-line open-col open-head confidence message)
+  rainbow-issue?
+  (path rainbow-issue-path)
+  (kind rainbow-issue-kind)
+  (severity rainbow-issue-severity)
+  (line rainbow-issue-line)
+  (col rainbow-issue-col)
+  (offset rainbow-issue-offset)
+  (expected rainbow-issue-expected)
+  (open-line rainbow-issue-open-line)
+  (open-col rainbow-issue-open-col)
+  (open-head rainbow-issue-open-head)
+  (confidence rainbow-issue-confidence)
+  (message rainbow-issue-message))
+
 (define (rainbow-open-char? ch)
   (or (char=? ch #\() (char=? ch #\[) (char=? ch #\{)))
 
