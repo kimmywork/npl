@@ -53,14 +53,28 @@
       (map-many procedure (cdrs lists)
                 (cons (apply procedure (cars lists)) output))))
 
+(define (map-two procedure xs ys output)
+  (if (if (pair? xs) (pair? ys) #f)
+      (map-two procedure (cdr xs) (cdr ys)
+               (cons (procedure (car xs) (car ys)) output))
+      (reverse output)))
+
 (define (map procedure first . rest)
   (if (null? rest)
       (map-one procedure first '())
-      (map-many procedure (cons first rest) '())))
+      (if (null? (cdr rest))
+          (map-two procedure first (car rest) '())
+          (map-many procedure (cons first rest) '()))))
 
 (define (for-each-one procedure items)
   (if (pair? items)
       (begin (procedure (car items)) (for-each-one procedure (cdr items)))))
+
+(define (for-each-two procedure xs ys)
+  (if (if (pair? xs) (pair? ys) #f)
+      (begin
+        (procedure (car xs) (car ys))
+        (for-each-two procedure (cdr xs) (cdr ys)))))
 
 (define (for-each-many procedure lists)
   (if (not (any-null? lists))
@@ -71,7 +85,9 @@
 (define (for-each procedure first . rest)
   (if (null? rest)
       (for-each-one procedure first)
-      (for-each-many procedure (cons first rest))))
+      (if (null? (cdr rest))
+          (for-each-two procedure first (car rest))
+          (for-each-many procedure (cons first rest)))))
 
 ; ---------------- construction and access ----------------
 
@@ -129,10 +145,31 @@
           (member-loop value (cdr items) same?))
       #f))
 
-(define (memq value items) (member-loop value items eq?))
-(define (memv value items) (member-loop value items eqv?))
+(define (memq value items)
+  (if (pair? items)
+      (if (eq? value (car items))
+          items
+          (memq value (cdr items)))
+      #f))
+
+(define (memv value items)
+  (if (pair? items)
+      (if (eqv? value (car items))
+          items
+          (memv value (cdr items)))
+      #f))
+
+(define (member-equal value items)
+  (if (pair? items)
+      (if (equal? value (car items))
+          items
+          (member-equal value (cdr items)))
+      #f))
+
 (define (member value items . compare)
-  (member-loop value items (if (pair? compare) (car compare) equal?)))
+  (if (pair? compare)
+      (member-loop value items (car compare))
+      (member-equal value items)))
 
 (define (assoc-loop value entries same?)
   (if (pair? entries)
@@ -141,10 +178,34 @@
           (assoc-loop value (cdr entries) same?))
       #f))
 
-(define (assq value entries) (assoc-loop value entries eq?))
-(define (assv value entries) (assoc-loop value entries eqv?))
+(define (assq value entries)
+  (if (pair? entries)
+      (let ((entry (car entries)))
+        (if (eq? value (car entry))
+            entry
+            (assq value (cdr entries))))
+      #f))
+
+(define (assv value entries)
+  (if (pair? entries)
+      (let ((entry (car entries)))
+        (if (eqv? value (car entry))
+            entry
+            (assv value (cdr entries))))
+      #f))
+
+(define (assoc-equal value entries)
+  (if (pair? entries)
+      (let ((entry (car entries)))
+        (if (equal? value (car entry))
+            entry
+            (assoc-equal value (cdr entries))))
+      #f))
+
 (define (assoc value entries . compare)
-  (assoc-loop value entries (if (pair? compare) (car compare) equal?)))
+  (if (pair? compare)
+      (assoc-loop value entries (car compare))
+      (assoc-equal value entries)))
 
 ; ---------------- equal? ----------------
 ; Structural equality on pairs, vectors, strings, bytevectors, and

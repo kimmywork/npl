@@ -35,6 +35,10 @@
     ((string=? name "%stack-vector") #t)
     ((string=? name "%stack-record") #t)
     ((string=? name "%stack-free") #t)
+    ((string=? name "%unsafe-car") #t)
+    ((string=? name "%unsafe-cdr") #t)
+    ((string=? name "%unsafe-vector-length") #t)
+    ((string=? name "%unsafe-bytevector-length") #t)
     (else #f)))
 
 (define (stack-intrinsic-active? name op)
