@@ -375,5 +375,77 @@
                                     (cons "ignored" *default-lint-excludes*)
                                     #f)))))
 
+
+;; --- Public API export coverage ---
+
+(test-assert "lint-diagnostic-record-and-formatters"
+  (let* ((d1 (make-lint-diagnostic "a.scm" 1 1 'warning 'style/line-length "too long"))
+         (d2 (make-lint-diagnostic "b.scm" 2 3 'error 'linter/suppression "bad directive"))
+         (sorted (lint-sort-diagnostics (list d2 d1)))
+         (line-txt (lint-format-diagnostic-text d1))
+         (all-txt (lint-format-text sorted)))
+    (and (lint-diagnostic? d1)
+         (string=? (lint-diagnostic-path d1) "a.scm")
+         (string=? (lint-diagnostic-message d1) "too long")
+         (lint-diagnostic<? d1 d2)
+         (equal? sorted (list d1 d2))
+         (string? line-txt)
+         (string? all-txt)
+         (> (string-length all-txt) (string-length line-txt)))))
+
+(test-assert "lint-rule-context-and-default-sets"
+  (let* ((r (car *default-text-rules*))
+         (cfg (lint-default-config *default-lint-rules*))
+         (cfg2 (lint-with-extra-excludes cfg '("custom-skip")))
+         (ctx (make-lint-context "x.scm" "/tmp/x.scm" "(+ 1 2)\n" #("(+ 1 2)") #t cfg '((+ 1 2)))))
+    (and (lint-rule? r)
+         (symbol? (lint-rule-id r))
+         (symbol? (lint-rule-severity r))
+         (list? (lint-rule-config-keys r))
+         (eq? (lint-rule-layer r) 'text)
+         (procedure? (lint-rule-check r))
+         (pair? *default-syntax-rules*)
+         (pair? *default-project-rules*)
+         (member "custom-skip" (lint-config-excludes cfg2))
+         (= (lint-rule-option cfg 'style/line-length 'max-length 0) 100)
+         (lint-context? ctx)
+         (string=? (lint-context-path ctx) "x.scm")
+         (string=? (lint-context-abs-path ctx) "/tmp/x.scm")
+         (string=? (lint-context-content ctx) "(+ 1 2)\n")
+         (= (vector-length (lint-context-lines ctx)) 1)
+         (lint-context-ends-with-newline? ctx)
+         (eq? (lint-context-rule-config ctx) cfg)
+         (pair? (lint-context-forms ctx)))))
+
+(test-assert "lint-config-file-and-error-accessors"
+  (with-temp-dir
+    (lambda (root)
+      (let ((cfg-path (path-join root ".npl-lint.scm"))
+            (bad-path (path-join root "bad-lint.scm"))
+            (src-path (path-join root "sample.scm")))
+        (write-file-string cfg-path "((exclude \"gen\"))\n")
+        (write-file-string bad-path "((unknown-key 1))\n")
+        (write-file-string src-path "(define x 1)\n")
+        (let* ((loaded (lint-read-config-file cfg-path *default-lint-rules*))
+               (diags (lint-file "sample.scm" src-path loaded *default-lint-rules*))
+               (err-ok (guard (exn
+                                ((lint-config-error? exn)
+                                 (and (string? (lint-config-error-message exn))
+                                      (list? (lint-config-error-irritants exn)))))
+                         (lint-read-config-file bad-path *default-lint-rules*)
+                         #f)))
+          (and (member "gen" (lint-config-excludes loaded))
+               (null? diags)
+               err-ok))))))
+
+(test-assert "lint-suppression-helpers"
+  (let* ((supp (lint-collect-suppressions
+                 "s.scm"
+                 #(";; npl-lint-disable-next-line style/line-length"
+                   "(define x 1)")
+                 '("style/line-length")))
+         (d (make-lint-diagnostic "s.scm" 2 1 'warning 'style/line-length "long")))
+    (lint-diagnostic-suppressed? d supp)))
+
 (test-end "npl-lint")
 (finish-tests "npl-lint")

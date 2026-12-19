@@ -226,5 +226,23 @@
          (string-contains colored esc)
          (string-contains colored "[1;36m"))))
 
+
+;; --- Public API export coverage ---
+
+(test-assert "rainbow-issue-and-lexer-exports"
+  (let* ((src "(+ 1 2")
+         (issues (rainbow-analyze-text "tok.scm" src))
+         (iss (car issues))
+         (colored (rainbow-colorize-line "(+ 1 2)" '((1 . 0) (7 . 0)) #t)))
+    (let-values (((tokens _last lex-err) (rainbow-tokenize "tok.scm" src)))
+      (and (not lex-err)
+           (= (length tokens) 4)
+           (rainbow-issue? iss)
+           (string=? (rainbow-issue-path iss) "tok.scm")
+           (eq? (rainbow-issue-severity iss) 'error)
+           (exact-integer? (rainbow-issue-offset iss))
+           (string? (rainbow-issue-message iss))
+           (string-contains colored (string (integer->char 27)))))))
+
 (test-end "npl-rainbow")
 (finish-tests "npl-rainbow")
