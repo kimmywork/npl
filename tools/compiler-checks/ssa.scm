@@ -90,9 +90,11 @@
 (define (check-stack-alloc-observers)
   (let ((ssa (emit (string-append test-dir "stack-alloc/probe.scm") "stack-alloc")))
     (let ((body (lambda (name) (function-body ssa (string-append "_npl_dfn_" name)))))
-      ; Observers that cannot retain the operand keep the aggregate on the stack.
-      (require-fixed (body "safe_2dpair") "alloc16")
+      ; Observers that cannot retain the operand are scalar-replaced (SROA)
+      ; with neither heap nor stack allocation.
+      (match-check (body "safe_2dpair") "-F" "alloc16" #f)
       (match-check (body "safe_2dpair") "-F" "call $npl_cons(" #f)
+      (match-check (body "safe_2dvector") "-F" "alloc16" #f)
       (match-check (body "safe_2dvector") "-F" "call $npl_make_vector(" #f)
       ; A wrong-type or bad-index rejection stores the operand in the error
       ; object, which outlives the frame: the aggregate stays on the heap.

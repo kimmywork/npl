@@ -374,6 +374,162 @@
       (cons (cons (car (car bs)) (mir-contify-term (cdr (car bs)) locals mutated))
             (mir-contify-bindings (cdr bs) locals mutated))))
 
+; ---- Mutual-recursion letrec lifting ----
+; Extracts ((name params pnames arity lbody) ...) for all bindings, or #f.
+(define (mir-extract-mutual-infos bs)
+  (if (null? bs)
+      ()
+      (let ((b (car bs)))
+        (let ((pair (mir-extract-loop-lambda (cdr b))))
+          (if (not pair)
+              #f
+              (let ((params (car pair))
+                    (lbody (cdr pair)))
+                (let ((pnames (mir-fixed-param-names params)))
+                  (if (if (not pnames) #t (mir-has-free-jump? lbody ()))
+                      #f
+                      (let ((rest (mir-extract-mutual-infos (cdr bs))))
+                        (if (not rest)
+                            #f
+                            (cons (cons (car b)
+                                    (cons params
+                                      (cons pnames
+                                        (cons (length pnames)
+                                          (cons lbody ())))))
+                                  rest)))))))))))
+
+(define (mir-info-name info) (car info))
+(define (mir-info-params info) (car (cdr info)))
+(define (mir-info-pnames info) (car (cdr (cdr info))))
+(define (mir-info-arity info) (car (cdr (cdr (cdr info)))))
+(define (mir-info-lbody info) (car (cdr (cdr (cdr (cdr info))))))
+
+(define (mir-mutual-names infos)
+  (if (null? infos)
+      ()
+      (cons (mir-info-name (car infos)) (mir-mutual-names (cdr infos)))))
+
+(define (mir-mutual-call-only-in-bodies? name arity infos)
+  (if (null? infos)
+      #t
+      (if (mir-call-only-term? name arity #t (mir-info-lbody (car infos)))
+          (mir-mutual-call-only-in-bodies? name arity (cdr infos))
+          #f)))
+
+(define (mir-mutual-all-call-only? check-infos all-infos body)
+  (if (null? check-infos)
+      #t
+      (let ((info (car check-infos)))
+        (let ((nm (mir-info-name info))
+              (ar (mir-info-arity info)))
+          (if (if (mir-call-only-term? nm ar #t body)
+                  (mir-mutual-call-only-in-bodies? nm ar all-infos)
+                  #f)
+              (mir-mutual-all-call-only? (cdr check-infos) all-infos body)
+              #f)))))
+
+(define (mir-mutual-collect-fvs infos all-names locals acc)
+  (if (null? infos)
+      acc
+      (let ((info (car infos)))
+        (mir-mutual-collect-fvs (cdr infos) all-names locals
+          (mir-fvs-term (mir-info-lbody info)
+            (append all-names (mir-info-pnames info)) locals acc)))))
+
+(define (mir-mutual-arities-ok? infos nfvs)
+  (if (null? infos)
+      #t
+      (if (<= (+ nfvs (mir-info-arity (car infos))) 10)
+          (mir-mutual-arities-ok? (cdr infos) nfvs)
+          #f)))
+
+(define (mir-mutual-assign-names infos)
+  (if (null? infos)
+      ()
+      (cons (cons (mir-info-name (car infos)) (mir-fresh-lifted-name))
+            (mir-mutual-assign-names (cdr infos)))))
+
+(define (mir-rewrite-many-calls rename-map fv-atoms term)
+  (if (null? rename-map)
+      term
+      (let ((entry (car rename-map)))
+        (mir-rewrite-many-calls (cdr rename-map) fv-atoms
+          (mir-rewrite-call-term (car entry) (cdr entry) fv-atoms term)))))
+
+(define (mir-emit-mutual-lifted infos rem-map all-map fvs fv-atoms)
+  (if (null? infos)
+      0
+      (let ((info (car infos))
+            (lifted-name (cdr (car rem-map))))
+        (let ((raw-lbody
+                (mir-rewrite-many-calls all-map fv-atoms (mir-info-lbody info)))
+              (pnames (mir-info-pnames info)))
+          (let ((lbody-locals (append fvs pnames))
+                (lbody-mutated (mir-collect-sets-term raw-lbody ())))
+            (let ((new-lbody
+                    (mir-contify-term raw-lbody lbody-locals lbody-mutated)))
+              (cell-set! MIR-LIFTED-FNS
+                (cons (make-mir-fn lifted-name
+                        (append fv-atoms (mir-info-params info))
+                        "private"
+                        (mir-compute-effects new-lbody)
+                        new-lbody)
+                      (cell-get MIR-LIFTED-FNS)))
+              (mir-emit-mutual-lifted (cdr infos) (cdr rem-map) all-map fvs fv-atoms)))))))
+
+(define (mir-try-lift-mutual-letrec bs body locals mutated)
+  (let ((infos (mir-extract-mutual-infos bs)))
+    (if (not infos)
+        #f
+        (if (mir-mutual-all-call-only? infos infos body)
+            (let ((all-names (mir-mutual-names infos)))
+              (let ((fvs (rev (mir-mutual-collect-fvs infos all-names locals ()))))
+                (if (if (mir-any-in-list? fvs mutated)
+                        #f
+                        (mir-mutual-arities-ok? infos (length fvs)))
+                    (let ((rename-map (mir-mutual-assign-names infos))
+                          (fv-atoms (mir-names->atoms fvs)))
+                      (mir-emit-mutual-lifted infos rename-map rename-map fvs fv-atoms)
+                      (mir-rewrite-many-calls rename-map fv-atoms body))
+                    #f)))
+            #f))))
+
+; ---- Non-recursive local helper lambda lifting ----
+(define (mir-try-lift-local-lambda var lam body locals mutated)
+  (if (not (mir-var-used-in-term? var body))
+      #f
+      (let ((params (mir-lambda-params lam))
+            (lbody (mir-lambda-body lam)))
+        (let ((pnames (mir-fixed-param-names params)))
+          (if (not pnames)
+              #f
+              (let ((arity (length pnames)))
+                (if (if (mir-has-free-jump? lbody ())
+                        #f
+                        (mir-call-only-term? var arity #t body))
+                    (let ((fvs (rev (mir-fvs-term lbody pnames locals ()))))
+                      (if (if (mir-any-in-list? fvs mutated)
+                              #f
+                              (<= (+ (length fvs) arity) 10))
+                          (let ((lifted-name (mir-fresh-lifted-name))
+                                (fv-atoms (mir-names->atoms fvs)))
+                            (let ((new-cbody
+                                    (mir-rewrite-call-term var lifted-name fv-atoms body))
+                                  (lbody-locals (append fvs pnames))
+                                  (lbody-mutated (mir-collect-sets-term lbody ())))
+                              (let ((new-lbody
+                                      (mir-contify-term lbody lbody-locals lbody-mutated)))
+                                (cell-set! MIR-LIFTED-FNS
+                                  (cons (make-mir-fn lifted-name
+                                          (append fv-atoms params)
+                                          "private"
+                                          (mir-compute-effects new-lbody)
+                                          new-lbody)
+                                        (cell-get MIR-LIFTED-FNS)))
+                                new-cbody)))
+                          #f))
+                    #f)))))))
+
 (define (mir-contify-term term locals mutated)
   (cond
     ((mir-tagged? term MIR-JOIN-TAG)
@@ -405,11 +561,13 @@
     ((mir-tagged? term MIR-LETREC-TAG)
      (let ((bs (mir-letrec-bindings term))
            (body (mir-letrec-body term)))
-       ; Shape 2: direct single-binding (letrec ((loop lam)) body)
+       ; Shape 2: direct single-binding or mutually recursive multi-binding letrec
        (let ((lifted
-               (if (if (pair? bs) (null? (cdr bs)) #f)
-                   (let ((b (car bs)))
-                     (mir-try-lift-loop (car b) (cdr b) (car b) body #t locals mutated))
+               (if (pair? bs)
+                   (if (null? (cdr bs))
+                       (let ((b (car bs)))
+                         (mir-try-lift-loop (car b) (cdr b) (car b) body #t locals mutated))
+                       (mir-try-lift-mutual-letrec bs body locals mutated))
                    #f)))
          (if lifted
              (mir-contify-term lifted locals mutated)
@@ -418,10 +576,25 @@
                  (mir-contify-bindings bs inner-locals mutated)
                  (mir-contify-term body inner-locals mutated)))))))
     ((mir-tagged? term MIR-LET-TAG)
-     (let ((var (mir-let-var term)))
-       (mir-let var
-         (mir-contify-simple (mir-let-rhs term) locals mutated)
-         (mir-contify-term (mir-let-body term) (cons var locals) mutated))))
+     (let ((var (mir-let-var term))
+           (rhs (mir-let-rhs term))
+           (body (mir-let-body term)))
+       (let ((lifted
+               (if (mir-tagged? rhs MIR-LAMBDA-TAG)
+                   (if (if (mir-tagged? body MIR-LET-TAG)
+                           (if (mir-var-in-atom? var (mir-let-rhs body))
+                               (not (mir-var-used-in-term? var (mir-let-body body)))
+                               #f)
+                           #f)
+                       (mir-try-lift-local-lambda (mir-let-var body) rhs
+                         (mir-let-body body) locals mutated)
+                       (mir-try-lift-local-lambda var rhs body locals mutated))
+                   #f)))
+         (if lifted
+             (mir-contify-term lifted locals mutated)
+             (mir-let var
+               (mir-contify-simple rhs locals mutated)
+               (mir-contify-term body (cons var locals) mutated))))))
     ((mir-tagged? term MIR-IF-TAG)
      (mir-if (mir-if-test term)
        (mir-contify-term (mir-if-then term) locals mutated)

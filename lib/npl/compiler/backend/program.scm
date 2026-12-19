@@ -325,11 +325,106 @@
                 #f
                 (direct-params-plain? (cdr params)))))))
 
-(define (direct-root-slot-eligible? params rest)
+(define (direct-no-gc-prim? nm)
+  (cond
+    ((string=? nm "null?") #t)
+    ((string=? nm "pair?") #t)
+    ((string=? nm "boolean?") #t)
+    ((string=? nm "not") #t)
+    ((string=? nm "eq?") #t)
+    ((string=? nm "car") #t)
+    ((string=? nm "cdr") #t)
+    ((string=? nm "%unsafe-car") #t)
+    ((string=? nm "%unsafe-cdr") #t)
+    ((string=? nm "vector-length") #t)
+    ((string=? nm "%unsafe-vector-length") #t)
+    ((string=? nm "bytevector-length") #t)
+    ((string=? nm "%unsafe-bytevector-length") #t)
+    ((string=? nm "vector-ref") #t)
+    ((string=? nm "bytevector-u8-ref") #t)
+    ((string=? nm "npl_record_p") #t)
+    ((string=? nm "npl_record_ref") #t)
+    ((string=? nm "<") #t)
+    ((string=? nm "<=") #t)
+    ((string=? nm "=") #t)
+    ((string=? nm ">") #t)
+    ((string=? nm ">=") #t)
+    ((string=? nm "char->integer") #t)
+    ((string=? nm "integer->char") #t)
+    (else #f)))
+
+(define (direct-push-param-names params acc)
+  (if (null? params)
+      acc
+      (direct-push-param-names (cdr params) (cons (cdr (car params)) acc))))
+
+(define (direct-exprs-may-gc? es shadowed)
+  (if (null? es)
+      #f
+      (if (direct-expr-may-gc? (car es) shadowed)
+          #t
+          (direct-exprs-may-gc? (cdr es) shadowed))))
+
+(define (direct-let-binds-may-gc? bs shadowed)
+  (if (null? bs)
+      #f
+      (if (direct-expr-may-gc? (cdr (car bs)) shadowed)
+          #t
+          (direct-let-binds-may-gc? (cdr bs) shadowed))))
+
+(define (direct-push-let-names bs shadowed)
+  (if (null? bs)
+      shadowed
+      (direct-push-let-names (cdr bs) (cons (cdr (car (car bs))) shadowed))))
+
+(define (direct-letstar-may-gc? bs body shadowed)
+  (if (null? bs)
+      (direct-exprs-may-gc? body shadowed)
+      (if (direct-expr-may-gc? (cdr (car bs)) shadowed)
+          #t
+          (direct-letstar-may-gc? (cdr bs) body
+            (cons (cdr (car (car bs))) shadowed)))))
+
+(define (direct-expr-may-gc? e shadowed)
+  (cond
+    ((number? e) #f)
+    ((null? e) #f)
+    ((not (pair? e)) #f)
+    ((pair? (car e))
+     (let ((head (car e)))
+       (if (sym-atom? head)
+           (let ((nm (cdr head)))
+             (if (if (direct-no-gc-prim? nm)
+                     (if (not (string-member? nm shadowed))
+                         (if (= (string-length (lookup-glob nm)) 0)
+                             (not (string-member? nm (cell-get MIR-SHADOWED-PRIMS)))
+                             #f)
+                         #f)
+                     #f)
+                 (direct-exprs-may-gc? (cdr e) shadowed)
+                 #t))
+           #t)))
+    (else
+     (case (car e)
+       ((100 102 103 104 108 109 110 204 205) #f)
+       ((213) (direct-exprs-may-gc? (cdr e) shadowed))
+       ((214)
+        (let ((bs (car (cdr e)))
+              (b (car (cdr (cdr e)))))
+          (if (direct-let-binds-may-gc? bs shadowed)
+              #t
+              (direct-exprs-may-gc? b (direct-push-let-names bs shadowed)))))
+       ((216) (direct-exprs-may-gc? (cdr e) shadowed))
+       ((220) (direct-letstar-may-gc? (car (cdr e)) (car (cdr (cdr e))) shadowed))
+       (else #t)))))
+
+(define (direct-root-slot-eligible? params rest body)
   (if rest
       #f
       (if (>= (length params) 1)
-          (direct-params-plain? params)
+          (if (direct-params-plain? params)
+              (direct-exprs-may-gc? body (direct-push-param-names params ()))
+              #f)
           #f)))
 
 (define (direct-root-alloc-lines slots)
@@ -372,7 +467,7 @@
   (let ((before (cell-get FUNC-BUF))
         (ops (direct-param-ops params 0))
         (slot (new-tmp))
-        (rooted (direct-root-slot-eligible? params rest)))
+        (rooted (direct-root-slot-eligible? params rest body)))
     (cell-set! FUNC-BUF ())
     (func-line
       (string-append (backend-export-prefix name) "function l $"

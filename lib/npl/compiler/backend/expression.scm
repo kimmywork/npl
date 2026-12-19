@@ -430,6 +430,10 @@
     ((stack-intrinsic-active? nm "%stack-vector") (inline-stack-vector args env))
     ((stack-intrinsic-active? nm "%stack-record") (inline-stack-record args env))
     ((stack-intrinsic-active? nm "%stack-free") (inline-stack-free args env))
+    ((stack-intrinsic-active? nm "%unsafe-car") (inline-unsafe-car args env))
+    ((stack-intrinsic-active? nm "%unsafe-cdr") (inline-unsafe-cdr args env))
+    ((stack-intrinsic-active? nm "%unsafe-vector-length") (inline-unsafe-vector-length args env))
+    ((stack-intrinsic-active? nm "%unsafe-bytevector-length") (inline-unsafe-bytevector-length args env))
     (else
   (if (if (if (not (mangle-library-symbol? nm))
               (string-member? nm (cell-get MIR-SHADOWED-PRIMS))
