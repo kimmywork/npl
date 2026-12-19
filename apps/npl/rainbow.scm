@@ -108,14 +108,34 @@
       (else
        (let* ((target-arg (and (pair? operands) (car operands)))
               (target (if target-arg (absolute target-arg) (lint-default-root manifest))))
-         (if (not (fs-exists? target))
-             (rainbow-report-error "target path does not exist" target)
-             (let* ((excludes (append *default-lint-excludes* (reverse extra-excludes)))
-                    (npl-store (guard (exn (else #f)) (path-join (npl-home) "store")))
-                    (files (if (fs-directory? target)
-                               (discover-lint-files target excludes npl-store)
-                               (list (cons (path-basename target) target))))
-                    (use-color? (and (eq? output-format 'text) (rainbow-resolve-color color-mode)))
+         (let ((exists-res
+                (guard (exn
+                         (else
+                          (cons 'err (if (error-object? exn)
+                                         (error-object-message exn)
+                                         exn))))
+                  (cons 'ok (fs-exists? target)))))
+           (cond
+             ((eq? (car exists-res) 'err)
+              (rainbow-report-error "failed to read target" target (cdr exists-res)))
+             ((not (cdr exists-res))
+              (rainbow-report-error "target path does not exist" target))
+             (else
+              (let* ((excludes (append *default-lint-excludes* (reverse extra-excludes)))
+                     (npl-store (guard (exn (else #f)) (path-join (npl-home) "store")))
+                     (files-res
+                      (guard (exn
+                               (else
+                                (cons 'err (if (error-object? exn)
+                                               (error-object-message exn)
+                                               exn))))
+                        (cons 'ok (if (fs-directory? target)
+                                      (discover-lint-files target excludes npl-store)
+                                      (list (cons (path-basename target) target))))))
+                     (files (if (eq? (car files-res) 'ok) (cdr files-res) '())))
+                (if (eq? (car files-res) 'err)
+                    (rainbow-report-error "failed to read target" target (cdr files-res))
+                    (let* ((use-color? (and (eq? output-format 'text) (rainbow-resolve-color color-mode)))
                     (all-issues '())
                     (remaining-issues '())
                     (fixed-files 0)
@@ -161,4 +181,4 @@
                                             " file(s)\n")))
                   (when (and preview? (pair? all-issues))
                     (display "npl rainbow: preview only (no files modified)\n"))))
-               (if (null? remaining-issues) 0 1))))))))
+               (if (null? remaining-issues) 0 1))))))))))))

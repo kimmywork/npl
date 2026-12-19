@@ -53,9 +53,7 @@
            "lint/suppress.scm"
            "lint/engine.scm")
   (begin
-    (define *default-text-rules* *default-lint-rules*)
-    (define *all-default-rules*
+    (define *default-lint-rules*
       (append *default-text-rules*
               *default-syntax-rules*
-              *default-project-rules*))
-    (set! *default-lint-rules* *all-default-rules*)))
+              *default-project-rules*))))

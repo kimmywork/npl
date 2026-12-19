@@ -133,21 +133,24 @@
 
 (define (discover-lint-files root-dir excludes npl-home-store)
   (let ((root-real (guard (err (else (path-normalize root-dir))) (fs-realpath root-dir)))
+        (visited-dirs '())
         (files '()))
     (define (walk dir)
-      (let ((entries (guard (err (else '()))
-                       (list-sort string<? (fs-list-directory dir)))))
-        (for-each
-          (lambda (name)
-            (let ((full (path-join dir name)))
-              (cond
-                ((member name excludes) #f)
-                ((lint-path-under-prefix? full npl-home-store) #f)
-                ((and (fs-symlink? full) (not (lint-path-within-root? full root-real))) #f)
-                ((fs-directory? full) (walk full))
-                ((and (fs-file? full) (lint-source-file? name))
-                 (set! files (cons (cons (lint-relative-display full root-dir) full) files))))))
-          entries)))
+      (let ((dir-real (guard (err (else (path-normalize dir))) (fs-realpath dir))))
+        (unless (member dir-real visited-dirs)
+          (set! visited-dirs (cons dir-real visited-dirs))
+          (let ((entries (list-sort string<? (fs-list-directory dir))))
+            (for-each
+              (lambda (name)
+                (let ((full (path-join dir name)))
+                  (cond
+                    ((member name excludes) #f)
+                    ((lint-path-under-prefix? full npl-home-store) #f)
+                    ((and (fs-symlink? full) (not (lint-path-within-root? full root-real))) #f)
+                    ((fs-directory? full) (walk full))
+                    ((and (fs-file? full) (lint-source-file? name))
+                     (set! files (cons (cons (lint-relative-display full root-dir) full) files))))))
+              entries)))))
     (walk root-dir)
     (list-sort (lambda (a b) (string<? (car a) (car b))) files)))
 

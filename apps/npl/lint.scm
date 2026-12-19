@@ -78,9 +78,18 @@
       (else
        (let* ((target-arg (and (pair? operands) (car operands)))
               (target (if target-arg (absolute target-arg) (lint-default-root manifest))))
-         (cond
-           ((not (fs-exists? target))
-            (lint-report-error "target path does not exist" target))
+         (let ((exists-res
+                (guard (exn
+                         (else
+                          (cons 'err (if (error-object? exn)
+                                         (error-object-message exn)
+                                         exn))))
+                  (cons 'ok (fs-exists? target)))))
+           (cond
+             ((eq? (car exists-res) 'err)
+              (lint-report-error "failed to read target" target (cdr exists-res)))
+             ((not (cdr exists-res))
+              (lint-report-error "target path does not exist" target))
            (else
             (let* ((root-for-cfg (if (fs-directory? target) target (path-dirname target)))
                    (auto-cfg (path-join root-for-cfg ".npl-lint.scm"))
@@ -124,4 +133,4 @@
                           (if (eq? output-format 'json)
                               (display (lint-format-json diags))
                               (display (lint-format-text diags)))
-                          (if (null? diags) 0 1)))))))))))))
+                          (if (null? diags) 0 1))))))))))))))

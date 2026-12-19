@@ -4,6 +4,7 @@
         (npl fs)
         (npl json)
         (npl lint)
+        (only (npl process) make-temporary-directory)
         (npl test))
 
 (define (diag-rule-ids diags)
