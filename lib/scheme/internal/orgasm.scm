@@ -475,6 +475,41 @@
 
 ; Compile expression into register `dst` (or ORGASM-DISCARD-REG for discarded
 ; non-final begin statements), using temporaries starting at `next-reg`.
+(define (orgasm-define-cell! cell val)
+  (let ((old (car cell)))
+    (set-car! cell val)
+    (unless (eq? old EVAL-UNBOUND)
+      (%orgasm-bump-prim-epoch!))
+    EVAL-UNSPECIFIED))
+
+(define (orgasm-has-define? expr)
+  (cond
+    ((not (pair? expr)) #f)
+    ((number? (car expr))
+     (let ((tag (car expr)))
+       (cond
+         ((or (= tag 200) (= tag 211)) #t)
+         ((= tag 216) (orgasm-list-has-define? (cdr expr)))
+         ((= tag 213)
+          (or (orgasm-has-define? (cadr expr))
+              (orgasm-has-define? (caddr expr))
+              (and (pair? (cdddr expr)) (orgasm-has-define? (cadddr expr)))))
+         ((or (= tag 214) (= tag 221) (= tag 222))
+          (orgasm-has-define? (core-body-expression (caddr expr))))
+         ((= tag 220)
+          (orgasm-has-define? (core-expand-letstar (cadr expr) (caddr expr))))
+         ((or (= tag 225) (= tag 227))
+          (orgasm-has-define? (cadddr expr)))
+         ((= tag 228) (orgasm-has-define? (cadr expr)))
+         (else #f))))
+    (else #f)))
+
+(define (orgasm-list-has-define? xs)
+  (cond
+    ((null? xs) #f)
+    ((orgasm-has-define? (car xs)) #t)
+    (else (orgasm-list-has-define? (cdr xs)))))
+
 (define (orgasm-compile-expr! b expr dst next-reg reg-env scope environment tail? loops)
   (unless (orgasm-failed? b)
     (let* ((discard? (= dst ORGASM-DISCARD-REG))
@@ -554,6 +589,8 @@
               (let* ((bindings (cadr expr))
                      (body (core-body-expression (caddr expr)))
                      (n (length bindings)))
+                (when (and (null? bindings) (orgasm-has-define? body))
+                  (error "eval: definition in expression context"))
                 (if (and (pair? bindings)
                          (or (orgasm-has-lambda? body)
                              (>= (+ eff-next n) 200)))
@@ -642,13 +679,26 @@
                      (unless tail?
                        (orgasm-emit-abc! b ORGASM-OP-SET-ENV save-reg 0 0))))
                   (else
+                   (when (and (null? bindings) (orgasm-has-define? body))
+                     (error "eval: definition in expression context"))
                    (let alloc ((bs bindings) (r eff-next) (new-env reg-env) (slots '()))
                      (if (null? bs)
                          (let ((ordered-slots (reverse slots)))
-                           (for-each
-                             (lambda (slot)
-                               (orgasm-compile-expr! b (cdr slot) (car slot) r new-env scope environment #f loops))
-                             ordered-slots)
+                           (if (and (= tag 221) (> n 1))
+                               (begin
+                                 (let eval-all ((ss ordered-slots) (tr r))
+                                   (unless (null? ss)
+                                     (orgasm-touch-reg! b tr)
+                                     (orgasm-compile-expr! b (cdr (car ss)) tr (+ tr 1) new-env scope environment #f loops)
+                                     (eval-all (cdr ss) (+ tr 1))))
+                                 (let move-all ((ss ordered-slots) (tr r))
+                                   (unless (null? ss)
+                                     (orgasm-emit-abc! b ORGASM-OP-MOV (car (car ss)) tr 0)
+                                     (move-all (cdr ss) (+ tr 1)))))
+                               (for-each
+                                 (lambda (slot)
+                                   (orgasm-compile-expr! b (cdr slot) (car slot) r new-env scope environment #f loops))
+                                 ordered-slots))
                            (orgasm-compile-expr! b body dst r new-env scope environment tail? loops))
                          (begin
                            (orgasm-touch-reg! b r)
@@ -710,6 +760,52 @@
                       (orgasm-emit-abx! b ORGASM-OP-CONST rc (orgasm-add-const! b sub))
                       (orgasm-emit-abc! b ORGASM-OP-WCM-FRAME dst rk 0))
                     (orgasm-fail! b))))
+             ((= tag 200) ; define
+              (cond
+                ((or (pair? scope) (pair? reg-env))
+                 (error "eval: definition in expression context"))
+                ((not (eval-environment-mutable? environment))
+                 (orgasm-touch-reg! b (+ eff-next 1))
+                 (orgasm-emit-abx! b ORGASM-OP-CONST eff-next (orgasm-add-const! b error))
+                 (orgasm-emit-abx! b ORGASM-OP-CONST (+ eff-next 1) (orgasm-add-const! b "eval: immutable environment"))
+                 (orgasm-emit-abc! b ORGASM-OP-CALL eff-dst eff-next 1))
+                (else
+                 (let* ((name (cdr (cadr expr)))
+                        (cell (eval-environment-cell environment name))
+                        (fn-reg eff-next)
+                        (c-reg (+ eff-next 1))
+                        (v-reg (+ eff-next 2)))
+                   (orgasm-touch-reg! b v-reg)
+                   (orgasm-emit-abx! b ORGASM-OP-CONST fn-reg (orgasm-add-const! b orgasm-define-cell!))
+                   (orgasm-emit-abx! b ORGASM-OP-CONST c-reg (orgasm-add-const! b cell))
+                   (orgasm-compile-named-init! b name (caddr expr) v-reg (+ v-reg 1) reg-env scope environment loops)
+                   (orgasm-emit-abc! b ORGASM-OP-CALL-NOMARK dst fn-reg 2)))))
+             ((= tag 211) ; define-function
+              (cond
+                ((or (pair? scope) (pair? reg-env))
+                 (error "eval: definition in expression context"))
+                ((not (eval-environment-mutable? environment))
+                 (orgasm-touch-reg! b (+ eff-next 1))
+                 (orgasm-emit-abx! b ORGASM-OP-CONST eff-next (orgasm-add-const! b error))
+                 (orgasm-emit-abx! b ORGASM-OP-CONST (+ eff-next 1) (orgasm-add-const! b "eval: immutable environment"))
+                 (orgasm-emit-abc! b ORGASM-OP-CALL eff-dst eff-next 1))
+                (else
+                 (let* ((sig (cadr expr))
+                        (name (cdr (car sig)))
+                        (cell (eval-environment-cell environment name))
+                        (sub (orgasm-compile-lambda-with-mode
+                               (cdr sig) (caddr expr) scope environment name (vector-ref b 6)))
+                        (fn-reg eff-next)
+                        (c-reg (+ eff-next 1))
+                        (v-reg (+ eff-next 2)))
+                   (if sub
+                       (begin
+                         (orgasm-touch-reg! b v-reg)
+                         (orgasm-emit-abx! b ORGASM-OP-CONST fn-reg (orgasm-add-const! b orgasm-define-cell!))
+                         (orgasm-emit-abx! b ORGASM-OP-CONST c-reg (orgasm-add-const! b cell))
+                         (orgasm-emit-abx! b ORGASM-OP-CLOSURE v-reg (orgasm-add-const! b sub))
+                         (orgasm-emit-abc! b ORGASM-OP-CALL-NOMARK dst fn-reg 2))
+                       (orgasm-fail! b))))))
              ((= tag 228) ; tail-marked application
               (orgasm-compile-expr! b (cadr expr) dst next-reg reg-env scope environment #t loops))
              (else (error "unsupported core expression")))))
