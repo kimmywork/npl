@@ -59,8 +59,23 @@
        (lint-collect-form-symbols (car form) acc)))
     (else acc)))
 
+(define (lint-datum-atom? d)
+  (or (datum-symbol? d)
+      (datum-keyword? d)
+      (datum-string? d)
+      (datum-char? d)
+      (datum-bytevector? d)
+      (datum-true? d)
+      (datum-false? d)))
+
 (define (lint-form-max-depth form)
   (cond
+    ((lint-datum-atom? form) 0)
+    ((datum-vector? form)
+     (+ 1 (let loop ((xs (datum-vector-items form)) (best 0))
+            (if (pair? xs)
+                (loop (cdr xs) (max best (lint-form-max-depth (car xs))))
+                best))))
     ((pair? form)
      (+ 1 (let loop ((xs form) (best 0))
             (if (pair? xs)

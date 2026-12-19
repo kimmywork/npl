@@ -35,8 +35,10 @@
           (scheme file)
           (scheme read)
           (only (scheme internal frontend)
-                datum-string? datum-string-text
+                datum-bytevector? datum-char? datum-false?
+                datum-keyword? datum-string? datum-string-text
                 datum-symbol? datum-symbol-name
+                datum-true? datum-vector? datum-vector-items
                 parse-source-text with-frontend-error-handler)
           (only (npl fs) fs-directory? fs-file? fs-list-directory fs-realpath
                          fs-symlink? path-basename path-join path-normalize
