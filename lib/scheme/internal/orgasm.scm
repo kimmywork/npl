@@ -948,12 +948,14 @@
       (lambda () (orgasm-compile-body-chunk marked-body scope environment #f)))))
 
 (define (orgasm-compile-lambda-with-mode formals body scope environment name allow-mut?)
-  (let* ((body-expr (eval-tail-mark (core-body-expression body) #t))
+  (let* ((raw-body (core-body-expression body))
+         (mutated (if allow-mut? (orgasm-collect-set-names raw-body '()) '()))
+         (opt-body (orgasm-opt-expr raw-body mutated))
+         (body-expr (eval-tail-mark opt-body #t))
          (fixed (eval-fixed-formals formals))
          (rest (eval-rest-formal formals))
          (params (if rest (append fixed (list rest)) fixed))
          (param-count (length params))
-         (mutated (if allow-mut? (orgasm-collect-set-names body-expr '()) '()))
          (b (orgasm-make-builder allow-mut? mutated))
          (capture-params? (and (pair? params) (orgasm-has-lambda? body-expr))))
     (let ((reg-env
@@ -989,16 +991,27 @@
         (error "orgasm: failed to compile procedure"))))
 
 (define (orgasm-compile-thunk expr environment name)
-  (let* ((marked (eval-tail-mark expr #t))
-         (mutated (orgasm-collect-set-names marked '()))
-         (b (orgasm-make-builder #t mutated)))
-    (if (and name (pair? marked) (number? (car marked)) (= (car marked) 212))
-        (orgasm-compile-named-init! b name marked 0 1 '() '() environment '())
-        (orgasm-compile-expr! b marked 0 1 '() '() environment #t '()))
-    (orgasm-emit-abc! b ORGASM-OP-RET 0 0 0)
-    (let ((chunk (orgasm-finalize-chunk
-                   b name 0 #f
-                   (lambda () (orgasm-compile-body-chunk marked '() environment #f)))))
-      (if chunk
-          chunk
-          (error "orgasm: failed to compile expression")))))
+  (let* ((mutated (orgasm-collect-set-names expr '()))
+         (opt (orgasm-opt-expr expr mutated))
+         (marked (eval-tail-mark opt #t))
+         (cache-key (and (orgasm-cache-dir)
+                         (not (eval-environment-mutable? environment))
+                         (let ((p (open-output-string)))
+                           (write (list name opt) p)
+                           (get-output-string p))))
+         (cached (and cache-key (orgasm-cache-read cache-key))))
+    (if cached
+        cached
+        (let ((b (orgasm-make-builder #t mutated)))
+          (if (and name (pair? marked) (number? (car marked)) (= (car marked) 212))
+              (orgasm-compile-named-init! b name marked 0 1 '() '() environment '())
+              (orgasm-compile-expr! b marked 0 1 '() '() environment #t '()))
+          (orgasm-emit-abc! b ORGASM-OP-RET 0 0 0)
+          (let ((chunk (orgasm-finalize-chunk
+                         b name 0 #f
+                         (lambda () (orgasm-compile-body-chunk marked '() environment #f)))))
+            (if chunk
+                (begin
+                  (when cache-key (orgasm-cache-write! cache-key chunk))
+                  chunk)
+                (error "orgasm: failed to compile expression")))))))
