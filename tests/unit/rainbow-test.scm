@@ -134,7 +134,7 @@
          issues)))
 
 (test-equal "mismatched-bracket-detected"
-  '((mismatch 1 13 "]"))
+  '((mismatch 1 11 "]"))
   (let ((issues (rainbow-analyze-text "mis.scm" "(let ([x 1))\n  x)\n")))
     (map (lambda (i) (list (rainbow-issue-kind i)
                            (rainbow-issue-line i)

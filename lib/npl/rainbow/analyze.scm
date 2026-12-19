@@ -47,6 +47,12 @@
 (define (rainbow-stack-has-closer? stack ch)
   (any (lambda (f) (char=? (rainbow-frame-close-char f) ch)) stack))
 
+(define (rainbow-tokens-have-close? tokens ch)
+  (any (lambda (t)
+         (and (eq? (rainbow-token-kind t) 'close)
+              (char=? (string-ref (rainbow-token-text t) 0) ch)))
+       tokens))
+
 (define (rainbow-retract-matching tentatives ch)
   (let loop ((rest tentatives) (skipped '()))
     (cond
@@ -163,7 +169,8 @@
                               (char=? (rainbow-frame-close-char (car stack1)) cch))
                          (loop (cdr rest) (cdr stack1) tent1 confirmed #f))
                         ((and (pair? stack1)
-                              (rainbow-stack-has-closer? (cdr stack1) cch))
+                              (rainbow-stack-has-closer? (cdr stack1) cch)
+                              (rainbow-tokens-have-close? (cdr rest) (rainbow-frame-close-char (car stack1))))
                          (let* ((top (car stack1))
                                 (exp-str (string (rainbow-frame-close-char top)))
                                 (iss (make-rainbow-issue
