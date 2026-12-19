@@ -13,6 +13,9 @@ files:
 ignores:
   - lib/npl/repl.sld
   - lib/scheme/internal/frontend/lexer.scm
+  - lib/npl/lint/rules.scm
+  - lib/npl/lint/suppress.scm
+  - lib/npl/rainbow/lexer.scm
   - lib/npl/compiler/backend/c-stubs.scm
   - src/compiler/tests/**
   - tests/**
