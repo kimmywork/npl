@@ -379,7 +379,7 @@
                                          (loop (cdr xs) acc)
                                          (loop (cdr xs) (cons (car xs) acc)))))))
                        (opt-body (orgasm-opt-walk body next-cenv mutated)))
-                  (if (null? kept)
+                  (if (and (null? kept) (not (orgasm-has-define? opt-body)))
                       opt-body
                       (list 214 kept (list opt-body)))))))
          ((= tag 216)

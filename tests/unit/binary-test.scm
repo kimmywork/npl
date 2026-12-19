@@ -146,5 +146,18 @@
     (let ((out (bytevector-builder->bytevector b)))
       (bytevector-builder-reset! b)
       out)))
+(test-group "specialized-le-u32-s32"
+  (let ((bv (make-bytevector 8 0)))
+    (bytevector-u32-set!/le bv 0 #x12345678)
+    (test-equal #x78 (bytevector-u8-ref bv 0))
+    (test-equal #x12 (bytevector-u8-ref bv 3))
+    (test-equal #x12345678 (bytevector-u32-ref/le bv 0))
+    (test-equal #x12345678 (bytevector-u32-ref bv 0 'little))
+    (bytevector-s32-set!/le bv 4 -42)
+    (test-equal -42 (bytevector-s32-ref/le bv 4))
+    (test-equal -42 (bytevector-s32-ref bv 4 'little))
+    (bytevector-s32-set!/le bv 4 -2147483648)
+    (test-equal -2147483648 (bytevector-s32-ref/le bv 4))))
+
 (test-end "npl-binary")
 (finish-tests "npl-binary")
