@@ -187,7 +187,7 @@
   (cond
     ((string=? command "--version") (display "npl ") (display NPL-VERSION) (newline) 0)
     ((member command '("help" "--help" "-h"))
-     (display "usage: npl [--manifest PATH] [--locked|--offline] [--prune] [--precompile|--no-precompile] [--native=static|shared] [-j N] COMMAND\ncommands: init, build, run, repl, test, pkg\n") 0)
+     (display "usage: npl [--manifest PATH] [--locked|--offline] [--prune] [--precompile|--no-precompile] [--native=static|shared] [-j N] COMMAND\ncommands: init, build, run, repl, test, lint, pkg\n") 0)
     ((string=? command "init") (init-project args))
     ((string=? command "pkg") (package-command args manifest mode))
     ((string=? command "build")
@@ -199,6 +199,8 @@
        (lambda () (run-process (cons (sdk-tool "npli") args) #f))))
     ((string=? command "test")
      (test-command args manifest mode jobs link-mode))
+    ((string=? command "lint")
+     (lint-command args manifest))
     (else (error "unknown npl command" command))))
 
 (define (npl-main args)
