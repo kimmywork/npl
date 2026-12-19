@@ -93,6 +93,13 @@ int npl_win32_recommit(void *ptr, size_t size)
     return VirtualAlloc(ptr, size, MEM_COMMIT, PAGE_READWRITE) != NULL;
 }
 
+size_t npl_win32_page_size(void)
+{
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return si.dwPageSize ? (size_t)si.dwPageSize : 4096u;
+}
+
 int npl_win32_set_env(const char *name, const char *value)
 {
     if (!name || name[0] == '\0' || strchr(name, '=') != NULL || !value) {

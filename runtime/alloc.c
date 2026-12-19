@@ -155,6 +155,22 @@ static size_t align_up(size_t n, size_t alignment)
     return (n + alignment - 1) & ~(alignment - 1);
 }
 
+size_t npl_os_page_size(void)
+{
+    static size_t cached = 0;
+    size_t v = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+    if (v) return v;
+#ifdef _WIN32
+    v = npl_win32_page_size();
+#else
+    long p = sysconf(_SC_PAGESIZE);
+    v = (p > 0) ? (size_t)p : 4096u;
+#endif
+    if (v < 4096u) v = 4096u;
+    __atomic_store_n(&cached, v, __ATOMIC_RELAXED);
+    return v;
+}
+
 void npl_heap_fail_internal(const char *message)
 {
 #ifdef _WIN32
@@ -413,9 +429,11 @@ static void recommit_chunk_if_needed(NplChunk *chunk)
 {
     if (!chunk->decommitted) return;
 #ifdef _WIN32
-    if (chunk->map_size > 4096u) {
-        if (!npl_win32_recommit((unsigned char *)chunk + 4096u,
-                                chunk->map_size - 4096u))
+    size_t page_size = npl_os_page_size();
+    if (chunk->map_size > page_size) {
+        size_t len = (chunk->map_size - page_size) & ~(page_size - 1u);
+        if (len > 0 &&
+            !npl_win32_recommit((unsigned char *)chunk + page_size, len))
             npl_runtime_oom_internal();
     }
 #endif
@@ -563,7 +581,7 @@ void npl_heap_retire_current(void)
  * or blocked thread keeps running while the collector sweeps. */
 static int tlab_usable(const NplThreadContext *context)
 {
-    return !context->gc_excluded && !context->blocked &&
+    return context->attached && !context->gc_excluded && !context->blocked &&
            !__atomic_load_n(&g_gc_running, __ATOMIC_RELAXED);
 }
 

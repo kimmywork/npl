@@ -231,9 +231,30 @@
 ; A self tail call of a variadic function or one with an assigned parameter
 ; is no jump (backend program.scm self-loop-eligible?), so it would grow the
 ; C stack.
+(define (direct-warn-arity callee argc entry)
+  (let ((suppress (get-environment-variable "NPL_NO_ARITY_WARN")))
+    (if (not (and suppress (> (string-length suppress) 0)))
+        (let ((port (current-error-port))
+              (caller-name (display-name-of (direct-name entry)))
+              (callee-name (display-name-of (direct-name callee)))
+              (expected (direct-arity callee))
+              (rest? (direct-rest? callee)))
+          (display "nplc: warning: in " port)
+          (display caller-name port)
+          (display ": call to " port)
+          (display callee-name port)
+          (display " with " port)
+          (display argc port)
+          (display " argument(s), expected " port)
+          (if rest? (display "at least " port))
+          (display expected port)
+          (newline port)))))
+
 (define (direct-record-call callee argc tail entry)
   (cond
-    ((not (direct-accepts? callee argc)) (direct-unsafe! entry "arity"))
+    ((not (direct-accepts? callee argc))
+     (direct-warn-arity callee argc entry)
+     (direct-unsafe! entry "arity"))
     ((if tail
          (if (eq? callee entry)
              (if (direct-assigned? entry) #t (direct-rest? entry))

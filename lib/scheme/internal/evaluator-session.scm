@@ -189,12 +189,14 @@
 (define EVAL-RUNTIME-LIBRARY-EXPORTS
   (list
     (cons "make-environment" "%eval-make-environment")
+    (cons "make-interaction-environment" "%eval-make-interaction-environment")
     (cons "evaluate" "%eval-evaluate")
     (cons "load-file" "%eval-load-file")))
 
 (define (eval-runtime-bindings environment)
   (list
     (cons "%eval-make-environment" make-eval-environment-from-imports)
+    (cons "%eval-make-interaction-environment" make-eval-environment)
     (cons "%eval-evaluate" eval-in-environment)
     (cons "%frontend-source-bindings" frontend-source-bindings)
     (cons "%frontend-error?" frontend-error?)

@@ -12,6 +12,9 @@
  *      frame pointers).
  *   2. Trampoline / CPS frames via CTX->tail_context. */
 
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "npl.h"
 #include "thread.h"
 #include "dap.h"
@@ -22,6 +25,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32) && (defined(__APPLE__) || defined(__GLIBC__))
+#include <dlfcn.h>
+#endif
 
 typedef struct NplDebugDesc {
     uintptr_t cps_addr;
@@ -113,8 +119,16 @@ static const NplDebugDesc *lookup_pc(uintptr_t pc, int *is_direct_out)
 {
     const NplDebugDesc *best = NULL;
     uintptr_t best_dist = NPL_DEBUG_PC_WINDOW;
+    uintptr_t best_addr = 0;
     int best_direct = 0;
     uintptr_t rt_floor = runtime_code_floor();
+    uintptr_t sym_addr = 0;
+#if !defined(_WIN32) && (defined(__APPLE__) || defined(__GLIBC__))
+    Dl_info dl_info;
+    if (dladdr((const void *)pc, &dl_info) && dl_info.dli_saddr) {
+        sym_addr = (uintptr_t)dl_info.dli_saddr;
+    }
+#endif
 
     size_t slice_n = __atomic_load_n(&g_slice_count, __ATOMIC_ACQUIRE);
     for (size_t s = 0; s < slice_n; s++) {
@@ -122,22 +136,32 @@ static const NplDebugDesc *lookup_pc(uintptr_t pc, int *is_direct_out)
         size_t n = g_slices[s].count;
         for (size_t i = 0; i < n; i++) {
             uintptr_t daddr = arr[i].direct_addr;
+            if (sym_addr && daddr == sym_addr) {
+                if (is_direct_out) *is_direct_out = 1;
+                return &arr[i];
+            }
             if (daddr && pc >= daddr) {
                 if (!(daddr < rt_floor && pc >= rt_floor)) {
                     uintptr_t dist = pc - daddr;
                     if (dist < best_dist) {
                         best_dist = dist;
+                        best_addr = daddr;
                         best = &arr[i];
                         best_direct = 1;
                     }
                 }
             }
             uintptr_t caddr = arr[i].cps_addr;
+            if (sym_addr && caddr == sym_addr) {
+                if (is_direct_out) *is_direct_out = 0;
+                return &arr[i];
+            }
             if (caddr && pc >= caddr) {
                 if (!(caddr < rt_floor && pc >= rt_floor)) {
                     uintptr_t dist = pc - caddr;
                     if (dist < best_dist) {
                         best_dist = dist;
+                        best_addr = caddr;
                         best = &arr[i];
                         best_direct = 0;
                     }
@@ -145,8 +169,37 @@ static const NplDebugDesc *lookup_pc(uintptr_t pc, int *is_direct_out)
             }
         }
     }
+    /* If the dynamic linker knows the exact function entry containing pc and
+     * that function starts strictly after our closest registered descriptor,
+     * pc belongs to an unregistered helper/continuation — do not misattribute
+     * it to the preceding top-level function. */
+    if (best && sym_addr && sym_addr > best_addr) {
+        return NULL;
+    }
     if (is_direct_out) *is_direct_out = best_direct;
     return best;
+}
+
+const char *npl_debug_lookup_name(uintptr_t fn_addr)
+{
+    if (!fn_addr) return NULL;
+    size_t slice_n = __atomic_load_n(&g_slice_count, __ATOMIC_ACQUIRE);
+    for (size_t s = 0; s < slice_n; s++) {
+        const NplDebugDesc *arr = g_slices[s].descs;
+        size_t n = g_slices[s].count;
+        for (size_t i = 0; i < n; i++) {
+            if (arr[i].cps_addr == fn_addr || arr[i].direct_addr == fn_addr)
+                return arr[i].display_name;
+        }
+    }
+    return NULL;
+}
+
+const char *npl_debug_lookup_pc_name(uintptr_t pc)
+{
+    if (!pc) return NULL;
+    const NplDebugDesc *desc = lookup_pc(pc, NULL);
+    return (desc && desc->display_name) ? desc->display_name : NULL;
 }
 
 static const NplDebugDesc *lookup_exact_cps(uintptr_t fn_addr)
@@ -179,7 +232,7 @@ static size_t collect_frames(NplResolvedFrame *out, size_t max_frames)
         uintptr_t ret_pc = (uintptr_t)fp[1];
         if (ret_pc) {
             int is_direct = 0;
-            const NplDebugDesc *desc = lookup_pc(ret_pc, &is_direct);
+            const NplDebugDesc *desc = lookup_pc(ret_pc - 1u, &is_direct);
             if (desc && desc->display_name) {
                 if (count == 0 || out[count - 1].name != desc->display_name) {
                     out[count].name = desc->display_name;

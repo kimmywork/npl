@@ -3,6 +3,7 @@
 ; (EVAL-RUNTIME-LIBRARY-EXPORTS in lib/scheme/internal/evaluator-session.scm).
 (define-library (scheme internal eval-runtime)
   (export (rename make-eval-environment-from-imports make-environment)
+          (rename make-eval-environment make-interaction-environment)
           (rename eval-in-environment evaluate)
           load-file)
   (import (scheme base)

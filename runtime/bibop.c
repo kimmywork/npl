@@ -44,16 +44,19 @@ static size_t g_bibop_mapped_pages = 0;
 static size_t g_bibop_reclaimed_bytes = 0;
 
 /* Keep up to 4 MiB (64 x 64 KiB) of free BIBOP pages committed for fast
- * reuse; decommit excess free pages' 60 KiB bodies back to the OS on full
- * sweep so long-running processes release physical memory. */
+ * reuse; decommit excess free pages' bodies past the OS page containing the
+ * header back to the OS on full sweep so long-running processes release
+ * physical memory safely on both 4 KiB and 16 KiB (Apple Silicon) hosts. */
 #define BIBOP_MAX_WARM_FREE_PAGES 64u
-#define BIBOP_HEADER_COMMIT_BYTES 4096u
 
 static void bibop_decommit_page_tail(NplBibopPage *page)
 {
     if (page->decommitted) return;
-    unsigned char *tail = (unsigned char *)page + BIBOP_HEADER_COMMIT_BYTES;
-    size_t len = NPL_BIBOP_PAGE_SIZE - BIBOP_HEADER_COMMIT_BYTES;
+    size_t page_size = npl_os_page_size();
+    if (NPL_BIBOP_PAGE_SIZE <= page_size) return;
+    unsigned char *tail = (unsigned char *)page + page_size;
+    size_t len = (NPL_BIBOP_PAGE_SIZE - page_size) & ~(page_size - 1u);
+    if (len == 0) return;
 #ifdef _WIN32
     npl_win32_decommit(tail, len);
 #elif defined(__APPLE__)
@@ -69,9 +72,13 @@ static void bibop_recommit_page_tail(NplBibopPage *page)
 {
     if (!page->decommitted) return;
 #ifdef _WIN32
-    unsigned char *tail = (unsigned char *)page + BIBOP_HEADER_COMMIT_BYTES;
-    size_t len = NPL_BIBOP_PAGE_SIZE - BIBOP_HEADER_COMMIT_BYTES;
-    if (!npl_win32_recommit(tail, len)) npl_runtime_oom_internal();
+    size_t page_size = npl_os_page_size();
+    if (NPL_BIBOP_PAGE_SIZE > page_size) {
+        unsigned char *tail = (unsigned char *)page + page_size;
+        size_t len = (NPL_BIBOP_PAGE_SIZE - page_size) & ~(page_size - 1u);
+        if (len > 0 && !npl_win32_recommit(tail, len))
+            npl_runtime_oom_internal();
+    }
 #endif
     page->decommitted = 0;
 }
@@ -807,7 +814,7 @@ void npl_bibop_diag_stats(NplBibopDiagStats *out)
         __atomic_load_n(&g_bibop_reclaimed_bytes, __ATOMIC_RELAXED);
     for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
         if (page->decommitted) {
-            out->committed_bytes += BIBOP_HEADER_COMMIT_BYTES;
+            out->committed_bytes += npl_os_page_size();
             out->free_pages++;
             continue;
         }

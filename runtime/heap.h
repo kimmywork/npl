@@ -42,6 +42,8 @@ typedef struct NplChunk NplChunk;
 typedef struct NplAllocMeta NplAllocMeta;
 typedef struct NplYoungRegion NplYoungRegion;
 
+/* OS virtual memory page size (e.g. 4096 on Linux/x86_64, 16384 on Apple Silicon). */
+size_t npl_os_page_size(void);
 /* Report a broken heap invariant on stderr and exit. Never returns. */
 void npl_heap_fail_internal(const char *message);
 

@@ -237,6 +237,9 @@ typedef struct NplThreadContext {
     NplVal fiber_resume_val;
     NplVal fiber_restored_cap;
     intptr_t fiber_reloc_delta;
+    /* Optional ORGASM VM crash-dump hook (zero overhead on hot path). */
+    void *vm_state;
+    void (*vm_dump_fn)(void *vm_state);
 } NplThreadContext;
 
 /* The current context lives in one native TLS slot. npl_ctx() is the hot

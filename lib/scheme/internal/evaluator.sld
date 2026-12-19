@@ -5,6 +5,7 @@
           eval-unspecified? eval-environment? eval-condition-text
           eval-environment-names)
   (import (scheme base)
+          (scheme cxr)
           (scheme read)
           (scheme file)
           (scheme write)
@@ -41,5 +42,14 @@
                 string-assoc-value
                 nplm-init-search-paths!)
           (npl internal script-path))
-  (begin (define-c-primitive (%eval-callback (procedure any)) any "npl_eval_callback"))
-  (include "../ordered-chain.scm" "evaluator-compile.scm" "evaluator-session.scm"))
+  (begin
+    (define-c-primitive (%eval-callback (procedure any)) any "npl_eval_callback")
+    (define-c-primitive (%orgasm-closure (chunk any) (env any) (unbound any)) any
+      "npl_orgasm_make_closure")
+    (define-c-primitive (%orgasm-run (chunk any) (env any) (unbound any)) any
+      "npl_orgasm_run_chunk")
+    (define-c-primitive (%orgasm-closure? (val any)) any
+      "npl_orgasm_closure_p")
+    (define-c-primitive (%orgasm-bump-prim-epoch!) any
+      "npl_orgasm_bump_prim_epoch"))
+  (include "../ordered-chain.scm" "evaluator-compile.scm" "orgasm.scm" "evaluator-session.scm"))
