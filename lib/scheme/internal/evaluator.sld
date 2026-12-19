@@ -9,6 +9,7 @@
           (scheme read)
           (scheme file)
           (scheme write)
+          (only (scheme process-context) get-environment-variable)
           (only (npl internal primitive)
                 npl_freeze_literal npl_closure_set_name string->keyword
                 npl_keyword_parse npl_keyword_missing
@@ -52,4 +53,4 @@
       "npl_orgasm_closure_p")
     (define-c-primitive (%orgasm-bump-prim-epoch!) any
       "npl_orgasm_bump_prim_epoch"))
-  (include "../ordered-chain.scm" "evaluator-compile.scm" "orgasm.scm" "evaluator-session.scm"))
+  (include "../ordered-chain.scm" "evaluator-compile.scm" "orgasm-opt.scm" "orgasm-cache.scm" "orgasm.scm" "evaluator-session.scm"))

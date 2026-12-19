@@ -15,6 +15,8 @@
           bytevector-s16-ref bytevector-s16-set!
           bytevector-u32-ref bytevector-u32-set!
           bytevector-s32-ref bytevector-s32-set!
+          bytevector-u32-ref/le bytevector-u32-set!/le
+          bytevector-s32-ref/le bytevector-s32-set!/le
           bytevector-u64-ref bytevector-u64-set!
           bytevector-s64-ref bytevector-s64-set!
           integer->bytevector bytevector->integer
@@ -345,6 +347,28 @@
       (case-lambda
         ((bv off val) (write-uint! bv off 4 (s->u val S32-MIN S32-MAX U32-MOD "bytevector-s32-set!") 'big U32-MAX "bytevector-s32-set!"))
         ((bv off val end) (write-uint! bv off 4 (s->u val S32-MIN S32-MAX U32-MOD "bytevector-s32-set!") end U32-MAX "bytevector-s32-set!"))))
+
+    ;; Specialized fixed-arity little-endian 32-bit codecs (no case-lambda or endian dispatch).
+    (define (bytevector-u32-ref/le bv off)
+      (+ (bytevector-u8-ref bv off)
+         (* (bytevector-u8-ref bv (+ off 1)) 256)
+         (* (bytevector-u8-ref bv (+ off 2)) 65536)
+         (* (bytevector-u8-ref bv (+ off 3)) 16777216)))
+
+    (define (bytevector-u32-set!/le bv off val)
+      (bytevector-u8-set! bv off (remainder val 256))
+      (let ((v1 (quotient val 256)))
+        (bytevector-u8-set! bv (+ off 1) (remainder v1 256))
+        (let ((v2 (quotient v1 256)))
+          (bytevector-u8-set! bv (+ off 2) (remainder v2 256))
+          (bytevector-u8-set! bv (+ off 3) (remainder (quotient v2 256) 256)))))
+
+    (define (bytevector-s32-ref/le bv off)
+      (let ((u (bytevector-u32-ref/le bv off)))
+        (if (>= u 2147483648) (- u 4294967296) u)))
+
+    (define (bytevector-s32-set!/le bv off val)
+      (bytevector-u32-set!/le bv off (if (< val 0) (+ val 4294967296) val)))
 
     (define bytevector-u64-ref
       (case-lambda
