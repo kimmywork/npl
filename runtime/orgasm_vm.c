@@ -33,7 +33,7 @@ enum OrgasmOp {
     OP_STR_EQ, OP_TYPEP, OP_SET_CAR, OP_SET_CDR,
     OP_QUOTIENT, OP_REMAINDER, OP_STR_APPEND2, OP_SUBSTRING,
     OP_INT_CHAR, OP_REC_REF, OP_REC_SET,
-    OP_WCM_TAIL, OP_WCM_FRAME, OP_CALL_NOMARK,
+    OP_WCM_TAIL, OP_WCM_FRAME, OP_CALL_NOMARK, OP_CHAR_EQ,
     OP_COUNT
 };
 
@@ -96,7 +96,7 @@ static const char *orgasm_op_name(unsigned op)
         "BV_REF", "BV_SET", "BV_LEN", "STR_REF", "STR_LEN", "CHAR_INT",
         "STR_EQ", "TYPEP", "SET_CAR", "SET_CDR",
         "QUOTIENT", "REMAINDER", "STR_APPEND2", "SUBSTRING",
-        "INT_CHAR", "REC_REF", "REC_SET", "WCM_TAIL", "WCM_FRAME", "CALL_NOMARK"
+        "INT_CHAR", "REC_REF", "REC_SET", "WCM_TAIL", "WCM_FRAME", "CALL_NOMARK", "CHAR_EQ"
     };
     return op < OP_COUNT ? names[op] : "UNKNOWN";
 }
@@ -236,6 +236,8 @@ static void orgasm_ensure_frames(NplVal vm_pack, size_t need_frames)
     if (cap >= need_frames) return;
     size_t new_cap = cap * 2u;
     while (new_cap < need_frames) new_cap *= 2u;
+    if (need_frames > ORGASM_MAX_FRAMES)
+        npl_primitive_error("orgasm", "VM call stack overflow", npl_fixnum((int64_t)need_frames));
     if (new_cap > ORGASM_MAX_FRAMES) new_cap = ORGASM_MAX_FRAMES;
     npl_gc_root(&vm_pack);
     NplVal grown = orgasm_alloc_vector(new_cap * FR_STRIDE, npl_false());
@@ -671,7 +673,7 @@ static NplVal orgasm_loop(NplVal vm_pack)
         &&L_OP_CHAR_INT, &&L_OP_STR_EQ, &&L_OP_TYPEP, &&L_OP_SET_CAR, &&L_OP_SET_CDR,
         &&L_OP_QUOTIENT, &&L_OP_REMAINDER, &&L_OP_STR_APPEND2, &&L_OP_SUBSTRING,
         &&L_OP_INT_CHAR, &&L_OP_REC_REF, &&L_OP_REC_SET,
-        &&L_OP_WCM_TAIL, &&L_OP_WCM_FRAME, &&L_OP_CALL_NOMARK
+        &&L_OP_WCM_TAIL, &&L_OP_WCM_FRAME, &&L_OP_CALL_NOMARK, &&L_OP_CHAR_EQ
     };
     FETCH_AND_DISPATCH();
 #else
@@ -740,9 +742,9 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 SYNC_IP();
                 orgasm_unbound_error(cell);
             }
-            __atomic_add_fetch(&g_orgasm_prim_epoch, 1u, __ATOMIC_RELEASE);
             p->car = regs[a];
             npl_gc_pair_write_barrier(p, regs[a]);
+            __atomic_add_fetch(&g_orgasm_prim_epoch, 1u, __ATOMIC_RELEASE);
             NEXT_OP();
         }
         CASE_OP(OP_GET_UPVAL): {
@@ -775,6 +777,16 @@ static NplVal orgasm_loop(NplVal vm_pack)
         CASE_OP(OP_EQ):
             regs[a] = (regs[b] == regs[c]) ? npl_true() : npl_false();
             NEXT_OP();
+        CASE_OP(OP_CHAR_EQ): {
+            NplVal x = regs[b], y = regs[c];
+            if (!npl_is_char(x) || !npl_is_char(y)) {
+                SYNC_IP();
+                npl_primitive_error("char=?", "expected character",
+                                    !npl_is_char(x) ? x : y);
+            }
+            regs[a] = (x == y) ? npl_true() : npl_false();
+            NEXT_OP();
+        }
         CASE_OP(OP_EQV): {
             SYNC_IP();
             NplVal r = npl_eqv(regs[b], regs[c]);
@@ -1229,10 +1241,14 @@ static NplVal orgasm_loop(NplVal vm_pack)
         }
         CASE_OP(OP_STR_REF):
             SYNC_IP();
+            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
+                npl_primitive_error("string-ref", "expected a string", regs[b]);
             regs[a] = npl_string_char_ref(regs[b], regs[c]);
             NEXT_OP();
         CASE_OP(OP_STR_LEN):
             SYNC_IP();
+            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
+                npl_primitive_error("string-length", "expected a string", regs[b]);
             regs[a] = npl_fixnum(npl_string_length(regs[b]));
             NEXT_OP();
         CASE_OP(OP_CHAR_INT): {
@@ -1246,6 +1262,10 @@ static NplVal orgasm_loop(NplVal vm_pack)
         }
         CASE_OP(OP_STR_EQ):
             SYNC_IP();
+            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
+                npl_primitive_error("string=?", "expected a string", regs[b]);
+            if (!npl_is_boxed(regs[c]) || npl_header(regs[c])->tag != BOX_STRING)
+                npl_primitive_error("string=?", "expected a string", regs[c]);
             regs[a] = npl_string_equal(regs[b], regs[c]) ? npl_true() : npl_false();
             NEXT_OP();
         CASE_OP(OP_TYPEP):
@@ -1292,6 +1312,10 @@ static NplVal orgasm_loop(NplVal vm_pack)
         }
         CASE_OP(OP_STR_APPEND2): {
             SYNC_IP();
+            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
+                npl_primitive_error("string-append", "expected a string", regs[b]);
+            if (!npl_is_boxed(regs[c]) || npl_header(regs[c])->tag != BOX_STRING)
+                npl_primitive_error("string-append", "expected a string", regs[c]);
             NplVal r = npl_string_append(regs[b], regs[c]);
             RELOAD_FRAME();
             SET_REG(a, r);
@@ -1299,6 +1323,8 @@ static NplVal orgasm_loop(NplVal vm_pack)
         }
         CASE_OP(OP_SUBSTRING): {
             SYNC_IP();
+            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
+                npl_primitive_error("substring", "expected a string", regs[b]);
             NplVal r = npl_substring(regs[b], regs[b + 1u], regs[b + 2u]);
             RELOAD_FRAME();
             SET_REG(a, r);
@@ -1343,6 +1369,9 @@ static NplVal orgasm_loop(NplVal vm_pack)
         CASE_OP(OP_WCM_FRAME): {
             /* a = dst (or 255 = discard), b = base_reg where [b]=key, [b+1]=val, [b+2]=body_chunk */
             SYNC_IP();
+            if (depth + 1u > ORGASM_MAX_FRAMES)
+                npl_primitive_error("with-continuation-mark", "VM call stack overflow",
+                                    npl_fixnum((int64_t)(depth + 1u)));
             NplVal key = regs[b];
             NplVal val = regs[b + 1u];
             NplVal body_chunk = orgasm_resolve_chunk(regs[b + 2u]);
