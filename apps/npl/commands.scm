@@ -27,6 +27,12 @@
              (entry (if name (assoc name tools) (and (= (length tools) 1) (car tools)))))
         (if entry (cdr entry) (error "specify a source file or declared tool" name)))))
 
+(define (npli-package-meta-args project)
+  (if project
+      (apply append (map (lambda (p) (list "--package-meta" p))
+                         (project-native-meta-paths project)))
+      '()))
+
 (define (compiler-options project prune? link-mode)
   (let ((native-mode (resolve-native-link-mode project link-mode))
         (pkg-metas (project-native-meta-paths project)))
@@ -181,13 +187,53 @@
               (compile-tool project source output prune? cache? link-mode jobs)
               (run-process (cons output rest) #f))))))))
 
+(define (cache-clean-dir dir label)
+  (if (and dir (fs-directory? dir))
+      (begin
+        (delete-directory* dir)
+        (display "cleaned ") (display label) (display ": ") (display dir) (newline)
+        #t)
+      #f))
+
+(define (cache-command args manifest)
+  (cond
+    ((or (null? args) (member (car args) '("help" "--help" "-h")))
+     (display "usage: npl cache clean [--orgasm|--build|--all]\n") 0)
+    ((string=? (car args) "clean")
+     (let* ((flags (cdr args))
+            (only-orgasm? (member "--orgasm" flags))
+            (only-build? (member "--build" flags))
+            (clean-orgasm? (or only-orgasm? (not only-build?)))
+            (clean-build? (or only-build? (not only-orgasm?)))
+            (home (get-environment-variable "NPL_HOME"))
+            (cleaned #f))
+       (when (and clean-orgasm? home (> (string-length home) 0))
+         (when (cache-clean-dir (path-join (path-join home "cache") "orgasm") "orgasm cache")
+           (set! cleaned #t)))
+       (when clean-build?
+         (let ((proj-cache
+                (guard (e (else #f))
+                  (let ((root (if manifest (path-dirname manifest) (fs-current-directory))))
+                    (path-join (path-join root ".npl") "cache")))))
+           (when (cache-clean-dir proj-cache "project cache")
+             (set! cleaned #t)))
+         (when (and home (> (string-length home) 0))
+           (when (cache-clean-dir (path-join (path-join home "cache") "build") "build cache")
+             (set! cleaned #t))
+           (when (cache-clean-dir (path-join (path-join home "cache") "modules") "module cache")
+             (set! cleaned #t))))
+       (unless cleaned
+         (display "cache already clean\n"))
+       0))
+    (else (error "unknown npl cache subcommand" (car args)))))
+
 (define (dispatch command args manifest mode prune? cache? link-mode jobs reconfigure?)
   (when (and reconfigure? (not (string=? command "build")))
     (error "--reconfigure is only valid for npl build"))
   (cond
     ((string=? command "--version") (display "npl ") (display NPL-VERSION) (newline) 0)
     ((member command '("help" "--help" "-h"))
-     (display "usage: npl [--manifest PATH] [--locked|--offline] [--prune] [--precompile|--no-precompile] [--native=static|shared] [-j N] COMMAND\ncommands: init, build, run, repl, test, lint, rainbow, pkg\n") 0)
+     (display "usage: npl [--manifest PATH] [--locked|--offline] [--prune] [--precompile|--no-precompile] [--native=static|shared] [-j N] COMMAND\ncommands: init, build, run, repl, test, lint, rainbow, pkg, cache\n") 0)
     ((string=? command "init") (init-project args))
     ((string=? command "pkg") (package-command args manifest mode))
     ((string=? command "build")
@@ -195,14 +241,21 @@
     ((string=? command "run")
      (run-command args manifest mode prune? cache? link-mode jobs))
     ((string=? command "repl")
-     (in-project (project-at (fs-current-directory) manifest mode) link-mode #f
-       (lambda () (run-process (cons (sdk-tool "npli") args) #f))))
+     (let ((project (project-at (fs-current-directory) manifest mode)))
+       (in-project project link-mode #f
+         (lambda ()
+           (run-process (append (list (sdk-tool "npli"))
+                                (npli-package-meta-args project)
+                                args)
+                        #f)))))
     ((string=? command "test")
      (test-command args manifest mode jobs link-mode))
     ((string=? command "lint")
      (lint-command args manifest))
     ((string=? command "rainbow")
      (rainbow-command args manifest))
+    ((string=? command "cache")
+     (cache-command args manifest))
     (else (error "unknown npl command" command))))
 
 (define (npl-main args)
