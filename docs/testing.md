@@ -244,8 +244,8 @@ canonical SSA. Probes can change the order in which the profiled producer
 numbers independent SSA temporaries in its own output.
 
 The build-tool replay, formal, library, runtime, toolchain, REPL, compiler,
-both fixture shards, unit/property and fixed-point jobs publish separate
-profile shards. The final job rejects missing or empty execution shards,
+both fixture shards, unit/property, fixed-point and profiler contract jobs
+publish separate profile shards. The final job rejects missing or empty execution shards,
 incompatible shared sites and source revisions, and missing hits in required
 compiler, frontend, evaluator, REPL and CLI surfaces. It inventories tracked
 Scheme sources in `lib/`, `src/`, `apps/`, and supporting tools, formal
@@ -263,8 +263,11 @@ do not contribute Scheme coverage. Publishing the bootstrap release is a
 post-gate deployment, not a coverage-producing test stage. Metadata,
 duplicates and export origins remain in the original job.
 
-The separate profiler contract job checks native/interpreted parity, exact
-concurrent counts, stale-source rejection and threshold failures.
+The profiler contract job also checks native/interpreted parity, exact
+concurrent counts, stale-source rejection and threshold failures. It builds
+the parity inputs with the ordinary SDK, then measures the coverage CLI
+while verifying those inputs. The final aggregator itself is not measured
+in the report it is writing.
 
 ```sh
 npl test --coverage --backend npli --coverage-out coverage/interpreted.nplprofraw

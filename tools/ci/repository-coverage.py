@@ -10,14 +10,14 @@ MAX_COUNT = (1 << 64) - 1
 # Keep the contract explicit: a missing artifact is not a zero coverage result.
 STAGES = (
     "build", "formal", "libraries", "runtime", "toolchain", "repl", "compiler",
-    "fixtures-1", "fixtures-2", "unit-property", "fixed-point", "inventory",
+    "fixtures-1", "fixtures-2", "unit-property", "fixed-point", "coverage-contract", "inventory",
 )
 PRODUCT_ROOTS = ("lib/", "src/", "apps/")
 TRACKED_ROOTS = (*PRODUCT_ROOTS, "tools/", "formal/", "examples/")
 REQUIRED_SURFACES = (
     "lib/scheme/internal/frontend/", "lib/npl/compiler/backend/",
     "lib/scheme/internal/evaluator", "lib/scheme/internal/orgasm",
-    "lib/npl/repl/", "apps/npl/",
+    "lib/npl/repl/", "apps/npl/coverage.scm",
     "src/compiler/main.scm", "src/repl/main.scm",
 )
 

@@ -255,8 +255,10 @@ jobs:
 
   coverage-contract:
     name: Coverage profiler contracts
-    needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.coverage == 'true'
+    needs: [build-toolchain, coverage-sdk]
+    if: >-
+      !cancelled() && needs.build-toolchain.result == 'success' &&
+      needs.build-toolchain.outputs.coverage == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -273,8 +275,18 @@ jobs:
         run: bash tools/ci/library-coverage.sh npli build/coverage
       - name: Collect native profiles
         run: bash tools/ci/library-coverage.sh nplc build/coverage
+      # Use the verified ordinary toolchain for the parity inputs, then
+      # measure the coverage CLI itself without changing those inputs.
+      - uses: ./.github/actions/coverage-start
+        if: needs.coverage-sdk.result == 'success'
+        with:
+          stage: coverage-contract
       - name: Verify profile parity, merge safety and thresholds
         run: bash tools/ci/library-coverage.sh report build/coverage
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: coverage-contract
       - name: Upload execution profiles and reports
         if: always()
         uses: actions/upload-artifact@v4
