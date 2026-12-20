@@ -199,13 +199,13 @@ static void map_superblock_locked(void)
         NplBibopPage *page =
             (NplBibopPage *)(aligned + i * NPL_BIBOP_PAGE_SIZE);
         init_page_fields(page, 0);
-        page->next = g_bibop_pages;
-        g_bibop_pages = page;
+        page->next = __atomic_load_n(&g_bibop_pages, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_bibop_pages, page, __ATOMIC_RELEASE);
         page->avail_next = g_bibop_free_pages;
         g_bibop_free_pages = page;
         page_table_insert((uintptr_t)page);
     }
-    g_bibop_mapped_pages += BIBOP_SUPERBLOCK_PAGES;
+    __atomic_add_fetch(&g_bibop_mapped_pages, BIBOP_SUPERBLOCK_PAGES, __ATOMIC_RELAXED);
 #else
     size_t total = BIBOP_SUPERBLOCK_BYTES + NPL_BIBOP_PAGE_SIZE;
     void *raw = mmap(NULL, total, PROT_READ | PROT_WRITE,
@@ -221,13 +221,13 @@ static void map_superblock_locked(void)
         NplBibopPage *page =
             (NplBibopPage *)(aligned + i * NPL_BIBOP_PAGE_SIZE);
         init_page_fields(page, 0);
-        page->next = g_bibop_pages;
-        g_bibop_pages = page;
+        page->next = __atomic_load_n(&g_bibop_pages, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_bibop_pages, page, __ATOMIC_RELEASE);
         page->avail_next = g_bibop_free_pages;
         g_bibop_free_pages = page;
         page_table_insert((uintptr_t)page);
     }
-    g_bibop_mapped_pages += BIBOP_SUPERBLOCK_PAGES;
+    __atomic_add_fetch(&g_bibop_mapped_pages, BIBOP_SUPERBLOCK_PAGES, __ATOMIC_RELAXED);
 #endif
 }
 
@@ -559,7 +559,7 @@ void npl_bibop_minor_evacuate_and_sweep(size_t *out_survivor_bytes)
     while (rem_page) {
         NplBibopPage *next_rem = rem_page->rem_next;
         rem_page->rem_next = NULL;
-        rem_page->in_rem_list = 0;
+        __atomic_store_n(&rem_page->in_rem_list, 0u, __ATOMIC_RELEASE);
         if (rem_page->is_old) {
             for (size_t w = 0; w < NPL_BIBOP_WORDS; w++) {
                 uint64_t bits = rem_page->remembered_bits[w];
@@ -572,7 +572,7 @@ void npl_bibop_minor_evacuate_and_sweep(size_t *out_survivor_bytes)
                     npl_bibop_forward_slot(&p->car);
                     npl_bibop_forward_slot(&p->cdr);
                 }
-                rem_page->remembered_bits[w] = 0;
+                __atomic_store_n(&rem_page->remembered_bits[w], 0ULL, __ATOMIC_RELAXED);
             }
         }
         rem_page = next_rem;
@@ -809,10 +809,12 @@ size_t npl_bibop_verify_heap(int report)
 void npl_bibop_diag_stats(NplBibopDiagStats *out)
 {
     memset(out, 0, sizeof(*out));
-    out->mapped_bytes = g_bibop_mapped_pages * NPL_BIBOP_PAGE_SIZE;
+    out->mapped_bytes =
+        __atomic_load_n(&g_bibop_mapped_pages, __ATOMIC_RELAXED) * NPL_BIBOP_PAGE_SIZE;
     out->reclaimed_bytes =
         __atomic_load_n(&g_bibop_reclaimed_bytes, __ATOMIC_RELAXED);
-    for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
+    for (NplBibopPage *page = __atomic_load_n(&g_bibop_pages, __ATOMIC_ACQUIRE);
+         page; page = page->next) {
         if (page->decommitted) {
             out->committed_bytes += npl_os_page_size();
             out->free_pages++;

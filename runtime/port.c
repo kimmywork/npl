@@ -242,6 +242,17 @@ NplVal npl_port_reader_state_set(NplVal value, NplVal state)
     return npl_unspecified();
 }
 
+NplVal npl_port_reader_state_init(NplVal value, NplVal fresh)
+{
+    NPL_PORT_GUARD(value);
+    NplPort *port = port_value(value, "port-reader-state");
+    if (port->reader_state != npl_false())
+        return port->reader_state;
+    port->reader_state = fresh;
+    npl_gc_write_barrier(port, fresh);
+    return fresh;
+}
+
 static void cleanup_fclose(void *pointer)
 {
     fclose((FILE *)pointer);
@@ -381,24 +392,22 @@ static NplVal close_port_direction(NplVal value, uint32_t access,
     if ((port->mode & access) == 0)
         npl_primitive_error(who, "wrong port direction", value);
     if ((port->mode & NPL_PORT_CLOSED) != 0) return npl_unspecified();
+    port->mode |= NPL_PORT_CLOSED;
+    FILE *stream = ((port->mode & NPL_PORT_OWNED) != 0) ? port->stream : NULL;
+    port->stream = NULL;
     if ((port->mode & NPL_PORT_CUSTOM) != 0) npl_custom_port_close_internal(port);
-    if ((port->mode & NPL_PORT_OWNED) != 0 && port->stream) {
+    if (stream) {
         /* fclose can block (e.g. flushing a pipe with no reader). Publish the
          * safe context and park so a concurrent collection neither waits on
          * this thread nor loses its C-stack roots. The raise happens after
          * block_end so a longjmp cannot leave the blocked state set. */
         int failed;
         npl_gc_block_begin();
-        failed = fclose(port->stream) != 0;
+        failed = fclose(stream) != 0;
         npl_gc_block_end();
-        if (failed) {
-            port->stream = NULL;
-            port->mode |= NPL_PORT_CLOSED;
+        if (failed)
             npl_primitive_file_error(who, "close failed", value);
-        }
-        port->stream = NULL;
     }
-    port->mode |= NPL_PORT_CLOSED;
     return npl_unspecified();
 }
 
