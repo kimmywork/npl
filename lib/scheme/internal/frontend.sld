@@ -22,7 +22,7 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1077 names; regenerate with tools/gen_frontend_exports.py
+    ; 1080 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
@@ -714,6 +714,7 @@
     profile-clause-selected-body
     profile-cond-clauses
     profile-case-clauses
+    profile-case-fallback
     profile-clauses-use
     profile-macro-use
     PRIMITIVE-DECLARATIONS
@@ -1101,6 +1102,7 @@
     frontend-source-bindings
     frontend-expand-datum
     frontend-expand-raw
+    frontend-expand-in-session
     ; END GENERATED EXPORTS
     )
   (import (npl internal primitive)
