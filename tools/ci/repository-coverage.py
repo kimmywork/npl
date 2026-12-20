@@ -9,8 +9,12 @@ from pathlib import Path
 MAX_COUNT = (1 << 64) - 1
 # Keep the contract explicit: a missing artifact is not a zero coverage result.
 STAGES = (
-    "build", "formal", "libraries", "runtime", "toolchain", "repl", "compiler",
-    "fixtures-1", "fixtures-2", "unit-property", "fixed-point", "coverage-contract", "inventory",
+    "build", "formal", "libraries", "runtime", "toolchain", "repl",
+    "compiler-language-1", "compiler-language-2", "compiler-language-3",
+    "compiler-runtime", "compiler-contracts", "compiler-stage1",
+    "fixtures-1", "fixtures-2",
+    "unit-property-1", "unit-property-2", "unit-property-3", "unit-property-4",
+    "fixed-point", "coverage-contract", "inventory",
 )
 PRODUCT_ROOTS = ("lib/", "src/", "apps/")
 TRACKED_ROOTS = (*PRODUCT_ROOTS, "tools/", "formal/", "examples/")

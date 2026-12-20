@@ -82,6 +82,7 @@ if(NOT WIN32)
 
   npl_add_ci_tool(ci-changes tools/ci-changes.scm)
   npl_add_ci_tool(run-tests tools/run-tests.scm)
+  npl_add_ci_tool(check-test-shards tools/check-test-shards.scm)
   npl_add_ci_tool(check-separate-compilation tools/check-separate-compilation.scm)
   npl_add_ci_tool(check-driver-deps tools/check-driver-deps.scm)
   npl_add_ci_tool(check-optimizations tools/compiler-checks/optimizations.scm)
@@ -91,6 +92,7 @@ if(NOT WIN32)
   add_custom_target(ci_tools DEPENDS
     ${CMAKE_CURRENT_BINARY_DIR}/ci-changes
     ${CMAKE_CURRENT_BINARY_DIR}/run-tests
+    ${CMAKE_CURRENT_BINARY_DIR}/check-test-shards
     ${CMAKE_CURRENT_BINARY_DIR}/check-separate-compilation
     ${CMAKE_CURRENT_BINARY_DIR}/check-driver-deps
     ${CMAKE_CURRENT_BINARY_DIR}/check-optimizations

@@ -63,6 +63,7 @@
              "tools/ci-changes.sld" "tools/ci-changes.scm"
              "tools/ci-changes-tests.scm"
              "tools/run-tests.scm" "tools/test-environment.sld"
+             "tools/test-shards.sld" "tools/check-test-shards.scm"
              "tools/toolchain.sld"
              "tools/CMakeLists.txt" "tools/c-struct-cache.scm"))
          #t)

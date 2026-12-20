@@ -95,7 +95,8 @@ jobs:
         with:
           name: linux-toolchain
           path: build-linux.tar.gz
-          retention-days: 1
+          retention-days: 7
+          overwrite: true
           compression-level: 0
 
   coverage-sdk:
@@ -127,7 +128,8 @@ jobs:
           name: coverage-sdk-${{ matrix.component }}
           path: ${{ matrix.component }}.tar.gz
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+          overwrite: true
 
   coverage-build:
     name: Toolchain build execution coverage
@@ -437,7 +439,7 @@ jobs:
           stage: repl
 
   compiler:
-    name: Compiler acceptance
+    name: Compiler acceptance (${{ matrix.shard }})
     needs: [build-toolchain, coverage-sdk]
     if: >-
       !cancelled() && needs.build-toolchain.result == 'success' &&
@@ -445,11 +447,16 @@ jobs:
       (needs.build-toolchain.outputs.compiler == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [language-1, language-2, language-3, runtime, contracts, stage1]
     env:
       CC: clang
       NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
       NPL_NO_BUILD: "1"
       NPL_TEST_LC_ALL: C.UTF-8
+      NPL_CI_ACCEPTANCE_COMPILER: ${{ github.workspace }}/build/bin/nplc
 
     steps:
       - name: Check out
@@ -472,11 +479,25 @@ jobs:
       - uses: ./.github/actions/coverage-start
         if: needs.build-toolchain.outputs.coverage == 'true'
         with:
-          stage: compiler
+          stage: compiler-${{ matrix.shard }}
 
-      - name: Run full compiler language, SSA, FFI, and contract suites
+      - name: Run compiler language and SRFI cases
+        if: startsWith(matrix.shard, 'language-')
+        env:
+          COMPILER_SHARD: ${{ matrix.shard }}
+        run: ./build/tools/run-tests --suite compiler --compiler-group language --shard "${COMPILER_SHARD#language-}/3"
+
+      - name: Run compiler runtime, thread, and GC cases
+        if: matrix.shard == 'runtime'
         run: |
-          ./build/tools/run-tests --suite compiler
+          ./build/tools/run-tests --suite compiler --compiler-group runtime
+          ./build/runtime/handle_pin_test
+          ./build/runtime/qbe_precise_gc_roots_test
+
+      - name: Run compiler SSA, FFI, driver, and tool contracts
+        if: matrix.shard == 'contracts'
+        run: |
+          ./build/tools/run-tests --suite compiler --compiler-group contracts
           ./build/tools/check-separate-compilation
           ./build/tools/check-driver-deps
           ./build/tools/check-optimizations p21
@@ -486,10 +507,9 @@ jobs:
           ./build/tools/check-phase fiber
           ./tools/check_p3_dap.sh
           ./build/tools/check-lsp
-          ./build/runtime/handle_pin_test
-          ./build/runtime/qbe_precise_gc_roots_test
 
       - name: Run PR #65-#73 Stage-1 compiler regression suite
+        if: matrix.shard == 'stage1'
         run: |
           if [[ ${NPL_CI_PROFILE_TARGETS:-0} == 1 ]]; then
             NPL_PROFILE_IGNORE=$(<tools/ci/coverage-compiler.ignore) NPL_QBE_EXTERNAL=1 \
@@ -505,7 +525,7 @@ jobs:
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''
         with:
-          stage: compiler
+          stage: compiler-${{ matrix.shard }}
 
   fixtures:
     name: Expect fixtures (shard ${{ matrix.shard }}/2)
@@ -558,7 +578,7 @@ jobs:
           stage: fixtures-${{ matrix.shard }}
 
   unit-property:
-    name: Unit & property tests
+    name: Unit & property tests (${{ matrix.shard }}/4)
     needs: [build-toolchain, coverage-sdk]
     if: >-
       !cancelled() && needs.build-toolchain.result == 'success' &&
@@ -566,6 +586,10 @@ jobs:
       (needs.build-toolchain.outputs.unit_property == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       CC: clang
       NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
@@ -593,15 +617,19 @@ jobs:
       - uses: ./.github/actions/coverage-start
         if: needs.build-toolchain.outputs.coverage == 'true'
         with:
-          stage: unit-property
+          stage: unit-property-${{ matrix.shard }}
+
+      - name: Verify the test shard planner
+        if: matrix.shard == 1
+        run: ./build/tools/check-test-shards
 
       - name: Run unit and property suites
-        run: ./build/tools/run-tests --suite unit --suite property
+        run: ./build/tools/run-tests --suite unit --suite property --shard "${{ matrix.shard }}/4"
 
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''
         with:
-          stage: unit-property
+          stage: unit-property-${{ matrix.shard }}
 
   fixed-point:
     name: Bootstrap fixed-point
@@ -794,6 +822,7 @@ jobs:
             build/repository-coverage/inventory-raw/log/*.failure
           if-no-files-found: warn
           retention-days: 7
+          overwrite: true
 
   linux-gate:
     name: Linux gate

@@ -13,6 +13,7 @@
         (only (npl test util) test-compiler-command)
         (tools test-environment)
         (tools compiler-acceptance)
+        (tools test-shards)
         (tools link-modes)
         (tools repl-suites)
         (tools toolchain))
@@ -40,6 +41,7 @@
 (define SELECTED-SUITES '())
 (define SHARD-INDEX 1)
 (define SHARD-TOTAL 1)
+(define COMPILER-GROUP #f)
 
 (define VALID-SUITES
   '("fixed-point" "libraries" "runtime" "toolchain" "repl"
@@ -114,8 +116,11 @@
           (run-fixture (car names))
           (loop (cdr names))))))
 
+(define (test-files pattern)
+  (balanced-test-shard (glob pattern) path-stem unit-test-seconds SHARD-INDEX SHARD-TOTAL))
+
 (define (run-unit-tests)
-  (let ((files (glob "tests/unit/*.scm")))
+  (let ((files (test-files "tests/unit/*.scm")))
     (let loop ((rest files))
       (if (null? rest)
           0
@@ -145,7 +150,7 @@
             (loop (cdr rest)))))))
 
 (define (run-properties)
-  (let ((files (glob "tests/property/*.scm")))
+  (let ((files (test-files "tests/property/*.scm")))
     (let loop ((rest files))
       (if (null? rest)
           0
@@ -226,7 +231,10 @@
   (report "core semantic consistency" (check-core-consistency ROOT)))
 
 (define (run-compiler-suite)
-  (report "full compiler language" (check-full-compiler #f)))
+  (if COMPILER-GROUP
+      (report (string-append "compiler " COMPILER-GROUP)
+              (check-compiler-group COMPILER-GROUP SHARD-INDEX SHARD-TOTAL))
+      (report "full compiler language" (check-full-compiler #f))))
 
 (define (suite-selected? name)
   (if (null? SELECTED-SUITES)
@@ -274,7 +282,7 @@
         (display "run-tests.scm: " (current-error-port))
         (display message (current-error-port))
         (newline (current-error-port))))
-  (display "usage: run-tests.scm [--suite NAME]... [--shard K/N] [--skip-current-fixed-point] [--skip-legacy] [--properties-only]"
+  (display "usage: run-tests.scm [--suite NAME]... [--compiler-group language|runtime|contracts] [--shard K/N] [--skip-current-fixed-point] [--skip-legacy] [--properties-only]"
            (current-error-port))
   (newline (current-error-port))
   (exit 2))
@@ -303,6 +311,12 @@
                      (set! SELECTED-SUITES (cons name SELECTED-SUITES))
                      (loop (cdr (cdr rest))))
                    (usage-error (string-append "unknown suite: " name))))))
+        ((string=? (car rest) "--compiler-group")
+         (unless (and (pair? (cdr rest))
+                      (member (cadr rest) '("language" "runtime" "contracts")))
+           (usage-error "--compiler-group requires language, runtime, or contracts"))
+         (set! COMPILER-GROUP (cadr rest))
+         (loop (cddr rest)))
         ((string=? (car rest) "--shard")
          (if (null? (cdr rest))
              (usage-error "--shard requires K/N")
@@ -315,6 +329,11 @@
                    (usage-error (string-append "invalid shard: " (car (cdr rest))))))))
         (else
          (usage-error (string-append "unknown option: " (car rest)))))))
+  (when (and COMPILER-GROUP (not (member "compiler" SELECTED-SUITES)))
+    (usage-error "--compiler-group requires --suite compiler"))
+  (when (and (> SHARD-TOTAL 1) (suite-selected? "compiler")
+             (not (equal? COMPILER-GROUP "language")))
+    (usage-error "compiler sharding requires --compiler-group language"))
   (if (suite-selected? "fixed-point") (run-fixed-point-suite))
   (if (suite-selected? "libraries") (run-libraries-suite))
   (if (suite-selected? "runtime") (run-runtime-suite))

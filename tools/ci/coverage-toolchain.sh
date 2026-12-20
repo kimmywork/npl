@@ -51,7 +51,7 @@ case "$1" in
         ;;
     helpers)
         scope '!tools/**' '!lib/npl/test*' '!lib/npl/test/**'
-        for name in ci-changes run-tests check-separate-compilation check-driver-deps \
+        for name in ci-changes run-tests check-test-shards check-separate-compilation check-driver-deps \
             check-optimizations check-phase check-lsp; do
             source="$root/tools/$name.scm"
             if [[ $name == check-optimizations ]]; then

@@ -247,7 +247,19 @@ numbers independent SSA temporaries in its own output.
 
 The build-tool replay, formal, library, runtime, toolchain, REPL, compiler,
 both fixture shards, unit/property, fixed-point and profiler contract jobs
-publish separate profile shards. The final job rejects missing or empty execution shards,
+publish separate profile shards. Unit and property tests run in four weighted
+matrix shards. Compiler acceptance runs three weighted language/SRFI shards
+plus separate runtime, contracts, and Stage-1 shards; related configurations
+that reuse a binary stay together. Matrix fail-fast is disabled, so a failed
+job can be rerun independently while keeping successful shards. Test timings
+affect scheduling only. For example:
+
+```sh
+./build/tools/run-tests --suite unit --suite property --shard 2/4
+./build/tools/run-tests --suite compiler --compiler-group language --shard 2/3
+```
+
+The final job rejects missing or empty execution shards,
 incompatible shared sites and source revisions, and missing hits in required
 compiler, frontend, evaluator, REPL and CLI surfaces. It inventories tracked
 Scheme sources in `lib/`, `src/`, `apps/`, and supporting tools, formal
