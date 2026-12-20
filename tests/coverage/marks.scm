@@ -9,3 +9,7 @@
 
 (write (immediate))
 (newline)
+(write
+  (with-continuation-mark 'key 'mark
+    (equal? (call-with-immediate-continuation-mark 'key values) 'mark)))
+(newline)

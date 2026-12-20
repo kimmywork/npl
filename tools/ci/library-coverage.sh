@@ -43,7 +43,15 @@ check_mark_frame() {
             "$work/marks"
         fi
     ) > "$work/$mode-marks.stdout"
-    printf '47\n' | diff -u - "$work/$mode-marks.stdout"
+    if [[ $mode == npli ]]; then
+        "$bin/npli" tests/coverage/marks.scm > "$work/$mode-marks.reference"
+    else
+        "$bin/nplc" tests/coverage/marks.scm -o "$work/marks-reference"
+        "$work/marks-reference" > "$work/$mode-marks.reference"
+        printf '47\n#t\n' | diff -u - "$work/$mode-marks.reference"
+    fi
+    test "$(head -n 1 "$work/$mode-marks.reference")" = 47
+    diff -u "$work/$mode-marks.reference" "$work/$mode-marks.stdout"
     python3 - "$work/$mode-marks.nplprofraw" <<'PY'
 import json
 import sys
