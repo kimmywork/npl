@@ -78,6 +78,14 @@
         (read-file-string file)))))
 
 (define *stage-counter* 0)
+(define *stage-counter-lock* (make-mutex))
+
+(define (next-stage-id!)
+  (mutex-lock! *stage-counter-lock*)
+  (set! *stage-counter* (+ *stage-counter* 1))
+  (let ((n *stage-counter*))
+    (mutex-unlock! *stage-counter-lock*)
+    n))
 
 (define (create-stage-directory parent)
   (make-directory* parent)
@@ -85,10 +93,10 @@
     (let loop ((attempt 0))
       (when (>= attempt 64)
         (error "unable to create staging directory" parent))
-      (set! *stage-counter* (+ *stage-counter* 1))
-      (let ((candidate (path-join parent
-                                  (string-append ".stage-" stamp "-"
-                                                 (number->string *stage-counter*)))))
+      (let* ((id (next-stage-id!))
+             (candidate (path-join parent
+                                   (string-append ".stage-" stamp "-"
+                                                  (number->string id)))))
         (if (guard (exn (else #f))
               (fs-make-directory candidate)
               #t)

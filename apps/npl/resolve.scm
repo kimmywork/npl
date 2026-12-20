@@ -114,8 +114,9 @@
                                 (fs-file? (sdk-path "share/npl/lib" (string-append name ".sld"))))
                         (error "package competes with an installed library" name physical))))
                   (package-libraries package))
-                (let ((pub (package-libraries package))
-                      (vis (package-libraries package)))
+                (let* ((own (merge-public-libraries '() (package-libraries package) physical))
+                       (pub own)
+                       (vis own))
                   (for-each
                     (lambda (spec)
                       (let* ((exported? (dependency-exported? spec))
