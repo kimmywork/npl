@@ -503,6 +503,60 @@ NplVal npl_delete_directory(NplVal path_value)
 
 /* Absolute path of the running executable, or #f when the OS cannot say.
  * Tool and library lookup policy built on it lives in NPL. */
+static int npl_mkdir_one(const char *path)
+{
+#ifdef _WIN32
+    return (_mkdir(path) == 0 || errno == EEXIST) ? 0 : -1;
+#else
+    if (mkdir(path, 0755) == 0 || errno == EEXIST) return 0;
+    return -1;
+#endif
+}
+
+NplVal npl_ensure_directory(NplVal path_value)
+{
+    char *path = npl_c_string_internal(process_string(path_value, "ensure-directory"));
+    size_t len = strlen(path);
+    if (len == 0) {
+        free(path);
+        return npl_false();
+    }
+    char *buf = (char *)malloc(len + 1);
+    if (!buf) {
+        free(path);
+        return npl_false();
+    }
+    memcpy(buf, path, len + 1);
+    free(path);
+    for (size_t i = 1; i < len; i++) {
+        if (buf[i] == '/' || buf[i] == '\\') {
+            char saved = buf[i];
+            buf[i] = '\0';
+            if (buf[0] != '\0' && !(i == 2 && buf[1] == ':')) {
+                (void)npl_mkdir_one(buf);
+            }
+            buf[i] = saved;
+        }
+    }
+    int ok = (npl_mkdir_one(buf) == 0);
+    free(buf);
+    return ok ? npl_true() : npl_false();
+}
+
+NplVal npl_atomic_rename_file(NplVal src_value, NplVal dst_value)
+{
+    char *src = npl_c_string_internal(process_string(src_value, "atomic-rename-file"));
+    char *dst = npl_c_string_internal(process_string(dst_value, "atomic-rename-file"));
+#ifdef _WIN32
+    int ok = (MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING) != 0);
+#else
+    int ok = (rename(src, dst) == 0);
+#endif
+    free(src);
+    free(dst);
+    return ok ? npl_true() : npl_false();
+}
+
 NplVal npl_executable_path(void)
 {
 #ifdef _WIN32

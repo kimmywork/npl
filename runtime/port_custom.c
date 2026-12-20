@@ -93,6 +93,9 @@ size_t npl_custom_port_read_bytes_internal(NplPort *port, uint8_t *output,
         NplVal str = npl_make_string(npl_fixnum(1), npl_char(0));
         NplVal args[3] = { str, npl_fixnum(0), npl_fixnum(1) };
         NplVal res = apply_custom_cb_unlocked(port, read_proc, 3, args);
+        if ((port->mode & NPL_PORT_CLOSED) != 0)
+            npl_primitive_error("read", "port closed during read",
+                                (NplVal)(uintptr_t)port | TAG_BOXED);
         if (!npl_is_fixnum(res)) return taken;
         int64_t got = npl_fixnum_value(res);
         if (got <= 0) return taken;
@@ -113,6 +116,9 @@ size_t npl_custom_port_read_bytes_internal(NplPort *port, uint8_t *output,
     NplVal bv_val = alloc_bytevector(want);
     NplVal args[3] = { bv_val, npl_fixnum(0), npl_fixnum((int64_t)want) };
     NplVal res = apply_custom_cb_unlocked(port, read_proc, 3, args);
+    if ((port->mode & NPL_PORT_CLOSED) != 0)
+        npl_primitive_error("read", "port closed during read",
+                            (NplVal)(uintptr_t)port | TAG_BOXED);
     if (!npl_is_fixnum(res)) return taken;
     int64_t got = npl_fixnum_value(res);
     if (got <= 0) return taken;
@@ -147,7 +153,9 @@ void npl_custom_port_write_bytes_internal(NplPort *port, const uint8_t *bytes,
             if (!npl_is_fixnum(res) || npl_fixnum_value(res) <= 0)
                 npl_primitive_file_error(who, "custom textual write failed",
                                          (NplVal)(uintptr_t)port | TAG_BOXED);
-            offset += (uint32_t)npl_fixnum_value(res);
+            uint32_t rem = nchars - offset;
+            int64_t wrote = npl_fixnum_value(res);
+            offset += (wrote > (int64_t)rem) ? rem : (uint32_t)wrote;
         }
         return;
     }
@@ -166,7 +174,9 @@ void npl_custom_port_write_bytes_internal(NplPort *port, const uint8_t *bytes,
         if (!npl_is_fixnum(res) || npl_fixnum_value(res) <= 0)
             npl_primitive_file_error(who, "custom binary write failed",
                                      (NplVal)(uintptr_t)port | TAG_BOXED);
-        offset += (size_t)npl_fixnum_value(res);
+        size_t rem = count - offset;
+        int64_t wrote = npl_fixnum_value(res);
+        offset += ((size_t)wrote > rem) ? rem : (size_t)wrote;
     }
 }
 
@@ -205,6 +215,7 @@ NplVal npl_port_has_position_p(NplVal value)
 
 NplVal npl_port_position(NplVal value)
 {
+    NPL_PORT_GUARD(value);
     NplPort *port = npl_port_value_internal(value, "port-position");
     if ((port->mode & NPL_PORT_CLOSED) != 0)
         npl_primitive_error("port-position", "port is closed", value);
@@ -212,7 +223,7 @@ NplVal npl_port_position(NplVal value)
         NplVal fn = custom_cb(port, CB_GET_POS);
         if (fn == npl_false())
             npl_primitive_error("port-position", "port does not support positioning", value);
-        return npl_apply_sync(fn, 0, NULL);
+        return apply_custom_cb_unlocked(port, fn, 0, NULL);
     }
     if ((port->mode & NPL_PORT_MEMORY) != 0)
         return npl_fixnum((int64_t)port->position);
@@ -237,6 +248,7 @@ NplVal npl_port_has_set_position_p(NplVal value)
 
 NplVal npl_set_port_position(NplVal value, NplVal pos_val)
 {
+    NPL_PORT_GUARD(value);
     NplPort *port = npl_port_value_internal(value, "set-port-position!");
     if ((port->mode & NPL_PORT_CLOSED) != 0)
         npl_primitive_error("set-port-position!", "port is closed", value);
@@ -245,7 +257,7 @@ NplVal npl_set_port_position(NplVal value, NplVal pos_val)
         if (fn == npl_false())
             npl_primitive_error("set-port-position!", "port does not support set-port-position!", value);
         NplVal args[1] = { pos_val };
-        NplVal res = npl_apply_sync(fn, 1, args);
+        NplVal res = apply_custom_cb_unlocked(port, fn, 1, args);
         if (res == npl_false())
             return npl_false();
         port->pushed = 0;
