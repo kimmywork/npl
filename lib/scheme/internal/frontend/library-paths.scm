@@ -32,20 +32,20 @@
      (library-replace-backslashes path (+ i 1) len start acc))))
 
 (define (library-normalize-path-key path)
-  (let* ((slashed (if (npl_platform_feature "windows")
-                      (library-replace-backslashes path 0 (string-length path) 0 ())
-                      path))
-         (len (string-length slashed))
-         (lowered
-          (if (and (>= len 2)
-                   (= (string-byte-ref slashed 1) 58)
-                   (>= (string-byte-ref slashed 0) 65)
-                   (<= (string-byte-ref slashed 0) 90))
-              (string-append
-                (npl_make_string 1 (integer->char (+ (string-byte-ref slashed 0) 32)))
-                (substring slashed 1 len))
-              slashed)))
-    (library-strip-trailing-sep lowered)))
+  (if (npl_platform_feature "windows")
+      (let* ((slashed (library-replace-backslashes path 0 (string-length path) 0 ()))
+             (len (string-length slashed))
+             (lowered
+              (if (and (>= len 2)
+                       (= (string-byte-ref slashed 1) 58)
+                       (>= (string-byte-ref slashed 0) 65)
+                       (<= (string-byte-ref slashed 0) 90))
+                  (string-append
+                    (npl_make_string 1 (integer->char (+ (string-byte-ref slashed 0) 32)))
+                    (substring slashed 1 len))
+                  slashed)))
+        (library-strip-trailing-sep lowered))
+      (library-strip-trailing-sep path)))
 
 (define (library-strip-trailing-sep path)
   (let ((len (string-length path)))
@@ -140,7 +140,9 @@
             (let ((mapped (if visible (library-map-path key visible) #f))
                   (has-private (and private-path (file-exists? private-path))))
               (cond
-                ((and mapped has-private (not (string=? mapped private-path)))
+                ((and mapped has-private
+                      (not (string=? (library-normalize-path-key mapped)
+                                     (library-normalize-path-key private-path))))
                  (fatal (string-append
                           "private library conflicts with visible public library: "
                           key)))
@@ -157,7 +159,7 @@
         (let ((path (library-path-for-key key))
               (base (library-entry-base found)))
           (cond
-            ((= (string-length base) 0)
+            ((and (null? (library-entry-form found)) (= (string-length base) 0))
              found)
             ((string=? (library-normalize-path-key (path-dir path))
                        (library-normalize-path-key base))

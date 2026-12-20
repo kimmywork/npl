@@ -328,18 +328,22 @@
             (list 212 formals (list body))))
          ((= tag 213)
           (let ((test (orgasm-opt-walk (cadr expr) cenv shadowed mutated allow-global?))
-                (then-e (orgasm-opt-walk (caddr expr) cenv shadowed mutated allow-global?))
                 (has-else? (pair? (cdddr expr))))
             (cond
               ((orgasm-opt-false? test)
                (if has-else?
                    (orgasm-opt-walk (cadddr expr) cenv shadowed mutated allow-global?)
-                   (list 213 test then-e)))
-              ((orgasm-opt-truthy? test) then-e)
+                   (list 213 test
+                         (orgasm-opt-walk (caddr expr) cenv shadowed mutated allow-global?))))
+              ((orgasm-opt-truthy? test)
+               (orgasm-opt-walk (caddr expr) cenv shadowed mutated allow-global?))
               (has-else?
-               (list 213 test then-e
+               (list 213 test
+                     (orgasm-opt-walk (caddr expr) cenv shadowed mutated allow-global?)
                      (orgasm-opt-walk (cadddr expr) cenv shadowed mutated allow-global?)))
-              (else (list 213 test then-e)))))
+              (else
+               (list 213 test
+                     (orgasm-opt-walk (caddr expr) cenv shadowed mutated allow-global?))))))
          ((= tag 214)
           (let* ((raw-bs (cadr expr))
                  (bs (map (lambda (b)
