@@ -69,9 +69,7 @@
   (let ((st (npl_port_reader_state port)))
     (if (reader-state? st)
         st
-        (let ((fresh (make-reader-state)))
-          (npl_port_reader_state_set port fresh)
-          fresh))))
+        (%port-reader-state-init! port (make-reader-state)))))
 
 (define (port-reader-state-ro port)
   (let ((st (npl_port_reader_state port)))
@@ -187,4 +185,3 @@
   (in-directive? ctx-in-directive?)
   (last-dotted? ctx-last-dotted? ctx-last-dotted-set!)
   (buf ctx-buf ctx-buf-set!))
-

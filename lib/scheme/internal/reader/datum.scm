@@ -352,6 +352,8 @@
                    (cdr entry)))
                 ((and (char? nx) (or (char=? nx #\a) (char=? nx #\A)))
                  (read-char port)
+                 (when (< n 1) (raise-read-error "array literal rank must be at least 1"))
+                 (when (> n 32) (raise-read-error "array literal rank is too large"))
                  (skip-intertoken-comments ctx "expected '(' after #nA array prefix")
                  (let ((open (read-char port)))
                    (unless (and (char? open) (char=? open #\())
@@ -429,10 +431,10 @@
                (raise-read-error (string-append "unknown # syntax: #" (string ch))))))))))
 
 (define (maybe-read-neoteric ctx datum)
-  (if (not (reader-state-neoteric? (ctx-state ctx)))
-      datum
-      (let ((port (ctx-port ctx)))
-        (let loop ((cur datum))
+  (let ((port (ctx-port ctx)))
+    (let loop ((cur datum))
+      (if (not (reader-state-neoteric? (ctx-state ctx)))
+          cur
           (let ((ch (peek-char port)))
             (cond
               ((and (char? ch) (char=? ch #\())
@@ -544,7 +546,5 @@
 (define (read-result . maybe-port)
   (let ((port (if (null? maybe-port) (current-input-port) (car maybe-port))))
     (guard (exn
-            ((read-error? exn) (vector #f (error-object-message exn)))
-            ((error-object? exn) (vector #f (error-object-message exn)))
-            (else (vector #f "read error")))
+            ((read-error? exn) (vector #f (error-object-message exn))))
       (vector #t (read-datum port)))))

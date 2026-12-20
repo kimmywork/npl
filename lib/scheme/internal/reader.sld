@@ -46,6 +46,9 @@
                 npl_port_reader_state
                 npl_port_reader_state_set
                 string->keyword))
+  (begin
+    (define-c-primitive (%port-reader-state-init! (port any) (fresh any)) any
+      "npl_port_reader_state_init"))
   (include "reader/state.scm")
   (include "reader/atoms.scm")
   (include "reader/datum.scm"))
