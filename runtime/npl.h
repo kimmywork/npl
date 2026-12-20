@@ -493,6 +493,7 @@ NplVal npl_file_exists(NplVal path);
 NplVal npl_delete_file(NplVal path);
 NplVal npl_ensure_directory(NplVal path);
 NplVal npl_atomic_rename_file(NplVal src, NplVal dst);
+NplVal npl_open_exclusive_temp_file(NplVal prefix);
 NplVal npl_make_temporary_directory(void);
 NplVal npl_delete_directory(NplVal path);
 NplVal npl_executable_path(void);

@@ -9,6 +9,8 @@
 #ifdef _WIN32
 #include "os-win32.h"
 #endif
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -182,6 +184,80 @@ static NplVal try_open_file_port(NplVal path, const char *mode,
     free(buffer);
     return stream ? make_port(stream, port_mode | NPL_PORT_OWNED)
                   : npl_false();
+}
+
+static uint64_t g_exclusive_tmp_seq = 0;
+
+/* Exclusively create a unique temporary output file `<prefix>.<pid>.<seq>` with
+ * restrictive permissions (0600 on POSIX, owner-only on Win32) and O_EXCL/O_NOFOLLOW
+ * so concurrent writers never collide and pre-existing symlinks are never followed.
+ * Returns `(cons actual-path output-port)` or `#f` on failure. */
+NplVal npl_open_exclusive_temp_file(NplVal prefix_val)
+{
+    char *prefix = npl_c_string_internal(
+        npl_require_bytes_internal(prefix_val, "open-exclusive-temp-file"));
+    size_t plen = strlen(prefix);
+    size_t cap = plen + 64;
+    char *cand = (char *)malloc(cap);
+    if (!cand) {
+        free(prefix);
+        return npl_false();
+    }
+#ifdef _WIN32
+    uint64_t pid = npl_win32_pid();
+#else
+    uint64_t pid = (uint64_t)getpid();
+#endif
+    FILE *stream = NULL;
+    for (int attempt = 0; attempt < 64; attempt++) {
+        uint64_t seq = __atomic_add_fetch(&g_exclusive_tmp_seq, 1, __ATOMIC_RELAXED);
+        int n = snprintf(cand, cap, "%s.%llu.%llu",
+                         prefix,
+                         (unsigned long long)pid,
+                         (unsigned long long)seq);
+        if (n < 0 || (size_t)n >= cap) {
+            break;
+        }
+#ifdef _WIN32
+        int exists = 0;
+        stream = npl_win32_fopen_excl(cand, &exists);
+        if (stream) break;
+        if (!exists) break;
+#else
+        int flags = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_NOFOLLOW
+        flags |= O_NOFOLLOW;
+#endif
+#ifdef O_CLOEXEC
+        flags |= O_CLOEXEC;
+#endif
+        int fd = open(cand, flags, 0600);
+        if (fd >= 0) {
+            stream = fdopen(fd, "wb");
+            if (!stream) {
+                close(fd);
+                unlink(cand);
+                break;
+            }
+            break;
+        }
+        if (errno != EEXIST) break;
+#endif
+    }
+    free(prefix);
+    if (!stream) {
+        free(cand);
+        return npl_false();
+    }
+    NplVal path_obj = npl_string(cand, (uint32_t)strlen(cand));
+    free(cand);
+    npl_gc_root(&path_obj);
+    NplVal port_obj = make_port(stream, NPL_PORT_OUTPUT | NPL_PORT_TEXTUAL | NPL_PORT_OWNED);
+    npl_gc_root(&port_obj);
+    NplVal result = npl_cons(path_obj, port_obj);
+    npl_gc_unroot(&port_obj);
+    npl_gc_unroot(&path_obj);
+    return result;
 }
 
 /* kind: 0 text input, 1 text output, 2 binary input, 3 binary output. */
