@@ -910,8 +910,6 @@
                         (orgasm-emit-abc! b ORGASM-OP-TAILCALL eff-dst call-base argc)
                         (let ((cop (if (and (eval-core-symbol? head)
                                             (not (assoc (cdr head) reg-env))
-                                            (or (not (eval-environment-mutable? environment))
-                                                (orgasm-mangled-lib-name? (cdr head)))
                                             (orgasm-unredefined-primitive? (cdr head) scope environment))
                                        ORGASM-OP-CALL-NOMARK
                                        ORGASM-OP-CALL)))

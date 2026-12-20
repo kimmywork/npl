@@ -456,6 +456,41 @@ char *npl_win32_make_temp_dir(char *root_buf, size_t root_cap)
     return NULL;
 }
 
+int npl_win32_mkdir(const char *path)
+{
+    wchar_t *wpath = utf8_to_wide(path);
+    if (!wpath) {
+        errno = EINVAL;
+        return -1;
+    }
+    int rc = _wmkdir(wpath);
+    int saved = errno;
+    free(wpath);
+    errno = saved;
+    return rc;
+}
+
+int npl_win32_atomic_rename(const char *src, const char *dst)
+{
+    wchar_t *wsrc = utf8_to_wide(src);
+    if (!wsrc) {
+        errno = EINVAL;
+        return 0;
+    }
+    wchar_t *wdst = utf8_to_wide(dst);
+    if (!wdst) {
+        free(wsrc);
+        errno = EINVAL;
+        return 0;
+    }
+    int ok = (MoveFileExW(wsrc, wdst, MOVEFILE_REPLACE_EXISTING) != 0);
+    DWORD err = ok ? 0 : GetLastError();
+    free(wsrc);
+    free(wdst);
+    if (!ok) SetLastError(err);
+    return ok;
+}
+
 int npl_win32_rmdir(const char *path)
 {
     wchar_t *wpath = utf8_to_wide(path);
