@@ -20,7 +20,15 @@ scope() {
 case "$1" in
     compiler)
         NPL_PROFILE_IGNORE=$(<tools/ci/coverage-compiler.ignore)
-        "$build/bin/nplc" --profile --native=shared src/compiler/main.scm -o "$stage/bin/nplc"
+        # Match the ordinary compiler's linkage. The generic shared executable
+        # driver only sees the runtime's weak QBE stub, which makes the
+        # instrumented compiler silently use external QBE in both P2.3 paths.
+        "$build/bin/nplc" --profile --emit=ssa src/compiler/main.scm -o "$stage/nplc.ssa"
+        python3 tools/build_nplc_from_seed.py "$build/qbe/qbe" "${CC:-cc}" \
+            "$stage/nplc.ssa" "$stage/bin/nplc" \
+            "$build"/CMakeFiles/npl_qbe_embed.dir/external/qbe-*/qbe_embed.c.o \
+            "$build/qbe/libnpl_qbe.a" "$build/runtime/libnpl_runtime.a" -lm
+        rm "$stage/nplc.ssa"
         ;;
     interpreter)
         scope '!src/repl/**' '!lib/npl/repl/**' '!lib/npl/repl*' \
