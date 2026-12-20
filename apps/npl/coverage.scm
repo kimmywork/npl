@@ -97,11 +97,10 @@
 
 (define (coverage-merge-module path a b allow-stale?)
   (define (merge-field field apply-count)
-    (let ((left (coverage-object (coverage-field a field)))
-          (right (coverage-object (coverage-field b field))))
-      (unless (equal? (map car left) (map car right))
-        (error "coverage: incompatible site maps" path field))
-      (cons field (coverage-join left right apply-count))))
+    ; Different execution surfaces and feature sets can expose different
+    ; sites in the same source revision. Shared IDs must still agree.
+    (cons field (coverage-join (coverage-field a field) (coverage-field b field)
+                              apply-count)))
   (let ((h1 (coverage-field a "source_hash")) (h2 (coverage-field b "source_hash")))
     (if (string=? h1 h2)
         (list (cons "source_hash" h1)

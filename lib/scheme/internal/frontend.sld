@@ -22,7 +22,7 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1073 names; regenerate with tools/gen_frontend_exports.py
+    ; 1077 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
@@ -670,6 +670,7 @@
     PROFILE-RULES
     PROFILE-WRAPPERS
     PROFILE-EXPANDED
+    PROFILE-LINE-SITES
     profile-prefix?
     profile-suffix?
     profile-enable!
@@ -687,7 +688,10 @@
     profile-forget-transformer-spans!
     profile-copy-span!
     profile-new-site
+    profile-native-registrations
     profile-prepend-sites
+    profile-line-site
+    profile-compiled-line-site
     profile-line
     profile-write-zero-map!
     profile-expanded

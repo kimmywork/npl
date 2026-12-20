@@ -44,7 +44,7 @@ chain and stage0 were removed, and their freeze commits are recorded in
 | Library metadata | `(tools libraries)` | exports, imports, cycles, layering, alias re-exports, final export origins | `tools/run-tests.scm` |
 | Native link modes | `(tools link-modes)` | static/shared artifacts, dependencies, size and import footprint | `tools/run-tests.scm` |
 | Toolchain checks (NPL) | `(tools toolchain)` | current fixed point, GC, numeric oracle, driver, install, core consistency | `tools/run-tests.scm` |
-| Library execution coverage | `Library execution coverage` CI job | runtime line, branch and condition coverage for selected libraries | `tools/ci/library-coverage.sh` |
+| Repository execution coverage | `Repository execution coverage` CI job | combined runtime coverage and uncovered-source inventory across the Scheme test jobs | `tools/ci/coverage-inventory.sh` |
 | Toolchain checks (legacy) | `tools/check_*.sh` | relay cancellation | shell adapters (remaining migration debt) |
 
 `tests/fixtures/` now contains both R7RS cases and NPL extension cases
@@ -223,14 +223,43 @@ Shared tooling helpers live in `(npl util)` (paths, `exact-natural?`) and
 
 ## Execution coverage
 
-The separate Linux CI job replaces the static export-name-in-assertion check
-(the legacy baseline command remains available for local analysis). It runs
-the same control-flow fixture in both backends and checks identical output
-and count maps, then merges native and interpreted profiles from the
-`char-set`, `json`, and `decimal` library tests. Its thresholds apply only
-to that initial library set, not to the full standard library. The job
-publishes raw profiles, text/JSON summaries and LCOV, even when a threshold
-fails. Metadata, duplicates and origins remain in the original job.
+The repository coverage job replaces the static export-name-in-assertion
+check (the legacy baseline command remains available for local analysis).
+The ordinary SDK is still built from the verified seed. A separate SDK
+compiles the compiler, REPL/evaluator, project CLI and CI helpers with probes.
+Executing one of these binaries records its own implementation and relevant
+internal libraries. SDK build scopes avoid instrumenting the entire imported
+standard library in every helper executable; runtime test targets cover
+shared libraries separately. In addition,
+the semantic compiler tests, native fixtures, formal differential test, and
+unit and property suites instrument the programs they compile and run.
+Checks that inspect normal SSA, separate-module artifacts, or reproducible
+bootstrap output keep those outputs uninstrumented; an instrumented compiler
+can emit ordinary code. The fixed-point job compares a separate profiled
+producer's output against the canonical SSA.
+
+The build-tool replay, formal, library, runtime, toolchain, REPL, compiler,
+both fixture shards, unit/property and fixed-point jobs publish separate
+profile shards. The final job rejects missing or empty execution shards,
+incompatible shared sites and source revisions, and missing hits in required
+compiler, frontend, evaluator, REPL and CLI surfaces. It inventories tracked
+Scheme sources in `lib/`, `src/`, `apps/`, and supporting tools, formal
+witnesses and examples (excluding test fixtures),
+registers zero-count maps for additional libraries without running their
+initializers, and reports files with zero hits separately from files with
+no map. It publishes the merged text, JSON and LCOV reports, inventory and
+library scans that could not be completed. The first repository-wide run
+establishes the baseline; the three-library percentages are not whole-tree
+thresholds. After reviewing the baseline, set the Actions repository
+variables `NPL_CI_MIN_LINE`, `NPL_CI_MIN_BRANCH` and
+`NPL_CI_MIN_CONDITION` to enforce repository-level percentage floors.
+Pure C sanitizer binaries, structural lint and external oracles
+do not contribute Scheme coverage. Publishing the bootstrap release is a
+post-gate deployment, not a coverage-producing test stage. Metadata,
+duplicates and export origins remain in the original job.
+
+The separate profiler contract job checks native/interpreted parity, exact
+concurrent counts, stale-source rejection and threshold failures.
 
 ```sh
 npl test --coverage --backend npli --coverage-out coverage/interpreted.nplprofraw

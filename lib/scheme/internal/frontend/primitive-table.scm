@@ -174,6 +174,7 @@
     ("npl_current_jiffy" fixed 0 0)
     ("npl_profile_start" fixed 1 0)
     ("npl_profile_register" fixed 6 0)
+    ("npl_profile_register_native" fixed 7 0)
     ("npl_profile_hit" fixed 1 0)
     ("npl_profile_test" fixed 2 0)
     ("npl_profile_arm" fixed 2 0)

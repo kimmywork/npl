@@ -149,7 +149,9 @@
         (list (cons "ast_lint" (ci-flag-enabled? "ast_lint" enabled))
               (cons "upload" upload)
               (cons "libraries" (ci-flag-enabled? "libraries" enabled))
-              (cons "coverage" (ci-flag-enabled? "coverage" enabled))
+              ; A repo-wide report is comparable only when all execution
+              ; stages run, including changes to test/harness code alone.
+              (cons "coverage" upload)
               (cons "runtime" (ci-flag-enabled? "runtime" enabled))
               (cons "toolchain" (ci-flag-enabled? "toolchain" enabled))
               (cons "fixed_point" (ci-flag-enabled? "fixed_point" enabled))

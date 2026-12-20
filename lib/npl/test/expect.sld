@@ -159,7 +159,10 @@
             #f)
         (let ((compile-status
                 (run-process*
-                  (list nplc native "-o" native-bin)
+                  (append (list nplc)
+                          (if (equal? (get-environment-variable "NPL_CI_PROFILE_TARGETS") "1")
+                              '("--profile") '())
+                          (list native "-o" native-bin))
                   #f
                   (path-join work "compile.out")
                   (path-join work "compile.err"))))

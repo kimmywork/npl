@@ -19,14 +19,6 @@ def load_profile(directory, prefix):
 def check_raw(directory):
     for backend in ("npli", "nplc"):
         assert load_profile(directory, f"{backend}-excluded") == {}
-        for scenario, path in (
-            ("charset", "lib/npl/char-set.sld"),
-            ("json", "lib/npl/json.sld"),
-            ("decimal", "lib/npl/decimal.sld"),
-        ):
-            module = load_profile(directory, f"{backend}-{scenario}")[path]
-            assert any(module["lines"].values()), (backend, path)
-            assert module["branches"] and module["conditions"], (backend, path)
     fixture = "tests/coverage/flow.scm"
     native = load_profile(directory, "nplc-flow")[fixture]
     interpreted = load_profile(directory, "npli-flow")[fixture]
@@ -49,12 +41,13 @@ def check_raw(directory):
 
 def check_report(directory, status):
     profile = json.loads((directory / "summary.json").read_text(encoding="utf-8"))
-    expected = {"lib/npl/char-set.sld", "lib/npl/json.sld", "lib/npl/decimal.sld"}
+    expected = {"tests/coverage/flow.scm", "tests/coverage/concurrent.scm",
+                "tests/coverage/unloaded.sld"}
     assert set(profile["modules"]) == expected
     for metric in ("line", "branch", "condition"):
         assert profile["total"][metric]["covered"] > 0
         assert profile["total"][metric]["total"] >= profile["total"][metric]["covered"]
-    assert len(profile["gates"]) == 12
+    assert len(profile["gates"]) == 3
     assert all(gate["passed"] for gate in profile["gates"]) == (status == "0")
     lcov = (directory / "lcov.info").read_text(encoding="utf-8")
     assert set(re.findall(r"^SF:(.*)$", lcov, re.MULTILINE)) == expected

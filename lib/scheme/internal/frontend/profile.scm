@@ -8,6 +8,7 @@
 (define PROFILE-RULES (cell ()))
 (define PROFILE-WRAPPERS (cell #f))
 (define PROFILE-EXPANDED (cell #f))
+(define PROFILE-LINE-SITES (cell #f))
 
 (define (profile-prefix? prefix text)
   (and (<= (string-length prefix) (string-length text))
@@ -23,6 +24,7 @@
   (cell-set! PROFILE-LOCATIONS (npl_make_hash_table 0 #f #f 0))
   (cell-set! PROFILE-WRAPPERS (npl_make_hash_table 0 #f #f 0))
   (cell-set! PROFILE-EXPANDED (npl_make_hash_table 0 #f #f 0))
+  (cell-set! PROFILE-LINE-SITES (npl_make_hash_table 0 #f #f 0))
   (cell-set! PROFILE-PREDICATES (npl_make_hash_table 0 #f #f 0))
   (let* ((root (get-environment-variable "NPL_PROFILE_ROOT"))
          (path (if root (string-append root "/.nplcovignore") ".nplcovignore")))
@@ -197,7 +199,19 @@
                             (datum-string kind) (vector-ref span 2) col arms))))
     (cell-set! PROFILE-NEXT-NAME id)
     (cell-set! PROFILE-SITES (cons entry (cell-get PROFILE-SITES)))
-    name))
+    (if (eq? (cell-get PROFILE-MODE) 'npli) name (- id))))
+
+; A whole-program native executable has one constant-index site table.
+; Reserve the negative handle space for these sites so no synthetic binding,
+; vector lookup or allocation is needed in the probe's hot path.
+(define (profile-native-registrations sites first)
+  (let collect ((rest sites) (id first) (out ()))
+    (if (null? rest)
+        (rev out)
+        (collect (cdr rest) (+ id 1)
+                 (cons (cons (datum-symbol "npl_profile_register_native")
+                             (cons id (cdr (car (cdr (cdr (car rest)))))))
+                       out)))))
 
 (define (profile-prepend-sites forms)
   (if (not (cell-get PROFILE-MODE))
@@ -206,7 +220,29 @@
         (cell-set! PROFILE-SITES ())
         (cons (list (datum-symbol "npl_profile_start")
                     (if (eq? (cell-get PROFILE-MODE) 'npli) (datum-true) (datum-false)))
-              (append-forms sites forms)))))
+              (append-forms (if (eq? (cell-get PROFILE-MODE) 'npli)
+                                sites
+                                (profile-native-registrations sites
+                                  (+ 1 (- (cell-get PROFILE-NEXT-NAME) (length sites)))))
+                            forms)))))
+
+(define (profile-line-site span)
+  (if (eq? (cell-get PROFILE-MODE) 'npli)
+      (profile-new-site span "line" 0 1)
+      (profile-compiled-line-site span)))
+
+(define (profile-compiled-line-site span)
+  (let* ((files (cell-get PROFILE-LINE-SITES))
+         (path (vector-ref span 0))
+         (table (or (npl_hash_table_ref files path #f)
+                    (let ((new (npl_make_hash_table 0 #f #f 0)))
+                      (npl_hash_table_set files path new)
+                      new)))
+         (line (vector-ref span 2)))
+    (or (npl_hash_table_ref table line #f)
+        (let ((name (profile-new-site span "line" 0 1)))
+          (npl_hash_table_set table line name)
+          name))))
 
 (define (profile-line form expanded)
   (let ((span (profile-span form)))
@@ -216,7 +252,7 @@
                       (raw-form? expanded "%library-definitions"))))
         (profile-expanded
           (list (datum-symbol "%profile-enter")
-                (list (datum-symbol "npl_profile_hit") (profile-new-site span "line" 0 1))
+                (list (datum-symbol "npl_profile_hit") (profile-line-site span))
                 expanded))
         expanded)))
 

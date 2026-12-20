@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Collect independently, then verify the instrumentation and gate a merged
-# report. Run from the repository root with the verified build tree.
+# Verify profiler contracts independently of the repository-wide coverage gate.
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
@@ -35,9 +34,6 @@ case "$mode" in
         # Reruns must not mix a previous run's PID-named files into this one.
         rm -f "$raw/$mode-"*.nplprofraw
         collect flow tests/coverage/flow.scm tests/coverage
-        collect charset tests/unit/char-set-test.scm lib/npl/char-set.sld
-        collect json tests/unit/json-test.scm lib/npl/json.sld
-        collect decimal tests/unit/decimal-money-test.scm lib/npl/decimal.sld
         collect excluded tests/coverage/excluded-test.scm tests/coverage
         if [[ $mode == nplc ]]; then
             NPL_VTHREAD_CARRIERS=4 collect concurrent tests/coverage/concurrent.scm tests/coverage
@@ -59,6 +55,14 @@ case "$mode" in
         for ((i = ${#inputs[@]} - 1; i >= 0; i--)); do reverse+=("${inputs[i]}"); done
         "$bin/npl" coverage merge "${reverse[@]}" -o "$work/reversed.nplprofraw"
         cmp "$report/merged.nplprofraw" "$work/reversed.nplprofraw"
+        python3 tools/ci/repository-coverage.py fold "$raw" "$work/folded.nplprofraw"
+        python3 -m json.tool --sort-keys "$work/folded.nplprofraw" > "$work/shard.canonical.json"
+        python3 - "$report/merged.nplprofraw" "$work/shard.canonical.json" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as canonical, open(sys.argv[2], encoding="utf-8") as folded:
+    assert json.load(canonical)["modules"] == json.load(folded)["modules"]
+PY
         python3 tools/ci/library-coverage-check.py stale "$raw" "$work/stale.nplprofraw"
         if "$bin/npl" coverage merge "$raw"/npli-flow-*.nplprofraw "$work/stale.nplprofraw" \
             -o "$work/unexpected.nplprofraw" > "$work/expected-stale-failure.txt" 2>&1; then
@@ -66,31 +70,12 @@ case "$mode" in
             exit 1
         fi
         grep -q 'coverage: source hash mismatch' "$work/expected-stale-failure.txt"
-        # Floors start slightly below the measured Linux baseline, with
-        # per-library floors so improvements elsewhere cannot mask a drop.
-        gate_status=0
         "$bin/npl" coverage report "$report/merged.nplprofraw" \
-            --ignore 'tests/**' \
             --format text --out "$report/summary.txt" \
             --format json --out "$report/summary.json" \
             --format lcov --out "$report/lcov.info" \
-            --min-line 65 --min-branch 48 --min-condition 48 \
-            --module lib/npl/char-set.sld --min-line 90 --min-branch 72 --min-condition 72 \
-            --module lib/npl/json.sld --min-line 49 --min-branch 35 --min-condition 37 \
-            --module lib/npl/decimal.sld --min-line 85 --min-branch 73 --min-condition 76 \
-            || gate_status=$?
-        if [[ $gate_status != 0 && $gate_status != 3 ]]; then exit "$gate_status"; fi
-        awk '/^(lib\/|TOTAL |PASS |FAIL )/' "$report/summary.txt"
-        if [[ -v GITHUB_STEP_SUMMARY ]]; then
-            {
-                echo '## Library execution coverage'
-                echo 'Selected library tests, merged from npli and nplc.'
-                echo '<pre>'
-                awk '/^(lib\/|TOTAL |PASS |FAIL )/' "$report/summary.txt"
-                echo '</pre>'
-            } >> "$GITHUB_STEP_SUMMARY"
-        fi
-        python3 tools/ci/library-coverage-check.py report "$report" "$gate_status"
+            --min-line 1 --min-branch 1 --min-condition 1
+        python3 tools/ci/library-coverage-check.py report "$report" 0
         if "$bin/npl" coverage report "$report/merged.nplprofraw" \
             --module tests/coverage/unloaded.sld --min-line 1 \
             > "$work/expected-gate-failure.txt"; then
@@ -100,7 +85,6 @@ case "$mode" in
             status=$?
             test "$status" -eq 3
         fi
-        exit "$gate_status"
         ;;
     *) printf 'unknown coverage CI mode: %s\n' "$mode" >&2; exit 2 ;;
 esac

@@ -82,7 +82,7 @@ jobs:
           fi
 
       - name: Compile library checker and regression tests
-        if: steps.classify.outputs.libraries == 'true'
+        if: steps.classify.outputs.libraries == 'true' || steps.classify.outputs.coverage == 'true'
         run: cmake --build build --target library_checks
 
       - name: Pack build tree
@@ -98,10 +98,69 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  coverage-sdk:
+    name: Coverage SDK (${{ matrix.component }})
+    needs: [build-toolchain]
+    if: needs.build-toolchain.outputs.coverage == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [compiler, interpreter, cli, helpers]
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
+      - name: Build instrumented SDK component
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          bash tools/ci/coverage-toolchain.sh "$COMPONENT"
+          tar -czf "$COMPONENT.tar.gz" -C build/coverage-sdk bin tools
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-sdk-${{ matrix.component }}
+          path: ${{ matrix.component }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage-build:
+    name: Toolchain build execution coverage
+    needs: [build-toolchain, coverage-sdk]
+    if: needs.build-toolchain.outputs.coverage == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
+      - uses: ./.github/actions/coverage-start
+        with:
+          stage: build
+      - name: Run build-time Scheme tooling with coverage
+        run: |
+          ./build/tools/ci-changes --all
+          ./build/bin/nplc --emit=deps src/compiler/main.scm
+          ./build/bin/nplc --emit=ssa build/repl-main.scm -o "$RUNNER_TEMP/repl.ssa"
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: build
+
   formal:
     name: Formal model, witness drift & 3-way differential oracle
-    needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.compiler == 'true'
+    needs: [build-toolchain, coverage-sdk]
+    if: >-
+      !cancelled() && needs.build-toolchain.result == 'success' &&
+      (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
+      (needs.build-toolchain.outputs.compiler == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -124,6 +183,11 @@ jobs:
       - name: Unpack verified toolchain
         run: tar -xzf build-linux.tar.gz
 
+      - uses: ./.github/actions/coverage-start
+        if: needs.build-toolchain.outputs.coverage == 'true'
+        with:
+          stage: formal
+
       - name: Refresh formal witness and check for drift
         run: |
           python3 formal/kernel/refresh.py
@@ -143,10 +207,18 @@ jobs:
             --npli build/bin/npli \
             --nplc build/bin/nplc
 
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: formal
+
   libraries:
     name: Libraries & metadata
-    needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.libraries == 'true'
+    needs: [build-toolchain, coverage-sdk]
+    if: >-
+      !cancelled() && needs.build-toolchain.result == 'success' &&
+      (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
+      (needs.build-toolchain.outputs.libraries == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -166,13 +238,23 @@ jobs:
       - name: Unpack build tree
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
+      - uses: ./.github/actions/coverage-start
+        if: needs.build-toolchain.outputs.coverage == 'true'
+        with:
+          stage: libraries
+
       - name: Check library metadata, duplicate definitions, and export origins
         env:
           NPL_LIBRARY_CHECKS: build/tools/library-checks
         run: ./build/tools/run-tests --suite libraries
 
-  library-coverage:
-    name: Library execution coverage
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: libraries
+
+  coverage-contract:
+    name: Coverage profiler contracts
     needs: [build-toolchain]
     if: needs.build-toolchain.outputs.coverage == 'true'
     runs-on: ubuntu-24.04
@@ -191,13 +273,13 @@ jobs:
         run: bash tools/ci/library-coverage.sh npli build/coverage
       - name: Collect native profiles
         run: bash tools/ci/library-coverage.sh nplc build/coverage
-      - name: Verify profiles, merge, and apply coverage gates
+      - name: Verify profile parity, merge safety and thresholds
         run: bash tools/ci/library-coverage.sh report build/coverage
       - name: Upload execution profiles and reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: library-execution-coverage
+          name: execution-coverage-contracts
           path: |
             build/coverage/raw/
             build/coverage/report/
@@ -206,8 +288,11 @@ jobs:
 
   runtime:
     name: Runtime & numeric
-    needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.runtime == 'true'
+    needs: [build-toolchain, coverage-sdk]
+    if: >-
+      !cancelled() && needs.build-toolchain.result == 'success' &&
+      (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
+      (needs.build-toolchain.outputs.runtime == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -232,15 +317,28 @@ jobs:
       - name: Unpack build tree
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
+      - uses: ./.github/actions/coverage-start
+        if: needs.build-toolchain.outputs.coverage == 'true'
+        with:
+          stage: runtime
+
       - name: Run C runtime thread, GC, and numeric oracle suites
         run: ./build/tools/run-tests --suite runtime
 
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: runtime
+
   toolchain:
     name: Toolchain, driver & install
-    needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.toolchain == 'true'
+    needs: [build-toolchain, coverage-sdk]
+    if: >-
+      !cancelled() && needs.build-toolchain.result == 'success' &&
+      (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
+      (needs.build-toolchain.outputs.toolchain == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       CC: clang
       NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
@@ -265,17 +363,30 @@ jobs:
       - name: Unpack build tree
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
+      - uses: ./.github/actions/coverage-start
+        if: needs.build-toolchain.outputs.coverage == 'true'
+        with:
+          stage: toolchain
+
       - name: Run link-modes, driver, install layout, and relay checks
         run: ./build/tools/run-tests --suite toolchain
 
       - name: Run parallel build & ORGASM cache smoke test
         run: bash ./tools/ci/parallel-build-smoke.sh ./build
+
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: toolchain
   repl:
     name: REPL & evaluator
-    needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.repl == 'true'
+    needs: [build-toolchain, coverage-sdk]
+    if: >-
+      !cancelled() && needs.build-toolchain.result == 'success' &&
+      (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
+      (needs.build-toolchain.outputs.repl == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       CC: clang
       NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
@@ -300,15 +411,28 @@ jobs:
       - name: Unpack build tree
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
+      - uses: ./.github/actions/coverage-start
+        if: needs.build-toolchain.outputs.coverage == 'true'
+        with:
+          stage: repl
+
       - name: Run REPL, script mode, and core consistency suites
         run: ./build/tools/run-tests --suite repl
 
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: repl
+
   compiler:
     name: Compiler acceptance
-    needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.compiler == 'true'
+    needs: [build-toolchain, coverage-sdk]
+    if: >-
+      !cancelled() && needs.build-toolchain.result == 'success' &&
+      (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
+      (needs.build-toolchain.outputs.compiler == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       CC: clang
       NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
@@ -333,6 +457,11 @@ jobs:
       - name: Unpack build tree
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
+      - uses: ./.github/actions/coverage-start
+        if: needs.build-toolchain.outputs.coverage == 'true'
+        with:
+          stage: compiler
+
       - name: Run full compiler language, SSA, FFI, and contract suites
         run: |
           ./build/tools/run-tests --suite compiler
@@ -350,18 +479,31 @@ jobs:
 
       - name: Run PR #65-#73 Stage-1 compiler regression suite
         run: |
-          ./build/bin/nplc --native=shared src/compiler/main.scm -o ./build/bin/nplc-stage1
+          if [[ ${NPL_CI_PROFILE_TARGETS:-0} == 1 ]]; then
+            NPL_PROFILE_IGNORE=$(<tools/ci/coverage-compiler.ignore) NPL_QBE_EXTERNAL=1 \
+              ./build/bin/nplc --profile --native=shared src/compiler/main.scm -o ./build/bin/nplc-stage1
+          else
+            ./build/bin/nplc --native=shared src/compiler/main.scm -o ./build/bin/nplc-stage1
+          fi
           ./build/bin/nplc-stage1 --native=shared tests/compiler-checks/pr65-73-stage1-regression.scm -o /tmp/pr65-73-stage1-reg
           /tmp/pr65-73-stage1-reg
           ./build/bin/nplc-stage1 --native=shared tests/unit/pr65-73-audit-regression-test.scm -o /tmp/pr65-73-audit-reg
           /tmp/pr65-73-audit-reg
 
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: compiler
+
   fixtures:
     name: Expect fixtures (shard ${{ matrix.shard }}/2)
-    needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.fixtures == 'true'
+    needs: [build-toolchain, coverage-sdk]
+    if: >-
+      !cancelled() && needs.build-toolchain.result == 'success' &&
+      (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
+      (needs.build-toolchain.outputs.fixtures == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -390,15 +532,28 @@ jobs:
       - name: Unpack build tree
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
+      - uses: ./.github/actions/coverage-start
+        if: needs.build-toolchain.outputs.coverage == 'true'
+        with:
+          stage: fixtures-${{ matrix.shard }}
+
       - name: Run differential expect fixtures
         run: ./build/tools/run-tests --suite fixtures --shard ${{ matrix.shard }}/2
 
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: fixtures-${{ matrix.shard }}
+
   unit-property:
     name: Unit & property tests
-    needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.unit_property == 'true'
+    needs: [build-toolchain, coverage-sdk]
+    if: >-
+      !cancelled() && needs.build-toolchain.result == 'success' &&
+      (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
+      (needs.build-toolchain.outputs.unit_property == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       CC: clang
       NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
@@ -423,15 +578,28 @@ jobs:
       - name: Unpack build tree
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
+      - uses: ./.github/actions/coverage-start
+        if: needs.build-toolchain.outputs.coverage == 'true'
+        with:
+          stage: unit-property
+
       - name: Run unit and property suites
         run: ./build/tools/run-tests --suite unit --suite property
 
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: unit-property
+
   fixed-point:
     name: Bootstrap fixed-point
-    needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.fixed_point == 'true'
+    needs: [build-toolchain, coverage-sdk]
+    if: >-
+      !cancelled() && needs.build-toolchain.result == 'success' &&
+      (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
+      (needs.build-toolchain.outputs.fixed_point == 'true' || needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
       NPL_NO_BUILD: "1"
@@ -462,6 +630,22 @@ jobs:
           path: ${{ runner.temp }}/current.ssa
           if-no-files-found: error
           retention-days: 1
+
+      - uses: ./.github/actions/coverage-start
+        if: needs.build-toolchain.outputs.coverage == 'true'
+        with:
+          stage: fixed-point
+
+      - name: Profile the compiler while reproducing the canonical SSA
+        if: needs.build-toolchain.outputs.coverage == 'true'
+        run: |
+          ./build/bin/nplc --prune --emit=bundle --stdlib-root "$PWD/lib" src/compiler/main.scm -o "$RUNNER_TEMP/profiled-producer.ssa"
+          cmp "$RUNNER_TEMP/current.ssa" "$RUNNER_TEMP/profiled-producer.ssa"
+
+      - uses: ./.github/actions/coverage-publish
+        if: always() && env.NPL_COVERAGE_DIRECTORY != ''
+        with:
+          stage: fixed-point
 
   ast-grep-lint:
     name: AST lint (C & Scheme)
@@ -550,6 +734,46 @@ jobs:
           ./build-tsan/runtime/pbt_runtime_test
           ./build-tsan/runtime/gc_stress
 
+  repository-coverage:
+    name: Repository execution coverage
+    needs: [build-toolchain, coverage-sdk, coverage-build, coverage-contract, formal, libraries,
+            runtime, sanitizers, toolchain, repl, compiler, fixtures, unit-property, fixed-point, ast-grep-lint]
+    if: >-
+      !cancelled() && needs.build-toolchain.outputs.coverage == 'true' &&
+      needs.coverage-sdk.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: execution-coverage-shard-*
+          merge-multiple: true
+          path: build/execution-shards
+      - name: Merge every execution stage and inventory uncovered source
+        env:
+          NPL_CI_MIN_LINE: ${{ vars.NPL_CI_MIN_LINE }}
+          NPL_CI_MIN_BRANCH: ${{ vars.NPL_CI_MIN_BRANCH }}
+          NPL_CI_MIN_CONDITION: ${{ vars.NPL_CI_MIN_CONDITION }}
+        run: bash tools/ci/coverage-inventory.sh build/execution-shards build/repository-coverage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: repository-execution-coverage
+          path: |
+            build/execution-shards/*.nplprofraw
+            build/repository-coverage/*.nplprofraw
+            build/repository-coverage/*.json
+            build/repository-coverage/*.txt
+            build/repository-coverage/lcov.info
+            build/repository-coverage/inventory-raw/log/*.failure
+          if-no-files-found: warn
+          retention-days: 7
+
   linux-gate:
     name: Linux gate
     needs:
@@ -565,6 +789,10 @@ jobs:
       - fixtures
       - unit-property
       - ast-grep-lint
+      - coverage-sdk
+      - coverage-build
+      - coverage-contract
+      - repository-coverage
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -584,6 +812,11 @@ jobs:
           RES_FIXTURES: ${{ needs.fixtures.result }}
           RES_UNIT_PROPERTY: ${{ needs.unit-property.result }}
           RES_AST_LINT: ${{ needs.ast-grep-lint.result }}
+          RES_COVERAGE_SDK: ${{ needs.coverage-sdk.result }}
+          RES_COVERAGE_BUILD: ${{ needs.coverage-build.result }}
+          RES_COVERAGE_CONTRACT: ${{ needs.coverage-contract.result }}
+          RES_REPOSITORY_COVERAGE: ${{ needs.repository-coverage.result }}
+          WANT_REPOSITORY_COVERAGE: ${{ needs.build-toolchain.outputs.coverage }}
         run: |
           failed=0
           for pair in \
@@ -598,6 +831,10 @@ jobs:
             "compiler:$RES_COMPILER" \
             "fixtures:$RES_FIXTURES" \
             "unit-property:$RES_UNIT_PROPERTY" \
+            "coverage-sdk:$RES_COVERAGE_SDK" \
+            "coverage-build:$RES_COVERAGE_BUILD" \
+            "coverage-contract:$RES_COVERAGE_CONTRACT" \
+            "repository-coverage:$RES_REPOSITORY_COVERAGE" \
             "ast-grep-lint:$RES_AST_LINT"; do
             name=${pair%%:*}
             result=${pair#*:}
@@ -607,6 +844,10 @@ jobs:
               *) failed=1 ;;
             esac
           done
+          if [[ "$WANT_REPOSITORY_COVERAGE" == true && "$RES_REPOSITORY_COVERAGE" != success ]]; then
+            echo 'Repository execution coverage was required but did not complete successfully' >&2
+            failed=1
+          fi
           exit "$failed"
 
   release-bootstrap:

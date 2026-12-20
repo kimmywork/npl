@@ -1,7 +1,7 @@
 (define (extension-source file) (string-append test-dir "c-extension/" file))
 (define (emit-stubs name)
   (let ((out (tmp (string-append name "-stubs.c"))))
-    (checked (list (tmp "compiler") "--emit=c-stubs" "--stdlib-root" "lib"
+    (checked (list (acceptance-compiler) "--emit=c-stubs" "--stdlib-root" "lib"
                    (extension-source (string-append name ".scm"))) out #f)
     out))
 (define (check-typed-stubs path)

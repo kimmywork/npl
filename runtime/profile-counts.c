@@ -16,6 +16,8 @@ typedef struct ProfileSite {
     struct ProfileSite *next;
     char *path, *hash, *kind;
     int64_t line, column;
+    uint64_t key;
+    uint32_t handle;
     unsigned arms;
     uint64_t hits[];
 } ProfileSite;
@@ -28,6 +30,10 @@ static const char *backend;
 enum { PROFILE_PAGE_SIZE = 1024, PROFILE_PAGE_COUNT = 65536 };
 static ProfileSite ***site_pages;
 static uint32_t site_count;
+static ProfileSite ***native_site_pages;
+static uint32_t native_site_count;
+static ProfileSite **site_index;
+static size_t index_capacity;
 
 static void lock_registry(void)
 {
@@ -99,6 +105,31 @@ static uint64_t profile_hits(const ProfileSite *site, unsigned arm)
     return __atomic_load_n(&site->hits[arm], __ATOMIC_RELAXED);
 }
 
+static uint64_t key_part(uint64_t key, const char *part)
+{
+    for (const unsigned char *p = (const unsigned char *)part; *p; ++p)
+        key = (key ^ *p) * UINT64_C(1099511628211);
+    return key;
+}
+
+static void grow_index(uint32_t count)
+{
+    if (count < index_capacity / 2) return;
+    size_t capacity = index_capacity ? index_capacity * 2 : 1024;
+    ProfileSite **next = calloc(capacity, sizeof *next);
+    if (!next) abort();
+    for (size_t i = 0; i < index_capacity; ++i) {
+        ProfileSite *site = site_index[i];
+        if (!site) continue;
+        size_t slot = site->key & (capacity - 1);
+        while (next[slot]) slot = (slot + 1) & (capacity - 1);
+        next[slot] = site;
+    }
+    free(site_index);
+    site_index = next;
+    index_capacity = capacity;
+}
+
 static void write_category(FILE *out, ProfileSite **rows, size_t count, int category)
 {
     int first = 1;
@@ -134,7 +165,12 @@ static void write_profile(FILE *out, ProfileSite **rows, size_t count)
     fprintf(out, "{\"version\":1,\"backend\":\"%s\",\"pid\":%ld,\"modules\":{",
             backend, (long)getpid());
     for (size_t i = 0, end; i < count; i = end) {
-        for (end = i + 1; end < count && !strcmp(rows[i]->path, rows[end]->path); ++end) {}
+        for (end = i + 1; end < count && !strcmp(rows[i]->path, rows[end]->path); ++end) {
+            if (strcmp(rows[i]->hash, rows[end]->hash)) {
+                fprintf(stderr, "npl profiling: source changed during execution: %s\n", rows[i]->path);
+                abort();
+            }
+        }
         if (i) fputc(',', out);
         profile_json_string(out, rows[i]->path);
         fputs(":{\"source_hash\":", out);
@@ -213,33 +249,37 @@ NplVal npl_profile_register(NplVal path, NplVal hash, NplVal kind,
     char *p = profile_string(path), *h = profile_string(hash), *k = profile_string(kind);
     int64_t l = npl_fixnum_value(line), c = npl_fixnum_value(column);
     lock_registry();
-    ProfileSite *s;
-    for (s = sites; s; s = s->next) {
-        if (strcmp(s->path, p)) continue;
-        if (strcmp(s->hash, h)) {
-            fprintf(stderr, "npl profiling: source changed during execution: %s\n", p);
-            abort();
-        }
-        if (s->line == l && s->column == c && !strcmp(s->kind, k)) {
-            if (s->arms != (unsigned)arms) abort();
-            break;
+    uint64_t key = key_part(key_part(UINT64_C(14695981039346656037), p), k);
+    key = ((key ^ (uint64_t)l) * UINT64_C(1099511628211) ^ (uint64_t)c)
+        * UINT64_C(1099511628211);
+    uint32_t id = site_count;
+    grow_index(id);
+    size_t slot = key & (index_capacity - 1);
+    for (ProfileSite *s; (s = site_index[slot]); slot = (slot + 1) & (index_capacity - 1)) {
+        if (s->key == key && s->line == l && s->column == c &&
+            !strcmp(s->path, p) && !strcmp(s->kind, k)) {
+            if (strcmp(s->hash, h) || s->arms != (unsigned)arms) {
+                fprintf(stderr, "npl profiling: incompatible probe for %s:%" PRId64 "\n", p, l);
+                abort();
+            }
+            free(p); free(h); free(k);
+            unlock_registry();
+            return npl_fixnum(s->handle);
         }
     }
-    if (s) {
-        free(p); free(h); free(k);
-    } else {
-        s = calloc(1, sizeof *s + (size_t)arms * sizeof s->hits[0]);
-        if (!s) abort();
-        s->path = p; s->hash = h; s->kind = k;
-        s->line = l; s->column = c;
-        s->arms = (unsigned)arms;
-        s->next = sites; sites = s;
-    }
-    if (site_count == PROFILE_PAGE_SIZE * PROFILE_PAGE_COUNT) {
+    if (id == PROFILE_PAGE_SIZE * PROFILE_PAGE_COUNT) {
         fputs("npl profiling: too many registered probes\n", stderr);
         abort();
     }
-    uint32_t id = site_count;
+    ProfileSite *s = calloc(1, sizeof *s + (size_t)arms * sizeof s->hits[0]);
+    if (!s) abort();
+    s->path = p; s->hash = h; s->kind = k;
+    s->line = l; s->column = c;
+    s->arms = (unsigned)arms;
+    s->key = key;
+    s->handle = id + 1;
+    s->next = sites; sites = s;
+    site_index[slot] = s;
     if (id % PROFILE_PAGE_SIZE == 0) {
         site_pages[id / PROFILE_PAGE_SIZE] = calloc(PROFILE_PAGE_SIZE, sizeof *site_pages[0]);
         if (!site_pages[id / PROFILE_PAGE_SIZE]) abort();
@@ -250,12 +290,47 @@ NplVal npl_profile_register(NplVal path, NplVal hash, NplVal kind,
     return npl_fixnum(id + 1);
 }
 
+NplVal npl_profile_register_native(NplVal id, NplVal path, NplVal hash, NplVal kind,
+                                  NplVal line, NplVal column, NplVal arm_count)
+{
+    NplVal handle = npl_profile_register(path, hash, kind, line, column, arm_count);
+    uint32_t site = (uint32_t)npl_fixnum_value(handle);
+    if (!site) return npl_unspecified();
+    int64_t index = npl_fixnum_value(id) - 1;
+    lock_registry();
+    if (index != native_site_count || index >= PROFILE_PAGE_SIZE * PROFILE_PAGE_COUNT) {
+        fputs("npl profiling: invalid native probe order\n", stderr);
+        abort();
+    }
+    if (!native_site_pages) {
+        native_site_pages = calloc(PROFILE_PAGE_COUNT, sizeof *native_site_pages);
+        if (!native_site_pages) abort();
+    }
+    uint32_t page = (uint32_t)index / PROFILE_PAGE_SIZE;
+    uint32_t slot = (uint32_t)index % PROFILE_PAGE_SIZE;
+    if (slot == 0) {
+        native_site_pages[page] = calloc(PROFILE_PAGE_SIZE, sizeof *native_site_pages[0]);
+        if (!native_site_pages[page]) abort();
+    }
+    --site;
+    native_site_pages[page][slot] = site_pages[site / PROFILE_PAGE_SIZE][site % PROFILE_PAGE_SIZE];
+    __atomic_store_n(&native_site_count, (uint32_t)index + 1, __ATOMIC_RELEASE);
+    unlock_registry();
+    return npl_unspecified();
+}
+
 static void profile_increment(NplVal handle, unsigned arm)
 {
     if (!npl_is_fixnum(handle)) return;
-    int64_t id = npl_fixnum_value(handle) - 1;
-    if (id < 0 || id >= __atomic_load_n(&site_count, __ATOMIC_ACQUIRE)) return;
-    ProfileSite *site = site_pages[id / PROFILE_PAGE_SIZE][id % PROFILE_PAGE_SIZE];
+    int64_t id = npl_fixnum_value(handle);
+    if (!id) return;
+    int native = id < 0;
+    uint64_t index = native ? (uint64_t)(-id - 1) : (uint64_t)(id - 1);
+    uint32_t count = native ? __atomic_load_n(&native_site_count, __ATOMIC_ACQUIRE)
+                            : __atomic_load_n(&site_count, __ATOMIC_ACQUIRE);
+    if (index >= count) return;
+    ProfileSite ***pages = native ? native_site_pages : site_pages;
+    ProfileSite *site = pages[index / PROFILE_PAGE_SIZE][index % PROFILE_PAGE_SIZE];
     if (arm >= site->arms) return;
     uint64_t old = profile_hits(site, arm);
     while (old != UINT64_MAX &&
