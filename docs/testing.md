@@ -233,6 +233,8 @@ standard library in every helper executable; runtime test targets cover
 shared libraries separately. In addition,
 the semantic compiler tests, native fixtures, formal differential test, and
 unit and property suites instrument the programs they compile and run.
+Coverage tests allow up to four minutes for an instrumented native
+compilation without changing the two-minute runtime-test watchdog.
 CI also sets `NPL_PROFILE_INTERPRETED=1` so script and interactive
 interpreter tests can record repository libraries they evaluate. Anonymous
 input without a source-file location is not attributed to a repository file.

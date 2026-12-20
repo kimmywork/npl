@@ -14,7 +14,7 @@
           (only (npl string) string-index)
           (only (npl util) path-join)
           (only (npl test util) read-text-file write-text text-lines
-                file-equal? trim-newline)
+                file-equal? trim-newline test-compiler-command)
           (npl process)
           (npl unix))
   (begin
@@ -159,9 +159,7 @@
             #f)
         (let ((compile-status
                 (run-process*
-                  (append (list nplc)
-                          (if (equal? (get-environment-variable "NPL_CI_PROFILE_TARGETS") "1")
-                              '("--profile") '())
+                  (append (test-compiler-command nplc)
                           (list native "-o" native-bin))
                   #f
                   (path-join work "compile.out")
