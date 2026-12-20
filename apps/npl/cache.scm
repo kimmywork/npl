@@ -81,28 +81,60 @@
             rest))))
 
 (define (verified-module? directory key)
-  (let ((manifest (path-join directory "manifest")) (files (module-artifacts directory)))
-    (and (fs-file? manifest) (every fs-file? files)
-         (guard (problem (else #f))
+  (guard (problem (else #f))
+    (let ((manifest (path-join directory "manifest")) (files (module-artifacts directory)))
+      (and (fs-file? manifest) (every fs-file? files)
            (equal? (read-datum-file manifest) (cons key (sha256-many files)))))))
 
+(define *build-key-table-lock* (make-mutex))
+(define *build-key-locks* '())
+
+(define (build-key-mutex destination)
+  (mutex-lock! *build-key-table-lock*)
+  (let ((entry (assoc destination *build-key-locks*)))
+    (if entry
+        (let ((m (cdr entry)))
+          (mutex-unlock! *build-key-table-lock*)
+          m)
+        (let ((m (make-mutex)))
+          (set! *build-key-locks* (cons (cons destination m) *build-key-locks*))
+          (mutex-unlock! *build-key-table-lock*)
+          m))))
+
+(define (verified-module-with-retry? destination key attempts)
+  (let loop ((i 0))
+    (cond
+      ((verified-module? destination key) #t)
+      ((>= i attempts) #f)
+      (else
+        (thread-sleep! 0.02)
+        (loop (+ i 1))))))
+
 (define (build-module root key name source compiler options interfaces)
-  (let ((destination (path-join root key)))
-    (unless (verified-module? destination key)
-      (with-stage root
-        (lambda (stage)
-          (let* ((files (module-artifacts stage)) (object (car files)) (interface (cadr files)))
-            (display (string-append "compile " name "\n") (current-error-port))
-            (checked (append (list compiler) options
-                             (list "-I" interfaces "-c" source "-o" object "--nplm-out" interface)) #f)
-            (write-datums (path-join stage "manifest") (list (cons key (sha256-many files))))
-            (cond
-              ((verified-module? destination key) #t)
-              ((fs-exists? destination)
-               (error "invalid cache entry; remove it before rebuilding" destination))
-              (else
-                (guard (problem (else (unless (verified-module? destination key) (raise problem))))
-                  (fs-rename stage destination))))))))
+  (let* ((destination (path-join root key))
+         (key-lock (build-key-mutex destination)))
+    (dynamic-wind
+      (lambda () (mutex-lock! key-lock))
+      (lambda ()
+        (unless (verified-module? destination key)
+          (with-stage root
+            (lambda (stage)
+              (let* ((files (module-artifacts stage)) (object (car files)) (interface (cadr files)))
+                (display (string-append "compile " name "\n") (current-error-port))
+                (checked (append (list compiler) options
+                                 (list "-I" interfaces "-c" source "-o" object "--nplm-out" interface)) #f)
+                (write-datums (path-join stage "manifest") (list (cons key (sha256-many files))))
+                (cond
+                  ((verified-module? destination key) #t)
+                  ((guard (problem (else #f)) (fs-exists? destination))
+                   (if (verified-module-with-retry? destination key 5)
+                       #t
+                       (error "invalid cache entry; remove it before rebuilding" destination)))
+                  (else
+                    (guard (problem (else (unless (verified-module-with-retry? destination key 5)
+                                            (raise problem))))
+                      (fs-rename stage destination)))))))))
+      (lambda () (mutex-unlock! key-lock)))
     (module-artifacts destination)))
 
 (define (read-dependencies compiler options source work)
@@ -137,6 +169,9 @@
       (map cons ordered digests))))
 
 (define (link-or-copy source destination)
+  (guard (err (else #f))
+    (when (or (fs-symlink? destination) (fs-exists? destination))
+      (delete-file destination)))
   (if (windows-host?)
       (copy-file source destination)
       (fs-symlink source destination)))
@@ -180,14 +215,19 @@
                          (guard (err (else (record-error! err)))
                            (vector-set! results (car task) (proc (cdr task))))
                          (loop))))))
-               (threads
-                 (let loop ((i 0) (acc '()))
-                   (if (= i workers-count)
-                       acc
-                       (let ((t (make-thread worker)))
-                         (thread-start! t)
-                         (loop (+ i 1) (cons t acc)))))))
-          (for-each thread-join! threads)
+               (started '())
+               (spawn-err #f))
+          (guard (err (else
+                        (record-error! err)
+                        (set! spawn-err err)))
+            (let loop ((i 0))
+              (when (< i workers-count)
+                (let ((t (make-thread worker)))
+                  (thread-start! t)
+                  (set! started (cons t started))
+                  (loop (+ i 1))))))
+          (for-each thread-join! started)
+          (when spawn-err (raise spawn-err))
           (when first-error (raise first-error))
           (vector->list results)))))
 

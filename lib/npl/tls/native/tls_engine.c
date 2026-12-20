@@ -9,6 +9,7 @@
 
 #include "npl.h"
 
+#define MBEDTLS_ALLOW_PRIVATE_ACCESS
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/error.h>
@@ -1185,8 +1186,88 @@ NplVal npl_tls_async_cb_exporter(NplVal h_val, NplVal label_bv,
         return npl_fixnum((int64_t)obv->length);
     }
 
-    /* TLS 1.3 RFC 8446 §7.5 / RFC 9266 requires exporter_master_secret, which
-     * Mbed TLS 3.6 does not expose via a public API. Report unsupported rather
-     * than returning a non-standard derivation. */
+#if defined(MBEDTLS_SSL_PROTO_TLS1_3)
+    /* TLS 1.3 RFC 8446 §7.5 / RFC 9266:
+     *   TLS-Exporter(label, context_value, key_length) =
+     *     HKDF-Expand-Label(Derive-Secret(exporter_master_secret, label, ""),
+     *                       "exporter", Hash(context_value), key_length)
+     */
+    if (!s->ssl.session) return npl_fixnum(-1);
+    if (lbv->length > 249 || obv->length > 65535) return npl_fixnum(NPL_TLS_BAD_ARG);
+
+    /* Mbed TLS 3.6 passes MBEDTLS_SSL_TLS_PRF_NONE to the TLS 1.3 key-export
+     * callback; derive the digest from the negotiated cipher suite instead. */
+    const mbedtls_ssl_ciphersuite_t *cs =
+        mbedtls_ssl_ciphersuite_from_id(s->ssl.session->ciphersuite);
+    if (!cs) return npl_fixnum(-1);
+    mbedtls_md_type_t md_type = (mbedtls_md_type_t)cs->mac;
+    if (md_type != MBEDTLS_MD_SHA256 && md_type != MBEDTLS_MD_SHA384) {
+        if (s->tls13_client_len == 48) md_type = MBEDTLS_MD_SHA384;
+        else if (s->tls13_client_len == 32) md_type = MBEDTLS_MD_SHA256;
+        else return npl_fixnum(-1);
+    }
+    const mbedtls_md_info_t *md_info = mbedtls_md_info_from_type(md_type);
+    if (!md_info) return npl_fixnum(-1);
+    size_t hash_len = mbedtls_md_get_size(md_info);
+    if (hash_len == 0 || hash_len > MBEDTLS_TLS1_3_MD_MAX_SIZE ||
+        (s->tls13_client_len > 0 && s->tls13_client_len != hash_len) ||
+        obv->length > 255 * hash_len)
+        return npl_fixnum(NPL_TLS_BAD_ARG);
+
+    unsigned char empty_hash[MBEDTLS_TLS1_3_MD_MAX_SIZE];
+    unsigned char ctx_hash[MBEDTLS_TLS1_3_MD_MAX_SIZE];
+    unsigned char derived[MBEDTLS_TLS1_3_MD_MAX_SIZE];
+    int rc = mbedtls_md(md_info, (const unsigned char *)"", 0, empty_hash);
+    if (rc != 0) return npl_fixnum(rc);
+
+    if (has_ctx && cbv->length > 0) {
+        rc = mbedtls_md(md_info, cbv->data, cbv->length, ctx_hash);
+        if (rc != 0) return npl_fixnum(rc);
+    } else {
+        memcpy(ctx_hash, empty_hash, hash_len);
+    }
+
+    /* Step 1: derived = HKDF-Expand-Label(exporter_master_secret, label, Hash(""), hash_len) */
+    unsigned char hkdf_label[2 + 1 + 6 + 249 + 1 + MBEDTLS_TLS1_3_MD_MAX_SIZE];
+    size_t pos = 0;
+    hkdf_label[pos++] = (unsigned char)((hash_len >> 8) & 0xFF);
+    hkdf_label[pos++] = (unsigned char)(hash_len & 0xFF);
+    hkdf_label[pos++] = (unsigned char)(6 + lbv->length);
+    memcpy(hkdf_label + pos, "tls13 ", 6);
+    pos += 6;
+    if (lbv->length > 0) {
+        memcpy(hkdf_label + pos, lbv->data, lbv->length);
+        pos += lbv->length;
+    }
+    hkdf_label[pos++] = (unsigned char)hash_len;
+    memcpy(hkdf_label + pos, empty_hash, hash_len);
+    pos += hash_len;
+
+    const unsigned char *ems = s->ssl.session->app_secrets.exporter_master_secret;
+    rc = mbedtls_hkdf_expand(md_info, ems, hash_len, hkdf_label, pos, derived, hash_len);
+    if (rc != 0) {
+        mbedtls_platform_zeroize(derived, sizeof(derived));
+        return npl_fixnum(rc);
+    }
+
+    /* Step 2: out = HKDF-Expand-Label(derived, "exporter", Hash(context_value), key_length) */
+    static const unsigned char exp_lbl[] = "tls13 exporter";
+    pos = 0;
+    hkdf_label[pos++] = (unsigned char)((obv->length >> 8) & 0xFF);
+    hkdf_label[pos++] = (unsigned char)(obv->length & 0xFF);
+    hkdf_label[pos++] = 14; /* strlen("tls13 exporter") */
+    memcpy(hkdf_label + pos, exp_lbl, 14);
+    pos += 14;
+    hkdf_label[pos++] = (unsigned char)hash_len;
+    memcpy(hkdf_label + pos, ctx_hash, hash_len);
+    pos += hash_len;
+
+    rc = mbedtls_hkdf_expand(md_info, derived, hash_len, hkdf_label, pos,
+                             obv->data, obv->length);
+    mbedtls_platform_zeroize(derived, sizeof(derived));
+    if (rc != 0) return npl_fixnum(rc);
+    return npl_fixnum((int64_t)obv->length);
+#else
     return npl_fixnum(-7);
+#endif
 }

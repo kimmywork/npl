@@ -4,9 +4,13 @@
   (import (scheme base))
   (begin
     (define (fxnot x)
+      (unless (exact-integer? x)
+        (error "fxnot: expected exact integer" x))
       (- -1 x))
 
     (define (fx-bit-op a b op)
+      (unless (and (exact-integer? a) (exact-integer? b))
+        (error "bitwise: expected exact integers" a b))
       (cond
         ((and (= op 0) (or (= a 0) (= b 0))) 0)
         ((and (= op 0) (= a -1)) b)

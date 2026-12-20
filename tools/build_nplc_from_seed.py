@@ -29,7 +29,7 @@ def unpack_bundle(seed_path, work_dir):
     modules = []
     with open(seed_path, "rb") as f:
         first = f.readline()
-        if not first.startswith(HEADER_PREFIX):
+        if first.rstrip(b"\r\n") != HEADER_PREFIX:
             return None
         idx = 0
         while True:
@@ -82,7 +82,6 @@ def main(argv):
     qbe_bin, cc_bin, seed_path, output_path = argv[1], argv[2], argv[3], argv[4]
     link_args = argv[5:]
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    jobs = parse_jobs()
 
     with tempfile.TemporaryDirectory(prefix="nplc-seed-") as work_dir:
         modules = unpack_bundle(seed_path, work_dir)
@@ -95,6 +94,7 @@ def main(argv):
             r2 = subprocess.run([cc_bin, "-o", output_path, asm_path] + link_args)
             return r2.returncode
 
+        jobs = parse_jobs()
         max_workers = min(jobs, max(1, len(modules)))
         results = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:

@@ -52,5 +52,21 @@
     (define-c-primitive (%orgasm-closure? (val any)) any
       "npl_orgasm_closure_p")
     (define-c-primitive (%orgasm-bump-prim-epoch!) any
-      "npl_orgasm_bump_prim_epoch"))
+      "npl_orgasm_bump_prim_epoch")
+    (define-c-primitive (%orgasm-ensure-dir (path any)) any
+      "npl_ensure_directory")
+    (define-c-primitive (%orgasm-atomic-rename (src any) (dst any)) any
+      "npl_atomic_rename_file")
+    (define-c-primitive (%orgasm-open-temp-file (prefix any)) any
+      "npl_open_exclusive_temp_file")
+    (define-c-primitive (%orgasm-make-ht (kind any) (eq any) (hash any) (cap any)) any
+      "npl_make_hash_table")
+    (define-c-primitive (%orgasm-ht-ref (ht any) (key any) (missing any)) any
+      "npl_hash_table_ref")
+    (define-c-primitive (%orgasm-ht-set! (ht any) (key any) (val any)) any
+      "npl_hash_table_set")
+    (define-c-primitive (%orgasm-ht-delete! (ht any) (key any)) any
+      "npl_hash_table_delete")
+    (define-c-primitive (%orgasm-ht-contains? (ht any) (key any)) any
+      "npl_hash_table_contains_p"))
   (include "../ordered-chain.scm" "evaluator-compile.scm" "orgasm-opt.scm" "orgasm-cache.scm" "orgasm.scm" "evaluator-session.scm"))

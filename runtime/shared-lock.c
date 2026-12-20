@@ -174,11 +174,16 @@ int npl_port_unlock_all(NplVal port)
     NplThreadContext *context = npl_ctx();
     pthread_mutex_t *target = port_stripe_mutex(port);
     int released = 0;
-    while (context->shared_depth > 0 &&
-           context->held_locks[context->shared_depth - 1] == (void *)target) {
-        npl_shared_unlock();
-        released++;
+    int write_idx = 0;
+    for (int i = 0; i < context->shared_depth; i++) {
+        if (context->held_locks[i] == (void *)target) {
+            pthread_mutex_unlock(target);
+            released++;
+        } else {
+            context->held_locks[write_idx++] = context->held_locks[i];
+        }
     }
+    context->shared_depth = write_idx;
     return released;
 }
 

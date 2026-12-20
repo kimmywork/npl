@@ -86,3 +86,7 @@ Syntax-layer rules reuse the shared frontend reader (`(scheme internal frontend)
   ]
 }
 ```
+
+### Error Handling and Lexical Rules
+
+Filesystem and configuration errors (unreadable targets, invalid `.npl-lint.scm` files) are reported cleanly and exit with status `2`. The `style/definition-length` rule tracks nested `#| ... |#` block comments, strings, and character literals so parentheses or `define` forms inside block comments do not trigger false positives.

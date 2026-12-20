@@ -100,11 +100,17 @@
   (let ((content (read-file-string abs-path)))
     (lint-content path abs-path content config rules)))
 
+(define (lint-strip-trailing-sep p)
+  (let ((n (string-length p)))
+    (if (and (> n 1) (path-separator? (string-ref p (- n 1))))
+        (lint-strip-trailing-sep (substring p 0 (- n 1)))
+        p)))
+
 (define (lint-path-under-prefix? path prefix)
   (if (or (not prefix) (string=? prefix ""))
       #f
-      (let* ((norm-path (path-normalize path))
-             (norm-prefix (path-normalize prefix))
+      (let* ((norm-path (lint-strip-trailing-sep (path-normalize path)))
+             (norm-prefix (lint-strip-trailing-sep (path-normalize prefix)))
              (plen (string-length norm-prefix)))
         (and (<= plen (string-length norm-path))
              (string=? (substring norm-path 0 plen) norm-prefix)
@@ -132,9 +138,24 @@
       (string-suffix? ".sld" name)))
 
 (define (discover-lint-files root-dir excludes npl-home-store)
-  (let ((root-real (guard (err (else (path-normalize root-dir))) (fs-realpath root-dir)))
+  (let ((store-lex
+          (if (and npl-home-store (not (string=? npl-home-store "")))
+              (path-normalize npl-home-store)
+              #f))
+        (store-real
+          (if (and npl-home-store (not (string=? npl-home-store "")))
+              (guard (err (else #f))
+                (fs-realpath npl-home-store))
+              #f))
+        (root-real (guard (err (else (path-normalize root-dir))) (fs-realpath root-dir)))
         (visited-dirs '())
         (files '()))
+    (define (under-store? full)
+      (or (and store-lex (lint-path-under-prefix? full store-lex))
+          (and store-real
+               (or (lint-path-under-prefix? full store-real)
+                   (let ((real (guard (err (else #f)) (fs-realpath full))))
+                     (and real (lint-path-under-prefix? real store-real)))))))
     (define (walk dir)
       (let ((dir-real (guard (err (else (path-normalize dir))) (fs-realpath dir))))
         (unless (member dir-real visited-dirs)
@@ -145,7 +166,7 @@
                 (let ((full (path-join dir name)))
                   (cond
                     ((member name excludes) #f)
-                    ((lint-path-under-prefix? full npl-home-store) #f)
+                    ((under-store? full) #f)
                     ((and (fs-symlink? full) (not (lint-path-within-root? full root-real))) #f)
                     ((fs-directory? full) (walk full))
                     ((and (fs-file? full) (lint-source-file? name))

@@ -368,15 +368,16 @@
                   (raw-ctor bv)))))
 
            (define (tv-ctor . args)
-             (ensure-tv!)
-             (let* ((n (length args))
-                    (bv (make-bytevector (* n width) 0)))
+             (let ((n (length args)))
+               (check-length name-str n width)
+               (ensure-tv!)
+               (let ((bv (make-bytevector (* n width) 0)))
                (let loop ((i 0) (xs args))
                  (if (null? xs)
                      (raw-ctor bv)
                      (begin
                        (%tv-set! bv tid i (car xs))
-                       (loop (+ i 1) (cdr xs)))))))
+                       (loop (+ i 1) (cdr xs))))))))
 
            (define (tv-ref x i)
              (unless (pred? x) (error (string-append name-str "-ref: wrong type") x))

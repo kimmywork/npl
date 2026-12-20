@@ -216,17 +216,24 @@ static size_t utf8_decode_next(const uint8_t *s, size_t len, size_t i, uint32_t 
     uint8_t b0 = s[i];
     if (b0 < 0x80) { *cp = b0; return i + 1; }
     if ((b0 & 0xE0) == 0xC0 && i + 1 < len) {
-        *cp = ((uint32_t)(b0 & 0x1F) << 6) | (uint32_t)(s[i + 1] & 0x3F);
-        return i + 2;
-    }
-    if ((b0 & 0xF0) == 0xE0 && i + 2 < len) {
-        *cp = ((uint32_t)(b0 & 0x0F) << 12) | ((uint32_t)(s[i + 1] & 0x3F) << 6) | (uint32_t)(s[i + 2] & 0x3F);
-        return i + 3;
-    }
-    if ((b0 & 0xF8) == 0xF0 && i + 3 < len) {
-        *cp = ((uint32_t)(b0 & 0x07) << 18) | ((uint32_t)(s[i + 1] & 0x3F) << 12) |
-              ((uint32_t)(s[i + 2] & 0x3F) << 6) | (uint32_t)(s[i + 3] & 0x3F);
-        return i + 4;
+        uint8_t b1 = s[i + 1];
+        if ((b1 & 0xC0) == 0x80) {
+            uint32_t v = ((uint32_t)(b0 & 0x1F) << 6) | (uint32_t)(b1 & 0x3F);
+            if (v >= 0x80) { *cp = v; return i + 2; }
+        }
+    } else if ((b0 & 0xF0) == 0xE0 && i + 2 < len) {
+        uint8_t b1 = s[i + 1], b2 = s[i + 2];
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+            uint32_t v = ((uint32_t)(b0 & 0x0F) << 12) | ((uint32_t)(b1 & 0x3F) << 6) | (uint32_t)(b2 & 0x3F);
+            if (v >= 0x800 && !(v >= 0xD800 && v <= 0xDFFF)) { *cp = v; return i + 3; }
+        }
+    } else if ((b0 & 0xF8) == 0xF0 && i + 3 < len) {
+        uint8_t b1 = s[i + 1], b2 = s[i + 2], b3 = s[i + 3];
+        if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+            uint32_t v = ((uint32_t)(b0 & 0x07) << 18) | ((uint32_t)(b1 & 0x3F) << 12) |
+                         ((uint32_t)(b2 & 0x3F) << 6) | (uint32_t)(b3 & 0x3F);
+            if (v >= 0x10000 && v <= 0x10FFFF) { *cp = v; return i + 4; }
+        }
     }
     *cp = 0xFFFD;
     return i + 1;

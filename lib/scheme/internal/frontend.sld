@@ -22,7 +22,7 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1017 names; regenerate with tools/gen_frontend_exports.py
+    ; 1019 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
@@ -916,6 +916,8 @@
     LIBRARY-PACKAGE-CONTEXT
     record-library-input!
     library-map-ensure!
+    library-replace-backslashes
+    library-normalize-path-key
     library-strip-trailing-sep
     library-path-under?
     library-map-has-packages?

@@ -18,7 +18,7 @@
 ; non-tail and tail calls. mark: last tail-cycle search stamp. assigned: a
 ; parameter is a set! target, so a self tail call is no jump.
 (define-record-type direct-call-entry
-  (make-direct-call-entry name arity reason calls tails mark assigned rest)
+  (make-direct-call-entry name arity reason calls tails mark assigned rest external bounded)
   direct-call-entry?
   (name direct-name)
   (arity direct-arity)
@@ -27,10 +27,12 @@
   (tails direct-tails set-direct-tails!)
   (mark direct-mark set-direct-mark!)
   (assigned direct-assigned? set-direct-assigned!)
-  (rest direct-rest?))
+  (rest direct-rest?)
+  (external direct-external? set-direct-external!)
+  (bounded direct-bounded set-direct-bounded!))
 
 (define (direct-entry name arity rest)
-  (make-direct-call-entry name arity #f () () 0 #f rest))
+  (make-direct-call-entry name arity #f () () 0 #f rest #f #f))
 (define (direct-safe? entry) (not (direct-reason entry)))
 
 (define (direct-unsafe! entry reason)
@@ -239,12 +241,15 @@
               (callee-name (display-name-of (direct-name callee)))
               (expected (direct-arity callee))
               (rest? (direct-rest? callee)))
-          (if (> (string-length caller-name) 0)
-              (begin
-                (display "nplc: warning: in " port)
-                (display caller-name port)
-                (display ": call to " port))
-              (display "nplc: warning: at top level: call to " port))
+          (cond
+            ((> (string-length caller-name) 0)
+             (display "nplc: warning: in " port)
+             (display caller-name port)
+             (display ": call to " port))
+            (entry
+             (display "nplc: warning: in anonymous lambda: call to " port))
+            (else
+             (display "nplc: warning: at top level: call to " port)))
           (display callee-name port)
           (display " with " port)
           (display argc port)
@@ -451,14 +456,30 @@
     ((< budget 0) #f)
     ((not (direct-safe? entry)) #f)
     ((direct-rest? entry) #f)
-    ((< (direct-mark entry) 0) #f) ; external .nplm entry
+    ((direct-external? entry) #f)
     ((memv entry visited) #f)
     (else
-     (let ((next-visited (cons entry visited))
-           (next-budget (- budget 1)))
-       (if (direct-bounded-list? (direct-calls entry) next-budget next-visited)
-           (direct-bounded-list? (direct-tails entry) next-budget next-visited)
-           #f)))))
+     (let ((cached (direct-bounded entry)))
+       (cond
+         ((if (number? cached) (if (>= cached 0) (<= cached budget) #f) #f) #t)
+         ((if (number? cached) (if (< cached 0) (>= (- 0 cached) budget) #f) #f) #f)
+         (else
+          (let ((next-visited (cons entry visited))
+                (next-budget (- budget 1)))
+            (let ((ok (if (direct-bounded-list? (direct-calls entry) next-budget next-visited)
+                          (direct-bounded-list? (direct-tails entry) next-budget next-visited)
+                          #f)))
+              (begin
+                (if ok
+                    (if (if (not (number? cached)) #t (if (< cached 0) #t (< budget cached)))
+                        (set-direct-bounded! entry budget)
+                        0)
+                    (if (null? visited)
+                        (if (if (not (number? cached)) #t (if (< cached 0) (> budget (- 0 cached)) #f))
+                            (set-direct-bounded! entry (- 0 budget))
+                            0)
+                        0))
+                ok)))))))))
 
 (define (direct-bounded-dag-name? name)
   (let ((entry (direct-find name)))
@@ -656,7 +677,7 @@
              (dsafe (car (cdr (cdr (cdr (cdr e)))))))
         (if (string=? kind "fn")
             (let ((de (direct-entry canon arity rest)))
-              (set-direct-mark! de -1)
+              (set-direct-external! de #t)
               (if (not dsafe) (direct-unsafe! de "external") 0)
               (cons (cons canon de) (nplm-direct-entries (cdr entries))))
             (nplm-direct-entries (cdr entries))))))

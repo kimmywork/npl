@@ -91,27 +91,41 @@
              ((not (cdr exists-res))
               (lint-report-error "target path does not exist" target))
            (else
-            (let* ((root-for-cfg (if (fs-directory? target) target (path-dirname target)))
+            (let* ((is-dir? (guard (exn (else #f)) (fs-directory? target)))
+                   (root-for-cfg (if is-dir? target (path-dirname target)))
                    (auto-cfg (path-join root-for-cfg ".npl-lint.scm"))
+                   (auto-cfg-res
+                    (if (or no-config? config-path)
+                        (cons 'ok #f)
+                        (guard (exn
+                                 (else
+                                  (cons 'err (list "failed to inspect lint config"
+                                                   auto-cfg
+                                                   (if (error-object? exn)
+                                                       (error-object-message exn)
+                                                       exn)))))
+                          (cons 'ok (if (fs-file? auto-cfg) auto-cfg #f)))))
                    (cfg-file (cond
                                (no-config? #f)
                                (config-path config-path)
-                               ((fs-file? auto-cfg) auto-cfg)
+                               ((eq? (car auto-cfg-res) 'ok) (cdr auto-cfg-res))
                                (else #f)))
                    (config-res
-                    (guard (exn
-                             ((lint-config-error? exn)
-                              (cons 'err (cons (lint-config-error-message exn)
-                                               (lint-config-error-irritants exn))))
-                             (else
-                              (cons 'err (list "failed to load lint config"
-                                               (if (error-object? exn)
-                                                   (error-object-message exn)
-                                                   exn)))))
-                      (let ((base (if cfg-file
-                                      (lint-read-config-file cfg-file *default-lint-rules*)
-                                      (lint-default-config *default-lint-rules*))))
-                        (cons 'ok (lint-with-extra-excludes base (reverse extra-excludes)))))))
+                    (if (eq? (car auto-cfg-res) 'err)
+                        auto-cfg-res
+                        (guard (exn
+                                 ((lint-config-error? exn)
+                                  (cons 'err (cons (lint-config-error-message exn)
+                                                   (lint-config-error-irritants exn))))
+                                 (else
+                                  (cons 'err (list "failed to load lint config"
+                                                   (if (error-object? exn)
+                                                       (error-object-message exn)
+                                                       exn)))))
+                          (let ((base (if cfg-file
+                                          (lint-read-config-file cfg-file *default-lint-rules*)
+                                          (lint-default-config *default-lint-rules*))))
+                            (cons 'ok (lint-with-extra-excludes base (reverse extra-excludes))))))))
               (if (eq? (car config-res) 'err)
                   (apply lint-report-error (cdr config-res))
                   (let* ((config (cdr config-res))

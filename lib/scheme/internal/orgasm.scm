@@ -62,6 +62,7 @@
 (define ORGASM-OP-WCM-TAIL    50)
 (define ORGASM-OP-WCM-FRAME   51)
 (define ORGASM-OP-CALL-NOMARK 52)
+(define ORGASM-OP-CHAR-EQ     53)
 
 (define ORGASM-MAX-REG     250)
 (define ORGASM-DISCARD-REG 255)
@@ -101,7 +102,12 @@
     idx))
 
 (define (orgasm-emit-abc! b op a arg-b arg-c)
-  (orgasm-emit! b (orgasm-encode-abc op a arg-b arg-c)))
+  (if (or (< op 0) (> op 255)
+          (< a 0) (> a 255)
+          (< arg-b 0) (> arg-b 255)
+          (< arg-c 0) (> arg-c 255))
+      (begin (orgasm-fail! b) 0)
+      (orgasm-emit! b (orgasm-encode-abc op a arg-b arg-c))))
 
 (define (orgasm-emit-abx! b op a bx)
   (if (or (< bx -32768) (> bx 65535))
@@ -264,7 +270,7 @@
      (cond
        ((eq? val eq?) ORGASM-OP-EQ)
        ((eq? val eqv?) ORGASM-OP-EQV)
-       ((eq? val char=?) ORGASM-OP-EQ)
+       ((eq? val char=?) ORGASM-OP-CHAR-EQ)
        ((eq? val +) ORGASM-OP-ADD)
        ((eq? val -) ORGASM-OP-SUB)
        ((eq? val *) ORGASM-OP-MUL)
@@ -939,7 +945,7 @@
 
 ; Compile a 0-arg body chunk for non-tail with-continuation-mark (tag 225).
 (define (orgasm-compile-body-chunk marked-body scope environment allow-mut?)
-  (let* ((mutated (if allow-mut? (orgasm-collect-set-names marked-body '()) '()))
+  (let* ((mutated (orgasm-collect-set-names marked-body '()))
          (b (orgasm-make-builder allow-mut? mutated)))
     (orgasm-compile-expr! b marked-body 0 1 '() scope environment #t '())
     (orgasm-emit-abc! b ORGASM-OP-RET 0 0 0)
@@ -949,8 +955,8 @@
 
 (define (orgasm-compile-lambda-with-mode formals body scope environment name allow-mut?)
   (let* ((raw-body (core-body-expression body))
-         (mutated (if allow-mut? (orgasm-collect-set-names raw-body '()) '()))
-         (opt-body (orgasm-opt-expr raw-body mutated))
+         (mutated (orgasm-collect-set-names raw-body '()))
+         (opt-body (orgasm-opt-expr raw-body mutated (not (eval-environment-mutable? environment))))
          (body-expr (eval-tail-mark opt-body #t))
          (fixed (eval-fixed-formals formals))
          (rest (eval-rest-formal formals))
@@ -992,7 +998,7 @@
 
 (define (orgasm-compile-thunk expr environment name)
   (let* ((mutated (orgasm-collect-set-names expr '()))
-         (opt (orgasm-opt-expr expr mutated))
+         (opt (orgasm-opt-expr expr mutated (not (eval-environment-mutable? environment))))
          (marked (eval-tail-mark opt #t))
          (cache-key (and (orgasm-cache-dir)
                          (not (eval-environment-mutable? environment))

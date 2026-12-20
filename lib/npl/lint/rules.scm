@@ -102,39 +102,59 @@
          (cfg (lint-context-rule-config ctx))
          (sev (lint-rule-option cfg 'style/definition-length 'severity 'warning))
          (max-lines (lint-rule-option cfg 'style/definition-length 'max-lines 80)))
-    (let loop ((i 0) (line 1) (depth 0) (in-str? #f) (esc? #f) (in-comment? #f)
-               (def-stack '()) (acc '()))
+    (let loop ((i 0) (line 1) (depth 0) (in-str? #f) (in-bar? #f) (esc? #f) (in-comment? #f)
+               (block-depth 0) (def-stack '()) (acc '()))
       (if (>= i len)
           (reverse acc)
           (let ((ch (string-ref content i)))
             (cond
+              ((> block-depth 0)
+               (cond
+                 ((and (char=? ch #\#) (< (+ i 1) len) (char=? (string-ref content (+ i 1)) #\|))
+                  (loop (+ i 2) line depth #f #f #f #f (+ block-depth 1) def-stack acc))
+                 ((and (char=? ch #\|) (< (+ i 1) len) (char=? (string-ref content (+ i 1)) #\#))
+                  (loop (+ i 2) line depth #f #f #f #f (- block-depth 1) def-stack acc))
+                 ((char=? ch #\newline)
+                  (loop (+ i 1) (+ line 1) depth #f #f #f #f block-depth def-stack acc))
+                 (else
+                  (loop (+ i 1) line depth #f #f #f #f block-depth def-stack acc))))
               (in-comment?
                (if (char=? ch #\newline)
-                   (loop (+ i 1) (+ line 1) depth #f #f #f def-stack acc)
-                   (loop (+ i 1) line depth #f #f #t def-stack acc)))
+                   (loop (+ i 1) (+ line 1) depth #f #f #f #f 0 def-stack acc)
+                   (loop (+ i 1) line depth #f #f #f #t 0 def-stack acc)))
               (esc?
                (loop (+ i 1) (if (char=? ch #\newline) (+ line 1) line)
-                     depth in-str? #f #f def-stack acc))
+                     depth in-str? in-bar? #f #f 0 def-stack acc))
               (in-str?
                (cond
-                 ((char=? ch #\\) (loop (+ i 1) line depth #t #t #f def-stack acc))
-                 ((char=? ch #\") (loop (+ i 1) line depth #f #f #f def-stack acc))
-                 ((char=? ch #\newline) (loop (+ i 1) (+ line 1) depth #t #f #f def-stack acc))
-                 (else (loop (+ i 1) line depth #t #f #f def-stack acc))))
+                 ((char=? ch #\\) (loop (+ i 1) line depth #t #f #t #f 0 def-stack acc))
+                 ((char=? ch #\") (loop (+ i 1) line depth #f #f #f #f 0 def-stack acc))
+                 ((char=? ch #\newline) (loop (+ i 1) (+ line 1) depth #t #f #f #f 0 def-stack acc))
+                 (else (loop (+ i 1) line depth #t #f #f #f 0 def-stack acc))))
+              (in-bar?
+               (cond
+                 ((char=? ch #\\) (loop (+ i 1) line depth #f #t #t #f 0 def-stack acc))
+                 ((char=? ch #\|) (loop (+ i 1) line depth #f #f #f #f 0 def-stack acc))
+                 ((char=? ch #\newline) (loop (+ i 1) (+ line 1) depth #f #t #f #f 0 def-stack acc))
+                 (else (loop (+ i 1) line depth #f #t #f #f 0 def-stack acc))))
               ((char=? ch #\;)
-               (loop (+ i 1) line depth #f #f #t def-stack acc))
+               (loop (+ i 1) line depth #f #f #f #t 0 def-stack acc))
+              ((and (char=? ch #\#) (< (+ i 1) len) (char=? (string-ref content (+ i 1)) #\|))
+               (loop (+ i 2) line depth #f #f #f #f 1 def-stack acc))
               ((char=? ch #\")
-               (loop (+ i 1) line depth #t #f #f def-stack acc))
+               (loop (+ i 1) line depth #t #f #f #f 0 def-stack acc))
+              ((char=? ch #\|)
+               (loop (+ i 1) line depth #f #t #f #f 0 def-stack acc))
               ((and (char=? ch #\#) (< (+ i 1) len) (char=? (string-ref content (+ i 1)) #\\))
                (let ((adv (if (< (+ i 2) len) 3 2)))
-                 (loop (+ i adv) line depth #f #f #f def-stack acc)))
+                 (loop (+ i adv) line depth #f #f #f #f 0 def-stack acc)))
               ((char=? ch #\newline)
-               (loop (+ i 1) (+ line 1) depth #f #f #f def-stack acc))
+               (loop (+ i 1) (+ line 1) depth #f #f #f #f 0 def-stack acc))
               ((char=? ch #\()
                (let ((new-stack (if (lint-definition-head? content i)
                                     (cons (cons line depth) def-stack)
                                     def-stack)))
-                 (loop (+ i 1) line (+ depth 1) #f #f #f new-stack acc)))
+                 (loop (+ i 1) line (+ depth 1) #f #f #f #f 0 new-stack acc)))
               ((char=? ch #\))
                (let ((new-depth (max 0 (- depth 1))))
                  (if (and (pair? def-stack) (= new-depth (cdr (car def-stack))))
@@ -142,17 +162,17 @@
                             (rest-stack (cdr def-stack))
                             (span (+ (- line start-line) 1)))
                        (if (> span max-lines)
-                           (loop (+ i 1) line new-depth #f #f #f rest-stack
+                           (loop (+ i 1) line new-depth #f #f #f #f 0 rest-stack
                                  (cons (make-lint-diagnostic
                                          path start-line 1 sev 'style/definition-length
                                          (string-append "definition spans " (number->string span)
                                                         " lines, exceeding maximum "
                                                         (number->string max-lines)))
                                        acc))
-                           (loop (+ i 1) line new-depth #f #f #f rest-stack acc)))
-                     (loop (+ i 1) line new-depth #f #f #f def-stack acc))))
+                           (loop (+ i 1) line new-depth #f #f #f #f 0 rest-stack acc)))
+                     (loop (+ i 1) line new-depth #f #f #f #f 0 def-stack acc))))
               (else
-               (loop (+ i 1) line depth #f #f #f def-stack acc))))))))
+               (loop (+ i 1) line depth #f #f #f #f 0 def-stack acc))))))))
 
 (define *default-text-rules*
   (list

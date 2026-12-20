@@ -491,6 +491,9 @@ NplVal npl_set_environment_variable(NplVal name, NplVal value);
 NplVal npl_delete_environment_variable(NplVal name);
 NplVal npl_file_exists(NplVal path);
 NplVal npl_delete_file(NplVal path);
+NplVal npl_ensure_directory(NplVal path);
+NplVal npl_atomic_rename_file(NplVal src, NplVal dst);
+NplVal npl_open_exclusive_temp_file(NplVal prefix);
 NplVal npl_make_temporary_directory(void);
 NplVal npl_delete_directory(NplVal path);
 NplVal npl_executable_path(void);
@@ -499,6 +502,7 @@ NplVal npl_port_parameter(NplVal kind); /* current-*-port parameter */
 NplVal npl_port_fileno(NplVal port);
 NplVal npl_port_reader_state(NplVal port);
 NplVal npl_port_reader_state_set(NplVal port, NplVal state);
+NplVal npl_port_reader_state_init(NplVal port, NplVal fresh);
 NplVal npl_port_from_fd(int fd, int input, int output, int textual);
 NplVal npl_port_ready_p(NplVal port);     /* char-ready? (a whole character) */
 NplVal npl_make_custom_port(NplVal mode_val, NplVal callbacks);

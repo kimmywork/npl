@@ -206,3 +206,19 @@ Run the full repository gate with:
 ```bash
 ./build/bin/npli tools/run-tests.scm
 ```
+
+## Parallel Builds and Cache Management
+
+`npl` supports parallel module compilation and test execution via `-j N` (for example, `npl -j 4 build` or `npl -j 4 test`). Each worker stages artifacts in an isolated directory and publishes into `$NPL_HOME/cache/build/` atomically with per-target serialization so concurrent builds sharing standard or workspace libraries do not conflict.
+
+### ORGASM Bytecode Cache (`npli` / `(scheme eval)`)
+
+The ORGASM bytecode evaluator caches eligible guard-free compiled chunks by default under `$NPL_HOME/cache/orgasm/` whenever `NPL_HOME` is set. Chunks referencing live mutable global binding cells or cyclic constants are excluded automatically; decoded literals preserve immutability and shared DAG references, and stale or ABI-mismatched cache entries are removed automatically on read. Set `NPL_NO_ORGASM_CACHE=1` to bypass the bytecode cache.
+
+### Cleaning Caches (`npl cache clean`)
+
+```bash
+npl cache clean           # Clean ORGASM, project (.npl/cache), and module build caches
+npl cache clean --orgasm  # Clean only $NPL_HOME/cache/orgasm
+npl cache clean --build   # Clean only project .npl/cache and $NPL_HOME/cache/build
+```

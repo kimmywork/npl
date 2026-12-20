@@ -248,6 +248,8 @@
 ; Read a general token (symbol, number, or colon-keyword).
 ; Handles mixed barred identifiers like foo|a b|bar.
 (define (read-token-atom ctx port state first-ch)
+  (when (char=? first-ch *backslash-char*)
+    (raise-read-error "unexpected '\\' in identifier"))
   (let* ((fold? (reader-state-fold-case? state))
          (has-bar? (char=? first-ch #\|))
          (len0 (if has-bar?
@@ -263,6 +265,8 @@
            (loop (read-barred-segment! ctx port len) #t))
           ((reader-delimiter? ch)
            (finish-token-atom ctx state len bar?))
+          ((char=? ch *backslash-char*)
+           (raise-read-error "unexpected '\\' in identifier"))
           (else
            (read-char port)
            (loop (buf-push! ctx len (if fold? (ascii-downcase-char ch) ch)) bar?)))))))
@@ -279,7 +283,19 @@
        (string->keyword (substring tok 0 (- len 1))))
       ((maybe-number-token? tok len)
        (let ((num (npl_number_from_string tok)))
-         (if num num (string->symbol tok))))
+         (if num
+             num
+             (let* ((c0 (char->integer (string-ref tok 0)))
+                    (c1 (if (> len 1) (char->integer (string-ref tok 1)) 0))
+                    (c2 (if (> len 2) (char->integer (string-ref tok 2)) 0))
+                    (digit? (lambda (c) (and (>= c 48) (<= c 57)))))
+               (if (or (digit? c0)
+                       (and (= c0 46) (digit? c1))
+                       (and (or (= c0 43) (= c0 45))
+                            (or (digit? c1)
+                                (and (= c1 46) (digit? c2)))))
+                   (raise-read-error (string-append "invalid number: " tok))
+                   (string->symbol tok))))))
       (else
        (string->symbol tok)))))
 

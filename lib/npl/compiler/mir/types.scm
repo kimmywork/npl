@@ -47,7 +47,7 @@
     ((mir-tagged? atom 102) "char")
     ((mir-tagged? atom 103) "symbol")
     ((mir-tagged? atom 104) "bytevector")
-    ((mir-tagged? atom 205) "vector")
+    ((mir-tagged? atom 205) "keyword")
     ((sym-atom? atom) (string-assoc-value (cdr atom) tenv))
     (else #f)))
 

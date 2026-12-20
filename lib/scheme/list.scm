@@ -57,7 +57,9 @@
   (if (if (pair? xs) (pair? ys) #f)
       (map-two procedure (cdr xs) (cdr ys)
                (cons (procedure (car xs) (car ys)) output))
-      (reverse output)))
+      (if (if (null? xs) #t (null? ys))
+          (reverse output)
+          (error "map: improper list"))))
 
 (define (map procedure first . rest)
   (if (null? rest)

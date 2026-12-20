@@ -497,7 +497,7 @@
               (let ((v (car args))
                     (idx (car (cdr args))))
                 (if (mir-escape-var-atom? var v)
-                    (if (number? idx)
+                    (if (if (number? idx) (if (npl_integer_p idx) (not (npl_inexact_p idx)) #f) #f)
                         (if (>= idx 0) (< idx n) #f)
                         #f)
                     #f)))
