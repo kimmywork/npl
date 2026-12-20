@@ -100,11 +100,17 @@
   (let ((content (read-file-string abs-path)))
     (lint-content path abs-path content config rules)))
 
+(define (lint-strip-trailing-sep p)
+  (let ((n (string-length p)))
+    (if (and (> n 1) (path-separator? (string-ref p (- n 1))))
+        (lint-strip-trailing-sep (substring p 0 (- n 1)))
+        p)))
+
 (define (lint-path-under-prefix? path prefix)
   (if (or (not prefix) (string=? prefix ""))
       #f
-      (let* ((norm-path (path-normalize path))
-             (norm-prefix (path-normalize prefix))
+      (let* ((norm-path (lint-strip-trailing-sep (path-normalize path)))
+             (norm-prefix (lint-strip-trailing-sep (path-normalize prefix)))
              (plen (string-length norm-prefix)))
         (and (<= plen (string-length norm-path))
              (string=? (substring norm-path 0 plen) norm-prefix)
@@ -132,7 +138,12 @@
       (string-suffix? ".sld" name)))
 
 (define (discover-lint-files root-dir excludes npl-home-store)
-  (let ((root-real (guard (err (else (path-normalize root-dir))) (fs-realpath root-dir)))
+  (let ((npl-home-store
+          (if (and npl-home-store (not (string=? npl-home-store "")))
+              (guard (err (else (path-normalize npl-home-store)))
+                (fs-realpath npl-home-store))
+              npl-home-store))
+        (root-real (guard (err (else (path-normalize root-dir))) (fs-realpath root-dir)))
         (visited-dirs '())
         (files '()))
     (define (walk dir)

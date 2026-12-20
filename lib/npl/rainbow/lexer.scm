@@ -148,8 +148,10 @@
             (cond
               ((char=? ch #\newline)
                (loop (+ i 1) (+ line 1) 1 #f last-code-end acc))
-              ((or (char=? ch #\space) (char=? ch #\tab) (char=? ch #\return))
+              ((char-whitespace? ch)
                (loop (+ i 1) line (+ col 1) seen-on-line? last-code-end acc))
+              ((and (char=? ch #\#) (< (+ i 1) len) (char=? (string-ref text (+ i 1)) #\;))
+               (loop (+ i 2) line (+ col 2) seen-on-line? last-code-end acc))
               ((char=? ch #\;)
                ;; Line comment: skip until newline
                (let skip ((j (+ i 1)) (c (+ col 1)))

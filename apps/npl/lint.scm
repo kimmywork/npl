@@ -91,12 +91,13 @@
              ((not (cdr exists-res))
               (lint-report-error "target path does not exist" target))
            (else
-            (let* ((root-for-cfg (if (fs-directory? target) target (path-dirname target)))
+            (let* ((is-dir? (guard (exn (else #f)) (fs-directory? target)))
+                   (root-for-cfg (if is-dir? target (path-dirname target)))
                    (auto-cfg (path-join root-for-cfg ".npl-lint.scm"))
                    (cfg-file (cond
                                (no-config? #f)
                                (config-path config-path)
-                               ((fs-file? auto-cfg) auto-cfg)
+                               ((guard (exn (else #f)) (fs-file? auto-cfg)) auto-cfg)
                                (else #f)))
                    (config-res
                     (guard (exn

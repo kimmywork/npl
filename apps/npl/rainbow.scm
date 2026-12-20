@@ -140,8 +140,17 @@
                     (remaining-issues '())
                     (fixed-files 0)
                     (source-map '()))
+               (let ((io-err #f))
                (for-each
                  (lambda (entry)
+                   (unless io-err
+                   (guard (exn
+                            (else
+                             (set! io-err
+                                   (list (car entry)
+                                         (if (error-object? exn)
+                                             (error-object-message exn)
+                                             exn)))))
                    (let* ((disp (car entry))
                           (abs-p (cdr entry))
                           (text (read-file-string abs-p)))
@@ -156,7 +165,9 @@
                             (set! all-issues (append all-issues issues))
                             (if ok?
                                 (begin
-                                  (write-file-string abs-p patched)
+                                  (let ((tmp-p (string-append abs-p ".rainbow.tmp")))
+                                    (write-file-string tmp-p patched)
+                                    (fs-rename tmp-p abs-p))
                                   (set! fixed-files (+ fixed-files 1)))
                                 (set! remaining-issues (append remaining-issues issues))))))
                        (else
@@ -167,8 +178,11 @@
                                                          (rainbow-compute-bracket-depths disp text)))
                                         source-map))
                             (set! all-issues (append all-issues issues))
-                            (set! remaining-issues (append remaining-issues issues))))))))
+                            (set! remaining-issues (append remaining-issues issues)))))))))
                  files)
+               (if io-err
+                   (rainbow-report-error "failed to process file" (car io-err) (cadr io-err))
+               (begin
                (cond
                  ((eq? output-format 'json)
                   (display (rainbow-format-json (if fix? remaining-issues all-issues))))
@@ -181,4 +195,4 @@
                                             " file(s)\n")))
                   (when (and preview? (pair? all-issues))
                     (display "npl rainbow: preview only (no files modified)\n"))))
-               (if (null? remaining-issues) 0 1))))))))))))
+               (if (null? remaining-issues) 0 1))))))))))))))))
