@@ -58,11 +58,17 @@ Options:
   (display message (current-error-port))
   (newline (current-error-port)))
 
+(define (repl-read-result . maybe-port)
+  (guard (exn
+          ((error-object? exn) (vector #f (error-object-message exn)))
+          (else (vector #f "read error")))
+    (apply read-result maybe-port)))
+
 ; Evaluate every datum read from PORT until EOF, (exit), or a read error.
 ; Returns #t when the user evaluated (exit), #f to continue the REPL loop.
 (define (repl-eval-port port environment)
   (let loop ()
-    (let ((result (read-result port)))
+    (let ((result (repl-read-result port)))
       (if (not (vector-ref result 0))
           (begin
             (repl-report-read-error (vector-ref result 1))
@@ -111,7 +117,7 @@ Options:
       (begin
         (display "> ")
         (flush-output-port (current-output-port))))
-  (let ((result (read-result)))
+  (let ((result (repl-read-result)))
     (if (not (vector-ref result 0))
         (begin
           (repl-report-read-error (vector-ref result 1))
@@ -229,9 +235,18 @@ Options:
 
 ; Options come first; the first non-option argument is the program and the
 ; rest are its arguments, never interpreted by npli.
-(define (npli-dispatch arguments expressions prompt?)
+(define (npli-apply-pending-loads! loads)
+  (for-each
+    (lambda (entry)
+      (if (eq? (car entry) 'meta)
+          (for-each npli-load! (package-meta-shared-files (cdr entry)))
+          (npli-load! (cdr entry))))
+    (reverse loads)))
+
+(define (npli-dispatch arguments expressions loads prompt?)
   (cond
     ((null? arguments)
+     (npli-apply-pending-loads! loads)
      (if (null? expressions)
          (repl-loop (interaction-environment) prompt?)
          (begin
@@ -247,32 +262,34 @@ Options:
      (display NPLI-USAGE)
      0)
     ((string=? (car arguments) "--no-prompt")
-     (npli-dispatch (cdr arguments) expressions #f))
+     (npli-dispatch (cdr arguments) expressions loads #f))
     ((string=? (car arguments) "--stdlib-root")
      (if (null? (cdr arguments))
          (npli-usage-error "--stdlib-root needs a directory"))
      (set-eval-standard-root! (car (cdr arguments)))
-     (npli-dispatch (cdr (cdr arguments)) expressions prompt?))
+     (npli-dispatch (cdr (cdr arguments)) expressions loads prompt?))
     ((string=? (car arguments) "--package-meta")
      (if (null? (cdr arguments)) (npli-usage-error "--package-meta needs a file"))
-     (for-each npli-load! (package-meta-shared-files (cadr arguments)))
-     (npli-dispatch (cddr arguments) expressions prompt?))
+     (npli-dispatch (cddr arguments) expressions
+                    (cons (cons 'meta (cadr arguments)) loads) prompt?))
     ((string=? (car arguments) "-l")
      (if (null? (cdr arguments)) (npli-usage-error "-l needs a library"))
-     (npli-load! (car (cdr arguments)))
-     (npli-dispatch (cdr (cdr arguments)) expressions prompt?))
+     (npli-dispatch (cdr (cdr arguments)) expressions
+                    (cons (cons 'lib (car (cdr arguments))) loads) prompt?))
     ((string=? (car arguments) "-e")
      (if (null? (cdr arguments)) (npli-usage-error "-e needs an expression"))
      (npli-dispatch (cdr (cdr arguments))
-                (cons (car (cdr arguments)) expressions) prompt?))
+                (cons (car (cdr arguments)) expressions) loads prompt?))
     ((string=? (car arguments) "--")
      (if (null? (cdr arguments)) (npli-usage-error "-- needs a program"))
+     (npli-apply-pending-loads! loads)
      (npli-run (reverse expressions) (car (cdr arguments))
                (cdr (cdr arguments))))
     ((if (> (string-length (car arguments)) 1)
          (char=? (string-ref (car arguments) 0) #\-) #f)
      (npli-usage-error (string-append "unknown option " (car arguments))))
     (else
+     (npli-apply-pending-loads! loads)
      (npli-run (reverse expressions) (car arguments) (cdr arguments)))))
 
 (define (npli-run-expressions expressions)
@@ -302,4 +319,4 @@ Options:
 
 (define (npli-main arguments default-stdlib)
   (set-eval-standard-root! (npli-default-stdlib default-stdlib))
-  (npli-dispatch arguments '() #t))
+  (npli-dispatch arguments '() '() #t))

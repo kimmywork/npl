@@ -44,12 +44,7 @@
                (has-gz? (and (zero? (run-process* (release (list "view" tag "--json" "assets" "--jq" ".assets[].name"))
                                                   #f assets-file #f))
                              (member "current.nplb.gz"
-                                     (let loop ((s (read-text-file assets-file)) (acc '()))
-                                       (let ((nl (string-index-of s #\newline)))
-                                         (if nl
-                                             (loop (substring s (+ nl 1) (string-length s))
-                                                   (cons (substring s 0 nl) acc))
-                                             (if (> (string-length s) 0) (cons s acc) acc))))))))
+                                     (text-lines (read-text-file assets-file))))))
           (when (or (string=? draft "true") (not has-gz?))
             (checked (release (list "upload" tag gz-asset "--clobber")) #f)))
         (checked (list "mkdir" "-p" (string-append work "/dl")) #f)

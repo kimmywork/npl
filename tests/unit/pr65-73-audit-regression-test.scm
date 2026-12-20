@@ -10,7 +10,10 @@
         (npl bitwise)
         (npl unicode)
         (npl lint)
-        (npl rainbow))
+        (npl rainbow)
+        (only (scheme internal frontend)
+              library-replace-backslashes
+              library-normalize-path-key))
 
 (define (raises? thunk)
   (guard (e (else #t))
@@ -71,6 +74,23 @@
 
 (let ((issues (rainbow-analyze-text "test.scm" "(list\x0c;1\x0b;2)\n")))
   (test-equal '() issues))
+
+
+;; 6. Lint barred identifiers containing #| do not start block comments
+(let* ((cfg (lint-default-config *default-lint-rules*))
+       (diags (lint-content "bar.scm" "bar.scm"
+                            "(define (|#|)\n  1\n  2\n  3)\n"
+                            cfg
+                            *default-lint-rules*)))
+  (test-assert (list? diags)))
+
+;; 7. Frontend library path-key normalization (POSIX case-sensitive & trailing sep)
+(test-equal "/a/b" (library-normalize-path-key "/a/b/"))
+(test-equal "A:pkg" (library-normalize-path-key "A:pkg"))
+(test-equal "a:pkg" (library-normalize-path-key "a:pkg"))
+(test-assert (not (string=? (library-normalize-path-key "A:pkg")
+                            (library-normalize-path-key "a:pkg"))))
+(test-equal "/work/a\\b" (library-replace-backslashes "/work/a\\b" 0 9 0 '()))
 
 (test-end "pr65-73-audit-regression")
 (finish-tests "pr65-73-audit-regression")
