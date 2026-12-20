@@ -238,8 +238,10 @@ interpreter tests can record repository libraries they evaluate. Anonymous
 input without a source-file location is not attributed to a repository file.
 Checks that inspect normal SSA, separate-module artifacts, or reproducible
 bootstrap output keep those outputs uninstrumented; an instrumented compiler
-can emit ordinary code. The fixed-point job compares a separate profiled
-producer's output against the canonical SSA.
+can emit ordinary code. The fixed-point job builds the bundle emitted by a
+profiled producer and checks that its next generation emits the exact
+canonical SSA. Probes can change the order in which the profiled producer
+numbers independent SSA temporaries in its own output.
 
 The build-tool replay, formal, library, runtime, toolchain, REPL, compiler,
 both fixture shards, unit/property and fixed-point jobs publish separate
@@ -288,8 +290,9 @@ or `%t` (timestamp) to keep concurrent results separate. Set
 `NPL_PROFILE_ROOT` to the project root if the process runs from elsewhere.
 Native profiling currently uses a whole-program build, not separate module
 artifacts. Final potentially tail-calling short-circuit operands are not
-wrapped as conditions, and bare literals without a source span need not
-appear as their own line.
+wrapped as conditions. Line probes attach to compound expressions, so
+standalone reader atoms need not appear as their own line. In interpreted
+code, probes execute directly in the VM without adding continuation frames.
 
 ## Toolchain checks in NPL
 

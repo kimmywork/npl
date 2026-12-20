@@ -29,12 +29,37 @@ collect() {
     fi
 }
 
+check_mark_frame() {
+    local ignore
+    ignore=$(printf '%s\n' '**' '!lib/npl/control/marks.sld' '!tests/coverage/marks.scm')
+    (
+        export NPL_PROFILE_SOURCE_DIR=. NPL_PROFILE_IGNORE=$ignore
+        export NPL_PROFILE_OUT=$work/$mode-marks.nplprofraw
+        rm -f "$NPL_PROFILE_OUT"
+        if [[ $mode == npli ]]; then
+            "$bin/npli" --profile tests/coverage/marks.scm
+        else
+            "$bin/nplc" --profile tests/coverage/marks.scm -o "$work/marks"
+            "$work/marks"
+        fi
+    ) > "$work/$mode-marks.stdout"
+    printf '47\n' | diff -u - "$work/$mode-marks.stdout"
+    python3 - "$work/$mode-marks.nplprofraw" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    marks = json.load(file)["modules"]["lib/npl/control/marks.sld"]
+assert any(marks["lines"].values()), "continuation-mark library did not execute with probes"
+PY
+}
+
 case "$mode" in
     npli|nplc)
         # Reruns must not mix a previous run's PID-named files into this one.
         rm -f "$raw/$mode-"*.nplprofraw
         collect flow tests/coverage/flow.scm tests/coverage
         collect excluded tests/coverage/excluded-test.scm tests/coverage
+        check_mark_frame
         if [[ $mode == npli ]]; then
             rm -f "$work/repl-flow.nplprofraw"
             printf '(import (scheme load))\n(load "tests/coverage/flow.scm")\n' |

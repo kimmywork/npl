@@ -250,6 +250,13 @@
 (define (profile-line form expanded)
   (let ((span (profile-span form)))
     (if (and span
+             ;; Reader atoms can be tagged pairs with spans. Keep operator
+             ;; identifiers and keyword operands in their original positions
+             ;; so primitive dispatch and keyword lowering still recognize them.
+             (not (or (datum-symbol? form) (datum-keyword? form)
+                      (datum-string? form) (datum-char? form)
+                      (datum-vector? form) (datum-bytevector? form)
+                      (datum-true? form) (datum-false? form)))
              (not (or (raw-form? expanded "define") (raw-form? expanded "define-syntax")
                       (raw-form? expanded "define-values") (raw-form? expanded "begin")
                       (raw-form? expanded "%library-definitions"))))

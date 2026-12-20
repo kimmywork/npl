@@ -9,7 +9,7 @@
 ; automatically, creates $NPL_HOME/cache/orgasm on demand, and writes atomically
 ; via temp file + rename with guaranteed port cleanup.
 
-(define ORGASM-CACHE-ABI-TAG "orgasm-v2:")
+(define ORGASM-CACHE-ABI-TAG "orgasm-v3:")
 (define *orgasm-cache-tmp-seq* 0)
 
 (define (orgasm-cache-dir)

@@ -640,7 +640,16 @@ jobs:
         if: needs.build-toolchain.outputs.coverage == 'true'
         run: |
           ./build/bin/nplc --prune --emit=bundle --stdlib-root "$PWD/lib" src/compiler/main.scm -o "$RUNNER_TEMP/profiled-producer.ssa"
-          cmp "$RUNNER_TEMP/current.ssa" "$RUNNER_TEMP/profiled-producer.ssa"
+          # Instrumenting the producer can change the evaluation order of
+          # independent expressions and thus the numbering of SSA locals.
+          # Build that actual output and require its next generation to
+          # reproduce the exact ordinary fixed point.
+          python3 tools/build_nplc_from_seed.py build/qbe/qbe cc \
+            "$RUNNER_TEMP/profiled-producer.ssa" "$RUNNER_TEMP/from-profiled-producer" \
+            build/runtime/libnpl_runtime.a -lm
+          "$RUNNER_TEMP/from-profiled-producer" --prune --emit=bundle --stdlib-root "$PWD/lib" \
+            src/compiler/main.scm -o "$RUNNER_TEMP/profiled-relay.ssa"
+          cmp "$RUNNER_TEMP/current.ssa" "$RUNNER_TEMP/profiled-relay.ssa"
 
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''

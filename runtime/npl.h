@@ -517,6 +517,13 @@ NplVal npl_current_second(void);
 
 void npl_exit(NplVal code);                   /* R7RS exit status mapping */
 void npl_profile_flush_on_exit(void);
+NplVal npl_profile_start(NplVal interpreted);
+NplVal npl_profile_register(NplVal path, NplVal hash, NplVal kind,
+                            NplVal line, NplVal column, NplVal arm_count);
+NplVal npl_profile_hit(NplVal handle);
+NplVal npl_profile_test(NplVal handle, NplVal value);
+NplVal npl_profile_arm(NplVal handle, NplVal arm);
+NplVal npl_profile_choice(NplVal handle, NplVal yes, NplVal no, NplVal value);
 
 /* bootstrap lexer hooks — all take TAGGED values */
 NplVal npl_lex_class_w(NplVal cT, NplVal wantT);     /* PROPER bool */

@@ -63,6 +63,13 @@
 (define ORGASM-OP-WCM-FRAME   51)
 (define ORGASM-OP-CALL-NOMARK 52)
 (define ORGASM-OP-CHAR-EQ     53)
+(define ORGASM-OP-PROFILE     54)
+
+; IDs and arities are shared with OP_PROFILE in runtime/orgasm_vm.c.
+(define ORGASM-PROFILE-PROBES
+  '(("npl_profile_start" 0 1) ("npl_profile_register" 1 6)
+    ("npl_profile_hit" 2 1) ("npl_profile_test" 3 2)
+    ("npl_profile_arm" 4 2) ("npl_profile_choice" 5 4)))
 
 (define ORGASM-MAX-REG     250)
 (define ORGASM-DISCARD-REG 255)
@@ -309,6 +316,14 @@
                  (eq? (car cell) EVAL-UNBOUND)
                  (let ((native (assoc name (eval-native-definitions "npl/internal/primitive"))))
                    (and native (eq? (car cell) (cdr native)))))))))
+
+(define (orgasm-profile-probe name argc scope reg-env environment)
+  (let ((probe (assoc name ORGASM-PROFILE-PROBES)))
+    (and probe (= argc (caddr probe))
+         (not (assoc name reg-env)) (not (eval-scope-lookup name scope 0))
+         (eq? (car (eval-environment-cell environment name))
+              (cdr (assoc name EVAL-PROFILE-BINDINGS)))
+         (cadr probe))))
 
 (define (orgasm-inline-prim-op b name argc scope reg-env environment)
   (if (or (eval-internal-primitive name)
@@ -826,7 +841,9 @@
                                      (not (assoc (cdr head) reg-env))
                                      (not (eval-scope-lookup (cdr head) scope 0))
                                      (assoc (cdr head) loops)))
-                    (inline-op (and (not loop-entry)
+                    (probe (and (eval-core-symbol? head)
+                                (orgasm-profile-probe (cdr head) argc scope reg-env environment)))
+                    (inline-op (and (not loop-entry) (not probe)
                                     (eval-core-symbol? head)
                                     (orgasm-inline-prim-op b (cdr head) argc scope reg-env environment))))
                (cond
@@ -847,6 +864,16 @@
                               (mv (+ i 1))))
                           (let ((off (- loop-pc (+ (orgasm-pc b) 1))))
                             (orgasm-emit-abx! b ORGASM-OP-JMP 0 off))))))
+                 (probe
+                  (if (> (+ eff-next argc) ORGASM-MAX-REG)
+                      (orgasm-fail! b)
+                      (begin
+                        (let eval-args ((xs args) (reg eff-next))
+                          (unless (null? xs)
+                            (orgasm-compile-expr! b (car xs) reg (+ reg 1)
+                                                  reg-env scope environment #f loops)
+                            (eval-args (cdr xs) (+ reg 1))))
+                        (orgasm-emit-abc! b ORGASM-OP-PROFILE eff-dst eff-next probe))))
                  ((and (pair? inline-op) (= argc 1)) ; (ORGASM-OP-TYPEP . kind)
                   (let ((r1 eff-next))
                     (orgasm-compile-expr! b (car args) r1 (+ eff-next 1) reg-env scope environment #f loops)

@@ -196,26 +196,28 @@
     (cons "evaluate" "%eval-evaluate")
     (cons "load-file" "%eval-load-file")))
 
+(define EVAL-PROFILE-BINDINGS
+  (list (cons "npl_profile_start" %count-start)
+        (cons "npl_profile_register" %count-register)
+        (cons "npl_profile_hit" %count-hit)
+        (cons "npl_profile_test" %count-test)
+        (cons "npl_profile_arm" %count-arm)
+        (cons "npl_profile_choice" %count-choice)))
+
 (define (eval-runtime-bindings environment)
-  (list
+  (append EVAL-PROFILE-BINDINGS (list
     (cons "%eval-make-environment" make-eval-environment-from-imports)
     (cons "%eval-make-interaction-environment" make-eval-environment)
     (cons "%eval-evaluate" eval-in-environment)
     (cons "%frontend-source-bindings" frontend-source-bindings)
     (cons "%frontend-error?" frontend-error?)
-    (cons "npl_profile_start" %count-start)
-    (cons "npl_profile_register" %count-register)
-    (cons "npl_profile_hit" %count-hit)
-    (cons "npl_profile_test" %count-test)
-    (cons "npl_profile_arm" %count-arm)
-    (cons "npl_profile_choice" %count-choice)
     (cons "%nplm-init-search-paths!" nplm-init-search-paths!)
     (cons "%eval-load-file"
           (lambda (filename) (eval-load-file filename environment)))
     (cons "%eval-bind-native"
           (lambda (key pairs)
             (eval-bind-native! environment pairs
-                               (eval-native-definitions key))))))
+                               (eval-native-definitions key)))))))
 
 (define (eval-new-environment)
   (let ((session (make-frontend-session)))
