@@ -224,7 +224,7 @@ Shared tooling helpers live in `(npl util)` (paths, `exact-natural?`) and
 ## Execution coverage
 
 The repository coverage job replaces the static export-name-in-assertion
-check (the legacy baseline command remains available for local analysis).
+check and its baseline.
 The ordinary SDK is still built from the verified seed. A separate SDK
 compiles the compiler, REPL/evaluator, project CLI and CI helpers with probes.
 Executing one of these binaries records its own implementation and relevant
@@ -266,16 +266,38 @@ Scheme sources in `lib/`, `src/`, `apps/`, and supporting tools, formal
 witnesses and examples (excluding test fixtures),
 registers zero-count maps for additional libraries without running their
 initializers, and reports files with zero hits separately from files with
-no map. It publishes the merged text, JSON and LCOV reports, inventory and
-library scans that could not be completed. The first repository-wide run
-establishes the baseline; the three-library percentages are not whole-tree
-thresholds. After reviewing the baseline, set the Actions repository
-variables `NPL_CI_MIN_LINE`, `NPL_CI_MIN_BRANCH` and
-`NPL_CI_MIN_CONDITION` to enforce repository-level percentage floors.
+no map. CI requires at least 84% line, 70% branch and 69% condition
+coverage in the merged profile. These are repository-wide floors on mapped
+sites, not separate thresholds on changed lines. The three-library
+contract checks use their own thresholds.
 Pure C sanitizer binaries, structural lint and external oracles
 do not contribute Scheme coverage. Publishing the bootstrap release is a
 post-gate deployment, not a coverage-producing test stage. Metadata,
-duplicates and export origins remain in the original job.
+duplicates and export origins remain in the original job; it no longer
+maintains a coverage list of export names or exceptions.
+
+Download the `repository-execution-coverage` artifact from the Actions run.
+In a checkout of the exact source revision tested by that run, use
+[`genhtml`](https://manpages.ubuntu.com/manpages/noble/man1/genhtml.1.html)
+from LCOV to render the line and branch counts:
+
+```sh
+gh run download RUN_ID -n repository-execution-coverage -D coverage-artifact
+genhtml --branch-coverage --rc check_data_consistency=0 \
+  coverage-artifact/repository-coverage/lcov.info \
+  --output-directory coverage-html
+```
+
+NPL tracks line and branch probes independently, so a line may run without
+the branch on it being evaluated. The `genhtml` setting above disables its
+consistency check for that case; it does not change CI's threshold check.
+Open `coverage-html/index.html` to drill into uncovered lines and branch
+outcomes by file. The LCOV export does not include NPL's independent
+condition counts; see `summary.txt` for missed condition sites by line and
+column, or `summary.json` for machine-readable counts. Use `inventory.json`
+to distinguish files mapped with no hits from files with no probe map. A
+missing map is not evidence that the file is dead. Failed fallback scans
+are included under `repository-coverage/inventory-raw/log/`.
 
 The profiler contract job also checks native/interpreted parity, exact
 concurrent counts, stale-source rejection and threshold failures. It builds

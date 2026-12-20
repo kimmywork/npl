@@ -41,7 +41,7 @@ without blocking merges. Use `error` only when every hit is a defect:
   `scheme-no-redefine-shared-util`, which prevents re-implementing helpers
   already exported by `(npl util)` and `(npl test util)`.
 - **Cross-file library invariants** (arbitrary duplicate private definitions
-  across all 94 libraries, export-origin tracking, symbol coverage) are enforced
+  across libraries and export-origin tracking) are enforced
   by the NPL suite in `tools/libraries/duplicates.scm` and `tools/libraries/` in
   the `Linux gate` CI job. ast-grep is single-file, so anything needing the
   import graph belongs there, not here.

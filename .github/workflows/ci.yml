@@ -805,9 +805,9 @@ jobs:
           path: build/execution-shards
       - name: Merge every execution stage and inventory uncovered source
         env:
-          NPL_CI_MIN_LINE: ${{ vars.NPL_CI_MIN_LINE }}
-          NPL_CI_MIN_BRANCH: ${{ vars.NPL_CI_MIN_BRANCH }}
-          NPL_CI_MIN_CONDITION: ${{ vars.NPL_CI_MIN_CONDITION }}
+          NPL_CI_MIN_LINE: '84'
+          NPL_CI_MIN_BRANCH: '70'
+          NPL_CI_MIN_CONDITION: '69'
         run: bash tools/ci/coverage-inventory.sh build/execution-shards build/repository-coverage
       - uses: actions/upload-artifact@v4
         if: always()
