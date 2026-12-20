@@ -110,12 +110,17 @@ def inventory_candidates(merged_path):
 
 def inventory(shards, merged_path, output):
     stage_data = {}
+    missing_shards = []
+    empty_shards = []
     for stage in STAGES:
         path = shards / f"coverage-{stage}.nplprofraw"
+        if not path.is_file():
+            missing_shards.append(stage)
+            continue
         profile = load_profile(path)
         hits = sum(executed(module) for module in profile["modules"].values())
         if stage != "inventory" and not hits:
-            raise ValueError(f"{stage}: shard contains no executed Scheme code")
+            empty_shards.append(stage)
         stage_data[stage] = {"processes": profile["processes"], "files_with_hits": hits}
     files = tracked_sources()
     modules = load_profile(merged_path)["modules"]
@@ -126,6 +131,7 @@ def inventory(shards, merged_path, output):
             if not any(path.startswith(surface) for path in covered)]
     write_json(output, {"stages": stage_data, "source_files": len(files), "executed": covered,
                         "registered_without_hits": zero, "no_map": missing,
+                        "missing_shards": missing_shards, "empty_execution_shards": empty_shards,
                         "missing_required_surfaces": gaps})
     print("### Coverage inventory by source tree")
     print("| Tree | Tracked files | With hits | Zero hits | No site map |")
@@ -136,8 +142,16 @@ def inventory(shards, merged_path, output):
         print(f"| {root} | " + " | ".join(map(str, counts)) + " |")
     print()
     print("See inventory.json for all zero-hit and unmapped files, and summary.txt for missed sites.")
-    if gaps:
-        raise ValueError("no execution coverage for required surfaces: " + ", ".join(gaps))
+    failures = (
+        ("Missing stage shards", missing_shards),
+        ("Stage shards with no executed Scheme code", empty_shards),
+        ("Required surfaces with no execution coverage", gaps),
+    )
+    for label, paths in failures:
+        if paths:
+            print(f"- {label}: {', '.join(paths)}")
+    if any(paths for _, paths in failures):
+        sys.exit("Repository coverage audit failed; see inventory.json")
 
 
 def main():
