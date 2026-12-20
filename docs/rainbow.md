@@ -42,3 +42,7 @@ In terminals with ANSI support, brackets in displayed source lines are colorized
 - `0`: all files balanced (or all issues fixed with `--fix`, or `--help`).
 - `1`: unbalanced parens remain.
 - `2`: usage or I/O error.
+
+### Safety and Lexical Coverage
+
+`npl rainbow --fix` writes patched files atomically via a temporary file and rename, and reports filesystem I/O failures cleanly with exit status `2`. The lexer handles R7RS `#;` datum comments without treating them as `;` line comments, nested `#| ... |#` block comments, `|...|` barred identifiers, and full ASCII whitespace (`\f`, `\v`, `\r`, `\t`, space, newline).

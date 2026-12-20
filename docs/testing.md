@@ -285,3 +285,10 @@ tracked in git history.
 Before a milestone, run the gate on macOS and Linux
 (`build/bin/npli tools/check-linux.scm --skip-current-fixed-point`), plus
 `build/bin/npli tools/run-chibi.scm --native`.
+
+## Parallel Build Smoke Test & Stage-1 Compiler Regression
+
+Linux CI runs two additional regression gates:
+
+- **`tools/ci/parallel-build-smoke.sh`**: builds and tests a multi-library schema-3 package with `npl -j 4 build` (cold and warm) and `npl -j 4 test`, then verifies default-on ORGASM bytecode caching under `$NPL_HOME/cache/orgasm` and cleanup via `npl cache clean`.
+- **Stage-1 compiler regression (`tests/compiler-checks/pr65-73-stage1-regression.scm` and `tests/unit/pr65-73-audit-regression-test.scm`)**: builds a Stage-1 `nplc` from `src/compiler/main.scm` and verifies MIR/SROA, ORGASM VM/optimizer, reader, Unicode, lint, and rainbow fixes.

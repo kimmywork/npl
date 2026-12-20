@@ -188,3 +188,11 @@ suite result, and the three-way fixtures above. New library work (the SRFI
 rows) is ordinary library work and does not reopen it. Changing any behavior
 listed under *Known deviations* requires updating this document and the
 fixture that guards it.
+
+## Reader Strictness Notes
+
+- Unbarred `\` inside unescaped identifiers raises a `read-error?`.
+- Malformed numeric tokens (such as `123abc`, `+12abc`, or `.1.2`) raise a `read-error?`, while R7RS peculiar identifiers (`+`, `-`, `...`, `->string`, `+foo`) remain valid symbols.
+- SRFI 47 array literal ranks (`#nA(...)`) are validated to `1..32` before reading the body.
+- `read-result` catches only `read-error?` conditions and allows non-read runtime/I/O errors to propagate.
+- Per-port reader state initialization is atomic under the port's stripe lock.
