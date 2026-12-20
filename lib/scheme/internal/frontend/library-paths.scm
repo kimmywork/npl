@@ -25,14 +25,16 @@
              (if (null? parts)
                  res
                  (loop (cdr parts) (string-append (car parts) res)))))))
-    ((= (string-byte-ref path i) 92)
+    ((and (npl_platform_feature "windows") (= (string-byte-ref path i) 92))
      (let ((acc1 (if (> i start) (cons (substring path start i) acc) acc)))
        (library-replace-backslashes path (+ i 1) len (+ i 1) (cons "/" acc1))))
     (else
      (library-replace-backslashes path (+ i 1) len start acc))))
 
 (define (library-normalize-path-key path)
-  (let* ((slashed (library-replace-backslashes path 0 (string-length path) 0 ()))
+  (let* ((slashed (if (npl_platform_feature "windows")
+                      (library-replace-backslashes path 0 (string-length path) 0 ())
+                      path))
          (len (string-length slashed))
          (lowered
           (if (and (>= len 2)

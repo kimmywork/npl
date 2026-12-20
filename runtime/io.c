@@ -506,7 +506,7 @@ NplVal npl_delete_directory(NplVal path_value)
 static int npl_mkdir_one(const char *path)
 {
 #ifdef _WIN32
-    return (_mkdir(path) == 0 || errno == EEXIST) ? 0 : -1;
+    return (npl_win32_mkdir(path) == 0 || errno == EEXIST) ? 0 : -1;
 #else
     if (mkdir(path, 0755) == 0 || errno == EEXIST) return 0;
     return -1;
@@ -529,7 +529,11 @@ NplVal npl_ensure_directory(NplVal path_value)
     memcpy(buf, path, len + 1);
     free(path);
     for (size_t i = 1; i < len; i++) {
+#ifdef _WIN32
         if (buf[i] == '/' || buf[i] == '\\') {
+#else
+        if (buf[i] == '/') {
+#endif
             char saved = buf[i];
             buf[i] = '\0';
             if (buf[0] != '\0' && !(i == 2 && buf[1] == ':')) {
@@ -548,7 +552,7 @@ NplVal npl_atomic_rename_file(NplVal src_value, NplVal dst_value)
     char *src = npl_c_string_internal(process_string(src_value, "atomic-rename-file"));
     char *dst = npl_c_string_internal(process_string(dst_value, "atomic-rename-file"));
 #ifdef _WIN32
-    int ok = (MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING) != 0);
+    int ok = npl_win32_atomic_rename(src, dst);
 #else
     int ok = (rename(src, dst) == 0);
 #endif

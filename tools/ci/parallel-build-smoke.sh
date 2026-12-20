@@ -3,7 +3,7 @@
 # ORGASM bytecode cache default-on + cleanup behavior.
 set -euo pipefail
 
-BUILD_DIR="${1:-build}"
+BUILD_DIR="$(cd "${1:-build}" && pwd)"
 NPL_BIN="$BUILD_DIR/bin/npl"
 NPLI_BIN="$BUILD_DIR/bin/npli"
 

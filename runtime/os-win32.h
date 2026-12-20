@@ -39,7 +39,9 @@ int npl_win32_spawn_wait(char *const *argv,
 char *npl_win32_make_temp_dir(char *root_buf, size_t root_cap);
 
 /* UTF-8 directory removal via _wrmdir (preserves errno on failure). */
+int npl_win32_mkdir(const char *path);
 int npl_win32_rmdir(const char *path);
+int npl_win32_atomic_rename(const char *src, const char *dst);
 
 /* UTF-8 file helpers via _wfopen / _waccess / _wunlink. */
 FILE *npl_win32_fopen(const char *path, const char *mode);
