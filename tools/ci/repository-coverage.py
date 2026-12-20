@@ -15,8 +15,9 @@ STAGES = (
 PRODUCT_ROOTS = ("lib/", "src/", "apps/")
 TRACKED_ROOTS = (*PRODUCT_ROOTS, "tools/", "formal/", "examples/")
 REQUIRED_SURFACES = (
-    "lib/scheme/internal/frontend/", "lib/npl/compiler/",
-    "lib/scheme/internal/evaluator", "lib/npl/repl/", "apps/npl/",
+    "lib/scheme/internal/frontend/", "lib/npl/compiler/backend/",
+    "lib/scheme/internal/evaluator", "lib/scheme/internal/orgasm",
+    "lib/npl/repl/", "apps/npl/",
     "src/compiler/main.scm", "src/repl/main.scm",
 )
 

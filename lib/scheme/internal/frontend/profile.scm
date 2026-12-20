@@ -205,13 +205,16 @@
 ; Reserve the negative handle space for these sites so no synthetic binding,
 ; vector lookup or allocation is needed in the probe's hot path.
 (define (profile-native-registrations sites first)
-  (let collect ((rest sites) (id first) (out ()))
-    (if (null? rest)
-        (rev out)
-        (collect (cdr rest) (+ id 1)
-                 (cons (cons (datum-symbol "npl_profile_register_native")
-                             (cons id (cdr (car (cdr (cdr (car rest)))))))
-                       out)))))
+  ; Keep metadata in a literal, not tens of thousands of calls in the
+  ; program entry block. QBE can emit the literal as static data.
+  (if (null? sites)
+      ()
+      (let collect ((rest sites) (out ()))
+        (if (null? rest)
+            (list (list (datum-symbol "npl_profile_register_native_table")
+                        first (datum-vector (rev out))))
+            (collect (cdr rest)
+                     (append-forms (rev (cdr (car (cdr (cdr (car rest)))))) out))))))
 
 (define (profile-prepend-sites forms)
   (if (not (cell-get PROFILE-MODE))

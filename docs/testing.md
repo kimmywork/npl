@@ -233,6 +233,9 @@ standard library in every helper executable; runtime test targets cover
 shared libraries separately. In addition,
 the semantic compiler tests, native fixtures, formal differential test, and
 unit and property suites instrument the programs they compile and run.
+CI also sets `NPL_PROFILE_INTERPRETED=1` so script and interactive
+interpreter tests can record repository libraries they evaluate. Anonymous
+input without a source-file location is not attributed to a repository file.
 Checks that inspect normal SSA, separate-module artifacts, or reproducible
 bootstrap output keep those outputs uninstrumented; an instrumented compiler
 can emit ordinary code. The fixed-point job compares a separate profiled

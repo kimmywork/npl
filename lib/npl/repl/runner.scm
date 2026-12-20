@@ -247,10 +247,16 @@ Options:
           (npli-load! (cdr entry))))
     (reverse loads)))
 
+(define (npli-enable-environment-profiling!)
+  (when (and (not (cell-get PROFILE-MODE))
+             (equal? (get-environment-variable "NPL_PROFILE_INTERPRETED") "1"))
+    (profile-enable! 'npli)))
+
 (define (npli-dispatch arguments expressions loads prompt?)
   (cond
     ((null? arguments)
      (if (cell-get PROFILE-MODE) (npli-usage-error "--profile requires a program file"))
+     (npli-enable-environment-profiling!)
      (npli-apply-pending-loads! loads)
      (if (null? expressions)
          (repl-loop (interaction-environment) prompt?)
@@ -309,6 +315,7 @@ Options:
             (loop (cdr rest)))))))
 
 (define (npli-run expressions path arguments)
+  (npli-enable-environment-profiling!)
   (npli-run-expressions expressions)
   (npli-run-file path arguments (interaction-environment)))
 

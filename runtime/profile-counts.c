@@ -290,13 +290,10 @@ NplVal npl_profile_register(NplVal path, NplVal hash, NplVal kind,
     return npl_fixnum(id + 1);
 }
 
-NplVal npl_profile_register_native(NplVal id, NplVal path, NplVal hash, NplVal kind,
-                                  NplVal line, NplVal column, NplVal arm_count)
+static void register_native(int64_t index, NplVal handle)
 {
-    NplVal handle = npl_profile_register(path, hash, kind, line, column, arm_count);
     uint32_t site = (uint32_t)npl_fixnum_value(handle);
-    if (!site) return npl_unspecified();
-    int64_t index = npl_fixnum_value(id) - 1;
+    if (!site) return;
     lock_registry();
     if (index != native_site_count || index >= PROFILE_PAGE_SIZE * PROFILE_PAGE_COUNT) {
         fputs("npl profiling: invalid native probe order\n", stderr);
@@ -316,6 +313,26 @@ NplVal npl_profile_register_native(NplVal id, NplVal path, NplVal hash, NplVal k
     native_site_pages[page][slot] = site_pages[site / PROFILE_PAGE_SIZE][site % PROFILE_PAGE_SIZE];
     __atomic_store_n(&native_site_count, (uint32_t)index + 1, __ATOMIC_RELEASE);
     unlock_registry();
+}
+
+NplVal npl_profile_register_native_table(NplVal first, NplVal table)
+{
+    enum { PROFILE_ROW_WIDTH = 6 };
+    lock_registry();
+    int enabled = backend != NULL;
+    unlock_registry();
+    if (!enabled) return npl_unspecified();
+    int64_t length = npl_fixnum_value(npl_vector_length(table));
+    if (length % PROFILE_ROW_WIDTH || !npl_is_fixnum(first) || npl_fixnum_value(first) < 1)
+        abort();
+    int64_t id = npl_fixnum_value(first) - 1;
+    for (int64_t base = 0; base < length; base += PROFILE_ROW_WIDTH) {
+        NplVal fields[PROFILE_ROW_WIDTH];
+        for (int i = 0; i < PROFILE_ROW_WIDTH; ++i)
+            fields[i] = npl_vector_ref(table, npl_fixnum(base + i));
+        register_native(id++, npl_profile_register(fields[0], fields[1], fields[2],
+                                                   fields[3], fields[4], fields[5]));
+    }
     return npl_unspecified();
 }
 

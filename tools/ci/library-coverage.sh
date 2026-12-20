@@ -35,6 +35,20 @@ case "$mode" in
         rm -f "$raw/$mode-"*.nplprofraw
         collect flow tests/coverage/flow.scm tests/coverage
         collect excluded tests/coverage/excluded-test.scm tests/coverage
+        if [[ $mode == npli ]]; then
+            rm -f "$work/repl-flow.nplprofraw"
+            printf '(import (scheme load))\n(load "tests/coverage/flow.scm")\n' |
+                NPL_PROFILE_INTERPRETED=1 NPL_PROFILE_OUT="$work/repl-flow.nplprofraw" \
+                "$bin/npli" --no-prompt > "$work/repl-flow.stdout"
+            diff -u "$work/npli-flow.stdout" "$work/repl-flow.stdout"
+            python3 - "$work/repl-flow.nplprofraw" <<'PY'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    flow = json.load(file)["modules"]["tests/coverage/flow.scm"]
+assert any(flow["lines"].values()), "stdin-driven REPL did not profile its loaded file"
+PY
+        fi
         if [[ $mode == nplc ]]; then
             NPL_VTHREAD_CARRIERS=4 collect concurrent tests/coverage/concurrent.scm tests/coverage
             NPL_PROFILE_OUT="$raw/nplc-zero-%p.nplprofraw" \
