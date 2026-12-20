@@ -356,6 +356,8 @@
          (* (bytevector-u8-ref bv (+ off 3)) 16777216)))
 
     (define (bytevector-u32-set!/le bv off val)
+      (unless (and (exact-integer? val) (>= val 0) (<= val 4294967295))
+        (error "bytevector-u32-set!/le: value out of range" val))
       (bytevector-u8-set! bv off (remainder val 256))
       (let ((v1 (quotient val 256)))
         (bytevector-u8-set! bv (+ off 1) (remainder v1 256))
@@ -368,6 +370,8 @@
         (if (>= u 2147483648) (- u 4294967296) u)))
 
     (define (bytevector-s32-set!/le bv off val)
+      (unless (and (exact-integer? val) (>= val -2147483648) (<= val 2147483647))
+        (error "bytevector-s32-set!/le: value out of range" val))
       (bytevector-u32-set!/le bv off (if (< val 0) (+ val 4294967296) val)))
 
     (define bytevector-u64-ref

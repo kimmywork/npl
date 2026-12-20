@@ -52,5 +52,9 @@
     (define-c-primitive (%orgasm-closure? (val any)) any
       "npl_orgasm_closure_p")
     (define-c-primitive (%orgasm-bump-prim-epoch!) any
-      "npl_orgasm_bump_prim_epoch"))
+      "npl_orgasm_bump_prim_epoch")
+    (define-c-primitive (%orgasm-ensure-dir (path any)) any
+      "npl_ensure_directory")
+    (define-c-primitive (%orgasm-atomic-rename (src any) (dst any)) any
+      "npl_atomic_rename_file"))
   (include "../ordered-chain.scm" "evaluator-compile.scm" "orgasm-opt.scm" "orgasm-cache.scm" "orgasm.scm" "evaluator-session.scm"))
