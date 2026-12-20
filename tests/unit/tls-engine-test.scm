@@ -411,12 +411,12 @@ qIId8hOxKoZvHNXHwHhI0LsF+itOMccI2g==
         (lambda () (tls-config-set-client-cert! c "/nonexistent/c.pem" "/nonexistent/k.pem"))
         (lambda () (tls-config-free! c))))
     #f))
-(test-equal #t
+(test-equal "initial handshake bytes are pending before draining" #t
   (let* ((c (make-tls-config))
          (s (make-tls-session c "localhost")))
     (tls-session-handshake! s)
-    (let ((pend (tls-session-output-pending s))
-          (out (tls-session-drain! s (make-bytevector 16384 0))))
+    (let* ((pend (tls-session-output-pending s))
+           (out (tls-session-drain! s (make-bytevector 16384 0))))
       (tls-session-feed! s #u8())
       (tls-session-close! s)
       (tls-session-free! s)

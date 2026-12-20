@@ -661,7 +661,7 @@
 
 (define (library-load name)
   (let ((key (library-name-key name)))
-    (let ((from-nplm (nplm-try-load-library name)))
+    (let ((from-nplm (if (cell-get PROFILE-MODE) #f (nplm-try-load-library name))))
       (if from-nplm
           (begin
             (record-library-input! key (nplm-find-file key))

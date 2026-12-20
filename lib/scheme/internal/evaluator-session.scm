@@ -96,15 +96,18 @@
 
 (frontend-set-c-primitive-hook! eval-bind-c-primitive!)
 
-(define (eval-expand expression environment)
+(define (eval-expand-using expand expression environment)
   (let ((previous (car EVAL-EXPANSION-ENVIRONMENT)))
     (dynamic-wind
       (lambda () (set-car! EVAL-EXPANSION-ENVIRONMENT environment))
       (lambda ()
-        (frontend-expand-datum
+        (expand
           (eval-environment-frontend-session environment)
           expression))
       (lambda () (set-car! EVAL-EXPANSION-ENVIRONMENT previous)))))
+
+(define (eval-expand expression environment)
+  (eval-expand-using frontend-expand-datum expression environment))
 
 ; (procedure . opcode) for (scheme base)'s numeric procedures, as bound by
 ; eval-bind-native!; opcodes follow eval-make-fast-2.
@@ -193,8 +196,16 @@
     (cons "evaluate" "%eval-evaluate")
     (cons "load-file" "%eval-load-file")))
 
+(define EVAL-PROFILE-BINDINGS
+  (list (cons "npl_profile_start" %count-start)
+        (cons "npl_profile_register" %count-register)
+        (cons "npl_profile_hit" %count-hit)
+        (cons "npl_profile_test" %count-test)
+        (cons "npl_profile_arm" %count-arm)
+        (cons "npl_profile_choice" %count-choice)))
+
 (define (eval-runtime-bindings environment)
-  (list
+  (append EVAL-PROFILE-BINDINGS (list
     (cons "%eval-make-environment" make-eval-environment-from-imports)
     (cons "%eval-make-interaction-environment" make-eval-environment)
     (cons "%eval-evaluate" eval-in-environment)
@@ -206,7 +217,7 @@
     (cons "%eval-bind-native"
           (lambda (key pairs)
             (eval-bind-native! environment pairs
-                               (eval-native-definitions key))))))
+                               (eval-native-definitions key)))))))
 
 (define (eval-new-environment)
   (let ((session (make-frontend-session)))
@@ -313,22 +324,61 @@
 (define (eval-load-forms port environment)
   (let ((form (read port)))
     (if (eof-object? form)
-        (begin (close-input-port port) EVAL-UNSPECIFIED)
+        EVAL-UNSPECIFIED
         (begin
           (eval-in-environment form environment)
           (eval-load-forms port environment)))))
 
 (define (eval-load-file filename environment)
-  (let ((port (open-input-file filename))
-        (previous (current-script-file)))
+  (if (cell-get PROFILE-MODE)
+      (let ((text (read-file filename)))
+        (eval-load-profiled-file filename text text environment))
+      (eval-load-stream-file filename environment)))
+
+(define (eval-load-profiled-file filename original text environment)
+  (eval-with-script-file filename
+    (lambda ()
+      (let ((forms (with-frontend-errors
+                     (lambda () (parse-source-file-input filename original text #f)))))
+        (if (frontend-error? forms)
+            ; The runtime reader owns extensible directives and raises its
+            ; regular read errors. A failed parse has not evaluated any forms.
+            (eval-with-load-port (open-input-string text) environment)
+            (let ((expanded (with-frontend-errors
+                              (lambda () (expand-includes forms (path-dir filename)
+                                                          (list filename))))))
+              (cond
+                ((frontend-error? expanded)
+                 (error (frontend-error-message expanded) filename))
+                ((null? expanded) (%count-start #t) EVAL-UNSPECIFIED)
+                (else
+                 (for-each
+                   (lambda (form)
+                     (eval-expanded (eval-expand-using frontend-expand-raw form environment)
+                                    environment))
+                   expanded)
+                 EVAL-UNSPECIFIED))))))))
+
+(define (eval-load-stream-file filename environment)
+  (eval-with-script-file filename
+    (lambda ()
+      (eval-with-load-port (open-input-file filename) environment))))
+
+(define (eval-with-load-port port environment)
+  (dynamic-wind
+    (lambda () #f)
+    (lambda () (eval-load-forms port environment))
+    (lambda () (close-input-port port))))
+
+(define (eval-with-script-file filename thunk)
+  (let ((previous (current-script-file)))
     (dynamic-wind
       (lambda ()
         (if (not previous)
             (set-script-file! (resolve-script-path filename))
             #f))
-      (lambda () (eval-load-forms port environment))
+      thunk
       (lambda ()
-        (close-input-port port)
         (if (not previous)
             (set-script-file! previous)
             #f)))))

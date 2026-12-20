@@ -46,7 +46,7 @@
 (define (check-direct-calls)
   (let* ((source (string-append test-dir "direct-calls/probe.scm")) (report (tmp "direct-report")))
     (with-environment "NPL_DIRECT_REPORT" "1" (lambda ()
-      (checked (list (tmp "compiler") "--emit-qbe" "--stdlib-root" "lib" source) (tmp "reported.ssa") report)))
+      (checked (list (acceptance-compiler) "--emit-qbe" "--stdlib-root" "lib" source) (tmp "reported.ssa") report)))
     (checked (list "grep" "-Ev" "npl__M|_mir_loop_|total" report) (tmp "public-report") #f)
     (run "cmp" (tmp "public-report") (string-append test-dir "direct-calls/expected.txt"))
     (run "cmp" (tmp "reported.ssa") (emit source "plain")))
@@ -66,7 +66,7 @@
 
 (define (check-prune-cyclic-literal)
   (let ((ssa (tmp "prune-cyclic-literal.ssa")))
-    (checked (list (tmp "compiler") "--prune" "--emit-qbe"
+    (checked (list (acceptance-compiler) "--prune" "--emit-qbe"
                    "--stdlib-root" "lib"
                    "tests/compiler-checks/p28/prune-cyclic-literal.scm")
              ssa #f)
@@ -79,7 +79,7 @@
 
 (define (check-prune-numeric-argument)
   (let ((ssa (tmp "prune-numeric-argument.ssa")))
-    (checked (list (tmp "compiler") "--prune" "--emit-qbe"
+    (checked (list (acceptance-compiler) "--prune" "--emit-qbe"
                    "--stdlib-root" "lib"
                    "tests/compiler-checks/p28/prune-numeric-argument.scm")
              ssa #f)

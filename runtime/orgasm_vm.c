@@ -33,9 +33,28 @@ enum OrgasmOp {
     OP_STR_EQ, OP_TYPEP, OP_SET_CAR, OP_SET_CDR,
     OP_QUOTIENT, OP_REMAINDER, OP_STR_APPEND2, OP_SUBSTRING,
     OP_INT_CHAR, OP_REC_REF, OP_REC_SET,
-    OP_WCM_TAIL, OP_WCM_FRAME, OP_CALL_NOMARK, OP_CHAR_EQ,
+    OP_WCM_TAIL, OP_WCM_FRAME, OP_CALL_NOMARK, OP_CHAR_EQ, OP_PROFILE,
     OP_COUNT
 };
+
+/* Paired with ORGASM-PROFILE-PROBES in the bytecode compiler. */
+enum OrgasmProfileProbe {
+    PROBE_START, PROBE_REGISTER, PROBE_HIT, PROBE_TEST, PROBE_ARM, PROBE_CHOICE
+};
+
+static NplVal orgasm_profile_probe(unsigned probe, const NplVal *args)
+{
+    switch (probe) {
+    case PROBE_START: return npl_profile_start(args[0]);
+    case PROBE_REGISTER:
+        return npl_profile_register(args[0], args[1], args[2], args[3], args[4], args[5]);
+    case PROBE_HIT: return npl_profile_hit(args[0]);
+    case PROBE_TEST: return npl_profile_test(args[0], args[1]);
+    case PROBE_ARM: return npl_profile_arm(args[0], args[1]);
+    case PROBE_CHOICE: return npl_profile_choice(args[0], args[1], args[2], args[3]);
+    default: abort(); /* checked by OP_PROFILE */
+    }
+}
 
 /* vm_pack NplVector layout (8 slots): */
 #define VM_REG_VEC      0  /* NplVector of register slots */
@@ -96,7 +115,7 @@ static const char *orgasm_op_name(unsigned op)
         "BV_REF", "BV_SET", "BV_LEN", "STR_REF", "STR_LEN", "CHAR_INT",
         "STR_EQ", "TYPEP", "SET_CAR", "SET_CDR",
         "QUOTIENT", "REMAINDER", "STR_APPEND2", "SUBSTRING",
-        "INT_CHAR", "REC_REF", "REC_SET", "WCM_TAIL", "WCM_FRAME", "CALL_NOMARK", "CHAR_EQ"
+        "INT_CHAR", "REC_REF", "REC_SET", "WCM_TAIL", "WCM_FRAME", "CALL_NOMARK", "CHAR_EQ", "PROFILE"
     };
     return op < OP_COUNT ? names[op] : "UNKNOWN";
 }
@@ -673,7 +692,8 @@ static NplVal orgasm_loop(NplVal vm_pack)
         &&L_OP_CHAR_INT, &&L_OP_STR_EQ, &&L_OP_TYPEP, &&L_OP_SET_CAR, &&L_OP_SET_CDR,
         &&L_OP_QUOTIENT, &&L_OP_REMAINDER, &&L_OP_STR_APPEND2, &&L_OP_SUBSTRING,
         &&L_OP_INT_CHAR, &&L_OP_REC_REF, &&L_OP_REC_SET,
-        &&L_OP_WCM_TAIL, &&L_OP_WCM_FRAME, &&L_OP_CALL_NOMARK, &&L_OP_CHAR_EQ
+        &&L_OP_WCM_TAIL, &&L_OP_WCM_FRAME, &&L_OP_CALL_NOMARK, &&L_OP_CHAR_EQ,
+        &&L_OP_PROFILE
     };
     FETCH_AND_DISPATCH();
 #else
@@ -1355,6 +1375,19 @@ static NplVal orgasm_loop(NplVal vm_pack)
             SYNC_IP();
             (void)npl_record_set(regs[a], regs[a + 1u], regs[a + 2u], regs[a + 3u]);
             NEXT_OP();
+        CASE_OP(OP_PROFILE): {
+            static const unsigned arities[] = {1, 6, 1, 2, 2, 4};
+            SYNC_IP();
+            unsigned frame_size = (unsigned)npl_fixnum_value(chunk_v->data[5]);
+            if (c >= sizeof arities / sizeof arities[0] ||
+                b + arities[c] > frame_size || a >= frame_size)
+                npl_primitive_error("orgasm-vm", "invalid coverage probe", npl_fixnum(c));
+            /* Probes must not suspend the VM or install a continuation mark frame. */
+            NplVal result = orgasm_profile_probe(c, regs + b);
+            RELOAD_FRAME();
+            SET_REG(a, result);
+            NEXT_OP();
+        }
         CASE_OP(OP_WCM_TAIL): {
             SYNC_IP();
             NplVal tok = npl_mark_scope_begin(regs[b], regs[c]);

@@ -1,0 +1,11 @@
+# Keep the repository's Scheme code, not temporary programs or test fixtures.
+**
+!lib/**
+!src/**
+!apps/**
+!tools/**
+!formal/**
+!examples/**
+src/compiler/tests/**
+examples/**/tests/**
+*-test.scm

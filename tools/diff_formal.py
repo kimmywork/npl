@@ -279,8 +279,9 @@ def main() -> int:
             npli_out = run_npli(npli_cmd, f"{wsl_root}/{rel_driver}")
             nplc_out = run_nplc(nplc_cmd, f"{wsl_root}/{rel_driver}", f"{wsl_root}/{rel_bin}", runner_prefix)
         else:
-            npli_out = run_npli([args.npli], str(driver_file))
-            nplc_out = run_nplc([args.nplc], str(driver_file), str(bin_file), [])
+            flags = ["--profile"] if os.environ.get("NPL_CI_PROFILE_TARGETS") == "1" else []
+            npli_out = run_npli([args.npli, *flags], str(driver_file))
+            nplc_out = run_nplc([args.nplc, *flags], str(driver_file), str(bin_file), [])
 
     if len(npli_out) != len(programs) or len(nplc_out) != len(programs):
         print(

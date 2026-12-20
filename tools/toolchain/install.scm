@@ -5,6 +5,15 @@
         (append (list "/usr/bin/env" "-i" "PATH=/usr/bin:/bin"
                       (string-append "HOME=" home)
                       (string-append "TMPDIR=" work))
+                ; Let the installed executable write counters without
+                ; reintroducing compiler, library or loader overrides.
+                (let collect ((keys '("NPL_ENABLE_PROFILING" "NPL_PROFILE_ROOT" "NPL_PROFILE_OUT")))
+                  (if (null? keys)
+                      '()
+                      (let ((value (get-environment-variable (car keys))))
+                        (if value
+                            (cons (string-append (car keys) "=" value) (collect (cdr keys)))
+                            (collect (cdr keys))))))
                 arguments)))
 
     (define (install-files-present? prefix)

@@ -123,6 +123,7 @@
                                        definition-macro-env))))))))
 
 (define (parse-syntax-rules specification definition-env definition-macro-env)
+  (profile-forget-transformer-spans! specification)
   (if (raw-form? specification "syntax-rules")
       (parse-syntax-rules-form specification definition-env
                                definition-macro-env)

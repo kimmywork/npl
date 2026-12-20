@@ -597,6 +597,7 @@ void npl_exit(NplVal code) {
     int status = 1;
     if (code == npl_true()) status = 0;
     else if (npl_is_fixnum(code)) status = (int)(npl_fixnum_value(code) & 255);
+    npl_profile_flush_on_exit();
     fflush(stdout);
     _Exit(status);
 }

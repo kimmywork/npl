@@ -35,10 +35,13 @@
 (define (core-unspecified) (cons 110 ()))
 
 (define (lower-program forms)
+  (lower-program-forms (profile-prepend-sites forms)))
+
+(define (lower-program-forms forms)
   (if (null? forms)
       ()
       (cons (lower-expr (car forms))
-            (lower-program (cdr forms)))))
+            (lower-program-forms (cdr forms)))))
 
 (define (lower-expressions values)
   (if (null? values)
@@ -81,7 +84,7 @@
           ((string=? name "define") (lower-define form))
           ((string=? name "lambda") (lower-lambda form))
           ((string=? name "if") (lower-if form))
-          ((string=? name "begin")
+          ((or (string=? name "begin") (string=? name "%profile-enter"))
            (cons 216 (lower-expressions (cdr form))))
           ((string=? name "let") (lower-binding-form form 214))
           ((string=? name "let*") (lower-binding-form form 220))

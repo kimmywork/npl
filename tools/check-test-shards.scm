@@ -1,0 +1,30 @@
+(import (scheme base) (npl test) (only (npl sort) list-sort)
+        (only (tools test-shards) balanced-test-shard))
+
+(define tests '("d" "e" "c" "a" "f" "b" "g"))
+(define (name test) test)
+(define (seconds test)
+  (cond ((string=? test "a") 20)
+        ((string=? test "b") 18)
+        ((string=? test "c") 12)
+        (else 4)))
+(define (plan cases count)
+  (let loop ((index 1))
+    (if (> index count)
+        '()
+        (cons (balanced-test-shard cases name seconds index count)
+              (loop (+ index 1))))))
+
+(test-begin "test-shards")
+(test-equal "no sharding preserves existing order" tests
+            (balanced-test-shard tests name seconds 1 1))
+(test-equal "stable allocation is independent of enumeration order"
+            (plan tests 3) (plan (reverse tests) 3))
+(test-equal "partitions contain every case exactly once"
+            (list-sort string<? tests) (list-sort string<? (apply append (plan tests 3))))
+(test-equal "expensive tests go in separate shards" '(("a" "g") ("b" "f") ("c" "d" "e"))
+            (plan tests 3))
+(test-equal "more shards than cases preserves empty slots" '(("a") () ())
+            (plan '("a") 3))
+(test-end "test-shards")
+(finish-tests "test-shards")

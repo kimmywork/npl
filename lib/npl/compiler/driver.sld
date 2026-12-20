@@ -20,7 +20,7 @@
     compiler-main)
   (import
     (npl internal primitive)
-    (only (scheme base) char? integer? length list string string<? string->number)
+    (only (scheme base) char? equal? integer? length list member string string<? string->number)
     (only (npl cli args-fold) args-fold option)
     (only (npl thread) make-thread thread-start! thread-join!
                        make-mutex mutex-lock! mutex-unlock!)

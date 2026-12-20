@@ -66,7 +66,8 @@
                    (cons "--nplm-out" (cons nplm with-ifaces))))
                with-ifaces)))
     (let ((args (cons (if (cell-get PRUNE-FUNCTIONS) "--prune" "--no-prune") with-mod)))
-      (if (cell-get OMIT-DESCRIPTORS) (cons "--strip-debug" args) args))))
+      (let ((args (if (cell-get PROFILE-MODE) (cons "--profile" args) args)))
+        (if (cell-get OMIT-DESCRIPTORS) (cons "--strip-debug" args) args)))))
 
 (define (driver-extra-link-args config)
   (append

@@ -1,0 +1,23 @@
+name: Publish execution coverage shard
+description: Compact process profiles into one independently validated job shard
+inputs:
+  stage:
+    description: Unique profile shard name
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COVERAGE_STAGE: ${{ inputs.stage }}
+      run: |
+        set -euo pipefail
+        python3 tools/ci/repository-coverage.py fold \
+          "$NPL_COVERAGE_DIRECTORY" "$RUNNER_TEMP/coverage-$COVERAGE_STAGE.nplprofraw"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: execution-coverage-shard-${{ inputs.stage }}
+        path: ${{ runner.temp }}/coverage-${{ inputs.stage }}.nplprofraw
+        if-no-files-found: error
+        retention-days: 7
+        overwrite: true

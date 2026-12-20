@@ -14,6 +14,7 @@
        npli [--stdlib-root DIR] -e EXPR [-e EXPR ...] [FILE [ARG ...]]
 Options:
   --package-meta FILE  load shared prebuilt libraries for this platform
+  --profile         instrument file execution for execution counts
   -l LIBRARY        load a shared library of C functions (docs/ffi.md)
   --version         show the NPL release version
 ")
@@ -212,9 +213,12 @@ Options:
         (let ((text (guard (condition (#t (npli-fail condition)))
                       (read-file path))))
           (guard (condition (#t (npli-fail condition)))
-            (if (shebang-length text)
-                (npli-evaluate-source (strip-shebang text) environment)
-                (eval-load-file path environment)))))
+            (cond
+              ((cell-get PROFILE-MODE)
+               (eval-load-profiled-file path text (strip-shebang text) environment))
+              ((shebang-length text)
+               (npli-evaluate-source (strip-shebang text) environment))
+              (else (eval-load-file path environment))))))
       (lambda () (set-script-file! previous))))
   0)
 
@@ -243,9 +247,16 @@ Options:
           (npli-load! (cdr entry))))
     (reverse loads)))
 
+(define (npli-enable-environment-profiling!)
+  (when (and (not (cell-get PROFILE-MODE))
+             (equal? (get-environment-variable "NPL_PROFILE_INTERPRETED") "1"))
+    (profile-enable! 'npli)))
+
 (define (npli-dispatch arguments expressions loads prompt?)
   (cond
     ((null? arguments)
+     (if (cell-get PROFILE-MODE) (npli-usage-error "--profile requires a program file"))
+     (npli-enable-environment-profiling!)
      (npli-apply-pending-loads! loads)
      (if (null? expressions)
          (repl-loop (interaction-environment) prompt?)
@@ -263,6 +274,9 @@ Options:
      0)
     ((string=? (car arguments) "--no-prompt")
      (npli-dispatch (cdr arguments) expressions loads #f))
+    ((string=? (car arguments) "--profile")
+     (profile-enable! 'npli)
+     (npli-dispatch (cdr arguments) expressions loads prompt?))
     ((string=? (car arguments) "--stdlib-root")
      (if (null? (cdr arguments))
          (npli-usage-error "--stdlib-root needs a directory"))
@@ -301,6 +315,7 @@ Options:
             (loop (cdr rest)))))))
 
 (define (npli-run expressions path arguments)
+  (npli-enable-environment-profiling!)
   (npli-run-expressions expressions)
   (npli-run-file path arguments (interaction-environment)))
 

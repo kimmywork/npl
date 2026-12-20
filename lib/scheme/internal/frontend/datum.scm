@@ -16,7 +16,12 @@
 (define (peek-neoteric cur)
   (skip-datum-comments! cur)
   (cdr (cdr (cdr (car (car cur))))))
-(define (advance! cur) (set-car! cur (cdr (car cur))))
+(define (advance! cur)
+  (let ((state (cell-get PROFILE-READING)))
+    (if state
+        (let ((span (npl_hash_table_ref (vector-ref state 3) (car (car cur)) #f)))
+          (if span (vector-set! state 6 (cdr span))))))
+  (set-car! cur (cdr (car cur))))
 
 (define (skip-datum-comments! cur)
   (if (= (car (car (car cur))) 18)
@@ -362,6 +367,10 @@
 ; SRFI 105 neoteric forms are enabled by #!curly-infix.  Adjacency comes
 ; from the lexer's tight flag: f(x) is an application, f (x) is two data.
 (define (parse-quote-datum cur)
+  (let ((state (cell-get PROFILE-READING)))
+    (if state (profile-source-datum cur state) (parse-quote-datum-inner cur))))
+
+(define (parse-quote-datum-inner cur)
   (let ((value (parse-quote-plain cur)))
     (if (peek-neoteric cur)
         (let loop ((value value))

@@ -22,7 +22,7 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1019 names; regenerate with tools/gen_frontend_exports.py
+    ; 1080 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
@@ -172,6 +172,7 @@
     check-bytevector-items
     parse-quote-plain
     parse-quote-datum
+    parse-quote-datum-inner
     parse-quasiquote-abbreviation
     parse-datum-abbreviation
     dot-token?
@@ -461,6 +462,7 @@
     resolve-identifier
     head-value-bound?
     expand-expression
+    expand-expression-inner
     definition-form?
     definition-begin?
     begin-contains-definition?
@@ -605,6 +607,7 @@
     core-false
     core-unspecified
     lower-program
+    lower-program-forms
     lower-expressions
     lower-expr
     lower-form
@@ -655,9 +658,65 @@
     parse-source-text
     SOURCE-LOC-HOOK
     parse-source-file
+    parse-source-file-text
+    parse-source-file-input
     parse-source-file-fold
     expand-include-paths
     expand-includes
+    PROFILE-MODE
+    PROFILE-LOCATIONS
+    PROFILE-READING
+    PROFILE-SITES
+    PROFILE-NEXT-NAME
+    PROFILE-RULES
+    PROFILE-WRAPPERS
+    PROFILE-EXPANDED
+    PROFILE-LINE-SITES
+    profile-prefix?
+    profile-suffix?
+    profile-enable!
+    profile-space?
+    profile-trim
+    profile-parse-rules
+    profile-glob?
+    profile-rules-ignore?
+    profile-read-file
+    profile-line-starts
+    profile-offset-line
+    profile-lex-step!
+    profile-source-datum
+    profile-span
+    profile-forget-transformer-spans!
+    profile-copy-span!
+    profile-new-site
+    profile-native-registrations
+    profile-prepend-sites
+    profile-line-site
+    profile-compiled-line-site
+    profile-line
+    profile-write-zero-map!
+    profile-expanded
+    profile-expanded?
+    profile-decision
+    PROFILE-PREDICATES
+    profile-mark-predicate!
+    profile-wrapper
+    profile-wrap-operand
+    profile-builtin-kind
+    profile-operand-test
+    profile-wrap-arm
+    profile-when-use
+    profile-atomic?
+    profile-logical-operands
+    profile-clause-literal?
+    profile-clause-count
+    profile-clauses-have-else?
+    profile-clause-selected-body
+    profile-cond-clauses
+    profile-case-clauses
+    profile-case-fallback
+    profile-clauses-use
+    profile-macro-use
     PRIMITIVE-DECLARATIONS
     primitive-c-name
     primitive-c-prefixed?
@@ -1042,10 +1101,12 @@
     frontend-runtime->datum
     frontend-source-bindings
     frontend-expand-datum
+    frontend-expand-raw
+    frontend-expand-in-session
     ; END GENERATED EXPORTS
     )
   (import (npl internal primitive)
-          (only (scheme base) assoc equal? length member reverse)
+          (only (scheme base) assoc equal? length list member reverse quotient)
           (rename (only (scheme base) number->string)
                   (number->string number->radix-string)))
   (include "frontend/state.scm")
@@ -1071,6 +1132,14 @@
   (include "frontend/toplevel.scm")
   (include "frontend/forms.scm")
   (include "frontend/source.scm")
+  (begin
+    (define-c-primitive (profile-source-hash (text any)) any "npl_profile_source_hash")
+    (define-c-primitive (profile-relative-path (path any)) any "npl_profile_relative")
+    (define-c-primitive (profile-runtime-start (interpreted any)) any "npl_profile_start")
+    (define-c-primitive (profile-runtime-register (path any) (hash any) (kind any)
+                          (line any) (column any) (arms any)) any "npl_profile_register"))
+  (include "frontend/profile.scm")
+  (include "frontend/profile-macros.scm")
   (include "frontend/primitive-table.scm")
   (include "frontend/library-primitives.scm")
   (include "frontend/c-structs.scm")
@@ -1554,6 +1623,12 @@
             (frontend-activate-state! previous)))))
 
     (define (frontend-expand-datum session datum)
+      (frontend-expand-in-session session (lambda () (frontend-runtime->datum datum))))
+
+    (define (frontend-expand-raw session form)
+      (frontend-expand-in-session session (lambda () form)))
+
+    (define (frontend-expand-in-session session read-form)
       (let ((previous (frontend-current-state))
             (staging (frontend-copy-session session))
             (snapshot (cell ()))
@@ -1566,8 +1641,7 @@
             (let ((result
                     (with-frontend-errors
                       (lambda ()
-                        (frontend-expand-form
-                          staging (frontend-runtime->datum datum))))))
+                        (frontend-expand-form staging (read-form))))))
               (if (not (frontend-error? result))
                   (begin
                     (frontend-capture-state! staging)

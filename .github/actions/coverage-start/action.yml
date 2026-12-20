@@ -1,0 +1,37 @@
+name: Activate repository execution coverage
+description: Install the instrumented SDK for this job and write unique subprocess profiles
+inputs:
+  stage:
+    description: Unique profile shard name
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: coverage-sdk-*
+        merge-multiple: true
+        path: build/coverage-sdk
+    - shell: bash
+      env:
+        COVERAGE_STAGE: ${{ inputs.stage }}
+      run: |
+        set -euo pipefail
+        for component in compiler interpreter cli helpers; do
+          tar -xzf "build/coverage-sdk/$component.tar.gz" -C build
+        done
+        printf 'coverage: using instrumented compiler, interpreter, CLI and CI helpers for %s\n' "$COVERAGE_STAGE"
+        mkdir -p "$RUNNER_TEMP/npl-coverage/$COVERAGE_STAGE"
+        {
+          echo "NPL_COVERAGE_DIRECTORY=$RUNNER_TEMP/npl-coverage/$COVERAGE_STAGE"
+          echo "NPL_PROFILE_ROOT=$GITHUB_WORKSPACE"
+          echo 'NPL_ENABLE_PROFILING=1'
+          echo 'NPL_PROFILE_REQUIRED=1'
+          echo "NPL_PROFILE_OUT=$RUNNER_TEMP/npl-coverage/$COVERAGE_STAGE/%p-%t.nplprofraw"
+          echo "NPL_CI_ACCEPTANCE_COMPILER=$GITHUB_WORKSPACE/build/bin/nplc"
+          echo 'NPL_CI_PROFILE_TARGETS=1'
+          echo 'NPL_PROFILE_INTERPRETED=1'
+          echo 'NPL_PROFILE_IGNORE<<END_NPL_COVERAGE_IGNORE'
+          cat tools/ci/coverage-sources.ignore
+          echo 'END_NPL_COVERAGE_IGNORE'
+        } >> "$GITHUB_ENV"

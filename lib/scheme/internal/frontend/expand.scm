@@ -26,6 +26,16 @@
 
 (define (expand-expression expression value-env macro-env)
   (cond
+    ((not (cell-get PROFILE-MODE)) (expand-expression-inner expression value-env macro-env))
+    ((profile-expanded? expression) expression)
+    (else
+     (let ((wrapper (profile-wrapper expression)))
+       (if wrapper
+           (profile-expanded (wrapper (expand-expression (car (cdr expression)) value-env macro-env)))
+           (profile-line expression (expand-expression-inner expression value-env macro-env)))))))
+
+(define (expand-expression-inner expression value-env macro-env)
+  (cond
     ((datum-symbol? expression)
      (let ((binding (lookup-value-binding expression value-env)))
        (if (fluid-value-binding? binding)
@@ -559,8 +569,11 @@
               (fatal "bad define target"))))))
 
 (define (expand-if form value-env macro-env)
-  (cons (car form)
-        (expand-expression-list (cdr form) value-env macro-env)))
+  (if (and (cell-get PROFILE-MODE) (profile-span form) (pair? (cdr form)))
+      (profile-mark-predicate! (car (cdr form))))
+  (let ((expanded (cons (car form)
+                       (expand-expression-list (cdr form) value-env macro-env))))
+    (if (cell-get PROFILE-MODE) (profile-decision form expanded) expanded)))
 
 (define (expand-set form value-env macro-env)
   (require-raw-arity form 2 "set!")

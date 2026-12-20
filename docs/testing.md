@@ -44,7 +44,7 @@ chain and stage0 were removed, and their freeze commits are recorded in
 | Library metadata | `(tools libraries)` | exports, imports, cycles, layering, alias re-exports, final export origins | `tools/run-tests.scm` |
 | Native link modes | `(tools link-modes)` | static/shared artifacts, dependencies, size and import footprint | `tools/run-tests.scm` |
 | Toolchain checks (NPL) | `(tools toolchain)` | current fixed point, GC, numeric oracle, driver, install, core consistency | `tools/run-tests.scm` |
-| Library test coverage | `(tools libraries)` | every exported name of the data libraries appears in a test | `tools/run-tests.scm` |
+| Repository execution coverage | `Repository execution coverage` CI job | combined runtime coverage and uncovered-source inventory across the Scheme test jobs | `tools/ci/coverage-inventory.sh` |
 | Toolchain checks (legacy) | `tools/check_*.sh` | relay cancellation | shell adapters (remaining migration debt) |
 
 `tests/fixtures/` now contains both R7RS cases and NPL extension cases
@@ -208,29 +208,136 @@ table was removed.
    `srfi/` only forwards to another `npl/` library's export, and when two
    source files define different private helpers with one name. A file
    included by several libraries counts once.
-3. **Library test coverage** (`check-library-test-coverage`). Only test code
-   counts: `tests/unit`, `tests/fixtures` (expect), `tests/property` (PBT),
-   `src/compiler/tests` (without the negative fixtures), the evaluator's
-   `core-tests.scm`, and the gate's `report` forms in `tools/run-tests.scm`.
-   A local export is covered when it appears inside an assertion
-   (`test-*`, `check*`, `assert`, `report`, fixture `write`). The target is
-   80% of each library's local exports. Libraries still below it are listed
-   with their uncovered names in `tools/libraries/coverage-baseline.scm`;
-   the gate fails when a library gains an uncovered export, when a listed
-   gap becomes covered (remove it), or when the overall ratio falls below
-   the recorded one. The uncovered-library ratio must stay below 30%.
 
 `build/bin/npli tools/run-tests.scm --suite libraries` builds the native `library_checks` target
 with Ninja on Linux and macOS. CI builds it before packing the toolchain and
 runs `build/tools/library-checks --suite` in the library job. The checker shares
 one source index across metadata, duplicate and origin checks. Each run reads
-current library bodies, includes and test assertions. The executable also runs
+current library bodies and includes. The executable also runs
 `tools/libraries-tests.scm` against small trees, including the stale-exception,
 source-edit and re-export cases. Windows runs the same suite with npli.
 
 Shared tooling helpers live in `(npl util)` (paths, `exact-natural?`) and
 `(npl test util)` (files, processes, environment); string searches come from
 `(npl string)`.
+
+## Execution coverage
+
+The repository coverage job replaces the static export-name-in-assertion
+check and its baseline.
+The ordinary SDK is still built from the verified seed. A separate SDK
+compiles the compiler, REPL/evaluator, project CLI and CI helpers with probes.
+Executing one of these binaries records its own implementation and relevant
+internal libraries. SDK build scopes avoid instrumenting the entire imported
+standard library in every helper executable; runtime test targets cover
+shared libraries separately. In addition,
+the semantic compiler tests, native fixtures, formal differential test, and
+unit and property suites instrument the programs they compile and run.
+Coverage tests allow up to four minutes for an instrumented native
+compilation without changing the two-minute runtime-test watchdog.
+CI also sets `NPL_PROFILE_INTERPRETED=1` so script and interactive
+interpreter tests can record repository libraries they evaluate. Anonymous
+input without a source-file location is not attributed to a repository file.
+If the frontend cannot parse an interpreted file (for example it uses a
+registered runtime-only reader directive), evaluation uses the ordinary
+stream reader and that file has no source probes. Loaded libraries can
+still contribute coverage.
+Checks that inspect normal SSA, separate-module artifacts, or reproducible
+bootstrap output keep those outputs uninstrumented; an instrumented compiler
+can emit ordinary code. The fixed-point job builds the bundle emitted by a
+profiled producer and checks that its next generation emits the exact
+canonical SSA. Probes can change the order in which the profiled producer
+numbers independent SSA temporaries in its own output.
+
+The build-tool replay, formal, library, runtime, toolchain, REPL, compiler,
+both fixture shards, unit/property, fixed-point and profiler contract jobs
+publish separate profile shards. CI opts into `NPL_PROFILE_REQUIRED=1`,
+so an active profiler's output failure also fails the process instead of
+silently leaving a partial shard. Unit and property tests run in four weighted
+matrix shards. Compiler acceptance runs three weighted language/SRFI shards
+plus separate runtime, contracts, and Stage-1 shards; related configurations
+that reuse a binary stay together. Matrix fail-fast is disabled, so a failed
+job can be rerun independently while keeping successful shards. Test timings
+affect scheduling only. For example:
+
+```sh
+./build/tools/run-tests --suite unit --suite property --shard 2/4
+./build/tools/run-tests --suite compiler --compiler-group language --shard 2/3
+```
+
+The final job rejects missing or empty execution shards,
+incompatible shared sites and source revisions, and missing hits in required
+compiler, frontend, evaluator, REPL and CLI surfaces. It inventories tracked
+Scheme sources in `lib/`, `src/`, `apps/`, and supporting tools, formal
+witnesses and examples (excluding test fixtures),
+registers zero-count maps for additional libraries without running their
+initializers, and reports files with zero hits separately from files with
+no map. CI requires at least 84% line, 70% branch and 69% condition
+coverage in the merged profile. These are repository-wide floors on mapped
+sites, not separate thresholds on changed lines. The three-library
+contract checks use their own thresholds.
+Pure C sanitizer binaries, structural lint and external oracles
+do not contribute Scheme coverage. Publishing the bootstrap release is a
+post-gate deployment, not a coverage-producing test stage. Metadata,
+duplicates and export origins remain in the original job; it no longer
+maintains a coverage list of export names or exceptions.
+
+Download the `repository-execution-coverage` artifact from the Actions run.
+In a checkout of the exact source revision tested by that run, use
+[`genhtml`](https://manpages.ubuntu.com/manpages/noble/man1/genhtml.1.html)
+from LCOV to render the line and branch counts:
+
+```sh
+gh run download RUN_ID -n repository-execution-coverage -D coverage-artifact
+genhtml --branch-coverage --rc check_data_consistency=0 \
+  coverage-artifact/repository-coverage/lcov.info \
+  --output-directory coverage-html
+```
+
+NPL tracks line and branch probes independently, so a line may run without
+the branch on it being evaluated. The `genhtml` setting above disables its
+consistency check for that case; it does not change CI's threshold check.
+Open `coverage-html/index.html` to drill into uncovered lines and branch
+outcomes by file. The LCOV export does not include NPL's independent
+condition counts; see `summary.txt` for missed condition sites by line and
+column, or `summary.json` for machine-readable counts. Use `inventory.json`
+to distinguish files mapped with no hits from files with no probe map. A
+missing map is not evidence that the file is dead. Failed fallback scans
+are included under `repository-coverage/inventory-raw/log/`.
+
+The profiler contract job also checks native/interpreted parity, exact
+concurrent counts, stale-source rejection and threshold failures. It builds
+the parity inputs with the ordinary SDK, then measures the coverage CLI
+while verifying those inputs. The final aggregator itself is not measured
+in the report it is writing.
+
+```sh
+npl test --coverage --backend npli --coverage-out coverage/interpreted.nplprofraw
+npl test --coverage --backend nplc --coverage-out coverage/native.nplprofraw
+npl coverage merge coverage/interpreted.nplprofraw coverage/native.nplprofraw -o coverage/merged.nplprofraw
+npl coverage report coverage/merged.nplprofraw --format text --out coverage/summary.txt \
+  --format json --out coverage/summary.json --format lcov --out coverage/lcov.info \
+  --min-line 70 --module lib/example.sld --min-branch 50
+```
+
+`npl test --coverage` inventories unexecuted `.sld` modules under the chosen
+source directory (`lib/` by default if present, otherwise `src/` if present).
+Use `--source-dir` to change it. `*-test.scm` is excluded by default; project
+`.nplcovignore` and repeatable `--ignore` rules use relative glob patterns,
+with `!` to reinclude a matching path. Bare filenames match in any directory.
+The report exits 3 if a threshold fails and still writes the requested reports.
+Merge rejects mixed source fingerprints for the same path by default.
+
+For standalone programs, run `npli --profile program.scm`, or build with
+`nplc --profile program.scm -o program` and then run the executable with
+`NPL_ENABLE_PROFILING=1`. Set `NPL_PROFILE_OUT` to a path with `%p` (PID)
+or `%t` (timestamp) to keep concurrent results separate. Set
+`NPL_PROFILE_ROOT` to the project root if the process runs from elsewhere.
+Native profiling currently uses a whole-program build, not separate module
+artifacts. Final potentially tail-calling short-circuit operands are not
+wrapped as conditions. Line probes attach to compound expressions, so
+standalone reader atoms need not appear as their own line. In interpreted
+code, probes execute directly in the VM without adding continuation frames.
 
 ## Toolchain checks in NPL
 

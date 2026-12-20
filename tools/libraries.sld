@@ -6,21 +6,18 @@
 ; an export is valid when it is defined once locally or resolves through an
 ; import (including C/primitive roots).
 (define-library (tools libraries)
-  (export with-library-index check-libraries check-library-test-coverage
+  (export with-library-index check-libraries
           check-export-origins check-duplicate-definitions
-          write-coverage-baseline
           identity-definition-form identity-forward-target)
   (import (scheme base)
           (scheme read)
           (scheme file)
           (scheme write)
-          (only (npl string) string-prefix? string-suffix?)
+          (only (npl string) string-prefix?)
           (only (npl util) path-directory path-join path-normalize)
-          (only (npl list) count)
           (npl hashtable)
           (npl unix))
   (include "libraries/origins.scm")
-  (include "libraries/coverage.scm")
   (include "libraries/identity.scm")
   (include "libraries/duplicates.scm")
   (begin
@@ -238,7 +235,7 @@
 
     ; Local syntax-rules macros seen while scanning a library body, so
     ; definition-generating macros (e.g. define-typed-vector) expose their
-    ; generated top-level definitions to export-origin and coverage checks.
+    ; generated top-level definitions to export-origin checks.
     (define local-syntax-rules (make-parameter #f))
     (define macro-expand-depth (make-parameter 0))
 
@@ -852,4 +849,3 @@
             #f)))
 
 ))
-

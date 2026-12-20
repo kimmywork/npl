@@ -545,6 +545,8 @@
          (cons (int->string code) out) acc)))))
 
 (define (lex-loop s i acc)
+  (let ((state (cell-get PROFILE-READING)))
+    (if state (profile-lex-step! state i acc)))
   (if (< i (string-length s))
       (step-token s i acc)
       (lex-eof acc)))

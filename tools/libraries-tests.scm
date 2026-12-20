@@ -18,8 +18,7 @@
     (lambda ()
       (test-assert "library metadata" (check-libraries "."))
       (test-assert "duplicate definitions" (check-duplicate-definitions "."))
-      (test-assert "export origins" (check-export-origins "."))
-      (test-assert "library test coverage" (check-library-test-coverage ".")))))
+      (test-assert "export origins" (check-export-origins ".")))))
 
 ; ---- normalization ----
 

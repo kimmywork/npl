@@ -13,6 +13,7 @@ Output kinds (default exe):
   --emit=ssa        QBE SSA (standard output unless -o is given)
   --emit=bundle     deterministic modular .nplb SSA bundle
   --emit=mir        NPL-MIR (ANF + Join Points, standard output unless -o)
+  --emit=profile-map  write a zero-count source map to NPL_PROFILE_OUT
   --emit=asm, -S    assembly
   --emit=obj, -c    object file
   --emit=exe        executable
@@ -38,6 +39,7 @@ Options:
   --emit=deps       list resolved libraries, source files and imports on stdout
   --prune           omit unreachable procedures (default)
   --no-prune        keep unreachable procedures
+  --profile         instrument source for execution counts
   --strip-debug     omit debug descriptors for section collection
   -j N, --jobs=N    parallel compilation jobs (default 8, env NPL_JOBS)
   -h, --help        show this help
@@ -79,7 +81,7 @@ Options:
   (driver-message text)
   (exit 2))
 
-(define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "bundle" "mir" "deps" "nplm" "c-stubs" "c-structs"))
+(define DRIVER-KINDS '("exe" "obj" "asm" "ssa" "bundle" "mir" "deps" "nplm" "c-stubs" "c-structs" "profile-map"))
 (define DRIVER-RESERVED-KINDS '("staticlib" "dylib"))
 
 (define (driver-set-kind! config kind)
@@ -183,6 +185,10 @@ Options:
         (driver-set-native-mode! config (driver-require-arg name arg))
         config))
     (driver-flag-opt '("strict-r7rs") DRIVER-STRICT-R7RS)
+    (option '("profile") #f #f
+      (lambda (opt name arg config)
+        (profile-enable! 'nplc)
+        config))
     (driver-link-opt #\l "-l")
     (driver-link-opt #\L "-L")
     (option '("prune") #f #f
@@ -778,7 +784,23 @@ Options:
         (emit-mir (vector-ref config DRIVER-SOURCE) (current-output-port))))
   0)
 
+(define (driver-profile-map config)
+  (if (not (equal? (get-environment-variable "NPL_ENABLE_PROFILING") "1"))
+      (driver-error "--emit=profile-map requires NPL_ENABLE_PROFILING=1"))
+  (if (not (cell-get PROFILE-MODE)) (profile-enable! 'nplc))
+  (library-set-standard-root! (driver-stdlib config))
+  (native-package-set-link-mode! (driver-native-mode config))
+  (library-set-strict-r7rs! (vector-ref config DRIVER-STRICT-R7RS))
+  (expand-module-unit (vector-ref config DRIVER-SOURCE))
+  (profile-write-zero-map!)
+  0)
+
 (define (driver-run config)
+  (if (and (cell-get PROFILE-MODE)
+           (or (driver-module-mode? config)
+               (member (vector-ref config DRIVER-KIND) '("bundle" "nplm" "deps"))
+               (pair? (cell-get DRIVER-EXTRA-OBJECTS))))
+      (driver-error "--profile requires a source build without separately compiled modules"))
   (cond
     ((not (vector-ref config DRIVER-SOURCE))
      (if (pair? (cell-get DRIVER-EXTRA-OBJECTS))
@@ -789,6 +811,7 @@ Options:
      (driver-emit-bundle config))
     ((string=? (vector-ref config DRIVER-KIND) "mir")
      (driver-emit-mir config))
+    ((string=? (vector-ref config DRIVER-KIND) "profile-map") (driver-profile-map config))
     ((string=? (vector-ref config DRIVER-KIND) "nplm")
      (driver-emit-nplm-cmd config))
     ((string=? (vector-ref config DRIVER-KIND) "c-stubs")

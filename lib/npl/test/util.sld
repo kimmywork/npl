@@ -6,7 +6,7 @@
 (define-library (npl test util)
   (export write-text read-text-file text-lines file-size file-empty?
           file-equal? expect remove-tree run-ok? run-status
-          with-directory with-environment trim-newline)
+          with-directory with-environment trim-newline test-compiler-command)
   (import (scheme base)
           (scheme file)
           (scheme process-context)
@@ -17,6 +17,14 @@
                 set-current-directory! set-environment-variable!
                 delete-environment-variable!))
   (begin
+    (define (test-compiler-command compiler)
+      (if (equal? (get-environment-variable "NPL_CI_PROFILE_TARGETS") "1")
+          ;; Linux coverage jobs may compile a profiled program with a
+          ;; profiled compiler. Override the child watchdog only in that
+          ;; compiler's process tree, never for the test executable.
+          (list "env" "NPL_TEST_DEADLINE_SECONDS=240" compiler "--profile")
+          (list compiler)))
+
     (define (write-text path text)
       (call-with-output-file path
         (lambda (port) (display text port))))

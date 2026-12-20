@@ -1,0 +1,8 @@
+**
+!src/compiler/**
+!lib/npl/compiler*
+!lib/npl/compiler/**
+!lib/scheme/internal/frontend*
+!lib/scheme/internal/frontend/**
+src/compiler/tests/**
+*-test.scm

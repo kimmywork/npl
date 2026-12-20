@@ -265,11 +265,11 @@
 
     ;; Immediacy: only the activation frame of this call is inspected.
     (define (call-with-immediate-continuation-mark key procedure . rest)
-      (let ((obj (if (null? rest) #f (car rest)))
-            ;; Immediate lookup deliberately inspects only the actual call
-            ;; frame; the evaluator's effective mark scope is an outward
-            ;; view used by the list/first/iterator queries.
-            (segment (%segment-current)))
+      ;; Snapshot the entry frame before branching on the optional default:
+      ;; the branch's join can have its own continuation after lowering.
+      ;; Do not substitute the evaluator's outward-facing mark scope.
+      (let* ((segment (%segment-current))
+             (obj (if (null? rest) #f (car rest))))
         (let ((entry
                (if (null? segment)
                    #f
