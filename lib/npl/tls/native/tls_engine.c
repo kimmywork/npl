@@ -1195,12 +1195,22 @@ NplVal npl_tls_async_cb_exporter(NplVal h_val, NplVal label_bv,
     if (!s->ssl.session) return npl_fixnum(-1);
     if (lbv->length > 249 || obv->length > 65535) return npl_fixnum(NPL_TLS_BAD_ARG);
 
-    mbedtls_md_type_t md_type = (s->prf_type == MBEDTLS_SSL_TLS_PRF_SHA384)
-        ? MBEDTLS_MD_SHA384 : MBEDTLS_MD_SHA256;
+    /* Mbed TLS 3.6 passes MBEDTLS_SSL_TLS_PRF_NONE to the TLS 1.3 key-export
+     * callback; derive the digest from the negotiated cipher suite instead. */
+    const mbedtls_ssl_ciphersuite_t *cs =
+        mbedtls_ssl_ciphersuite_from_id(s->ssl.session->ciphersuite);
+    if (!cs) return npl_fixnum(-1);
+    mbedtls_md_type_t md_type = (mbedtls_md_type_t)cs->mac;
+    if (md_type != MBEDTLS_MD_SHA256 && md_type != MBEDTLS_MD_SHA384) {
+        if (s->tls13_client_len == 48) md_type = MBEDTLS_MD_SHA384;
+        else if (s->tls13_client_len == 32) md_type = MBEDTLS_MD_SHA256;
+        else return npl_fixnum(-1);
+    }
     const mbedtls_md_info_t *md_info = mbedtls_md_info_from_type(md_type);
     if (!md_info) return npl_fixnum(-1);
     size_t hash_len = mbedtls_md_get_size(md_info);
     if (hash_len == 0 || hash_len > MBEDTLS_TLS1_3_MD_MAX_SIZE ||
+        (s->tls13_client_len > 0 && s->tls13_client_len != hash_len) ||
         obv->length > 255 * hash_len)
         return npl_fixnum(NPL_TLS_BAD_ARG);
 
