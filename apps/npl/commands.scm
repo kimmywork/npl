@@ -267,7 +267,7 @@
   (cond
     ((string=? command "--version") (display "npl ") (display NPL-VERSION) (newline) 0)
     ((member command '("help" "--help" "-h"))
-     (display "usage: npl [--manifest PATH] [--locked|--offline] [--prune] [--precompile|--no-precompile] [--native=static|shared] [-j N] COMMAND\ncommands: init, build, run, repl, test, lint, rainbow, pkg, cache\n") 0)
+     (display "usage: npl [--manifest PATH] [--locked|--offline] [--prune] [--precompile|--no-precompile] [--native=static|shared] [-j N] COMMAND\ncommands: init, build, run, repl, test, coverage, lint, rainbow, pkg, cache\n") 0)
     ((string=? command "init") (init-project args))
     ((string=? command "pkg") (package-command args manifest mode))
     ((string=? command "build")
@@ -284,6 +284,8 @@
                         #f)))))
     ((string=? command "test")
      (test-command args manifest mode jobs link-mode))
+    ((string=? command "coverage")
+     (coverage-command args))
     ((string=? command "lint")
      (lint-command args manifest))
     ((string=? command "rainbow")

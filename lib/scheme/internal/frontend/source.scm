@@ -68,16 +68,17 @@
 (define SOURCE-LOC-HOOK (cell #f))
 
 (define (parse-source-file path)
-  (let ((text (read-file path)))
-    (let ((hook (cell-get SOURCE-LOC-HOOK)))
-      (if hook (hook path text) 0))
-    (parse-source-text text)))
+  (parse-source-file-fold path #f))
+
+(define (parse-source-file-text path text fold-case)
+  (let ((hook (cell-get SOURCE-LOC-HOOK)))
+    (if hook (hook path text) 0))
+  (if (cell-get PROFILE-MODE)
+      (profile-read-file path text (lambda () (parse-source-text-with-fold text fold-case)))
+      (parse-source-text-with-fold text fold-case)))
 
 (define (parse-source-file-fold path fold-case)
-  (let ((text (read-file path)))
-    (let ((hook (cell-get SOURCE-LOC-HOOK)))
-      (if hook (hook path text) 0))
-    (parse-source-text-with-fold text fold-case)))
+  (parse-source-file-text path (read-file path) fold-case))
 
 (define (expand-include-paths paths base stack)
   (if (null? paths)

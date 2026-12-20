@@ -96,15 +96,18 @@
 
 (frontend-set-c-primitive-hook! eval-bind-c-primitive!)
 
-(define (eval-expand expression environment)
+(define (eval-expand-using expand expression environment)
   (let ((previous (car EVAL-EXPANSION-ENVIRONMENT)))
     (dynamic-wind
       (lambda () (set-car! EVAL-EXPANSION-ENVIRONMENT environment))
       (lambda ()
-        (frontend-expand-datum
+        (expand
           (eval-environment-frontend-session environment)
           expression))
       (lambda () (set-car! EVAL-EXPANSION-ENVIRONMENT previous)))))
+
+(define (eval-expand expression environment)
+  (eval-expand-using frontend-expand-datum expression environment))
 
 ; (procedure . opcode) for (scheme base)'s numeric procedures, as bound by
 ; eval-bind-native!; opcodes follow eval-make-fast-2.
@@ -200,6 +203,12 @@
     (cons "%eval-evaluate" eval-in-environment)
     (cons "%frontend-source-bindings" frontend-source-bindings)
     (cons "%frontend-error?" frontend-error?)
+    (cons "npl_profile_start" %count-start)
+    (cons "npl_profile_register" %count-register)
+    (cons "npl_profile_hit" %count-hit)
+    (cons "npl_profile_test" %count-test)
+    (cons "npl_profile_arm" %count-arm)
+    (cons "npl_profile_choice" %count-choice)
     (cons "%nplm-init-search-paths!" nplm-init-search-paths!)
     (cons "%eval-load-file"
           (lambda (filename) (eval-load-file filename environment)))
@@ -319,6 +328,22 @@
           (eval-load-forms port environment)))))
 
 (define (eval-load-file filename environment)
+  (if (cell-get PROFILE-MODE)
+      (eval-load-profiled-file filename (read-file filename) environment)
+      (eval-load-stream-file filename environment)))
+
+(define (eval-load-profiled-file filename text environment)
+  (let ((forms (expand-includes (parse-source-file-text filename text #f)
+                               (path-dir filename) (list filename))))
+    (if (null? forms)
+        (%count-start #t)
+        (for-each
+          (lambda (form)
+            (eval-expanded (eval-expand-using frontend-expand-raw form environment)
+                           environment))
+          forms))))
+
+(define (eval-load-stream-file filename environment)
   (let ((port (open-input-file filename))
         (previous (current-script-file)))
     (dynamic-wind

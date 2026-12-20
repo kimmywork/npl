@@ -291,7 +291,10 @@ static void profile_report(void)
     if (samples > NPL_PROFILE_SLOTS) samples = NPL_PROFILE_SLOTS;
     if (samples == 0) return;
 
-    const char *out_path = getenv("NPL_PROFILE_OUT");
+    const char *out_path = getenv("NPL_SAMPLING_PROFILE_OUT");
+    const char *counts = getenv("NPL_ENABLE_PROFILING");
+    if (!out_path && !(counts && !strcmp(counts, "1")))
+        out_path = getenv("NPL_PROFILE_OUT");
     FILE *folded = (out_path && *out_path) ? fopen(out_path, "w") : NULL;
 
     for (unsigned i = 0; i < samples; i++) {

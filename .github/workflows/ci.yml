@@ -28,6 +28,7 @@ jobs:
     outputs:
       ast_lint: ${{ steps.classify.outputs.ast_lint }}
       libraries: ${{ steps.classify.outputs.libraries }}
+      coverage: ${{ steps.classify.outputs.coverage }}
       runtime: ${{ steps.classify.outputs.runtime }}
       toolchain: ${{ steps.classify.outputs.toolchain }}
       fixed_point: ${{ steps.classify.outputs.fixed_point }}
@@ -165,10 +166,43 @@ jobs:
       - name: Unpack build tree
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
-      - name: Run library metadata, duplicates, origins, and coverage checks
+      - name: Check library metadata, duplicate definitions, and export origins
         env:
           NPL_LIBRARY_CHECKS: build/tools/library-checks
         run: ./build/tools/run-tests --suite libraries
+
+  library-coverage:
+    name: Library execution coverage
+    needs: [build-toolchain]
+    if: needs.build-toolchain.outputs.coverage == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CC: clang
+      NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
+      NPL_TEST_LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
+      - name: Collect interpreted profiles
+        run: bash tools/ci/library-coverage.sh npli build/coverage
+      - name: Collect native profiles
+        run: bash tools/ci/library-coverage.sh nplc build/coverage
+      - name: Verify profiles, merge, and apply coverage gates
+        run: bash tools/ci/library-coverage.sh report build/coverage
+      - name: Upload execution profiles and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: library-execution-coverage
+          path: |
+            build/coverage/raw/
+            build/coverage/report/
+          if-no-files-found: warn
+          retention-days: 7
 
   runtime:
     name: Runtime & numeric

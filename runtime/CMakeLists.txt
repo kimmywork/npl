@@ -42,6 +42,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/port-predicates.c
   ${RUNTIME_SRC_DIR}/port.c
   ${RUNTIME_SRC_DIR}/port_custom.c
+  ${RUNTIME_SRC_DIR}/profile-counts.c
   ${RUNTIME_SRC_DIR}/port-ready.c
   ${RUNTIME_SRC_DIR}/prompt.c
   ${RUNTIME_SRC_DIR}/qbe-stub.c

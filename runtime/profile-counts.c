@@ -1,0 +1,323 @@
+/* Execution counts, independent of diag.c's sampling profiler. */
+#include "npl.h"
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#else
+#include <unistd.h>
+#endif
+
+typedef struct ProfileSite {
+    struct ProfileSite *next;
+    char *path, *hash, *kind;
+    int64_t line, column;
+    unsigned arms;
+    uint64_t hits[];
+} ProfileSite;
+
+/* Cold registry operations only. Sites live until process exit so probes
+   can operate on their counters without locking or allocating. */
+static ProfileSite *sites;
+static unsigned registry_lock;
+static const char *backend;
+enum { PROFILE_PAGE_SIZE = 1024, PROFILE_PAGE_COUNT = 65536 };
+static ProfileSite ***site_pages;
+static uint32_t site_count;
+
+static void lock_registry(void)
+{
+    while (__atomic_exchange_n(&registry_lock, 1, __ATOMIC_ACQUIRE)) {}
+}
+
+static void unlock_registry(void)
+{
+    __atomic_store_n(&registry_lock, 0, __ATOMIC_RELEASE);
+}
+
+static void profile_json_string(FILE *out, const char *str)
+{
+    fputc('"', out);
+    for (const unsigned char *p = (const unsigned char *)str; *p; ++p) {
+        if (*p == '"' || *p == '\\') fprintf(out, "\\%c", *p);
+        else if (*p < 32) fprintf(out, "\\u%04x", (unsigned)*p);
+        else fputc(*p, out);
+    }
+    fputc('"', out);
+}
+
+static size_t render_path(char *dst, const char *pattern, const char *pid, const char *stamp)
+{
+    size_t size = 0;
+    for (const char *p = pattern; *p; ++p) {
+        const char *part = NULL;
+        if (*p == '%' && p[1] == 'p') part = pid;
+        if (*p == '%' && p[1] == 't') part = stamp;
+        if (part) {
+            size_t len = strlen(part);
+            if (dst) memcpy(dst + size, part, len);
+            size += len;
+            ++p;
+        } else {
+            if (dst) dst[size] = *p;
+            ++size;
+        }
+    }
+    if (dst) dst[size] = 0;
+    return size + 1;
+}
+
+static char *profile_output_path(void)
+{
+    const char *pattern = getenv("NPL_PROFILE_OUT");
+    if (!pattern || !*pattern) pattern = "npl-%p.nplprofraw";
+    char pid[32], stamp[32];
+    snprintf(pid, sizeof pid, "%ld", (long)getpid());
+    snprintf(stamp, sizeof stamp, "%lld", (long long)time(NULL));
+    char *path = malloc(render_path(NULL, pattern, pid, stamp));
+    if (path) render_path(path, pattern, pid, stamp);
+    return path;
+}
+
+static int compare_sites(const void *left, const void *right)
+{
+    const ProfileSite *a = *(ProfileSite *const *)left;
+    const ProfileSite *b = *(ProfileSite *const *)right;
+    int order = strcmp(a->path, b->path);
+    if (order) return order;
+    if (a->line != b->line) return a->line < b->line ? -1 : 1;
+    if (a->column != b->column) return a->column < b->column ? -1 : 1;
+    return strcmp(a->kind, b->kind);
+}
+
+static uint64_t profile_hits(const ProfileSite *site, unsigned arm)
+{
+    return __atomic_load_n(&site->hits[arm], __ATOMIC_RELAXED);
+}
+
+static void write_category(FILE *out, ProfileSite **rows, size_t count, int category)
+{
+    int first = 1;
+    for (size_t i = 0; i < count; ++i) {
+        const ProfileSite *s = rows[i];
+        int c = strcmp(s->kind, "line") == 0 ? 0 : s->kind[0] == '?' ? 2 : 1;
+        if (c != category) continue;
+        if (!first) fputc(',', out);
+        first = 0;
+        if (c == 0) {
+            fprintf(out, "\"%" PRId64 "\":%" PRIu64, s->line, profile_hits(s, 0));
+        } else {
+            fprintf(out, "\"%" PRId64 ":%" PRId64 ":%s\":{\"line\":%" PRId64
+                         ",\"col\":%" PRId64 ",\"kind\":",
+                    s->line, s->column, s->kind + (c == 2), s->line, s->column);
+            profile_json_string(out, s->kind + (c == 2));
+            if (c == 2) fprintf(out, ",\"true\":%" PRIu64 ",\"false\":%" PRIu64 "}",
+                                profile_hits(s, 1), profile_hits(s, 0));
+            else {
+                fputs(",\"arms\":[", out);
+                for (unsigned arm = 0; arm < s->arms; ++arm) {
+                    if (arm) fputc(',', out);
+                    fprintf(out, "%" PRIu64, profile_hits(s, arm));
+                }
+                fputs("]}", out);
+            }
+        }
+    }
+}
+
+static void write_profile(FILE *out, ProfileSite **rows, size_t count)
+{
+    fprintf(out, "{\"version\":1,\"backend\":\"%s\",\"pid\":%ld,\"modules\":{",
+            backend, (long)getpid());
+    for (size_t i = 0, end; i < count; i = end) {
+        for (end = i + 1; end < count && !strcmp(rows[i]->path, rows[end]->path); ++end) {}
+        if (i) fputc(',', out);
+        profile_json_string(out, rows[i]->path);
+        fputs(":{\"source_hash\":", out);
+        profile_json_string(out, rows[i]->hash);
+        fputs(",\"lines\":{", out);
+        write_category(out, rows + i, end - i, 0);
+        fputs("},\"branches\":{", out);
+        write_category(out, rows + i, end - i, 1);
+        fputs("},\"conditions\":{", out);
+        write_category(out, rows + i, end - i, 2);
+        fputs("}}", out);
+    }
+    fputs("}}\n", out);
+}
+
+void npl_profile_flush_on_exit(void)
+{
+    lock_registry();
+    static int flushed;
+    if (!backend || flushed) {
+        unlock_registry();
+        return;
+    }
+    flushed = 1;
+    size_t count = 0, i = 0;
+    for (ProfileSite *s = sites; s; s = s->next) ++count;
+    ProfileSite **rows = malloc((count ? count : 1) * sizeof *rows);
+    char *path = profile_output_path();
+    FILE *out = rows && path ? fopen(path, "wb") : NULL;
+    if (out) {
+        for (ProfileSite *s = sites; s; s = s->next) rows[i++] = s;
+        qsort(rows, count, sizeof *rows, compare_sites);
+        write_profile(out, rows, count);
+        int failed = ferror(out);
+        if (fclose(out) || failed) {
+            fprintf(stderr, "npl profiling: could not finish %s\n", path);
+            remove(path);
+        }
+    } else {
+        fprintf(stderr, "npl profiling: could not open %s\n", path ? path : "output");
+    }
+    free(path);
+    free(rows);
+    unlock_registry();
+}
+
+NplVal npl_profile_start(NplVal interpreted)
+{
+    const char *enabled = getenv("NPL_ENABLE_PROFILING");
+    if (!enabled || strcmp(enabled, "1")) return npl_unspecified();
+    lock_registry();
+    if (!backend) {
+        if (atexit(npl_profile_flush_on_exit)) abort();
+        site_pages = calloc(PROFILE_PAGE_COUNT, sizeof *site_pages);
+        if (!site_pages) abort();
+        backend = interpreted == npl_false() ? "nplc" : "npli";
+    }
+    unlock_registry();
+    return npl_unspecified();
+}
+
+static char *profile_string(NplVal value)
+{
+    return npl_c_string_internal(npl_require_bytes_internal(value, "profile"));
+}
+
+NplVal npl_profile_register(NplVal path, NplVal hash, NplVal kind,
+                            NplVal line, NplVal column, NplVal arm_count)
+{
+    lock_registry();
+    int enabled = backend != NULL;
+    unlock_registry();
+    if (!enabled) return npl_fixnum(0);
+    int64_t arms = npl_fixnum_value(arm_count);
+    if (!npl_is_fixnum(arm_count) || arms < 1 || arms > 65536) abort();
+    char *p = profile_string(path), *h = profile_string(hash), *k = profile_string(kind);
+    int64_t l = npl_fixnum_value(line), c = npl_fixnum_value(column);
+    lock_registry();
+    ProfileSite *s;
+    for (s = sites; s; s = s->next) {
+        if (strcmp(s->path, p)) continue;
+        if (strcmp(s->hash, h)) {
+            fprintf(stderr, "npl profiling: source changed during execution: %s\n", p);
+            abort();
+        }
+        if (s->line == l && s->column == c && !strcmp(s->kind, k)) {
+            if (s->arms != (unsigned)arms) abort();
+            break;
+        }
+    }
+    if (s) {
+        free(p); free(h); free(k);
+    } else {
+        s = calloc(1, sizeof *s + (size_t)arms * sizeof s->hits[0]);
+        if (!s) abort();
+        s->path = p; s->hash = h; s->kind = k;
+        s->line = l; s->column = c;
+        s->arms = (unsigned)arms;
+        s->next = sites; sites = s;
+    }
+    if (site_count == PROFILE_PAGE_SIZE * PROFILE_PAGE_COUNT) {
+        fputs("npl profiling: too many registered probes\n", stderr);
+        abort();
+    }
+    uint32_t id = site_count;
+    if (id % PROFILE_PAGE_SIZE == 0) {
+        site_pages[id / PROFILE_PAGE_SIZE] = calloc(PROFILE_PAGE_SIZE, sizeof *site_pages[0]);
+        if (!site_pages[id / PROFILE_PAGE_SIZE]) abort();
+    }
+    site_pages[id / PROFILE_PAGE_SIZE][id % PROFILE_PAGE_SIZE] = s;
+    __atomic_store_n(&site_count, id + 1, __ATOMIC_RELEASE);
+    unlock_registry();
+    return npl_fixnum(id + 1);
+}
+
+static void profile_increment(NplVal handle, unsigned arm)
+{
+    if (!npl_is_fixnum(handle)) return;
+    int64_t id = npl_fixnum_value(handle) - 1;
+    if (id < 0 || id >= __atomic_load_n(&site_count, __ATOMIC_ACQUIRE)) return;
+    ProfileSite *site = site_pages[id / PROFILE_PAGE_SIZE][id % PROFILE_PAGE_SIZE];
+    if (arm >= site->arms) return;
+    uint64_t old = profile_hits(site, arm);
+    while (old != UINT64_MAX &&
+           !__atomic_compare_exchange_n(&site->hits[arm], &old, old + 1, 1,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+
+NplVal npl_profile_hit(NplVal handle)
+{
+    profile_increment(handle, 0);
+    return npl_unspecified();
+}
+
+NplVal npl_profile_test(NplVal handle, NplVal value)
+{
+    profile_increment(handle, value != npl_false());
+    return value;
+}
+
+NplVal npl_profile_arm(NplVal handle, NplVal arm)
+{
+    if (npl_is_fixnum(arm) && npl_fixnum_value(arm) >= 0 && npl_fixnum_value(arm) <= 65536)
+        profile_increment(handle, (unsigned)npl_fixnum_value(arm));
+    return npl_unspecified();
+}
+
+NplVal npl_profile_choice(NplVal handle, NplVal yes, NplVal no, NplVal value)
+{
+    npl_profile_arm(handle, value != npl_false() ? yes : no);
+    return value;
+}
+
+NplVal npl_profile_source_hash(NplVal text)
+{
+    char out[32];
+    int size = snprintf(out, sizeof out, "fnv64:%016" PRIx64,
+                        npl_string_hash_internal(npl_require_bytes_internal(text, "profile")));
+    return npl_string_from_utf8((const uint8_t *)out, size, BOX_STRING);
+}
+
+NplVal npl_profile_relative(NplVal path)
+{
+    const char *root_name = getenv("NPL_PROFILE_ROOT");
+    if (!root_name || !*root_name) root_name = ".";
+    char *name = profile_string(path);
+#ifdef _WIN32
+    char *root = _fullpath(NULL, root_name, 0), *file = _fullpath(NULL, name, 0);
+    if (root) for (char *p = root; *p; ++p) if (*p == '\\') *p = '/';
+    if (file) for (char *p = file; *p; ++p) if (*p == '\\') *p = '/';
+#else
+    char *root = realpath(root_name, NULL), *file = realpath(name, NULL);
+#endif
+    free(name);
+    NplVal result = npl_false();
+    if (root && file) {
+        size_t len = strlen(root);
+        while (len && root[len - 1] == '/') --len;
+        if (!strncmp(root, file, len) && file[len] == '/' && file[len + 1])
+            result = npl_string_from_utf8((const uint8_t *)file + len + 1,
+                                          strlen(file + len + 1), BOX_STRING);
+    }
+    free(file);
+    free(root);
+    return result;
+}

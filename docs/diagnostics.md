@@ -13,7 +13,7 @@ Three switches, all off by default:
 |---|---|
 | `NPL_STATS=1` | counters, a `SIGUSR1` snapshot on demand, and a summary at exit |
 | `NPL_CRASH_BACKTRACE=1` | a `SIGSEGV`/`SIGABRT`/`SIGBUS` handler that prints a native backtrace and the last GC state |
-| `NPL_PROFILE=<ms>` | a `SIGPROF` sampling profiler; `NPL_PROFILE_OUT=<path>` also writes FlameGraph folded stacks |
+| `NPL_PROFILE=<ms>` | a `SIGPROF` sampling profiler; `NPL_SAMPLING_PROFILE_OUT=<path>` also writes FlameGraph folded stacks |
 
 They are independent: `NPL_PROFILE=1` alone arms the profiler, `NPL_STATS=0`
 turns the counters off even if something else exported the variable.
@@ -85,7 +85,7 @@ loop when the value actually grows.
 ## Sampling profiler (`NPL_PROFILE=<ms>`)
 
 ```
-$ NPL_PROFILE=1 NPL_PROFILE_OUT=/tmp/repl.folded ./build/bin/npli
+$ NPL_PROFILE=1 NPL_SAMPLING_PROFILE_OUT=/tmp/repl.folded ./build/bin/npli
 ...
 diag-profile samples=412
 diag-profile self  31.2% 129 Repl_Loop
@@ -93,7 +93,7 @@ diag-profile self  31.2% 129 Repl_Loop
 ```
 
 The period is in milliseconds (default 1). At exit the profiler prints the 20
-hottest innermost functions as self-time, and, when `NPL_PROFILE_OUT` is set,
+hottest innermost functions as self-time, and, when `NPL_SAMPLING_PROFILE_OUT` is set,
 writes one `a;b;c 1` line per sample. Those lines are what `flamegraph.pl`
 consumes:
 

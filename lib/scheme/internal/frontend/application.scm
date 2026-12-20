@@ -15,8 +15,9 @@
             (core-syntax-value? transformer)
             #f)
         (expand-keyword-or-application
-          (cons (datum-symbol (core-syntax-value-name transformer))
-                (cdr expression))
+          (let ((form (cons (datum-symbol (core-syntax-value-name transformer))
+                            (cdr expression))))
+            (if (cell-get PROFILE-MODE) (profile-copy-span! expression form) form))
           (core-syntax-value-name transformer)
           value-env macro-env)
         (if (not (null? transformer))
@@ -32,7 +33,11 @@
                         transformer expression value-env macro-env)
                       (expand-transcription
                         transformer
-                        (transcribe-macro transformer expression value-env)
+                        (transcribe-macro transformer
+                          (if (cell-get PROFILE-MODE)
+                              (profile-macro-use transformer expression value-env)
+                              expression)
+                          value-env)
                         value-env macro-env))))
             (if (head-value-bound? head value-env)
                 (expand-application expression value-env macro-env)
@@ -123,4 +128,3 @@
                 (fluid-value-binding-parameter binding)
                 binding)
             value-env)))))
-

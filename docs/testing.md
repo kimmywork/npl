@@ -44,7 +44,7 @@ chain and stage0 were removed, and their freeze commits are recorded in
 | Library metadata | `(tools libraries)` | exports, imports, cycles, layering, alias re-exports, final export origins | `tools/run-tests.scm` |
 | Native link modes | `(tools link-modes)` | static/shared artifacts, dependencies, size and import footprint | `tools/run-tests.scm` |
 | Toolchain checks (NPL) | `(tools toolchain)` | current fixed point, GC, numeric oracle, driver, install, core consistency | `tools/run-tests.scm` |
-| Library test coverage | `(tools libraries)` | every exported name of the data libraries appears in a test | `tools/run-tests.scm` |
+| Library execution coverage | `Library execution coverage` CI job | runtime line, branch and condition coverage for selected libraries | `tools/ci/library-coverage.sh` |
 | Toolchain checks (legacy) | `tools/check_*.sh` | relay cancellation | shell adapters (remaining migration debt) |
 
 `tests/fixtures/` now contains both R7RS cases and NPL extension cases
@@ -208,29 +208,56 @@ table was removed.
    `srfi/` only forwards to another `npl/` library's export, and when two
    source files define different private helpers with one name. A file
    included by several libraries counts once.
-3. **Library test coverage** (`check-library-test-coverage`). Only test code
-   counts: `tests/unit`, `tests/fixtures` (expect), `tests/property` (PBT),
-   `src/compiler/tests` (without the negative fixtures), the evaluator's
-   `core-tests.scm`, and the gate's `report` forms in `tools/run-tests.scm`.
-   A local export is covered when it appears inside an assertion
-   (`test-*`, `check*`, `assert`, `report`, fixture `write`). The target is
-   80% of each library's local exports. Libraries still below it are listed
-   with their uncovered names in `tools/libraries/coverage-baseline.scm`;
-   the gate fails when a library gains an uncovered export, when a listed
-   gap becomes covered (remove it), or when the overall ratio falls below
-   the recorded one. The uncovered-library ratio must stay below 30%.
 
 `build/bin/npli tools/run-tests.scm --suite libraries` builds the native `library_checks` target
 with Ninja on Linux and macOS. CI builds it before packing the toolchain and
 runs `build/tools/library-checks --suite` in the library job. The checker shares
 one source index across metadata, duplicate and origin checks. Each run reads
-current library bodies, includes and test assertions. The executable also runs
+current library bodies and includes. The executable also runs
 `tools/libraries-tests.scm` against small trees, including the stale-exception,
 source-edit and re-export cases. Windows runs the same suite with npli.
 
 Shared tooling helpers live in `(npl util)` (paths, `exact-natural?`) and
 `(npl test util)` (files, processes, environment); string searches come from
 `(npl string)`.
+
+## Execution coverage
+
+The separate Linux CI job replaces the static export-name-in-assertion check
+(the legacy baseline command remains available for local analysis). It runs
+the same control-flow fixture in both backends and checks identical output
+and count maps, then merges native and interpreted profiles from the
+`char-set`, `json`, and `decimal` library tests. Its thresholds apply only
+to that initial library set, not to the full standard library. The job
+publishes raw profiles, text/JSON summaries and LCOV, even when a threshold
+fails. Metadata, duplicates and origins remain in the original job.
+
+```sh
+npl test --coverage --backend npli --coverage-out coverage/interpreted.nplprofraw
+npl test --coverage --backend nplc --coverage-out coverage/native.nplprofraw
+npl coverage merge coverage/interpreted.nplprofraw coverage/native.nplprofraw -o coverage/merged.nplprofraw
+npl coverage report coverage/merged.nplprofraw --format text --out coverage/summary.txt \
+  --format json --out coverage/summary.json --format lcov --out coverage/lcov.info \
+  --min-line 70 --module lib/example.sld --min-branch 50
+```
+
+`npl test --coverage` inventories unexecuted `.sld` modules under the chosen
+source directory (`lib/` by default if present, otherwise `src/` if present).
+Use `--source-dir` to change it. `*-test.scm` is excluded by default; project
+`.nplcovignore` and repeatable `--ignore` rules use relative glob patterns,
+with `!` to reinclude a matching path. Bare filenames match in any directory.
+The report exits 3 if a threshold fails and still writes the requested reports.
+Merge rejects mixed source fingerprints for the same path by default.
+
+For standalone programs, run `npli --profile program.scm`, or build with
+`nplc --profile program.scm -o program` and then run the executable with
+`NPL_ENABLE_PROFILING=1`. Set `NPL_PROFILE_OUT` to a path with `%p` (PID)
+or `%t` (timestamp) to keep concurrent results separate. Set
+`NPL_PROFILE_ROOT` to the project root if the process runs from elsewhere.
+Native profiling currently uses a whole-program build, not separate module
+artifacts. Final potentially tail-calling short-circuit operands are not
+wrapped as conditions, and bare literals without a source span need not
+appear as their own line.
 
 ## Toolchain checks in NPL
 

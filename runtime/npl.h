@@ -516,6 +516,7 @@ NplVal npl_current_jiffy(void);
 NplVal npl_current_second(void);
 
 void npl_exit(NplVal code);                   /* R7RS exit status mapping */
+void npl_profile_flush_on_exit(void);
 
 /* bootstrap lexer hooks — all take TAGGED values */
 NplVal npl_lex_class_w(NplVal cT, NplVal wantT);     /* PROPER bool */

@@ -12,7 +12,7 @@
           (only (npl util) path-directory)
           (scheme repl)
           (scheme internal evaluator)
-          (only (scheme internal frontend) package-meta-shared-files)
+          (only (scheme internal frontend) package-meta-shared-files profile-enable! cell-get PROFILE-MODE)
           (only (scheme internal reader) read-result)
           (npl internal script-path)
           (only (npl internal primitive) read-file))
