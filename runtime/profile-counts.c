@@ -200,12 +200,14 @@ void npl_profile_flush_on_exit(void)
     ProfileSite **rows = malloc((count ? count : 1) * sizeof *rows);
     char *path = profile_output_path();
     FILE *out = rows && path ? fopen(path, "wb") : NULL;
+    int failed = out == NULL;
     if (out) {
         for (ProfileSite *s = sites; s; s = s->next) rows[i++] = s;
         qsort(rows, count, sizeof *rows, compare_sites);
         write_profile(out, rows, count);
-        int failed = ferror(out);
+        failed = ferror(out);
         if (fclose(out) || failed) {
+            failed = 1;
             fprintf(stderr, "npl profiling: could not finish %s\n", path);
             remove(path);
         }
@@ -215,12 +217,19 @@ void npl_profile_flush_on_exit(void)
     free(path);
     free(rows);
     unlock_registry();
+    const char *required = getenv("NPL_PROFILE_REQUIRED");
+    if (failed && required && !strcmp(required, "1")) {
+        fflush(stdout);
+        fflush(stderr);
+        _Exit(EXIT_FAILURE);
+    }
 }
 
 NplVal npl_profile_start(NplVal interpreted)
 {
     const char *enabled = getenv("NPL_ENABLE_PROFILING");
-    if (!enabled || strcmp(enabled, "1")) return npl_unspecified();
+    if (enabled ? strcmp(enabled, "1") != 0 : interpreted == npl_false())
+        return npl_unspecified();
     lock_registry();
     if (!backend) {
         if (atexit(npl_profile_flush_on_exit)) abort();

@@ -71,10 +71,13 @@
   (parse-source-file-fold path #f))
 
 (define (parse-source-file-text path text fold-case)
+  (parse-source-file-input path text text fold-case))
+
+(define (parse-source-file-input path original text fold-case)
   (let ((hook (cell-get SOURCE-LOC-HOOK)))
     (if hook (hook path text) 0))
   (if (cell-get PROFILE-MODE)
-      (profile-read-file path text (lambda () (parse-source-text-with-fold text fold-case)))
+      (profile-read-file path original (lambda () (parse-source-text-with-fold text fold-case)))
       (parse-source-text-with-fold text fold-case)))
 
 (define (parse-source-file-fold path fold-case)

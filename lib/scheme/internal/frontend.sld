@@ -659,6 +659,7 @@
     SOURCE-LOC-HOOK
     parse-source-file
     parse-source-file-text
+    parse-source-file-input
     parse-source-file-fold
     expand-include-paths
     expand-includes
@@ -1620,9 +1621,12 @@
             (frontend-activate-state! previous)))))
 
     (define (frontend-expand-datum session datum)
-      (frontend-expand-raw session (frontend-runtime->datum datum)))
+      (frontend-expand-in-session session (lambda () (frontend-runtime->datum datum))))
 
     (define (frontend-expand-raw session form)
+      (frontend-expand-in-session session (lambda () form)))
+
+    (define (frontend-expand-in-session session read-form)
       (let ((previous (frontend-current-state))
             (staging (frontend-copy-session session))
             (snapshot (cell ()))
@@ -1635,7 +1639,7 @@
             (let ((result
                     (with-frontend-errors
                       (lambda ()
-                        (frontend-expand-form staging form)))))
+                        (frontend-expand-form staging (read-form))))))
               (if (not (frontend-error? result))
                   (begin
                     (frontend-capture-state! staging)

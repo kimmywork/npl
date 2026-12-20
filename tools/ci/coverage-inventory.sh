@@ -5,11 +5,22 @@ set -euo pipefail
 if [[ $1 == scan ]]; then
     source=$2
     log=$(mktemp "$NPL_COVERAGE_DIRECTORY/log/probe.XXXXXXXXXX")
-    if NPL_PROFILE_SOURCE_DIR="$source" build/bin/nplc --emit=profile-map "$source" > "$log" 2>&1; then
+    map="$NPL_COVERAGE_DIRECTORY/${log##*/}.nplprofraw"
+    status=0
+    NPL_PROFILE_OUT="$map" NPL_PROFILE_REQUIRED=1 \
+        build/bin/nplc --emit=profile-map "$source" > "$log" 2>&1 || status=$?
+    if [[ $status == 0 && -s $map ]]; then
         rm "$log"
-    else
-        { printf 'Source: %s\n' "$source"; cat "$log"; } > "$log.failure"
-        rm "$log"
+        exit 0
+    fi
+    rm -f "$map"
+    { printf 'Source: %s\n' "$source"; cat "$log"; } > "$log.failure"
+    rm "$log"
+    # Some libraries cannot expand standalone. That is an inventory gap;
+    # failure to deliver a map from a successful scan is a CI error.
+    if [[ $status == 0 ]] || grep -q '^npl profiling: could not ' "$log.failure"; then
+        printf 'coverage: failed to deliver the map for %s\n' "$source" >&2
+        exit 1
     fi
     exit 0
 fi
@@ -20,8 +31,10 @@ mkdir -p "$report" "$report/inventory-raw/log"
 export NPL_COVERAGE_DIRECTORY
 NPL_COVERAGE_DIRECTORY=$(realpath "$report/inventory-raw")
 export NPL_PROFILE_ROOT=$PWD
+export NPL_PROFILE_SOURCE_DIR=.
+export NPL_PROFILE_IGNORE
+NPL_PROFILE_IGNORE=$(<tools/ci/coverage-sources.ignore)
 export NPL_ENABLE_PROFILING=1
-export NPL_PROFILE_OUT=$NPL_COVERAGE_DIRECTORY/map-%p-%t.nplprofraw
 
 build/bin/npl coverage merge "$shards"/*.nplprofraw -o "$report/executed.nplprofraw"
 python3 tools/ci/repository-coverage.py candidates "$report/executed.nplprofraw" \

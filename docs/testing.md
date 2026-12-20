@@ -238,6 +238,10 @@ compilation without changing the two-minute runtime-test watchdog.
 CI also sets `NPL_PROFILE_INTERPRETED=1` so script and interactive
 interpreter tests can record repository libraries they evaluate. Anonymous
 input without a source-file location is not attributed to a repository file.
+If the frontend cannot parse an interpreted file (for example it uses a
+registered runtime-only reader directive), evaluation uses the ordinary
+stream reader and that file has no source probes. Loaded libraries can
+still contribute coverage.
 Checks that inspect normal SSA, separate-module artifacts, or reproducible
 bootstrap output keep those outputs uninstrumented; an instrumented compiler
 can emit ordinary code. The fixed-point job builds the bundle emitted by a
@@ -247,7 +251,9 @@ numbers independent SSA temporaries in its own output.
 
 The build-tool replay, formal, library, runtime, toolchain, REPL, compiler,
 both fixture shards, unit/property, fixed-point and profiler contract jobs
-publish separate profile shards. Unit and property tests run in four weighted
+publish separate profile shards. CI opts into `NPL_PROFILE_REQUIRED=1`,
+so an active profiler's output failure also fails the process instead of
+silently leaving a partial shard. Unit and property tests run in four weighted
 matrix shards. Compiler acceptance runs three weighted language/SRFI shards
 plus separate runtime, contracts, and Stage-1 shards; related configurations
 that reuse a binary stay together. Matrix fail-fast is disabled, so a failed

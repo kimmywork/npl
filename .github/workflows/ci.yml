@@ -149,8 +149,13 @@ jobs:
       - name: Run build-time Scheme tooling with coverage
         run: |
           ./build/tools/ci-changes --all
-          ./build/bin/nplc --emit=deps src/compiler/main.scm
+          ./build/bin/nplc --emit=deps src/compiler/main.scm > "$RUNNER_TEMP/compiler.deps"
+          grep -q '^("scheme/internal/frontend" ' "$RUNNER_TEMP/compiler.deps"
+          grep -q '^("npl/compiler/driver" ' "$RUNNER_TEMP/compiler.deps"
           ./build/bin/nplc --emit=ssa build/repl-main.scm -o "$RUNNER_TEMP/repl.ssa"
+          test -s "$RUNNER_TEMP/repl.ssa"
+          ./build/qbe/qbe -o "$RUNNER_TEMP/repl.s" "$RUNNER_TEMP/repl.ssa"
+          test -s "$RUNNER_TEMP/repl.s"
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''
         with:

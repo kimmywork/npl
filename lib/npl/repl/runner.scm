@@ -215,7 +215,7 @@ Options:
           (guard (condition (#t (npli-fail condition)))
             (cond
               ((cell-get PROFILE-MODE)
-               (eval-load-profiled-file path (strip-shebang text) environment))
+               (eval-load-profiled-file path text (strip-shebang text) environment))
               ((shebang-length text)
                (npli-evaluate-source (strip-shebang text) environment))
               (else (eval-load-file path environment))))))

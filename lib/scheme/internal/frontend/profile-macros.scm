@@ -112,14 +112,25 @@
 (define (profile-case-clauses clauses i branch transformer value-env insert-else?)
   (if (null? clauses)
       (if insert-else?
-          (list (list (datum-symbol "else")
-                      (profile-wrap-arm (list (datum-symbol "if") (datum-false) (datum-false))
-                                        branch i)))
+          (list (profile-case-fallback branch i transformer))
           ())
       (let ((clause (car clauses)))
         (cons (cons (car clause)
                     (profile-clause-selected-body (cdr clause) branch i transformer value-env))
               (profile-case-clauses (cdr clauses) (+ i 1) branch transformer value-env insert-else?)))))
+
+(define (profile-case-fallback branch arm transformer)
+  (let ((else-id (datum-symbol "else")))
+    (set-identifier-mark! else-id (fresh-syntax-mark))
+    (list (resolve-marked-identifier else-id "else"
+            (transformer-definition-env transformer) ())
+          (profile-wrap-operand (datum-false)
+            (lambda (value)
+              ; This is already expanded, so the core if never resolves
+              ; against a user's local binding.
+              (list (datum-symbol "%profile-enter")
+                    (list (datum-symbol "npl_profile_arm") branch arm)
+                    (list (datum-symbol "if") value (datum-false))))))))
 
 (define (profile-clauses-use expression span kind transformer value-env)
   (let* ((case? (string=? kind "case"))
@@ -134,8 +145,7 @@
               (cons (car expression)
                 (cons (car args)
                   (profile-case-clauses clauses 0 branch transformer value-env
-                    (and (not else?)
-                         (profile-clause-literal? "else" (datum-symbol "else") transformer value-env)))))
+                    (not else?))))
               (cons (car expression)
                 (profile-cond-clauses clauses 0 branch span transformer value-env else?)))))))
 

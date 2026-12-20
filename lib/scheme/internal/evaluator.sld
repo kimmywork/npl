@@ -22,9 +22,10 @@
                 package-meta-shared-files
                 frontend-expand-datum
                 frontend-expand-raw
-                parse-source-file-text
+                parse-source-file-input
                 expand-includes
                 path-dir
+                with-frontend-errors
                 cell-get PROFILE-MODE
                 frontend-register-runtime-library!
                 frontend-reset-interaction-bindings!

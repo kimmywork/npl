@@ -324,38 +324,61 @@
 (define (eval-load-forms port environment)
   (let ((form (read port)))
     (if (eof-object? form)
-        (begin (close-input-port port) EVAL-UNSPECIFIED)
+        EVAL-UNSPECIFIED
         (begin
           (eval-in-environment form environment)
           (eval-load-forms port environment)))))
 
 (define (eval-load-file filename environment)
   (if (cell-get PROFILE-MODE)
-      (eval-load-profiled-file filename (read-file filename) environment)
+      (let ((text (read-file filename)))
+        (eval-load-profiled-file filename text text environment))
       (eval-load-stream-file filename environment)))
 
-(define (eval-load-profiled-file filename text environment)
-  (let ((forms (expand-includes (parse-source-file-text filename text #f)
-                               (path-dir filename) (list filename))))
-    (if (null? forms)
-        (%count-start #t)
-        (for-each
-          (lambda (form)
-            (eval-expanded (eval-expand-using frontend-expand-raw form environment)
-                           environment))
-          forms))))
+(define (eval-load-profiled-file filename original text environment)
+  (eval-with-script-file filename
+    (lambda ()
+      (let ((forms (with-frontend-errors
+                     (lambda () (parse-source-file-input filename original text #f)))))
+        (if (frontend-error? forms)
+            ; The runtime reader owns extensible directives and raises its
+            ; regular read errors. A failed parse has not evaluated any forms.
+            (eval-with-load-port (open-input-string text) environment)
+            (let ((expanded (with-frontend-errors
+                              (lambda () (expand-includes forms (path-dir filename)
+                                                          (list filename))))))
+              (cond
+                ((frontend-error? expanded)
+                 (error (frontend-error-message expanded) filename))
+                ((null? expanded) (%count-start #t) EVAL-UNSPECIFIED)
+                (else
+                 (for-each
+                   (lambda (form)
+                     (eval-expanded (eval-expand-using frontend-expand-raw form environment)
+                                    environment))
+                   expanded)
+                 EVAL-UNSPECIFIED))))))))
 
 (define (eval-load-stream-file filename environment)
-  (let ((port (open-input-file filename))
-        (previous (current-script-file)))
+  (eval-with-script-file filename
+    (lambda ()
+      (eval-with-load-port (open-input-file filename) environment))))
+
+(define (eval-with-load-port port environment)
+  (dynamic-wind
+    (lambda () #f)
+    (lambda () (eval-load-forms port environment))
+    (lambda () (close-input-port port))))
+
+(define (eval-with-script-file filename thunk)
+  (let ((previous (current-script-file)))
     (dynamic-wind
       (lambda ()
         (if (not previous)
             (set-script-file! (resolve-script-path filename))
             #f))
-      (lambda () (eval-load-forms port environment))
+      thunk
       (lambda ()
-        (close-input-port port)
         (if (not previous)
             (set-script-file! previous)
             #f)))))

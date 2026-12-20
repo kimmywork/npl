@@ -129,8 +129,9 @@
   (let* ((chosen (or source (cond ((fs-directory? (path-join root "lib")) "lib")
                                    ((fs-directory? (path-join root "src")) "src")
                                    (else #f))))
-         (dir (and chosen (fs-realpath (path-join root chosen)))))
-    (when (and dir (not (and (fs-directory? dir) (path-within-root? dir root))))
+         (dir (and chosen (fs-realpath (if (path-absolute? chosen) chosen
+                                           (path-join root chosen))))))
+    (when (and chosen (not (and dir (fs-directory? dir) (path-within-root? dir root))))
       (error "coverage source directory must be within the project" chosen))
     (cons dir
       (if (or (not dir) (string=? dir root))
@@ -146,13 +147,17 @@
   (when dir
     (in-project project link-mode #f
       (lambda ()
-        (with-variable "NPL_PROFILE_OUT" (path-join work "map-%p.nplprofraw")
-          (lambda ()
-            (for-each
-              (lambda (module)
-                (checked (append (list (sdk-tool "nplc") "--emit=profile-map")
-                                 (compiler-options project #f link-mode) (list module)) #f))
-              (coverage-source-modules dir))))))))
+        (let loop ((modules (coverage-source-modules dir)) (index 0))
+          (unless (null? modules)
+            (let* ((module (car modules))
+                   (map-path (path-join work (string-append "map-" (number->string index) ".nplprofraw"))))
+              (with-variable "NPL_PROFILE_OUT" map-path
+                (lambda ()
+                  (checked (append (list (sdk-tool "nplc") "--emit=profile-map")
+                                   (compiler-options project #f link-mode) (list module)) #f)))
+              (unless (file-exists? map-path)
+                (error "coverage: compiler did not write a profile map" module))
+              (loop (cdr modules) (+ index 1)))))))))
 
 (define (with-coverage-environment variables thunk)
   (if (null? variables)
@@ -160,7 +165,7 @@
       (with-variable (caar variables) (cdar variables)
         (lambda () (with-coverage-environment (cdr variables) thunk)))))
 
-(define (finish-coverage-tests project link-mode work scope ignore output results)
+(define (finish-coverage-tests project root link-mode work scope ignore output results)
   (let ((status (summarize-package-tests results))
         (raw (coverage-test-raw work "run-")))
     (cond
@@ -172,7 +177,7 @@
        (coverage-test-maps project link-mode work (car scope))
        (coverage-write-merged (coverage-merge (append raw (coverage-test-raw work "map-")) #f) output)
        (coverage-report-command
-         (cons output (append-map (lambda (rule) (list "--ignore" rule)) ignore)))
+         (cons output (append-map (lambda (rule) (list "--ignore" rule)) ignore)) root)
        status))))
 
 (define (run-tests-with-coverage project root link-mode source ignore output run)
@@ -185,7 +190,7 @@
                 (cons "NPL_PROFILE_IGNORE" (string-join ignore "\n"))
                 (cons "NPL_ENABLE_PROFILING" "1")
                 (cons "NPL_PROFILE_OUT" (path-join work "run-%p.nplprofraw")))
-          (lambda () (finish-coverage-tests project link-mode work scope ignore output (run))))))))
+          (lambda () (finish-coverage-tests project root link-mode work scope ignore output (run))))))))
 
 (define (test-command args manifest mode jobs link-mode)
   (let ((include-sub? #f)

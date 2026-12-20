@@ -26,6 +26,7 @@ runs:
           echo "NPL_COVERAGE_DIRECTORY=$RUNNER_TEMP/npl-coverage/$COVERAGE_STAGE"
           echo "NPL_PROFILE_ROOT=$GITHUB_WORKSPACE"
           echo 'NPL_ENABLE_PROFILING=1'
+          echo 'NPL_PROFILE_REQUIRED=1'
           echo "NPL_PROFILE_OUT=$RUNNER_TEMP/npl-coverage/$COVERAGE_STAGE/%p-%t.nplprofraw"
           echo "NPL_CI_ACCEPTANCE_COMPILER=$GITHUB_WORKSPACE/build/bin/nplc"
           echo 'NPL_CI_PROFILE_TARGETS=1'

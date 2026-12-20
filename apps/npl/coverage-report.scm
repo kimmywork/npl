@@ -127,7 +127,7 @@
     (list (cons "module" (car row)) (cons "metric" metric) (cons "minimum" minimum)
           (cons "actual" (inexact result)) (cons "passed" (>= result minimum)))))
 
-(define (coverage-report-command args)
+(define (coverage-report-command args . project-root)
   (let ((path #f) (formats '()) (ignore '()) (scope #f) (thresholds '()))
     (define (minimum metric)
       (lambda (o n v)
@@ -159,8 +159,10 @@
         (set! path value) (values)))
     (unless path (error "coverage report requires a profile"))
     (when (null? formats) (set! formats (list (cons "text" #f))))
-    (let* ((project-rules (if (file-exists? ".nplcovignore")
-                             (profile-parse-rules (read-file-string ".nplcovignore")) '()))
+    (let* ((ignore-file (if (null? project-root) ".nplcovignore"
+                            (path-join (car project-root) ".nplcovignore")))
+           (project-rules (if (file-exists? ignore-file)
+                              (profile-parse-rules (read-file-string ignore-file)) '()))
            (rules (append project-rules (reverse ignore)))
            (modules (filter-map
                       (lambda (entry)
