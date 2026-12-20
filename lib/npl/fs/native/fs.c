@@ -137,9 +137,12 @@ static NplVal stat_impl(NplVal path_val, int follow, const char *who)
     if (!ok) {
         DWORD err = GetLastError();
         if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ||
-            err == ERROR_INVALID_NAME)
+            err == ERROR_INVALID_NAME || err == ERROR_DELETE_PENDING)
             return npl_false();
-        npl_primitive_error(who, "GetFileAttributesExW failed", path_val);
+        char msg[96];
+        snprintf(msg, sizeof(msg), "GetFileAttributesExW failed (win32 error %lu)",
+                 (unsigned long)err);
+        npl_primitive_error(who, msg, path_val);
     }
     const char *kind = "file";
     if (!follow && (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
