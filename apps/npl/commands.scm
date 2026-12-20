@@ -27,8 +27,9 @@
              (entry (if name (assoc name tools) (and (= (length tools) 1) (car tools)))))
         (if entry (cdr entry) (error "specify a source file or declared tool" name)))))
 
-(define (npli-package-meta-args project)
-  (if project
+(define (npli-package-meta-args project link-mode)
+  (if (and project
+           (not (string=? (resolve-native-link-mode project link-mode) "static")))
       (apply append (map (lambda (p) (list "--package-meta" p))
                          (project-native-meta-paths project)))
       '()))
@@ -187,44 +188,77 @@
               (compile-tool project source output prune? cache? link-mode jobs)
               (run-process (cons output rest) #f))))))))
 
-(define (cache-clean-dir dir label)
-  (if (and dir (fs-directory? dir))
-      (begin
-        (delete-directory* dir)
-        (display "cleaned ") (display label) (display ": ") (display dir) (newline)
-        #t)
-      #f))
+(define (cache-strictly-under? target-real root-real)
+  (let ((tlen (string-length target-real))
+        (rlen (string-length root-real)))
+    (and (> tlen rlen)
+         (string=? (substring target-real 0 rlen) root-real)
+         (or (and (> rlen 0) (path-separator? (string-ref root-real (- rlen 1))))
+             (path-separator? (string-ref target-real rlen))))))
+
+(define (cache-clean-dir-under root segments label)
+  (if (or (not root) (= (string-length root) 0) (not (fs-exists? root)))
+      #f
+      (let ((root-real (guard (e (else #f)) (fs-realpath root))))
+        (if (not root-real)
+            #f
+            (let loop ((cur root) (segs segments))
+              (if (null? segs)
+                  (if (not (fs-directory? cur))
+                      #f
+                      (let ((target-real (guard (e (else #f)) (fs-realpath cur))))
+                        (unless (and target-real (cache-strictly-under? target-real root-real))
+                          (error "refusing to clean cache outside expected root" cur root-real))
+                        (delete-directory* cur)
+                        (display "cleaned ") (display label) (display ": ") (display cur) (newline)
+                        #t))
+                  (let ((next (path-join cur (car segs))))
+                    (when (fs-symlink? next)
+                      (error "refusing to clean cache through symlink" next))
+                    (if (not (fs-exists? next))
+                        #f
+                        (loop next (cdr segs))))))))))
 
 (define (cache-command args manifest)
   (cond
     ((or (null? args) (member (car args) '("help" "--help" "-h")))
      (display "usage: npl cache clean [--orgasm|--build|--all]\n") 0)
     ((string=? (car args) "clean")
-     (let* ((flags (cdr args))
-            (only-orgasm? (member "--orgasm" flags))
-            (only-build? (member "--build" flags))
-            (clean-orgasm? (or only-orgasm? (not only-build?)))
-            (clean-build? (or only-build? (not only-orgasm?)))
-            (home (get-environment-variable "NPL_HOME"))
-            (cleaned #f))
-       (when (and clean-orgasm? home (> (string-length home) 0))
-         (when (cache-clean-dir (path-join (path-join home "cache") "orgasm") "orgasm cache")
-           (set! cleaned #t)))
-       (when clean-build?
-         (let ((proj-cache
-                (guard (e (else #f))
-                  (let ((root (if manifest (path-dirname manifest) (fs-current-directory))))
-                    (path-join (path-join root ".npl") "cache")))))
-           (when (cache-clean-dir proj-cache "project cache")
-             (set! cleaned #t)))
-         (when (and home (> (string-length home) 0))
-           (when (cache-clean-dir (path-join (path-join home "cache") "build") "build cache")
-             (set! cleaned #t))
-           (when (cache-clean-dir (path-join (path-join home "cache") "modules") "module cache")
-             (set! cleaned #t))))
-       (unless cleaned
-         (display "cache already clean\n"))
-       0))
+     (let ((flags (cdr args)))
+       (cond
+         ((or (member "--help" flags) (member "-h" flags) (member "help" flags))
+          (display "usage: npl cache clean [--orgasm|--build|--all]\n") 0)
+         (else
+          (for-each
+            (lambda (flag)
+              (unless (member flag '("--orgasm" "--build" "--all"))
+                (error "unknown npl cache clean option" flag)))
+            flags)
+          (let* ((want-all? (member "--all" flags))
+                 (only-orgasm? (and (not want-all?) (member "--orgasm" flags)))
+                 (only-build? (and (not want-all?) (member "--build" flags)))
+                 (clean-orgasm? (or want-all? only-orgasm? (not only-build?)))
+                 (clean-build? (or want-all? only-build? (not only-orgasm?)))
+                 (explicit-home (get-environment-variable "NPL_HOME"))
+                 (build-home (guard (e (else #f)) (npl-home)))
+                 (cleaned #f))
+            (when (and clean-orgasm? explicit-home (> (string-length explicit-home) 0))
+              (when (cache-clean-dir-under explicit-home '("cache" "orgasm") "orgasm cache")
+                (set! cleaned #t)))
+            (when clean-build?
+              (let ((proj-root
+                     (guard (e (else #f))
+                       (if manifest (path-dirname manifest) (fs-current-directory)))))
+                (when (cache-clean-dir-under proj-root '(".npl" "cache") "project cache")
+                  (set! cleaned #t)))
+              (when (and build-home (> (string-length build-home) 0))
+                (when (cache-clean-dir-under build-home '("cache" "build") "build cache")
+                  (set! cleaned #t))
+                (when (cache-clean-dir-under build-home '("cache" "modules") "module cache")
+                  (set! cleaned #t))))
+            (unless cleaned
+              (display "cache already clean\n"))
+            0)))))
     (else (error "unknown npl cache subcommand" (car args)))))
 
 (define (dispatch command args manifest mode prune? cache? link-mode jobs reconfigure?)
@@ -245,7 +279,7 @@
        (in-project project link-mode #f
          (lambda ()
            (run-process (append (list (sdk-tool "npli"))
-                                (npli-package-meta-args project)
+                                (npli-package-meta-args project link-mode)
                                 args)
                         #f)))))
     ((string=? command "test")

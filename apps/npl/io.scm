@@ -189,3 +189,6 @@
       (let ((path (path-join dir "key")))
         (write-datums path (list datum))
         (sha256 path)))))
+
+(define-c-primitive (%open-exclusive-temp-file (prefix any)) any
+  "npl_open_exclusive_temp_file")

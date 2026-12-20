@@ -165,9 +165,36 @@
                             (set! all-issues (append all-issues issues))
                             (if ok?
                                 (begin
-                                  (let ((tmp-p (string-append abs-p ".rainbow.tmp")))
-                                    (write-file-string tmp-p patched)
-                                    (fs-rename tmp-p abs-p))
+                                  (let* ((target-p (if (fs-symlink? abs-p)
+                                                       (fs-realpath abs-p)
+                                                       abs-p))
+                                         (st (fs-stat target-p))
+                                         (orig-mode (and st (fs-stat-mode st)))
+                                         (opened (%open-exclusive-temp-file
+                                                   (string-append target-p ".rainbow.tmp"))))
+                                    (unless (pair? opened)
+                                      (error "cannot create temporary file for fix" target-p))
+                                    (let ((tmp-p (car opened))
+                                          (port (cdr opened))
+                                          (renamed? #f))
+                                      (dynamic-wind
+                                        (lambda () #f)
+                                        (lambda ()
+                                          (write-string patched port)
+                                          (flush-output-port port)
+                                          (close-output-port port)
+                                          (set! port #f)
+                                          (when orig-mode
+                                            (fs-chmod tmp-p orig-mode))
+                                          (fs-rename tmp-p target-p)
+                                          (set! renamed? #t))
+                                        (lambda ()
+                                          (when port
+                                            (let ((p port))
+                                              (set! port #f)
+                                              (guard (e (else #f)) (close-output-port p))))
+                                          (unless renamed?
+                                            (guard (e (else #f)) (fs-delete-file tmp-p)))))))
                                   (set! fixed-files (+ fixed-files 1)))
                                 (set! remaining-issues (append remaining-issues issues))))))
                        (else
@@ -178,7 +205,7 @@
                                                          (rainbow-compute-bracket-depths disp text)))
                                         source-map))
                             (set! all-issues (append all-issues issues))
-                            (set! remaining-issues (append remaining-issues issues)))))))))
+                            (set! remaining-issues (append remaining-issues issues))))))))))
                  files)
                (if io-err
                    (rainbow-report-error "failed to process file" (car io-err) (cadr io-err))
@@ -195,4 +222,4 @@
                                             " file(s)\n")))
                   (when (and preview? (pair? all-issues))
                     (display "npl rainbow: preview only (no files modified)\n"))))
-               (if (null? remaining-issues) 0 1))))))))))))))))
+               (if (null? remaining-issues) 0 1)))))))))))))))
