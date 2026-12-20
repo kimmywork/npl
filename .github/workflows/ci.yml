@@ -234,6 +234,8 @@ jobs:
       - name: Run link-modes, driver, install layout, and relay checks
         run: ./build/tools/run-tests --suite toolchain
 
+      - name: Run parallel build & ORGASM cache smoke test
+        run: bash ./tools/ci/parallel-build-smoke.sh ./build
   repl:
     name: REPL & evaluator
     needs: [build-toolchain]
@@ -311,6 +313,14 @@ jobs:
           ./build/tools/check-lsp
           ./build/runtime/handle_pin_test
           ./build/runtime/qbe_precise_gc_roots_test
+
+      - name: Run PR #65-#73 Stage-1 compiler regression suite
+        run: |
+          ./build/bin/nplc --native=shared src/compiler/main.scm -o ./build/bin/nplc-stage1
+          ./build/bin/nplc-stage1 --native=shared tests/compiler-checks/pr65-73-stage1-regression.scm -o /tmp/pr65-73-stage1-reg
+          /tmp/pr65-73-stage1-reg
+          ./build/bin/nplc-stage1 --native=shared tests/unit/pr65-73-audit-regression-test.scm -o /tmp/pr65-73-audit-reg
+          /tmp/pr65-73-audit-reg
 
   fixtures:
     name: Expect fixtures (shard ${{ matrix.shard }}/2)
