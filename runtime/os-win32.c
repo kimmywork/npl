@@ -11,7 +11,9 @@
 #include <psapi.h>
 #include <direct.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <io.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -468,6 +470,42 @@ int npl_win32_mkdir(const char *path)
     free(wpath);
     errno = saved;
     return rc;
+}
+
+int npl_win32_is_directory(const char *path)
+{
+    wchar_t *wpath = utf8_to_wide(path);
+    if (!wpath) return 0;
+    DWORD attrs = GetFileAttributesW(wpath);
+    free(wpath);
+    return (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0);
+}
+
+FILE *npl_win32_fopen_excl(const char *path, int *already_exists)
+{
+    if (already_exists) *already_exists = 0;
+    wchar_t *wpath = utf8_to_wide(path);
+    if (!wpath) return NULL;
+    int fd = _wopen(wpath, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+    int saved_err = errno;
+    free(wpath);
+    if (fd < 0) {
+        if (already_exists && saved_err == EEXIST) *already_exists = 1;
+        errno = saved_err;
+        return NULL;
+    }
+    FILE *fp = _fdopen(fd, "wb");
+    if (!fp) {
+        _close(fd);
+        (void)npl_win32_unlink(path);
+        return NULL;
+    }
+    return fp;
+}
+
+uint64_t npl_win32_pid(void)
+{
+    return (uint64_t)GetCurrentProcessId();
 }
 
 int npl_win32_atomic_rename(const char *src, const char *dst)

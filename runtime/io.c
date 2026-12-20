@@ -506,9 +506,15 @@ NplVal npl_delete_directory(NplVal path_value)
 static int npl_mkdir_one(const char *path)
 {
 #ifdef _WIN32
-    return (npl_win32_mkdir(path) == 0 || errno == EEXIST) ? 0 : -1;
+    if (npl_win32_mkdir(path) == 0) return 0;
+    if (errno == EEXIST && npl_win32_is_directory(path)) return 0;
+    return -1;
 #else
-    if (mkdir(path, 0755) == 0 || errno == EEXIST) return 0;
+    if (mkdir(path, 0755) == 0) return 0;
+    if (errno == EEXIST) {
+        struct stat st;
+        if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return 0;
+    }
     return -1;
 #endif
 }
