@@ -13,7 +13,7 @@ cat >"$work/lib/source.sld" <<'EOF'
 ;;> A library with a <script>unsafe</script> string and café text.
 (define-library (demo source)
   (export plain overload rest rule transformer <pairing> make-pairing left set-left!
-          ffi c-call point alias from-values mystery explicit generated
+          ffi c-call point alias from-values mystery explicit generated eq?
           (rename old new))
   ;;> \signature{(documented value)}
   ;;> Document a binding whose defining macro is not visible.
@@ -25,7 +25,9 @@ cat >"$work/lib/source.sld" <<'EOF'
   (include "body.scm")
   (begin
     (error "the documentation generator must not execute this library")
-    (define (plain arg) arg)
+    (define (plain arg)
+      ;; Keep <source> & formatting, not the next definition.
+      arg)
     (define (rest first . tail) tail)
     (define overload (case-lambda ((x) x) ((x y) y)))
     (define-syntax rule (syntax-rules ::: () ((_ a) a) ((_ a b :::) a)))
@@ -107,12 +109,39 @@ for text in '(plain arg)' '(rest first . tail)' '(overload x)' '(overload x y)' 
             '&lt;not HTML&gt;' 'id="symbol-mystery"' 'definition and signature not resolved'; do
   grep -Fq -- "$text" "$source" || { echo "missing from source page: $text" >&2; exit 1; }
 done
-! grep -Fq '<script>' "$source"
-! grep -Fq 'id="symbol-private-right"' "$source"
-! grep -Fq 'id="symbol-introduced-name"' "$source"
 grep -Fq '(api:choice x y)' "$public"
 grep -Fq '(api:new x)' "$public"
 grep -Fq 'href="library-demo_2f_source.html#symbol-overload"' "$public"
+
+python3 - "$source" "$public" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+source, public = (Path(path).read_text(encoding="utf-8") for path in sys.argv[1:])
+
+def article(page, name):
+    return page.split(f'<article><h3 id="symbol-{name}">', 1)[1].split("</article>", 1)[0]
+
+def snippet(page, name):
+    return re.findall(r'<code class="language-scheme">(.*?)</code>', article(page, name), re.S)
+
+assert snippet(source, "plain") == [
+    "(define (plain arg)\n      ;; Keep &lt;source&gt; &amp; formatting, not the next definition.\n      arg)"
+]
+assert snippet(source, "folded") == ["(define (FOLDED X) X)"]
+assert snippet(source, "generated") == ["(define-simple generated)"]
+assert len(snippet(source, "platform")) == 2
+assert snippet(public, "api_3a_new") == ["(define (old x) x)"]
+assert "(define alias overload)" in snippet(source, "alias")
+assert 'class="definition"' not in article(source, "eq_3f_")
+assert 'class="definition"' not in article(source, "mystery")
+assert 'class="definition"' not in article(source, "make-pairing")
+assert source.count('<code class="language-scheme">(define-record-type &lt;pairing&gt;') == 1
+assert "<script>" not in source
+assert 'id="symbol-private-right"' not in source
+assert 'id="symbol-introduced-name"' not in source
+PY
 
 "$npl" --manifest "$work/package.meta" doc --output "$work/second"
 diff -r "$out" "$work/second"
@@ -126,3 +155,11 @@ if "$npl" doc --stdlib "$work/tangled" -o "$work/failure" 2>"$work/error"; then
 fi
 grep -Fq 'include cycle' "$work/error"
 test ! -e "$work/failure/index.html"
+
+if [[ $# -ge 2 ]]; then
+  stdlib=$(realpath "$2")
+  "$npl" doc --stdlib "$stdlib" --output "$work/stdlib"
+  count=$(find "$stdlib" -type f -name '*.sld' | wc -l)
+  test "$(find "$work/stdlib" -type f -name '*.html' | wc -l)" -eq "$((count + 1))"
+  grep -Fq '(define-typed-vector &lt;s8vector&gt;' "$work/stdlib/library-npl_2f_data_2f_typed-vector.html"
+fi

@@ -60,3 +60,5 @@ Each library page lists every declared export, including uncommented exports and
 C bindings show the types supplied by `define-c-primitive` or `define-c-function`, and C struct descriptors show the field declarations. Scheme procedures are not generally typed. The generator can recover definition headers from some simple local `syntax-rules` templates, but does not expand arbitrary defining macros or infer callable signatures from runtime values. Such exports are still included, with an explicit notice when a definition or signature is unavailable.
 
 All `cond-expand` branches are scanned, including non-host branches. A conditional signature is not a promise that the symbol will exist on every platform; inspect its clause and the library source before relying on it.
+
+Open **Definition source** to read the original Scheme text without leaving the API page. Record members share the record declaration. A re-export can show its defining library's source, and a macro-generated binding can show the defining macro call. Built-in runtime primitives with no Scheme definition do not have a source block.

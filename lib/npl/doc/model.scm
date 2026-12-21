@@ -244,7 +244,7 @@
             (append-map (lambda (form)
                           (doc-definitions
                             (vector form (vector-ref item 1) (vector-ref item 2)
-                                    (vector-ref item 3) (vector-ref item 4))
+                                    (vector-ref item 3) (vector-ref item 4) (vector-ref item 5))
                             library))
                         (walk (cadr rule))))))))
 

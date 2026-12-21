@@ -76,23 +76,43 @@
   (let* ((text (read-file-string path))
          (starts (doc-source-lines text))
          (spans (new-mark-table))
-         (old (cell-get LEX-SOURCE-SPANS))
+         (forms-table (new-mark-table))
+         (old-spans (cell-get LEX-SOURCE-SPANS))
+         (old-reading (cell-get PROFILE-READING))
+         (old-locations (cell-get PROFILE-LOCATIONS))
+         ;; Reuse the frontend's raw reader span collector, not profile mode
+         ;; or the expander. Its reader state is (path hash line-starts
+         ;; token-spans last-offset last-token-list last-consumed-end).
+         (reading (vector path #f starts (new-mark-table) 0 '() 0))
          (forms (dynamic-wind
-                  (lambda () (cell-set! LEX-SOURCE-SPANS spans))
+                  (lambda ()
+                    (cell-set! LEX-SOURCE-SPANS spans)
+                    (cell-set! PROFILE-READING reading)
+                    (cell-set! PROFILE-LOCATIONS forms-table))
                   (lambda ()
                     (with-frontend-errors
                       (lambda () (parse-source-text-with-fold text fold?))))
-                  (lambda () (cell-set! LEX-SOURCE-SPANS old)))))
+                  (lambda ()
+                    (cell-set! PROFILE-LOCATIONS old-locations)
+                    (cell-set! PROFILE-READING old-reading)
+                    (cell-set! LEX-SOURCE-SPANS old-spans)))))
     (when (frontend-error? forms)
       (error "npl doc: could not read source" path (frontend-error-message forms)))
     (values forms
             (lambda (form)
-              (let ((span (and (pair? form)
-                               (npl_hash_table_ref spans (car form) #f))))
-                (if span
-                    (let ((line (doc-source-line starts (car span))))
-                      (cons (+ 1 line) (doc-comment-block text starts (car span) line)))
-                    '(#f)))))))
+              (let* ((head (and (pair? form) (npl_hash_table_ref spans (car form) #f)))
+                     (span (npl_hash_table_ref forms-table form #f))
+                     (line (and head (doc-source-line starts (car head))))
+                     (source
+                       (and span
+                            (let ((start (+ (vector-ref starts (- (vector-ref span 2) 1))
+                                            (- (vector-ref span 3) 1)))
+                                  (end (+ (vector-ref starts (- (vector-ref span 4) 1))
+                                          (- (vector-ref span 5) 1))))
+                              (substring text start end)))))
+                (vector (and line (+ 1 line))
+                        (if line (doc-comment-block text starts (car head) line) '())
+                        source))))))
 
 (define (doc-head raw)
   (and (pair? raw) (datum-symbol? (car raw))
@@ -105,7 +125,7 @@
 
 ;; Source locations and conditional requirements are carried by the outline;
 ;; procedure bodies are not recursively searched for definitions.
-;; Outline item: #(form relative-path line comments conditions).
+;; Outline item: #(form relative-path line comments conditions source).
 (define (doc-outline raw-forms path location roots trace conditions)
   (append-map
     (lambda (raw)
@@ -139,7 +159,8 @@
          (if (doc-head raw)
              (let ((loc (location raw)))
                (list (vector (frontend-datum->runtime raw)
-                             (doc-relative-path path roots) (car loc) (cdr loc) conditions)))
+                             (doc-relative-path path roots) (vector-ref loc 0) (vector-ref loc 1)
+                             conditions (vector-ref loc 2))))
              '()))))
     raw-forms))
 
@@ -168,4 +189,4 @@
       (unless key (error "npl doc: invalid library name" name path))
       ;; Library: #(key declared-name relative-path comments outline exports).
       ;; Export entries contain the public name, local name, and outline item.
-      (vector key name (doc-relative-path path roots) (cdr (location raw)) outline exports))))
+      (vector key name (doc-relative-path path roots) (vector-ref (location raw) 1) outline exports))))

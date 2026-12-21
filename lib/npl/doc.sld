@@ -11,6 +11,7 @@
                              string-trim-both)
           (only (scheme internal frontend)
                 LEX-SOURCE-SPANS cell-get cell-set! new-mark-table
+                PROFILE-READING PROFILE-LOCATIONS
                 datum-symbol? datum-symbol-name datum-string? datum-string-text
                 parse-source-text-with-fold frontend-datum->runtime
                 with-frontend-errors frontend-error? frontend-error-message

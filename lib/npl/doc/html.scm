@@ -124,6 +124,7 @@
                 "pre{overflow:auto;padding:.75rem;border:1px solid GrayText;border-radius:.35rem}"
                 "code{overflow-wrap:anywhere}pre code{overflow-wrap:normal}"
                 ".meta{font-size:.875rem}article{border-top:1px solid GrayText;padding:0 0 .75rem}"
+                ".definition{margin:.75rem 0}.definition pre{max-height:30rem}"
                 "a{color:LinkText}summary{cursor:pointer}h1,h2,h3{line-height:1.2}"
                 "</style></head><body><main>\n")
               (write-body out)
@@ -228,7 +229,30 @@
         (doc-display out " · Conditional clause: <code>" (doc-escape (doc-as-written requirements))
                      "</code>")))))
 
-(define (doc-print-export out key name rows entries pages)
+(define (doc-source-items rows)
+  (doc-unique
+    (filter (lambda (item)
+              (and item (vector-ref item 5)
+                   (not (memq (car (vector-ref item 0)) '(import export)))))
+            (append-map (lambda (row) (cons (vector-ref (car row) 4) (cdr row))) rows))
+    (lambda (a b)
+      (and (equal? (vector-ref a 1) (vector-ref b 1))
+           (equal? (vector-ref a 2) (vector-ref b 2))
+           (string=? (vector-ref a 5) (vector-ref b 5))))))
+
+(define (doc-print-source out items)
+  (when (pair? items)
+    (display "<details class=\"definition\"><summary>Definition source</summary>\n" out)
+    (for-each
+      (lambda (item)
+        (doc-display out "<p class=\"meta\"><code>" (doc-escape (vector-ref item 1))
+                     (if (vector-ref item 2) (string-append ":" (number->string (vector-ref item 2))) "")
+                     "</code></p>\n<pre><code class=\"language-scheme\">"
+                     (doc-escape (vector-ref item 5)) "</code></pre>\n"))
+      items)
+    (display "</details>\n" out)))
+
+(define (doc-print-export out key name rows entries pages grouped-sources)
   (doc-display out "<article><h3 id=\"" (doc-anchor name) "\"><code>"
                (doc-escape (doc-as-written name)) "</code></h3>\n")
   (let ((renames (doc-unique (filter-map (lambda (e) (and (eq? (car e) name)
@@ -284,6 +308,8 @@
             (doc-print-signatures out signatures types)
             (doc-render-comments comments out)))
         rows))
+  (doc-print-source out
+    (filter (lambda (item) (not (memq item grouped-sources))) (doc-source-items rows)))
   (display "</article>\n" out))
 
 (define (doc-print-signatures out signatures types)
@@ -329,8 +355,16 @@
                   (string-append "Record <code>" (doc-escape (doc-as-written (cddr group))) "</code>")
                   (car group))
               "</h2>\n")
-            (for-each (lambda (export) (doc-print-export out key (car export) (cdr export) entries pages))
-                      (reverse (hash-table-ref/default groups group '()))))
+            (let* ((exports (reverse (hash-table-ref/default groups group '())))
+                   (record-sources
+                     (if (cdr group)
+                         (filter (lambda (item) (eq? (car (vector-ref item 0)) 'define-record-type))
+                                 (doc-source-items (append-map cdr exports)))
+                         '())))
+              (for-each (lambda (export)
+                          (doc-print-export out key (car export) (cdr export) entries pages record-sources))
+                        exports)
+              (doc-print-source out record-sources)))
           (reverse group-order))))))
 
 ;;> \procedure{(generate-api-docs output title source-roots library-sources lookup-roots)}
@@ -341,7 +375,8 @@
 ;;> \var{source-roots} encloses the input libraries and their includes.
 ;;> \var{lookup-roots} contains optional library trees laid out by library
 ;;> name, used to resolve imports without giving those libraries their own
-;;> pages. Source libraries are read, never expanded or run.
+;;> pages. Definition blocks quote the original source. Source libraries
+;;> are read, never expanded or run.
 ;;>
 ;;> Return the exact integer count of library pages. Raise an error on
 ;;> unreadable or malformed input, missing includes, or duplicate library names.
