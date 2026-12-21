@@ -4,12 +4,15 @@ Install NPL, try an expression, and build a program. You do not need a package m
 
 ## Install on Linux or macOS
 
-NPL supports Linux (x86-64 and AArch64) and macOS (Apple Silicon). Install a C compiler, CMake 3.20 or newer, Ninja, Git, and curl. Then run:
+NPL supports Linux (x86-64 and AArch64) and macOS (Apple Silicon). Install a C compiler, CMake 3.20 or newer, Ninja, Git, and curl. Then install NPL with one command:
 
 ```sh
-curl -fsSL https://npl.kimmy.fun/install.sh -o install-npl.sh
-# Review the installer before running it.
-sh install-npl.sh
+curl -fsSL https://npl.kimmy.fun/install.sh | sh
+```
+
+After installation, add the tools to your current shell and check the installation:
+
+```sh
 export PATH="${NPL_HOME:-$HOME/.npl}/dist/current/bin:${NPL_HOME:-$HOME/.npl}/bin:$PATH"
 nplup doctor
 npl --version
