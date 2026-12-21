@@ -13,7 +13,7 @@ project overview, quick start, platform support, and license, see the
 
 - [Getting Started (`nplup` & `npl`)](guide/getting-started.md)
 - [An NPL Primer](guide/npl-primer.md)
-- [Toolchain, `npl`, `nplup`, and install layout](toolchain.md)
+- [Toolchain, `npl`, `nplup`, and install layout](guide/toolchain/toolchain.md)
 - [Packages and native packages (`package.meta` schema 3)](native-packages.md)
 - [Extending NPL](extending.md)
 - [C functions and FFI](ffi.md)
