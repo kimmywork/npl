@@ -570,19 +570,39 @@ Options:
                 (driver-native-system-args entry))
           (driver-native-shared-args config (cdr names) entries)))))
 
+(define (driver-unique-dirs paths)
+  (let loop ((rest paths) (seen ()))
+    (if (null? rest)
+        (rev seen)
+        (let ((dir (path-dir (car rest))))
+          (if (member dir seen)
+              (loop (cdr rest) seen)
+              (loop (cdr rest) (cons dir seen)))))))
+
+(define (driver-package-shared-dirs)
+  (let manifests ((paths (rev (cell-get DRIVER-PACKAGE-METAS))) (files ()))
+    (if (null? paths)
+        (driver-unique-dirs files)
+        (manifests (cdr paths)
+                   (append files (package-meta-shared-files (car paths)))))))
+
 (define (driver-native-rpath-args config)
   (if (driver-windows?)
       ()
       (let ((runtime (driver-runtime-shared config))
-            (native (driver-native-directory config)))
+            (native (driver-native-directory config))
+            (pkg-dirs (driver-package-shared-dirs)))
         (let ((absolute
                 (append
                   (cons (path-dir runtime) ())
-                  (if native (cons native ()) ()))))
+                  (append
+                    (if native (cons native ()) ())
+                    pkg-dirs))))
           (if (npl_platform_feature "darwin")
               (append
-                (cons "-Wl,-rpath,@loader_path/../lib/npl"
-                  (cons "-Wl,-rpath,@loader_path/../lib/npl/native" ()))
+                (cons "-Wl,-rpath,@loader_path"
+                  (cons "-Wl,-rpath,@loader_path/../lib/npl"
+                    (cons "-Wl,-rpath,@loader_path/../lib/npl/native" ())))
                 (let loop ((rest absolute) (out ()))
                   (if (null? rest)
                       (rev out)
@@ -591,8 +611,9 @@ Options:
                                                  (car rest))
                                   out)))))
               (append
-                (cons "-Wl,-rpath,$ORIGIN/../lib/npl"
-                  (cons "-Wl,-rpath,$ORIGIN/../lib/npl/native" ()))
+                (cons "-Wl,-rpath,$ORIGIN"
+                  (cons "-Wl,-rpath,$ORIGIN/../lib/npl"
+                    (cons "-Wl,-rpath,$ORIGIN/../lib/npl/native" ())))
                 (let loop ((rest absolute) (out ()))
                   (if (null? rest)
                       (rev out)
