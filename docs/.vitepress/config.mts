@@ -41,7 +41,8 @@ export default defineConfig({
           items: [
             { text: 'Libraries and imports', link: '/guide/libraries' },
             { text: 'Records, values, and errors', link: '/guide/program-structure' },
-            { text: 'Dynamic scope and control', link: '/guide/control' }
+            { text: 'Dynamic scope and control', link: '/guide/control' },
+            { text: 'Macros', link: '/guide/macros' }
           ]
         },
         {

@@ -29,3 +29,18 @@ Sockets are nonblocking underneath `(npl net)`. The runtime I/O poller registers
 ## Change a cross-layer representation
 
 The generated AST/runtime constants are defined in `tools/schema/tags_and_flags.json`. Regenerate with `python3 tools/gen_tags.py` and verify with `python3 tools/gen_tags.py --check`. Changes that alter frontend behavior should get a shared fixture; changes that alter runtime ABI or canonical compiler output may require the [seed relay](bootstrap.md).
+
+## Know which state is owned by a logical thread
+
+A carrier runs runnable virtual threads and need not be the same carrier at every suspension. Dynamic parameters, wind frames, continuation marks, and exception handling belong to the virtual thread's logical context. An OS thread's GC-block record, in contrast, captures its native stack/roots around blocking. A C extension that waits without announcing the relevant blocking region can delay a safepoint even if the Scheme logic is correct.
+
+The I/O runtime separates waiting for readiness from holding a live OS handle. A handle lease protects an in-flight call from a close-and-reuse race. Readiness is not a promise that the requested operation will finish, and EOF can itself make a socket readable. Closing a poll set releases its registration resources; it does not own every registered socket. [Networking](../guide/net-and-web.md) demonstrates those distinctions from the user's side.
+
+## Follow a value through the collector
+
+1. A tagged immediate needs no tracing. A pointer-like value selects either the pair representation or a boxed heap format.
+2. The scanner follows shape-specific fields from managed roots, including any external roots deliberately registered by runtime/native code. A foreign buffer does not become a managed root merely because it stores a machine word.
+3. A managed store from an old object to a young object requires the barrier so a minor collection can find the new edge without scanning the entire old generation.
+4. Allocation or control transfers can expose a lifetime bug that a single happy-path call did not exercise. Test an error or continuation exit as well as a normal return when changing roots or unwinding.
+
+Changing a tag, field layout, or procedure calling convention also has a bootstrap impact. Check the scanner, native accessors, generated constants, and existing pinned code before marking a representation change complete. Use [procedure dispatch](procedure-representations.md) for what each apply path actually accepts.

@@ -83,3 +83,18 @@ Import `(srfi 275 iri)`, `(srfi 275 uri)`, `(srfi 275 normalize)`, `(srfi 275 pa
 ## Updating the inventory
 
 Add an entry when an import or core extension lands, name a known subset explicitly, and link to regression coverage when behavior is non-obvious. An upstream specification or a planning note alone does not establish support. For the standard Scheme libraries, see the [R7RS-small compatibility report](r7rs-conformance.md).
+
+## Verify what an advertised SRFI means
+
+A core feature identifier, an importable library, and complete behavior under every permitted input are different things. For example, SRFI 46 extends the macro expander without a library to import; SRFI 149 has a feature-detection library as well as core behavior. SRFI 275 is a family of component imports. By contrast, the common case of a library alias re-exports bindings from a canonical NPL library. Verify the owning implementation and each alias export rather than putting an approximate implementation in both places.
+
+### Check the exact surface before adding a dependency
+
+- **Strings and collections**: SRFI 130 uses cursor-based operations and SRFI 140 includes immutable string operations. Use [Choosing data libraries](../guide/platform-and-stdlib-extensions.md) to compare hash tables, persistent hash collections, ordered mappings, arrays and numeric vectors. Similar names do not guarantee the same representation or mutation contract.
+- **Concurrency**: SRFI 18 joins and SRFI 226 joins differ in timeout and result conventions. See [Threads](../guide/thread.md) before mixing imports. Virtual threads are NPL's own extension; a standard threads import alone does not provide their constructors.
+- **Reader and macro extensions**: Test feature detection, source syntax, and the relevant reader separately. A directive interpreted by a port does not imply the compiler accepts arbitrary registered directives. See [the compatibility report](r7rs-conformance.md#reader-extensions-and-portability) and [Macros](../guide/macros.md).
+- **Portability and partial implementations**: Library presence alone does not tell you if an FFI backend, host OS feature, or networking mode is usable. Check stated limitations, and run a concrete example in each execution path you plan to support.
+
+### Update the evidence when adding or changing an alias
+
+Record the canonical library name and specific imports, including suffixes when applicable. Run the [library metadata and export origin checks](testing.md#check-library-metadata) when export ownership changes. Add a client or fixture that imports the public name twice in the relevant forms (canonical name and alias, where appropriate), and verify that both resolve to the intended binding rather than two definitions. If a reader feature is advertised, include a case that distinguishes recognition from behavior. For features implemented in only one lane, report the limit instead of treating a passing native test as a passing evaluator result.

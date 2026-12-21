@@ -43,3 +43,45 @@ git -C "$REPO" archive 63912b8 bootstrap/stage0 bootstrap/tools/check_bootstrap.
 ```
 
 These commands require history containing the listed commits, not a shallow clone of the current branch. The historical chain was removed on 2026-12-08; recovery is for inspection and reproducibility, not a step in the active toolchain build.
+
+## Historical recovery and lineage
+
+Extract into a scratch directory outside the checkout so the live `runtime/`
+and other current sources are never overwritten (a `tar -x` at the repository
+root would also leave stale files behind, producing a mixed tree):
+
+```bash
+REPO=/path/to/npl          # the checkout
+RESTORE=$(mktemp -d)       # outside the checkout, e.g. /tmp/tmp.XXXXXXXX
+cd "$RESTORE"
+
+# Canonical QBE seed and frozen compiler sources (both last changed at 95837e1):
+git -C "$REPO" archive 95837e1 bootstrap/bootstrap.ssa bootstrap/compiler | tar -x
+
+# Frozen runtime: source tree at 43d2a14 ...
+git -C "$REPO" archive 43d2a14 runtime | tar -x
+# ... or the exact materialized copy, including the frozen build config. Use
+# e08bee1 (not fec54fb): e08bee1 is where error.c took its final form.
+git -C "$REPO" archive e08bee1 bootstrap/runtime | tar -x
+
+# Frozen stage0 as a complete tree (including tools/), plus the check script
+# that the stage0 runner calls. Archive the post-move commit so paths line up:
+git -C "$REPO" archive 63912b8 bootstrap/stage0 bootstrap/tools/check_bootstrap.sh | tar -x
+```
+
+## Notes on the lineage
+
+- `bootstrap/bootstrap.ssa` and `bootstrap/compiler/` were created directly
+  under `bootstrap/`; `95837e1` is their last content change, so their
+  freeze-source and materialization commits coincide for the final state.
+- `bootstrap/runtime/` is a copy of `runtime/`. The last commit that actually
+  modified a runtime source file before the copy was
+  `171f95f8bd3f4dc0121994aba7971e08ca42da28`; `43d2a14` (a docs commit whose
+  tree holds that content) is the source commit recorded by
+  `docs/toolchain.md`. The copy at `fec54fb` adapted `CMakeLists.txt` and a
+  later doc-archive commit (`e08bee14c0ffe8c8a5c34a5090a584ad7539d55a`) only
+  rewrote a doc path in `error.c`.
+- `bootstrap/stage0/` was a pure rename of `stage0/` at `63912b8`; its source
+  files are byte-identical at `fec54fb`. Only the `tools/` scripts were
+  path-adjusted during the move, so `fec54fb` is the last content freeze,
+  while `63912b8` is where the complete tree (including `tools/`) lives.

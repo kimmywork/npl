@@ -12,6 +12,7 @@ Learn NPL by running small programs. Each guide starts with a task, shows the im
 - [Libraries and imports](libraries.md): Share code between programs with `define-library`.
 - [Records, multiple values, and errors](program-structure.md): Model data and handle expected failures explicitly.
 - [Dynamic scope and control](control.md): Use parameters for scoped settings and prompts for local exits.
+- [Macros](macros.md): Build hygienic syntax, from conditional evaluation to procedural transformers.
 
 ## Common libraries
 

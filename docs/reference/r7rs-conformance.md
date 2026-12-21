@@ -54,3 +54,52 @@ Procedural `syntax-case`, `match`, optional and keyword arguments, and curly inf
 - Curly infix does not infer operator precedence. Mixed operators delegate to `$nfx$`, and neoteric adjacency forms are enabled with `#!curly-infix`.
 
 See [Implemented SRFIs](srfis.md) for additional libraries and their scope. If a change affects a recorded compatibility boundary, update this report and the associated regression when landing the change.
+
+## Reader extensions and portability
+
+Both readers accept R7RS `#!fold-case` / `#!no-fold-case` (identifiers and
+character names fold), plus NPL's `#!curly-infix`, `#!colon-keyword`, and
+the `#!srfi-88` alias. Parenthesized `#!(name args...)` forms are
+accepted, including `#!(curly-infix neoteric)`. Directives adjust reader
+options; they do not select a language. Unknown directives are errors. Directives may be
+consecutive and apply from their position onward; compiler adjacencies are
+captured per token, so a mid-file directive does not rewrite earlier data.
+
+### SRFI 89 note
+
+Positional parameters consume only non-keyword arguments, so named
+arguments may appear before later positional parameters. This is a
+Guile-compatible extension; strict SRFI 89 positionals consume the next
+argument unconditionally.
+
+### SRFI 105 note
+
+Both readers implement curly-infix, neoteric, and dotted forms. A mixed
+expression such as `{a + b * c}` becomes `($nfx$ a + b * c)`, and a dotted
+curly list remains improper: `{a + b . c}` becomes
+`($nfx$ a + b . c)`. `f(. rest)` becomes `(f . rest)`.
+`(npl infix)` defines `$nfx$` as a clear error and `$bracket-apply$` for
+vectors, strings, bytevectors, and lists; applications may supply their own
+`$nfx$` handler. Precedence is intentionally not built into the reader.
+
+### SRFI 88 lexical note
+
+`#:foo` keyword syntax is always available. The trailing-colon spelling is
+opt-in: after `#!colon-keyword` (with `#!srfi-88` retained as an alias), a
+token ending in `:` (except `:`) is a keyword object, not a symbol, and
+R7RS code that uses such an identifier as a symbol must spell it with bars,
+`|foo:|`. The former `#!no-srfi-88` spelling is gone; use a fresh
+source/port for the default. This keeps existing R7RS identifiers such as
+import prefixes (`b:`) working by default while supporting SRFI 88 source
+when requested. `write` emits `#:name` for ordinary names and `#:|...|`
+for names containing delimiters or whitespace, and for the empty name; both
+readers accept the barred spelling. Under `#!fold-case`, plain `#:Name` and
+`Name:` fold, while `#:|Name|` preserves case like a barred symbol.
+
+## Strict reader rules
+
+- Unbarred `\` inside unescaped identifiers raises a `read-error?`.
+- Malformed numeric tokens (such as `123abc`, `+12abc`, or `.1.2`) raise a `read-error?`, while R7RS peculiar identifiers (`+`, `-`, `...`, `->string`, `+foo`) remain valid symbols.
+- SRFI 47 array literal ranks (`#nA(...)`) are validated to `1..32` before reading the body.
+- `read-result` catches only `read-error?` conditions and allows non-read runtime/I/O errors to propagate.
+- Per-port reader state initialization is atomic under the port's stripe lock.
