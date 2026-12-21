@@ -1,0 +1,93 @@
+# NPL 主分支审查与改进计划
+
+范围为 89b494af1956657b85551a445342d98deddec990 到 f54af70522cdae9fe2ceb0a47685b606bbfa4c44 的 master，含 10 个 first-parent 提交和 195 个变更文件。覆盖率及 CI 时序取自同一提交。工作区中已删的 npl-pkg-demo 仍有一条历史 inventory 记录，CI 测试没有目录引用，文档里还有两处示例。 [Actions 50653942737](https://github.com/kimmywork/npl/actions/runs/50653942737) · [覆盖率原表](../coverage/repository-coverage/summary.json) · [HTML](../coverage/reports/index.html) · [明细 CSV](coverage-below-80.csv)
+
+## 覆盖缺口
+
+| 范围 | 有指标文件 | 行 | 分支 | 条件 | 低于 80% 的文件数（行 / 分支 / 条件） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 仓库 | 286 | 39,059/45,739 · 85.40% | 15,490/21,881 · 70.79% | 23,126/33,178 · 69.70% | 64 / 172 / 180 |
+| lib/ | 236 | 34,669/40,016 · 86.64% | 14,247/19,576 · 72.78% | 21,323/29,618 · 71.99% | 43 / 134 / 141 |
+| lib/npl/ | 165 | 25,686/29,510 | 9,937/13,700 | 15,214/21,200 | 29 / 100 / 105 |
+| lib/scheme/ | 71 | 8,983/10,506 | 4,310/5,876 | 6,109/8,418 | 14 / 34 / 36 |
+
+CSV 列出任一非空指标低于 80% 的 189 个文件及 121 个无 map 的文件，其中 105 个无 map 文件在 lib/。已注册的 12 个零命中文件都在 lib/ 外，包含 lint 和 Rainbow CLI。HTML 来自同一份 LCOV，页面提供行覆盖，函数分母为零。62 个无 map 的 SRFI 文件应先查清 re-export、纯宏和可执行代码，include-only SCM 需随所属库注册。现有探针只扫描缺失的 SLD。关键生产模块应有独立的 map 检查、CLI 入口检查和 C runtime 覆盖。 [Inventory](../coverage/repository-coverage/inventory.json) · [探针](../tools/ci/repository-coverage.py#L103)
+
+| 优先模块 | 行 / 分支 / 条件 | 建议 |
+| --- | --- | --- |
+| TLS | 73.22% / 55.67% / 53.85% | 内存 transport 测握手错误、分片、关闭与 EOF，保留真实 socket 冒烟。 |
+| Custom port | 65.41% / 55.61% / 52.44% | 同步屏障下测 partial write、close 与 callback 交错、异常及同 stripe 不同端口。 |
+| ORGASM 编译 / 优化 / 缓存 | 79.46% / 78.59% / 44.59% 行 | 对照 AOT、冷缓存、热缓存的结果、异常、可变绑定、continuation marks 和 probes，断言实际 cache hit。 |
+| List search / fold、option、comparator、range | 46.69% / 61.49% / 52.27% / 65.89% / 73.37% 行 | 表驱动测空、单元素、多个输入长度、提前退出和非法边界，逐项核对 SRFI 别名入口。 |
+| Syntax-primitives / syntax-eval / lexer | 59.83% / 72.78% / 83.51% 行 | 补卫生别名、评估器原语错误、非法 token、Unicode 和 span，原生编译与评估器共用 fixture。 |
+| Binary / JSON | 84.60% / 87.34% 行 | 补溢出、截断、结束位置、非法字段、转义和深层嵌套的分支。 |
+| Time / format | 73.86% / 68.52% 行 | 补跨日归一化、日期边界和 formatter 错误，固定 locale 和输入时间。 |
+| PBT / random / random generator | 60.00% / 93.98% / 87.98% 行 | 补种子重放、状态隔离、界限与耗尽。后两者分支为 70.59% 和 66.92%。 |
+
+## 复用与性能
+
+- **PBT。** 每次生成走私有 LCG 与 modulo。奇数乘数和增量会使连续最低位交替，直接影响布尔采样。状态推进行约 20 万命中。为每次运行创建并初始化 (npl random) source，复用 bounded integer 和适用的 SRFI 194 生成器。保留 PBT 边界前缀、异常预期及失败样本输出。seed 序列会改变，应记录 replay 版本并验证同 seed 重现与并发隔离。拒绝取样和超大界限仍需直接测。 [PBT](../lib/npl/test/property.sld#L21) · [Random](../lib/npl/random.sld#L169) · [SRFI 194](../lib/npl/random/generator.sld#L67)
+- **读取和编辑器扫描。** 源码 frontend、端口 reader、Rainbow 与 lint suppression 重复识别部分词法边界。Suppression 逐行扫描缺少块注释、跨行字符串和竖线标识符状态，可能误识别指令。提取字符分类和 token 边界，让严格解析与编辑器恢复各自处理错误。Suppression 直接消费行注释 token。共享 fixture 覆盖注释、转义、Unicode、恢复和 span。 [Frontend lexer](../lib/scheme/internal/frontend/lexer.scm#L314) · [Reader](../lib/scheme/internal/reader/datum.scm#L457) · [Rainbow](../lib/npl/rainbow/lexer.scm#L66) · [Lint](../lib/npl/lint/suppress.scm#L12)
+- **构建调度。** CLI cache 与 compiler bundle 各实现 worker pool、错误传递和依赖波次。重复扫描剩余节点和线性成员查找，且每波起新线程。共用 NPL 有界 worker 与异常收尾，用入度和反向边维护 ready queue，将图遍历降到 O(V+E)，只在产物发表时稳定排序。以链、菱形、宽图、失败后全员 join 和 -j1/-jN 产物一致验收。 [CLI cache](../apps/npl/cache.scm#L184) · [Compiler bundle](../lib/npl/compiler/driver/parallel.scm#L22)
+- **卫生绑定。** 查找比较行 386.09 亿 probe hits，分散在多个 shard。全局层已有名称索引，词法条目仍逐项扫描。先测步数和层命中，再给长词法层加索引。保存 shadowing、mark/source 和 definition-env 语义，以宏密集输入和 bootstrap 测 CPU、分配及 canonical SSA。 [绑定查找](../lib/scheme/internal/frontend/syntax-bindings.scm#L134)
+- **MIR escape。** 参数列表扫描位置 20.87 亿 hits，每个候选 let 可重复遍历后缀做 use、escape 和 last-use 查询。在现有 pass 内按基本块计算可复用摘要，显式经过 join/capture 边界。用长链 scaling、栈分配和根释放语义验证收益。 [Escape pass](../lib/npl/compiler/mir/escape.scm#L663)
+- **局部热源。** assq 同行约 24.34 亿 hits，98.6% 来自 Expect 1/2。用每 fixture 及非插桩调用栈定位调用方。字符集 interval 插入约 10.52 亿 hits，几乎全来自 Unit 1/4。对批量已排序区间评估线性合并，以逆序、重叠和 surrogate 边界验证。探针命中数受测试权重及每行的站点数影响，CPU 排序需实测。 [assq](../lib/scheme/list.scm#L182) · [字符集](../lib/npl/char-set.sld#L126) · [原子探针](../runtime/profile-counts.c#L348)
+
+## 主分支风险
+
+本地普通 nplc 成功完成编译器源码的 SSA 生成。内置采样未输出样本，macOS sample 也未能附加。因此上文热点按探针计数和可见算法成本排序，CPU 占比与提速仍待采样和对照实测。
+
+| 优先级 | 源码发现 | 修复与验收 |
+| --- | --- | --- |
+| P1 | ORGASM 读缓存检查版本与 key 后接受解码 chunk，缺少完整结构和指令校验。VM 把 chunk 当作结构正确的内部数据执行，损坏缓存可能令进程崩溃。 | 共享 opcode 描述，校验嵌套常量、指令、跳转与操作数范围。拒绝的缓存按 miss 重新编译。测验证器及冷/热缓存语义。 [缓存入口](../lib/scheme/internal/orgasm-cache.scm#L255) · [VM](../runtime/orgasm_vm.c#L635) |
+| P1 | Custom port 只在回调正常返回时重新取得 stripe，底层操作会重排 lock stack。write 两个分支在 partial callback 结束后未重新检查关闭状态。 | 将 stripe 交接纳入明确的 unwind 协议，回调后校验端口与计数，覆盖并发关闭、异常和同 stripe 多端口。 [锁账本](../runtime/shared-lock.c#L168) · [Custom write](../runtime/port_custom.c#L131) |
+| P1 | Bundle worker 异常可由 thread-join! 重新抛出并跳过剩余 join。临时目录与输出文件只有常规收尾，异常可留下半成品。 | 用 guard 记录首错并收齐已启动 worker。用 dynamic-wind 关闭资源，原子发表。覆盖 spawn、compile 和输出失败。 [Worker](../lib/npl/compiler/driver/parallel.scm#L22) · [输出](../lib/npl/compiler/driver/parallel.scm#L230) |
+| P2 | Scheme reader 解析一个 datum 会跨多次端口原语。安装 reader_state 有 stripe，后续解析和可变 directive state 缺少整次读取的所有权约束。 | 明确共享端口并发 read 契约，验证同一端口的两个读者与独立端口。 [Reader](../lib/scheme/internal/reader/datum.scm#L521) |
+| P2 | 新增的 deferred collection 使 npl_gc_block_end 可在持锁、拥有 C buffer 或正在接管 native 结果时引入 safepoint 与 unwind。 | 审计每类 block-end 的锁和资源生命周期，测 STW、取消和 I/O 交错。其与 #81 的关系待定位。 [Coordinator](../runtime/coordinator.c#L393) · [共享锁](../runtime/shared-lock.c#L119) |
+| P2 | 全仓库门槛只计已映射站点，stage 或宽泛 source surface 有命中即可通过 inventory。 | 为关键生产模块声明注册和命中要求，并独立验证每类工作是否按计划执行。 [Inventory](../tools/ci/repository-coverage.py#L115) |
+
+审查按 #66 reader/primitive errors、#67 port、#68 GC/CPS、#69 workspace/分模块/seed、#70 VM/诊断、#72 MIR/QBE、#73 bitwise/opcache、#71 lint、#78 cache/并行及 exporter 接线、#79 profiling/CI 回查。修复重复出现的锁或异常清理模式时，需要配套 ast-grep 正反例及有时序断言的测试。ORGASM 的 C 与 Scheme 文件已达 1,582 与 1,056 行，适合沿验证、指令执行、编译器分析的现有边界拆开。
+
+## #81 与 #76 精确 GC
+
+#81 第一份报告在 Apple Silicon carrier 的 GC mark 崩溃。第二份在主线程 npl_apply 后跳向异常地址，同时另一 carrier 在构造同类参数错误。GC slot visitor 没有 bytevector payload 扫描分支。先用 crash 对应 dylib UUID、dSYM 与反汇编解析 +1600。再核对 QBE root slots、continuation 与 FFI 返回值、vthread handoff、old-to-young 屏障。堆查找由候选地址回读 magic，npl_meta_object(meta) 与候选地址的相等检查在该计算下恒成立。独立对象起始位图可作为保守候选加强方案，需量化增加的分配与 GC 成本。 [#81](https://github.com/kimmywork/npl/issues/81) · [参数错误](../lib/scheme/primitives.scm#L38) · [Visitor](../runtime/gc.c#L92) · [堆查找](../runtime/alloc.c#L246)
+
+#76 本轮给现有 harness 增加了三个入口，分别验证逃逸闭包、跨库可变全局槽、已编译 Scheme 经 C 回调闭包。三项均检查对象内容、内部 pair 实际移动和根计数恢复。跨库用例在同一链接单元内，后续需验证独立编译模块和 FFI handle 的异常退出。缩小保守扫描范围前，先明确 C host attach、FFI 及 continuation 保存栈各自的扫描边界。老年代压缩和并行标记需要评估 pinned 对象、指针修正、mark work 和停顿。 [#76](https://github.com/kimmywork/npl/issues/76) · [精确根 harness](../tests/runtime/qbe_precise_gc_roots_test.c)
+
+当前源码与锁定 seed 构建通过。GC stress 跑完 100 万次分配（1 次 full、54 次 minor）。1 和 4 carriers 的虚拟线程测试都通过 64 个生产模式线程。扩充后的 QBE 精确根套件共 13 项，在 NPL_GC_VERIFY=1 下通过。这些测试未重现 #81。
+
+## #75 M:N 调度基线
+
+macOS arm64，用当前构建的 virtual_thread_test、NPL_STATS=1 和 64 KiB nursery。每配置独立运行 5 次，包含 64 个生产模式线程、helper 和 poller 等待以及后台 full GC。表中 STW 两列为每次进程内最大值的中位数。
+
+| Carriers | 进程耗时中位数 ms | STW 最大值中位数 µs | 停车等待最大值中位数 µs | 停车等待观察到的最大值 µs |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 61.0 | 1,361 | 1,280 | 1,340 |
+| 2 | 52.6 | 1,407 | 1,301 | 2,372 |
+| 4 | 58.0 | 1,336 | 1,296 | 4,588 |
+| 8 | 64.8 | 1,815 | 1,764 | 4,342 |
+
+每轮有 64 次 poller waits，vthread 负载的 cancel_requests 全为零。独立的 thread_lifecycle_test 有一次原生 cancellation，每轮最大延迟是 4、8、1、1、0 µs。现有计数对 helper queue wait、直接阻塞的 carrier 时间、虚拟线程 I/O 取消至恢复均缺少分布。建议用 virtual-thread-block! 与直接阻塞的同一受控 I/O 做对照，采集可运行任务等待和 STW 停车 p50/p95/p99。其次采集 helper 入队、开始、结束和 resumed 的时间戳，让 helper cap 与 offload 边界依据数据调整。该负载的数据不足以确定默认 carrier 数。 [#75](https://github.com/kimmywork/npl/issues/75) · [负载](../tests/runtime/virtual_thread_test.c#L190) · [计数](../runtime/diag.c#L168) · [已有基准](../tools/bench_threads.py)
+
+线程 benchmark 新增三条共用负载，每次完成 32 个 10 ms 等待。helper cap 固定为 4，预热 1 次，计时 5 次。单 carrier 的直接等待、helper 和虚拟定时器中位数分别为 377.25、93.90、12.19 ms。四 carrier 的直接等待与 helper 分别为 97.24、96.31 ms。纯定时等待应走已有的 virtual-thread-sleep!，必须同步阻塞的工作在 carrier 饱和时可由 helper 承接。本轮保留默认调度参数，真实 I/O、取消延迟和 helper 占用分布仍需测量。 [Benchmark](../tools/bench_threads.py#L76) · [虚拟定时器](../lib/npl/thread/virtual.sld#L55)
+
+## CI 关键路径与测试设计
+
+| 运行或步骤 | 实测 |
+| --- | ---: |
+| 上一次主分支 CI 50625642819 | 7 分 29 秒 |
+| 当前全程 / Linux gate 完成 | 14 分 59 秒 / 14 分 35 秒 |
+| Build toolchain | 116 秒，含 seed 41 秒、构建 49 秒 |
+| 最慢的 Coverage SDK（compiler） | 60 秒 |
+| Expect 两个测试步骤 | 568 / 308 秒 |
+| Unit & Property 四个测试步骤 | 563 / 285 / 358 / 276 秒 |
+| Compiler contracts 测试步骤 | 313 秒 |
+| Coverage merge/inventory | job 88 秒，主步骤 78 秒 |
+
+[对照运行](https://github.com/kimmywork/npl/actions/runs/50625642819) · [当前运行](https://github.com/kimmywork/npl/actions/runs/50653942737)
+
+1. **一起调整 Expect 和 Unit。** Expect 按下标轮转，control 113.9 秒、hash-tables 107.1 秒、web-data 98.0 秒都落在分片 1。复用 balanced-test-shard，按 75 个 fixture 实测重排，两片预计 437/440 秒，三片约各 292 秒。Unit 的 npli-readline-test 还无单独权重，顺序日志估约 127 秒，regexp-test 约 75 秒。记下 compile/run 分项，分别维护普通与插桩权重，合并 unit/property 的配额规划。两个瓶颈都要下调，单独调 Expect 会把关键路径交给 Unit 1/4。 [Runner](../tools/run-tests.scm#L98) · [分片](../tools/test-shards.sld#L3) · [Unit 日志](https://github.com/kimmywork/npl/actions/runs/50653942737/job/156302499539)
+2. **恢复 PR 分流。** coverage 直接取 upload，多数 job 的条件含 coverage 分支，使窄 PR 也等待完整 SDK 与 suites。普通 PR gate 运行影响集。完整报告留在 master 和定时任务，保留 profiler、runtime、compiler、bootstrap 变更的 PR 覆盖触发。用连续 10 次运行看 p50/p95，建议先以 PR gate p95 8 分钟、完整覆盖 p95 12 分钟为试行目标。 [分类](../tools/ci-changes.sld#L148) · [Workflow](../.github/workflows/ci.yml#L792)
+3. **减少重复编译。** 比较 web-data 和 web property/unit 的断言，保留原生与 REPL 共同输入的差分检查，API 变体并入已编译的库级套件。保留 r5rs、control、hash-tables 里的独有 oracle 与边界。Contracts 与 stage1 盘点重复 SSA 生成，把独立需求留在现有入口，共享产物时仍将产物和断言放同一作业。删除测试前比较断言、后端与 probe 差集。 [Expect runner](../lib/npl/test/expect.sld#L126) · [Compiler contracts](../.github/workflows/ci.yml#L502)
+4. **缩短 coverage 收尾。** 聚合仅依赖产出 shard 的 jobs，由 Linux gate 分别汇合 sanitizer、lint 和覆盖结果。按源码内容缓存静态 site map，测每进程 JSON 与计数原子操作的成本。保留阈值、分片合并、短路、hygiene 和 native/interpreted parity 的 profiler contracts。 [Workflow](../.github/workflows/ci.yml#L792) · [Inventory](../tools/ci/coverage-inventory.sh#L33)
+5. **保留短 runtime 检查。** Sanitizers 约 78 秒且并行。增加短小的 macOS arm64、多 carrier、16 KiB page 和强制 GC 验证组合，长随机压力进定时任务。无需为 npl-pkg-demo 保留 CI 专用支持，文档示例随目录更换。 [Sanitizers](../.github/workflows/ci.yml#L738) · [示例文档](native-packages.md#L21)

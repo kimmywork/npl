@@ -75,7 +75,46 @@ RACKET_TIMER = """
 """
 
 
+NPL_BLOCKING_WORKLOAD = """
+(import (scheme base) (scheme write) (npl thread) (npl thread virtual))
+{timer}
+(define (work)
+  (thread-sleep! 0.01)
+  1)
+(define (run count)
+  (let start ((left count) (workers '()))
+    (if (= left 0)
+        (let join ((workers workers) (completed 0))
+          (if (null? workers)
+              completed
+              (join (cdr workers) (+ completed (virtual-thread-join! (car workers))))))
+        (let ((worker (make-virtual-thread (lambda () {call}))))
+          (virtual-thread-start! worker)
+          (start (- left 1) (cons worker workers))))))
+(bench-report (lambda () (run 32)))
+"""
+
+
 WORKLOADS = {
+    "B12-carrier-block": {
+        "ops": 32,
+        "expected": "32",
+        "npl": NPL_BLOCKING_WORKLOAD.format(timer=NPL_TIMER, call="(work)"),
+    },
+    "B12-helper-block": {
+        "ops": 32,
+        "expected": "32",
+        "npl": NPL_BLOCKING_WORKLOAD.format(
+            timer=NPL_TIMER, call="(virtual-thread-block! work)"
+        ),
+    },
+    "B12-virtual-sleep": {
+        "ops": 32,
+        "expected": "32",
+        "npl": NPL_BLOCKING_WORKLOAD.format(
+            timer=NPL_TIMER, call="(begin (virtual-thread-sleep! 0.01) 1)"
+        ),
+    },
     # B2: OS / native thread create + start + join (500 threads)
     "B2-thread-spawn": {
         "ops": 500,

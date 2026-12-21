@@ -1,8 +1,19 @@
-(import (scheme base) (scheme process-context) (npl internal primitive))
+(define-library (precise-gc state)
+  (export saved-pair set-saved-pair!)
+  (import (scheme base))
+  (begin
+    (define saved-pair #f)
+    (define (set-saved-pair! pair)
+      (set! saved-pair pair))))
+
+(import (scheme base) (scheme process-context) (npl internal primitive)
+        (precise-gc state))
 
 (define-c-function %trigger-minor-gc "npl_gc_collect_minor_internal" () -> void)
 (define-c-function %gc-root-count "npl_gc_root_count_internal" () -> int)
 (define-c-function %observe-inside-gc "npl_test_observe_inside_gc" (int) -> void)
+(define-c-primitive (%invoke-callback (callback procedure)) any
+  "npl_test_invoke_gc_callback")
 
 (define (trigger-minor-gc)
   (%observe-inside-gc (%gc-root-count))
@@ -103,6 +114,23 @@
              (cons cap x))))
     (f p)))
 
+(define (direct-make-escaping-closure pair)
+  (lambda ()
+    (trigger-minor-gc)
+    pair))
+
+(define (direct-save-global-pair pair)
+  (set-saved-pair! pair))
+
+(define (direct-collect-global-pair)
+  (trigger-minor-gc)
+  (let ((pair saved-pair))
+    (set-saved-pair! #f)
+    pair))
+
+(define (direct-invoke-gc-callback callback)
+  (%invoke-callback callback))
+
 (if (null? (command-line))
     (list (direct-hold-pair (cons (cons 1 2) 0))
           (direct-loop-pair (cons (cons 3 4) 0) 1)
@@ -117,5 +145,9 @@
           (escape-k-dynamic-wind -2)
           (direct-hold6 (cons 1 2) (cons 3 4) (cons 5 6)
                         (cons 7 8) (cons 9 10) (cons 11 12))
-          (direct-nested-lambda-gc (cons 1 2) (cons 3 4)))
+          (direct-nested-lambda-gc (cons 1 2) (cons 3 4))
+          (direct-make-escaping-closure (cons 5 6))
+          (direct-save-global-pair (cons 7 8))
+          (direct-collect-global-pair)
+          (direct-invoke-gc-callback (lambda () 42)))
     #t)

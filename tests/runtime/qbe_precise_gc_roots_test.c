@@ -17,6 +17,10 @@ extern NplVal _npl_fn_escape_2dk_2ddirect(NplVal env, int64_t argc, NplVal *argv
 extern NplVal _npl_fn_escape_2dk_2ddynamic_2dwind(NplVal env, int64_t argc, NplVal *argv);
 extern NplVal _npl_dfn_direct_2dhold6(NplVal a, NplVal b, NplVal c, NplVal d, NplVal e, NplVal f);
 extern NplVal _npl_fn_direct_2dnested_2dlambda_2dgc(NplVal env, int64_t argc, NplVal *argv);
+extern NplVal _npl_dfn_direct_2dmake_2descaping_2dclosure(NplVal pair);
+extern NplVal _npl_dfn_direct_2dsave_2dglobal_2dpair(NplVal pair);
+extern NplVal _npl_dfn_direct_2dcollect_2dglobal_2dpair(void);
+extern NplVal _npl_fn_direct_2dinvoke_2dgc_2dcallback(NplVal env, int64_t argc, NplVal *argv);
 extern int64_t npl_helper_init(int64_t argc, char **argv);
 
 #define XOR_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
@@ -41,11 +45,76 @@ static void scrub_c_stack(void) {
     for (size_t i = 0; i < sizeof(buf); i++) buf[i] = 0;
 }
 
+static NplVal make_nested_pair_xored(int64_t a, int64_t b, int64_t tag);
+
+__attribute__((noinline))
+static NplVal make_closure_with_young_capture(void) {
+    return _npl_dfn_direct_2dmake_2descaping_2dclosure(
+        make_nested_pair_xored(901, 902, 903));
+}
+
+NplVal npl_test_invoke_gc_callback(NplVal callback) {
+    return npl_apply_sync(callback, 0, NULL);
+}
+
+static NplVal invoke_through_ffi(NplVal callback) {
+    return npl_call_sync(_npl_fn_direct_2dinvoke_2dgc_2dcallback,
+                         npl_false(), 1, &callback);
+}
+
+static int check_escaping_closure_capture(const char *label,
+                                          NplVal (*invoke)(NplVal)) {
+    int roots_before = npl_gc_root_count_internal();
+    NplVal closure = make_closure_with_young_capture();
+    scrub_c_stack();
+    uint32_t epoch_before = npl_bibop_move_epoch;
+    NplVal capture = invoke(closure);
+    NplVal pair = npl_is_pair(capture) ? npl_car(capture) : npl_false();
+    if (!npl_is_pair(pair) || npl_car(pair) != npl_fixnum(901) ||
+        npl_cdr(pair) != npl_fixnum(902) || npl_cdr(capture) != npl_fixnum(903) ||
+        ((uintptr_t)pair ^ XOR_MASK) == g_old_inner_xored ||
+        npl_bibop_move_epoch == epoch_before ||
+        npl_gc_root_count_internal() != roots_before) {
+        fprintf(stderr, "FAIL %s: closure capture (old=%p, result=%p, "
+                "epoch=%u->%u, roots=%d->%d)\n",
+                label, (void *)(g_old_inner_xored ^ XOR_MASK), (void *)(uintptr_t)pair,
+                epoch_before, npl_bibop_move_epoch, roots_before,
+                npl_gc_root_count_internal());
+        return 0;
+    }
+    printf("PASS %s: capture relocated and root count restored\n", label);
+    return 1;
+}
+
 __attribute__((noinline))
 static NplVal make_nested_pair_xored(int64_t a, int64_t b, int64_t tag) {
     NplVal inner = npl_cons(npl_fixnum(a), npl_fixnum(b));
     g_old_inner_xored = ((uintptr_t)inner) ^ XOR_MASK;
     return npl_cons(inner, npl_fixnum(tag));
+}
+
+__attribute__((noinline))
+static void save_young_global_pair(void) {
+    _npl_dfn_direct_2dsave_2dglobal_2dpair(make_nested_pair_xored(911, 912, 913));
+}
+
+static int check_global_pair(void) {
+    int roots_before = npl_gc_root_count_internal();
+    save_young_global_pair();
+    scrub_c_stack();
+    uint32_t epoch_before = npl_bibop_move_epoch;
+    NplVal saved = _npl_dfn_direct_2dcollect_2dglobal_2dpair();
+    NplVal pair = npl_is_pair(saved) ? npl_car(saved) : npl_false();
+    if (!npl_is_pair(pair) || npl_car(pair) != npl_fixnum(911) ||
+        npl_cdr(pair) != npl_fixnum(912) || npl_cdr(saved) != npl_fixnum(913) ||
+        ((uintptr_t)pair ^ XOR_MASK) == g_old_inner_xored ||
+        npl_bibop_move_epoch == epoch_before ||
+        npl_gc_root_count_internal() != roots_before) {
+        fprintf(stderr, "FAIL test12: cross-library global root or relocation\n");
+        return 0;
+    }
+    printf("PASS test12 (cross-library global): value relocated and root count restored\n");
+    return 1;
 }
 
 __attribute__((noinline))
@@ -426,6 +495,9 @@ int main(void) {
                g_max_roots_inside - (size_t)roots_before);
     }
 
+    if (!check_escaping_closure_capture("test11 (escaping closure)", npl_test_invoke_gc_callback) ||
+        !check_global_pair() ||
+        !check_escaping_closure_capture("test13 (FFI callback)", invoke_through_ffi)) return 1;
     printf("ALL QBE PRECISE GC ROOT TESTS PASSED\n");
     return 0;
 }
