@@ -1,0 +1,311 @@
+path,status,below_80,line_covered,line_total,line_pct,branch_covered,branch_total,branch_pct,condition_covered,condition_total,condition_pct
+lib/npl/ascii.sld,below_80,branch condition,101,102,99.02,34,48,70.83,84,120,70.00
+lib/npl/binary.sld,below_80,branch condition,412,487,84.60,138,193,71.50,260,374,69.52
+lib/npl/char-set.sld,below_80,branch condition,341,357,95.52,109,142,76.76,155,204,75.98
+lib/npl/char-set/unicode-data.scm,no_map,,,,,,,,,,
+lib/npl/cli/command-line.sld,below_80,branch condition,25,26,96.15,9,14,64.29,15,26,57.69
+lib/npl/comparator.sld,below_80,line branch condition,226,343,65.89,87,186,46.77,148,308,48.05
+lib/npl/compiler/backend.sld,no_map,,,,,,,,,,
+lib/npl/compiler/backend/bindings.scm,below_80,line branch condition,98,138,71.01,54,72,75.00,54,72,75.00
+lib/npl/compiler/backend/debug.scm,below_80,branch condition,241,270,89.26,133,183,72.68,187,258,72.48
+lib/npl/compiler/backend/primitives.scm,below_80,branch condition,2,2,100.00,1,2,50.00,1,2,50.00
+lib/npl/compiler/backend/state.scm,below_80,branch condition,57,67,85.07,14,25,56.00,15,26,57.69
+lib/npl/compiler/control.sld,no_map,,,,,,,,,,
+lib/npl/compiler/control/arity-specialize.scm,below_80,branch,216,219,98.63,115,144,79.86,158,188,84.04
+lib/npl/compiler/control/control-capture.scm,below_80,branch condition,273,307,88.93,98,160,61.25,156,242,64.46
+lib/npl/compiler/control/nplm-write.scm,below_80,line branch condition,282,360,78.33,89,123,72.36,119,154,77.27
+lib/npl/compiler/driver.sld,no_map,,,,,,,,,,
+lib/npl/compiler/driver/driver.scm,below_80,branch condition,423,502,84.26,148,223,66.37,180,262,68.70
+lib/npl/compiler/driver/module.scm,below_80,branch condition,67,82,81.71,30,44,68.18,31,48,64.58
+lib/npl/compiler/driver/parallel.scm,below_80,branch condition,181,207,87.44,59,89,66.29,77,120,64.17
+lib/npl/compiler/driver/shared.scm,below_80,line branch condition,57,114,50.00,31,94,32.98,34,98,34.69
+lib/npl/compiler/mir-effects.sld,no_map,,,,,,,,,,
+lib/npl/compiler/mir.sld,no_map,,,,,,,,,,
+lib/npl/compiler/mir/cp0.scm,below_80,branch,368,384,95.83,279,350,79.71,360,432,83.33
+lib/npl/compiler/mir/escape.scm,below_80,branch condition,408,469,86.99,283,405,69.88,372,500,74.40
+lib/npl/compiler/mir/ir.scm,below_80,branch,92,92,100.00,25,32,78.12,47,54,87.04
+lib/npl/compiler/version.scm,no_map,,,,,,,,,,
+lib/npl/control.sld,below_80,branch condition,173,195,88.72,75,97,77.32,82,104,78.85
+lib/npl/control/conditions.sld,below_80,branch condition,57,64,89.06,12,20,60.00,53,70,75.71
+lib/npl/control/continuations.sld,no_map,,,,,,,,,,
+lib/npl/control/fluids.sld,no_map,,,,,,,,,,
+lib/npl/control/inspection.sld,no_map,,,,,,,,,,
+lib/npl/control/marks.sld,below_80,branch,109,118,92.37,69,87,79.31,76,94,80.85
+lib/npl/control/parameters.sld,below_80,line branch condition,16,21,76.19,3,4,75.00,3,4,75.00
+lib/npl/control/promises.sld,below_80,line branch condition,48,63,76.19,10,22,45.45,22,38,57.89
+lib/npl/control/prompts.sld,no_map,,,,,,,,,,
+lib/npl/control/shift-reset.sld,no_map,,,,,,,,,,
+lib/npl/control/threads.sld,below_80,branch condition,108,124,87.10,23,34,67.65,54,76,71.05
+lib/npl/control/time.sld,below_80,line branch condition,3,5,60.00,2,4,50.00,2,4,50.00
+lib/npl/crypto.sld,below_80,branch condition,167,203,82.27,62,97,63.92,96,146,65.75
+lib/npl/data/array.sld,below_80,branch condition,174,209,83.25,71,109,65.14,146,230,63.48
+lib/npl/data/bag.sld,below_80,branch condition,230,261,88.12,45,62,72.58,74,102,72.55
+lib/npl/data/bitvector.sld,no_map,,,,,,,,,,
+lib/npl/data/bitvector/core.scm,below_80,branch condition,417,436,95.64,183,234,78.21,189,240,78.75
+lib/npl/data/collection.sld,below_80,branch condition,277,312,88.78,151,240,62.92,178,270,65.93
+lib/npl/data/either.sld,no_map,,,,,,,,,,
+lib/npl/data/hash-map.sld,below_80,branch condition,216,247,87.45,70,104,67.31,112,152,73.68
+lib/npl/data/hash-set.sld,below_80,condition,58,61,95.08,17,20,85.00,24,34,70.59
+lib/npl/data/map.sld,no_map,,,,,,,,,,
+lib/npl/data/map/prelude.scm,no_map,,,,,,,,,,
+lib/npl/data/map/rbtree.scm,below_80,line branch condition,136,174,78.16,13,19,68.42,14,20,70.00
+lib/npl/data/map/submapping.scm,below_80,line branch condition,200,270,74.07,5,14,35.71,12,34,35.29
+lib/npl/data/maybe.sld,no_map,,,,,,,,,,
+lib/npl/data/multiple-value-box.sld,below_80,condition,13,14,92.86,5,6,83.33,10,14,71.43
+lib/npl/data/option-core.scm,below_80,line branch condition,115,220,52.27,33,88,37.50,53,148,35.81
+lib/npl/data/option-syntax.scm,below_80,line branch condition,29,68,42.65,9,28,32.14,9,42,21.43
+lib/npl/data/option.sld,no_map,,,,,,,,,,
+lib/npl/data/pvector.sld,below_80,condition,128,133,96.24,49,59,83.05,64,86,74.42
+lib/npl/data/range.scm,below_80,line branch condition,237,323,73.37,52,107,48.60,80,152,52.63
+lib/npl/data/receive.scm,no_map,,,,,,,,,,
+lib/npl/data/set.sld,below_80,condition,139,153,90.85,21,26,80.77,43,62,69.35
+lib/npl/data/stream.sld,no_map,,,,,,,,,,
+lib/npl/data/stream/derived.scm,below_80,branch condition,189,209,90.43,90,123,73.17,132,174,75.86
+lib/npl/data/stream/primitive.scm,below_80,branch condition,21,21,100.00,6,11,54.55,9,14,64.29
+lib/npl/data/typed-vector.sld,below_80,line branch condition,131,181,72.38,46,99,46.46,88,180,48.89
+lib/npl/dbi.sld,below_80,branch condition,170,177,96.05,46,59,77.97,65,88,73.86
+lib/npl/dbi/sqlite3.sld,below_80,branch condition,102,105,97.14,32,55,58.18,56,82,68.29
+lib/npl/decimal.sld,below_80,branch,178,198,89.90,80,101,79.21,116,142,81.69
+lib/npl/demo/zlib.sld,below_80,branch condition,42,49,85.71,21,36,58.33,21,36,58.33
+lib/npl/ffi.sld,below_80,branch condition,116,126,92.06,55,82,67.07,71,98,72.45
+lib/npl/fiber.sld,no_map,,,,,,,,,,
+lib/npl/format.sld,no_map,,,,,,,,,,
+lib/npl/format/core.scm,below_80,line branch condition,148,216,68.52,54,96,56.25,54,100,54.00
+lib/npl/fs/path.scm,below_80,branch condition,61,67,91.04,16,33,48.48,32,60,53.33
+lib/npl/hash.sld,below_80,branch condition,8,10,80.00,3,4,75.00,5,8,62.50
+lib/npl/hashtable.sld,no_map,,,,,,,,,,
+lib/npl/http.sld,below_80,branch condition,407,460,88.48,152,209,72.73,281,406,69.21
+lib/npl/http/client.scm,below_80,branch condition,87,98,88.78,30,45,66.67,93,154,60.39
+lib/npl/http/proxy.scm,below_80,branch condition,50,54,92.59,19,25,76.00,56,86,65.12
+lib/npl/idna.sld,below_80,condition,239,255,93.73,109,136,80.15,210,274,76.64
+lib/npl/infix.sld,below_80,line branch condition,2,6,33.33,1,5,20.00,1,8,12.50
+lib/npl/internal/script-path.sld,below_80,branch condition,14,15,93.33,3,4,75.00,5,8,62.50
+lib/npl/json.sld,below_80,branch condition,766,877,87.34,375,501,74.85,711,934,76.12
+lib/npl/keyword.sld,no_map,,,,,,,,,,
+lib/npl/lambda.sld,no_map,,,,,,,,,,
+lib/npl/lint/config.scm,below_80,branch condition,96,112,85.71,39,65,60.00,55,92,59.78
+lib/npl/lint/engine.scm,below_80,branch condition,123,143,86.01,25,43,58.14,68,124,54.84
+lib/npl/lint/project-rules.scm,below_80,branch condition,138,158,87.34,37,61,60.66,75,138,54.35
+lib/npl/lint/rules.scm,below_80,branch condition,141,151,93.38,44,60,73.33,97,132,73.48
+lib/npl/lint/suppress.scm,below_80,branch condition,103,116,88.79,31,48,64.58,76,108,70.37
+lib/npl/lint/syntax-rules.scm,below_80,branch condition,209,237,88.19,63,95,66.32,111,174,63.79
+lib/npl/lint/types.scm,below_80,line branch condition,31,41,75.61,5,16,31.25,8,28,28.57
+lib/npl/list.sld,no_map,,,,,,,,,,
+lib/npl/list/core.scm,below_80,line branch condition,130,179,72.63,46,69,66.67,63,94,67.02
+lib/npl/list/fold.scm,below_80,line branch condition,107,174,61.49,62,104,59.62,62,104,59.62
+lib/npl/list/search.scm,below_80,line branch condition,127,272,46.69,48,141,34.04,79,210,37.62
+lib/npl/lsp.sld,below_80,branch condition,131,154,85.06,32,62,51.61,61,128,47.66
+lib/npl/lsp/analyzer.sld,below_80,branch condition,434,465,93.33,149,203,73.40,315,414,76.09
+lib/npl/lsp/rename.scm,below_80,condition,62,62,100.00,20,25,80.00,48,66,72.73
+lib/npl/lsp/transport.sld,below_80,branch condition,62,65,95.38,14,23,60.87,29,46,63.04
+lib/npl/match.sld,no_map,,,,,,,,,,
+lib/npl/money.sld,below_80,branch condition,247,283,87.28,91,126,72.22,155,224,69.20
+lib/npl/native.sld,below_80,branch condition,55,65,84.62,25,43,58.14,28,46,60.87
+lib/npl/net.sld,below_80,branch condition,342,405,84.44,146,240,60.83,221,354,62.43
+lib/npl/net/socket.sld,below_80,branch condition,94,113,83.19,34,50,68.00,66,96,68.75
+lib/npl/parse/peg.sld,below_80,branch condition,130,140,92.86,66,83,79.52,79,106,74.53
+lib/npl/platform.sld,below_80,branch condition,4,5,80.00,1,2,50.00,1,2,50.00
+lib/npl/port/custom.sld,below_80,line branch condition,261,399,65.41,104,187,55.61,172,328,52.44
+lib/npl/rainbow.sld,no_map,,,,,,,,,,
+lib/npl/rainbow/analyze.scm,below_80,branch condition,328,365,89.86,74,104,71.15,156,226,69.03
+lib/npl/rainbow/lexer.scm,below_80,branch condition,124,155,80.00,37,61,60.66,102,142,71.83
+lib/npl/random.sld,below_80,branch condition,156,166,93.98,24,34,70.59,57,96,59.38
+lib/npl/random/generator.sld,below_80,branch condition,300,341,87.98,87,130,66.92,170,274,62.04
+lib/npl/reader.sld,below_80,branch condition,57,62,91.94,19,32,59.38,34,52,65.38
+lib/npl/readline.sld,below_80,branch condition,241,300,80.33,79,129,61.24,164,250,65.60
+lib/npl/record.sld,no_map,,,,,,,,,,
+lib/npl/regexp.sld,below_80,branch condition,284,301,94.35,105,134,78.36,211,290,72.76
+lib/npl/regexp/sre.sld,below_80,branch condition,233,282,82.62,98,155,63.23,205,346,59.25
+lib/npl/repl.sld,below_80,branch condition,103,111,92.79,42,55,76.36,122,156,78.21
+lib/npl/repl/main.sld,no_map,,,,,,,,,,
+lib/npl/repl/runner.scm,below_80,line branch condition,157,200,78.50,74,109,67.89,92,130,70.77
+lib/npl/sort.sld,below_80,branch condition,248,284,87.32,130,186,69.89,182,288,63.19
+lib/npl/string.sld,no_map,,,,,,,,,,
+lib/npl/string/core.scm,below_80,condition,211,243,86.83,90,112,80.36,129,176,73.30
+lib/npl/string/cursor.sld,below_80,line,117,155,75.48,55,61,90.16,101,114,88.60
+lib/npl/string/immutable.sld,below_80,line condition,141,180,78.33,46,52,88.46,76,98,77.55
+lib/npl/string/search.scm,below_80,condition,221,229,96.51,76,94,80.85,122,156,78.21
+lib/npl/sxml.sld,below_80,condition,374,399,93.73,145,174,83.33,373,468,79.70
+lib/npl/test.sld,no_map,,,,,,,,,,
+lib/npl/test/core.scm,below_80,line branch condition,104,164,63.41,42,78,53.85,46,82,56.10
+lib/npl/test/expect.sld,below_80,line branch condition,127,175,72.57,49,71,69.01,56,80,70.00
+lib/npl/test/property.sld,below_80,line branch condition,72,120,60.00,29,49,59.18,32,56,57.14
+lib/npl/thread.sld,below_80,branch condition,21,21,100.00,3,6,50.00,3,6,50.00
+lib/npl/time.sld,below_80,line branch condition,356,482,73.86,164,274,59.85,230,360,63.89
+lib/npl/tls.sld,below_80,line branch condition,462,631,73.22,167,300,55.67,210,390,53.85
+lib/npl/unicode.sld,below_80,branch condition,59,64,92.19,23,40,57.50,38,64,59.38
+lib/npl/unix.sld,below_80,branch condition,186,207,89.86,71,104,68.27,74,108,68.52
+lib/npl/uri.sld,below_80,branch condition,258,281,91.81,110,142,77.46,252,336,75.00
+lib/npl/uri/iri.sld,below_80,branch condition,207,243,85.19,64,94,68.09,153,250,61.20
+lib/npl/uri/normalize.sld,below_80,branch condition,108,126,85.71,19,33,57.58,55,90,61.11
+lib/npl/uri/path.sld,below_80,branch condition,99,109,90.83,37,56,66.07,71,114,62.28
+lib/npl/uri/rfc3986.sld,below_80,branch condition,46,53,86.79,4,8,50.00,8,16,50.00
+lib/npl/uri/utils.sld,below_80,line branch condition,77,113,68.14,27,45,60.00,53,108,49.07
+lib/npl/uuid.sld,below_80,branch condition,73,81,90.12,19,26,73.08,30,44,68.18
+lib/npl/xml.sld,no_map,,,,,,,,,,
+lib/scheme/case-lambda.sld,no_map,,,,,,,,,,
+lib/scheme/complex.scm,below_80,line branch condition,5,7,71.43,7,10,70.00,7,10,70.00
+lib/scheme/complex.sld,below_80,branch condition,17,17,100.00,11,15,73.33,12,16,75.00
+lib/scheme/cxr.sld,below_80,line,8,24,33.33,0,0,,0,0,
+lib/scheme/eval.sld,below_80,branch condition,7,8,87.50,2,4,50.00,2,4,50.00
+lib/scheme/file.sld,below_80,branch condition,20,21,95.24,3,4,75.00,3,4,75.00
+lib/scheme/internal/ast-tags.scm,no_map,,,,,,,,,,
+lib/scheme/internal/eval-runtime.sld,below_80,branch condition,55,62,88.71,17,26,65.38,47,72,65.28
+lib/scheme/internal/evaluator-session.scm,below_80,branch condition,232,249,93.17,72,94,76.60,117,154,75.97
+lib/scheme/internal/evaluator.sld,no_map,,,,,,,,,,
+lib/scheme/internal/frontend-runtime.sld,no_map,,,,,,,,,,
+lib/scheme/internal/frontend/c-functions.scm,below_80,branch condition,82,86,95.35,34,46,73.91,46,58,79.31
+lib/scheme/internal/frontend/c-primitives.scm,below_80,branch condition,110,121,90.91,54,74,72.97,64,84,76.19
+lib/scheme/internal/frontend/c-structs.scm,below_80,branch condition,223,261,85.44,124,181,68.51,139,196,70.92
+lib/scheme/internal/frontend/datum.scm,below_80,branch condition,245,298,82.21,149,233,63.95,140,226,61.95
+lib/scheme/internal/frontend/derived.scm,no_map,,,,,,,,,,
+lib/scheme/internal/frontend/expand-marks.scm,below_80,branch condition,21,25,84.00,7,12,58.33,7,12,58.33
+lib/scheme/internal/frontend/expand-values.scm,below_80,branch condition,90,95,94.74,21,28,75.00,21,28,75.00
+lib/scheme/internal/frontend/keyword-args.scm,below_80,branch condition,203,224,90.62,50,72,69.44,62,84,73.81
+lib/scheme/internal/frontend/lexer.scm,below_80,branch condition,405,485,83.51,275,409,67.24,316,458,69.00
+lib/scheme/internal/frontend/library-paths.scm,below_80,line branch condition,104,132,78.79,48,73,65.75,81,142,57.04
+lib/scheme/internal/frontend/native-packages.scm,below_80,line branch condition,25,33,75.76,22,32,68.75,22,32,68.75
+lib/scheme/internal/frontend/nplm-load.scm,below_80,line branch condition,147,213,69.01,56,98,57.14,70,126,55.56
+lib/scheme/internal/frontend/package-meta.scm,below_80,branch condition,76,94,80.85,41,69,59.42,69,110,62.73
+lib/scheme/internal/frontend/platform.scm,below_80,branch condition,73,82,89.02,40,70,57.14,68,98,69.39
+lib/scheme/internal/frontend/profile-macros.scm,below_80,condition,106,109,97.25,40,49,81.63,98,128,76.56
+lib/scheme/internal/frontend/profile.scm,below_80,condition,193,216,89.35,72,86,83.72,163,220,74.09
+lib/scheme/internal/frontend/source.scm,below_80,branch condition,56,61,91.80,30,42,71.43,30,42,71.43
+lib/scheme/internal/frontend/syntax-eval-syntax.scm,below_80,line branch condition,255,329,77.51,59,104,56.73,64,112,57.14
+lib/scheme/internal/frontend/syntax-eval.scm,below_80,line branch condition,270,371,72.78,153,248,61.69,212,314,67.52
+lib/scheme/internal/frontend/syntax-primitives.scm,below_80,line branch condition,216,361,59.83,25,105,23.81,37,128,28.91
+lib/scheme/internal/frontend/syntax-validation.scm,below_80,branch,154,182,84.62,138,176,78.41,160,200,80.00
+lib/scheme/internal/frontend/syntax.scm,below_80,branch condition,305,326,93.56,198,256,77.34,230,288,79.86
+lib/scheme/internal/orgasm-cache.scm,below_80,line branch condition,103,231,44.59,28,99,28.28,59,202,29.21
+lib/scheme/internal/orgasm-opt.scm,below_80,line branch condition,279,355,78.59,98,163,60.12,314,524,59.92
+lib/scheme/internal/orgasm.scm,below_80,line branch condition,650,818,79.46,277,390,71.03,646,914,70.68
+lib/scheme/internal/reader.sld,no_map,,,,,,,,,,
+lib/scheme/internal/reader/atoms.scm,below_80,line branch condition,179,232,77.16,66,115,57.39,164,272,60.29
+lib/scheme/internal/reader/datum.scm,below_80,branch condition,395,437,90.39,175,223,78.48,362,494,73.28
+lib/scheme/internal/reader/state.scm,below_80,branch condition,85,99,85.86,23,33,69.70,42,58,72.41
+lib/scheme/lazy.sld,no_map,,,,,,,,,,
+lib/scheme/libraries.scm,no_map,,,,,,,,,,
+lib/scheme/load.sld,below_80,line branch condition,2,13,15.38,1,4,25.00,1,4,25.00
+lib/scheme/r5rs.sld,below_80,branch condition,5,6,83.33,1,2,50.00,1,2,50.00
+lib/scheme/read.sld,no_map,,,,,,,,,,
+lib/scheme/repl.sld,below_80,line branch condition,1,5,20.00,0,2,0.00,0,2,0.00
+lib/scheme/text-io.scm,below_80,condition,40,44,90.91,27,32,84.38,29,38,76.32
+lib/scheme/write.sld,no_map,,,,,,,,,,
+lib/srfi/1.sld,no_map,,,,,,,,,,
+lib/srfi/105.sld,no_map,,,,,,,,,,
+lib/srfi/106.sld,no_map,,,,,,,,,,
+lib/srfi/111.sld,no_map,,,,,,,,,,
+lib/srfi/113.sld,no_map,,,,,,,,,,
+lib/srfi/115.sld,no_map,,,,,,,,,,
+lib/srfi/125.sld,no_map,,,,,,,,,,
+lib/srfi/128.sld,no_map,,,,,,,,,,
+lib/srfi/13.sld,no_map,,,,,,,,,,
+lib/srfi/130.sld,no_map,,,,,,,,,,
+lib/srfi/132.sld,no_map,,,,,,,,,,
+lib/srfi/133.sld,no_map,,,,,,,,,,
+lib/srfi/14.sld,no_map,,,,,,,,,,
+lib/srfi/140.sld,no_map,,,,,,,,,,
+lib/srfi/146.sld,no_map,,,,,,,,,,
+lib/srfi/149.sld,no_map,,,,,,,,,,
+lib/srfi/158.sld,no_map,,,,,,,,,,
+lib/srfi/161.sld,no_map,,,,,,,,,,
+lib/srfi/170.sld,no_map,,,,,,,,,,
+lib/srfi/175.sld,no_map,,,,,,,,,,
+lib/srfi/178.sld,no_map,,,,,,,,,,
+lib/srfi/18.sld,no_map,,,,,,,,,,
+lib/srfi/180.sld,no_map,,,,,,,,,,
+lib/srfi/181.sld,no_map,,,,,,,,,,
+lib/srfi/189.sld,no_map,,,,,,,,,,
+lib/srfi/19.sld,no_map,,,,,,,,,,
+lib/srfi/192.sld,no_map,,,,,,,,,,
+lib/srfi/193.sld,no_map,,,,,,,,,,
+lib/srfi/194.sld,no_map,,,,,,,,,,
+lib/srfi/195.sld,no_map,,,,,,,,,,
+lib/srfi/196.sld,no_map,,,,,,,,,,
+lib/srfi/226.sld,no_map,,,,,,,,,,
+lib/srfi/226/condition.sld,no_map,,,,,,,,,,
+lib/srfi/226/continuation-mark.sld,no_map,,,,,,,,,,
+lib/srfi/226/continuation.sld,no_map,,,,,,,,,,
+lib/srfi/226/exception.sld,no_map,,,,,,,,,,
+lib/srfi/226/fluid.sld,no_map,,,,,,,,,,
+lib/srfi/226/inspection.sld,no_map,,,,,,,,,,
+lib/srfi/226/parameter.sld,no_map,,,,,,,,,,
+lib/srfi/226/promise.sld,no_map,,,,,,,,,,
+lib/srfi/226/prompt.sld,no_map,,,,,,,,,,
+lib/srfi/226/shift-reset.sld,no_map,,,,,,,,,,
+lib/srfi/226/thread-local.sld,no_map,,,,,,,,,,
+lib/srfi/226/thread.sld,no_map,,,,,,,,,,
+lib/srfi/226/time.sld,no_map,,,,,,,,,,
+lib/srfi/230.sld,no_map,,,,,,,,,,
+lib/srfi/252.sld,no_map,,,,,,,,,,
+lib/srfi/27.sld,no_map,,,,,,,,,,
+lib/srfi/275/iri.sld,no_map,,,,,,,,,,
+lib/srfi/275/normalize.sld,no_map,,,,,,,,,,
+lib/srfi/275/path.sld,no_map,,,,,,,,,,
+lib/srfi/275/uri.sld,no_map,,,,,,,,,,
+lib/srfi/275/utils.sld,no_map,,,,,,,,,,
+lib/srfi/37.sld,no_map,,,,,,,,,,
+lib/srfi/4.sld,no_map,,,,,,,,,,
+lib/srfi/41.sld,no_map,,,,,,,,,,
+lib/srfi/44.sld,no_map,,,,,,,,,,
+lib/srfi/47.sld,no_map,,,,,,,,,,
+lib/srfi/48.sld,no_map,,,,,,,,,,
+lib/srfi/64.sld,no_map,,,,,,,,,,
+lib/srfi/88.sld,no_map,,,,,,,,,,
+lib/srfi/95.sld,no_map,,,,,,,,,,
+apps/npl/cache.scm,below_80,line branch condition,243,310,78.39,56,121,46.28,103,220,46.82
+apps/npl/commands.scm,below_80,line branch condition,175,277,63.18,52,143,36.36,140,312,44.87
+apps/npl/coverage.scm,below_80,branch condition,95,108,87.96,33,51,64.71,49,76,64.47
+apps/npl/io.scm,below_80,branch condition,103,120,85.83,35,53,66.04,53,88,60.23
+apps/npl/lint.scm,below_80,line branch condition,0,110,0.00,0,53,0.00,0,88,0.00
+apps/npl/main.scm,below_80,branch condition,9,10,90.00,1,2,50.00,1,2,50.00
+apps/npl/manifest.scm,below_80,line branch condition,60,98,61.22,24,58,41.38,54,146,36.99
+apps/npl/native.scm,below_80,line branch condition,31,96,32.29,12,54,22.22,23,98,23.47
+apps/npl/rainbow.scm,below_80,line branch condition,0,176,0.00,0,75,0.00,0,162,0.00
+apps/npl/resolve.scm,below_80,line branch condition,66,152,43.42,13,62,20.97,21,166,12.65
+apps/npl/test.scm,below_80,line branch condition,155,194,79.90,36,70,51.43,94,178,52.81
+examples/npl-pkg-demo/lib/npl-pkg-demo/answer.sld,below_80,line,0,1,0.00,0,0,,0,0,
+examples/npl-pkg-demo/src/main.scm,no_map,,,,,,,,,,
+examples/tspl4/tests.scm,no_map,,,,,,,,,,
+examples/tspl4/tspl/engines.sld,no_map,,,,,,,,,,
+examples/tspl4/tspl/fft.sld,below_80,line branch condition,0,28,0.00,0,10,0.00,0,10,0.00
+examples/tspl4/tspl/formatted-output.sld,below_80,line branch condition,0,20,0.00,0,9,0.00,0,8,0.00
+examples/tspl4/tspl/interpreter.sld,below_80,line branch condition,0,29,0.00,0,15,0.00,0,12,0.00
+examples/tspl4/tspl/matrix.sld,below_80,line branch condition,0,47,0.00,0,11,0.00,0,18,0.00
+examples/tspl4/tspl/oop.sld,no_map,,,,,,,,,,
+examples/tspl4/tspl/printer.sld,below_80,line branch condition,0,78,0.00,0,36,0.00,0,42,0.00
+examples/tspl4/tspl/sets.sld,below_80,line branch condition,0,2,0.00,0,2,0.00,0,2,0.00
+examples/tspl4/tspl/sort.sld,below_80,line branch condition,0,14,0.00,0,8,0.00,0,10,0.00
+examples/tspl4/tspl/timer.sld,below_80,line branch condition,0,7,0.00,0,4,0.00,0,4,0.00
+examples/tspl4/tspl/unification.sld,below_80,line branch condition,0,35,0.00,0,15,0.00,0,30,0.00
+examples/tspl4/word-frequency.scm,no_map,,,,,,,,,,
+tools/bench.scm,no_map,,,,,,,,,,
+tools/bench_typed_vector.scm,no_map,,,,,,,,,,
+tools/c-struct-cache.scm,no_map,,,,,,,,,,
+tools/check-driver-deps.scm,below_80,branch condition,76,82,92.68,19,28,67.86,31,48,64.58
+tools/check-full-compiler.scm,no_map,,,,,,,,,,
+tools/check-linux.scm,no_map,,,,,,,,,,
+tools/check-lsp.scm,below_80,branch condition,79,79,100.00,18,24,75.00,22,32,68.75
+tools/check-phase.scm,below_80,branch condition,63,63,100.00,9,18,50.00,16,32,50.00
+tools/check-separate-compilation.scm,below_80,branch condition,77,78,98.72,11,22,50.00,19,38,50.00
+tools/ci-changes-tests.scm,below_80,branch condition,81,81,100.00,1,2,50.00,1,2,50.00
+tools/ci-changes.scm,below_80,line branch condition,13,56,23.21,3,36,8.33,4,38,10.53
+tools/ci-changes.sld,below_80,branch condition,87,97,89.69,37,51,72.55,69,88,78.41
+tools/compiler-acceptance.sld,below_80,branch condition,125,144,86.81,27,44,61.36,44,78,56.41
+tools/compiler-checks/optimizations.scm,below_80,branch condition,46,49,93.88,12,20,60.00,22,38,57.89
+tools/compiler-checks/ssa.scm,below_80,branch condition,108,110,98.18,7,11,63.64,10,14,71.43
+tools/expect-runner.scm,no_map,,,,,,,,,,
+tools/export-origins.scm,no_map,,,,,,,,,,
+tools/fetch.scm,no_map,,,,,,,,,,
+tools/libraries-tests.scm,below_80,branch condition,154,154,100.00,3,5,60.00,4,6,66.67
+tools/libraries.sld,below_80,branch condition,500,588,85.03,213,316,67.41,286,422,67.77
+tools/libraries/export-origin-exceptions.scm,no_map,,,,,,,,,,
+tools/link-modes.sld,below_80,branch condition,141,143,98.60,8,16,50.00,8,16,50.00
+tools/release-bootstrap.scm,no_map,,,,,,,,,,
+tools/repl-suites.sld,below_80,branch condition,375,378,99.21,49,83,59.04,52,88,59.09
+tools/run-chibi.scm,no_map,,,,,,,,,,
+tools/run-tests.scm,below_80,line branch condition,168,238,70.59,79,138,57.25,99,176,56.25
+tools/test-environment.sld,below_80,branch condition,6,7,85.71,3,6,50.00,5,10,50.00
+tools/test-shards.sld,below_80,condition,27,28,96.43,11,12,91.67,14,18,77.78
+tools/toolchain.sld,below_80,line branch condition,378,473,79.92,67,151,44.37,72,160,45.00
+tools/toolchain/install.scm,below_80,branch condition,129,130,99.23,11,17,64.71,37,68,54.41
