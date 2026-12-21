@@ -38,7 +38,7 @@
     "      row.hidden = !words.every(word => labels[i].includes(word));\n"
     "      if (!row.hidden) shown++;\n"
     "    });\n"
-    "    status.textContent = shown === 0 ? 'No matching symbols.' : shown + ' matches';\n"
+    "    status.textContent = shown === 0 ? 'No matching symbols.' : shown === 1 ? '1 match' : shown + ' matches';\n"
     "  });\n"
     "  input.disabled = false;\n"
     "}\n"))

@@ -238,6 +238,9 @@ if [[ $# -ge 2 ]]; then
   grep -Fq 'Core bindings in (scheme base)' "$base"
   grep -Fq '(let loop ((name init) ...) body ...)' "$base"
   grep -Fq '(call/cc receiver)' "$base"
-  ! grep -Eq 'Signature not available in source|definition and signature not resolved' "$base"
+  if grep -Eq 'Signature not available in source|definition and signature not resolved' "$base"; then
+    echo "(scheme base) has exports without signatures" >&2
+    exit 1
+  fi
   grep -Fq '(define-typed-vector &lt;s8vector&gt;' "$work/stdlib/library-npl_2f_data_2f_typed-vector.html"
 fi
