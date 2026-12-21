@@ -133,4 +133,5 @@
         (else (error "make-parameter: too many arguments"))))
     (define (make-promise value) (npl_promise_op 0 value))
     (define (promise? value) (npl_promise_op 1 value))
-    (define (force value) ((npl_promise_op 0 value)))))
+    (define (force value) ((npl_promise_op 0 value))))
+  (include-library-declarations "base/api-doc.scm"))

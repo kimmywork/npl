@@ -1,6 +1,6 @@
 # Generate library API documentation
 
-Use `npl doc` to see what a Scheme library makes public, whether or not its source has documentation comments. The command produces a standalone HTML index plus one page for each library. It does not import the libraries, execute initializers or examples, expand macros, build native dependencies, or fetch packages.
+Use `npl doc` to see what a Scheme library makes public, whether or not its source has documentation comments. The command produces a standalone HTML library index, a symbol glossary, and one page for each library. It does not import the libraries, execute initializers or examples, expand macros, build native dependencies, or fetch packages.
 
 ## Generate a package reference
 
@@ -48,12 +48,35 @@ NPL adopts the `;;>` literate comment prefix and a subset of the Scribble comman
 ```
 
 - **Inline text**: Use `\scheme{...}` or `\code{...}` for literal code, `\var{...}` for parameter names, and `\emph{...}` for emphasis.
+- **Symbol links**: Write `\ref{let}` or `\ref{scheme/base#let}`. An unqualified reference tries the current library's public exports first, then links only if exactly one generated library exports that name. Qualify a reference with slash-separated library components to disambiguate it. `\scheme{let}` also links when the whole inline snippet resolves to a symbol; `\code{let}` is always literal. Ambiguous, unavailable and misspelled references remain code text, and examples are never auto-linked.
 - **Code blocks**: Use `\schemeblock{...}` or `\example{...}`. Keep the `;;>` prefix on each line. These blocks are displayed verbatim, not executed.
 - **Explicit signatures**: Put each `\signature{...}`, `\procedure{...}`, or `\macro{...}` on its own comment line. For the documented name these replace the inferred signatures; list all supported forms. To document an interface whose definition the scanner cannot see, put the block above a standalone single-symbol `(export name)` declaration. For renamed bindings, use a block on the public export or let NPL render the source-derived signatures with the public name; NPL does not rewrite free-form annotations.
 - **Types**: Put each `\type{...}` annotation on its own line. Types and explicit signatures are documentation, not checked by the compiler. If you annotate a record declaration, use prose for shared semantics rather than signatures or types that only apply to one member.
 - **Unsupported markup**: NPL does not implement full Scribble. Unsupported commands and HTML are rendered as text rather than interpreted.
 
+### Document a runtime binding or add a rationale
+
+Put a document-only block immediately above an empty `(begin)`. Use one `\binding{public-name}` to augment an existing export, or one `\section{Heading}` to add library-level prose before the API entries. A block can live directly in the library or in an `include-library-declarations` file. No macro or import is needed: the comments have no runtime effect and the empty declaration introduces no binding.
+
+```scheme
+;;> \section{Why two binding forms?}
+;;> See \ref{scheme/base#let} for parallel bindings.
+(begin)
+
+;;> \binding{native-size}
+;;> \procedure{(native-size buffer)}
+;;> Return the byte count of \var{buffer}.
+;;> \example{
+;;> (native-size #u8(1 2 3)) ; => 3
+;;> }
+(begin)
+```
+
+In this example, the library must already export `native-size`. Use its public name even if it is renamed. Only one supplemental block is allowed per export. Explicit signatures in that block replace the inferred or definition-comment signatures, so include every supported form. Its prose and examples supplement the existing comments. A rationale has no symbol entry, and neither kind of block generates a definition-source snippet.
+
 ## Read the generated pages
+
+Open the **Symbol glossary** from the index or any library page. It sorts by symbol, then by library for names shared by several libraries. Search by symbol, library, or both, or use the library page's filter to jump to one of that library's exports. With JavaScript disabled, the full lists and navigation links still work.
 
 Each library page lists every declared export, including uncommented exports and public renames. Ordinary procedures preserve their formals, including rest arguments. A `case-lambda` gets one signature for each clause. `syntax-rules` and direct `syntax-case` transformers list their patterns separately. Public members of a recognized `define-record-type` share a record section: the type, constructor, predicate, accessors and mutators are listed together without exposing private members.
 
