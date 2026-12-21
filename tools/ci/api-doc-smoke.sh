@@ -14,7 +14,7 @@ cat >"$work/lib/source.sld" <<'EOF'
 ;;> A library with a <script>unsafe</script> string and café text.
 (define-library (demo source)
   (export plain overload rest rule transformer <pairing> make-pairing left set-left!
-          ffi c-call point alias from-values mystery explicit generated eq? shared
+          ffi c-call point alias from-values mystery explicit generated eq? shared list
           (rename old new))
   ;;> \signature{(documented value)}
   ;;> Document a binding whose defining macro is not visible.
@@ -167,7 +167,9 @@ assert source.count('<code class="language-scheme">(define-record-type &lt;pairi
 assert "<script>" not in source
 assert 'id="symbol-private-right"' not in source
 assert 'id="symbol-introduced-name"' not in source
-assert 'aria-controls="symbol-list"' in source
+assert 'aria-controls="api-symbol-list"' in source
+ids = re.findall(r'\bid="([^"]+)"', source)
+assert "symbol-list" in ids and len(ids) == len(set(ids))
 assert '<a href="#symbol-eq_3f_"><code>eq?</code></a>' in source
 assert '(eq? first second)' in article(source, "eq_3f_")
 assert re.search(r'<pre><code>\(eq\? .*?\)</code></pre>', article(source, "eq_3f_")).group() == (
