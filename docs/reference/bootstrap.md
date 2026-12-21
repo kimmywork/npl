@@ -109,27 +109,3 @@ default branch, and the release notes link back to the compiler commit.
 Pinned asset URL: `https://github.com/npl-lang/npl-ssa-releases/releases/download/bootstrap-<sha256>/current.ssa`.
 The moving `https://github.com/npl-lang/npl-ssa-releases/releases/latest/download/current.ssa`
 is for discovery. A rebuild of an older checkout uses its pinned digest.
-
-## Standard library precompilation plan
-
-Build a target's standard library after its native runtime, compiler, generated
-C struct layouts and native packages are ready. For an installed toolchain,
-prebuild the dependency closure of the libraries shipped for that target at
-packaging time. In a checkout, build the imported closure on demand. Select
-libraries through the normal feature, import and include resolver. `lib/`
-contains include fragments, implementation-only files and optional packages;
-compiling each file independently would change their bindings and initializers.
-
-Cache a module's `.o` and `.nplm` together, keyed by the compiler build digest,
-target triple, native mode, ABI and codegen options, resolved source and include
-contents, feature selection, relevant native layouts and the interface digests
-of its dependencies (including hidden macro helpers). Hash canonical interface
-bytes with SHA-256 for cache keys. Record object digests separately for the link
-step. A private body edit rebuilds that module and relinks dependents; only a
-changed interface invalidates their compilation. Publish complete cache entries
-by atomic rename. Fixed-point jobs use independent empty caches for each stage.
-The compiler's own module split and the cache implementation belong to the
-subsequent build migration.
-
-The design covers cache invalidation, function reachability, linker behavior
-and native executable size measurements. [Standard library precompilation and function pruning](../.agents/design/stdlib-precompilation-and-function-pruning.md)

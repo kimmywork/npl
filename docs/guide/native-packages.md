@@ -209,5 +209,5 @@ program. CMake also generates `c-struct-layouts.meta` via
 - Use `npl_gc_block_begin` / `npl_gc_block_end` around blocking OS/GPU/I/O
   calls so virtual threads and GC safepoints are not stalled.
 
-See [Getting Started](guide/getting-started.md), [Extending NPL](extending.md),
-[C Functions and FFI](ffi.md), and [Toolchain](toolchain.md).
+See [Getting Started](getting-started.md), [Extending NPL](../reference/extending.md),
+[C Functions and FFI](ffi.md), and [Toolchain](toolchain/toolchain.md).

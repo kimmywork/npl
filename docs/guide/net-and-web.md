@@ -142,7 +142,7 @@ Exports: `uri?`, `build-uri`, `uri-scheme`, `uri-userinfo`, `uri-host`,
 
 ## JSON (`(npl json)` and `(srfi 180)`)
 
-Pure-NPL RFC 8259 / [SRFI 180](reference/srfi-180.html) parser and serializer.
+Pure-NPL RFC 8259 / [SRFI 180](https://srfi.schemers.org/srfi-180/srfi-180.html) parser and serializer.
 Objects map to alists (symbol keys by default, configurable via
 `json-object-key-type`), arrays to vectors, and `null` to `'null` (configurable
 via `json-null`). Full UTF-16 surrogate pairs and strict number grammar are

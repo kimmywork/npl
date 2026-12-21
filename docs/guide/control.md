@@ -1,6 +1,6 @@
 # Control Operators (SRFI 226)
 
-NPL implements [SRFI 226](reference/srfi-226.html) control operators,
+NPL implements [SRFI 226](https://srfi.schemers.org/srfi-226/srfi-226.html) control operators,
 providing both the composite `(srfi 226)` library (advertising the `srfi-226`
 feature) and each individual R7RS component library:
 

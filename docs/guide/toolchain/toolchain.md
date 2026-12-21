@@ -71,7 +71,7 @@ Automatic native builds and library builds:
 - If the root package or any dependency contains a `CMakeLists.txt`, `npl build`, `npl run`, `npl test`, and `npl repl` automatically configure and build it (with Ninja when available) into `$NPL_HOME/cache/native/`, prepend native output directories to `NPL_NATIVE_PATH`, and default to `--native=shared` when linking executables.
 - Running `npl build --lib` (or bare `npl build` in a library-only package with no `tools`) builds native packages and precompiles all declared Scheme libraries into the module cache.
 
-See [Getting Started](guide/getting-started.md) and [Packages and Native Packages](native-packages.md) for manifest, lockfile, and native package details.
+See [Getting Started](../getting-started.md) and [Packages and Native Packages](../native-packages.md) for manifest, lockfile, and native package details.
 
 ---
 
@@ -187,7 +187,7 @@ After changing `src/compiler/`, regenerate the canonical artifact and update `bo
 ./tools/update_current_ssa.sh
 ```
 
-See [bootstrap.md](bootstrap.md) and [testing.md](testing.md) for seed rotation, publication, and the full repository gate (`./build/bin/npli tools/run-tests.scm`).
+See [bootstrap.md](../../reference/bootstrap.md) and [testing.md](../../reference/testing.md) for seed rotation, publication, and the full repository gate (`./build/bin/npli tools/run-tests.scm`).
 
 ## Version
 

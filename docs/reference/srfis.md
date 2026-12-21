@@ -11,7 +11,7 @@
 
 ## 快速入口
 
-- [R7RS-small 报告](https://standards.scheme.org/r7rs-html5/index.html) · [NPL R7RS 一致性说明](../r7rs-conformance.md)
+- [R7RS-small 报告](https://standards.scheme.org/r7rs-html5/index.html) · [NPL R7RS 一致性说明](r7rs-conformance.md)
 - [已实现的 SRFI](#已实现的-srfi)
 - [语言层扩展](#语言层扩展已实现)
 - [规划与参考 SRFI](#规划与参考-srfi)
@@ -152,5 +152,5 @@ SRFI 149 的模板扩展同样在语言核心中实现，并提供 `srfi-149`、
   它们不是 NPL 项目文档。
 - 库的实现状态以 `lib/srfi/*.sld` 和 `lib/npl/**/*.sld` 为准；新增 SRFI
   时请同时更新本索引。
-- 库命名与依赖分层规则见 [扩展 NPL](../extending.md)，测试与验收方式见
-  [验证与门禁](../testing.md)。
+- 库命名与依赖分层规则见 [扩展 NPL](extending.md)，测试与验收方式见
+  [验证与门禁](testing.md)。

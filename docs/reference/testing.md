@@ -387,7 +387,7 @@ tracked in git history.
 | `src/compiler/**` | as above plus `tools/update_current_ssa.sh` (two-step if codegen changed) |
 | `runtime/**` | as above plus the `runtime GC` suite in `(tools toolchain)`; ABI changes need a relay |
 | `tools/**` | the affected check plus `tools/check_relay_scripts.sh` |
-| documentation only | every `](…)` target under `docs/` and `.agents/design/` exists |
+| documentation only | every `](…)` target under `docs/` exists |
 
 Before a milestone, run the gate on macOS and Linux
 (`build/bin/npli tools/check-linux.scm --skip-current-fixed-point`), plus

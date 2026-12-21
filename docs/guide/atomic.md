@@ -1,6 +1,6 @@
 # Atomic Operations (SRFI 230)
 
-`(npl atomic)` implements [SRFI 230](reference/srfi-230.html), with `(srfi 230)`
+`(npl atomic)` implements [SRFI 230](https://srfi.schemers.org/srfi-230/srfi-230.html), with `(srfi 230)`
 as a re-export-only alias. The feature identifier `srfi-230` is advertised by
 `(features)` and accepted by `cond-expand`.
 

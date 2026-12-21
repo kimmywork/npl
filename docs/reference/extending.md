@@ -37,8 +37,8 @@ the package root that builds a shared library against
 `<NPL_PREFIX>/include/npl/npl.h` and load it with `(npl native)`
 (`load-native-library` / `native-procedure`); `npl` automatically runs the
 CMake/Ninja build and wires `NPL_NATIVE_PATH` and `--native=shared`. See
-[Packages and Native Packages](native-packages.md) and
-[Getting Started](guide/getting-started.md).
+[Packages and Native Packages](../guide/native-packages.md) and
+[Getting Started](../guide/getting-started.md).
 
 ## 1. An in-tree library
 
@@ -157,7 +157,7 @@ A library change needs no relay.
 - Under npli a declared primitive resolves through `C-PRIMITIVE-HOOK`
   (`lib/scheme/internal/evaluator-session.scm`); under nplc it is a direct C call.
 
-The C side and the full type list are in [C Functions From NPL](ffi.md).
+The C side and the full type list are in [C Functions From NPL](../guide/ffi.md).
 
 ### When a primitive belongs in the shared table instead
 
@@ -188,7 +188,7 @@ never follows or frees; `(npl ffi)` provides `with-resource` for release
 
 This needs no compiler change and no relay. Complete reference, including
 `pointer-out`, multiple values, and the portability limits:
-[C Functions From NPL](ffi.md).
+[C Functions From NPL](../guide/ffi.md).
 
 ## 4. Derived syntax (macros available without imports)
 
