@@ -9,7 +9,7 @@ Status: **0.1.1**. The 0.1.0 milestone completed the R7RS-small language
 stage; 0.1.1 adds the `nplup` toolchain manager, schema-3 packages and
 automatic native package builds in `npl`, separate module compilation with
 incremental caching, virtual threads, and async networking/web libraries.
-See the [conformance statement](docs/r7rs-conformance.md) for exactly what
+See the [conformance statement](docs/reference/r7rs-conformance.md) for exactly what
 is claimed and how it is checked.
 
 ## Highlights
@@ -40,11 +40,11 @@ is claimed and how it is checked.
   builds (`npl build --lib`), and incremental module caching.
 - **Self-hosting**: clean builds fetch the release pinned in
   `bootstrap/seed.lock` and verify its SHA-256. CI checks the gen1/gen2/gen3
-  relay. See [bootstrap recovery and updates](docs/bootstrap.md#publishing-the-current-seed).
+  relay. See [bootstrap recovery and updates](docs/reference/bootstrap.md#publishing-the-current-seed).
 
 ## Libraries
 
-See [Library References](./docs/reference/README.md).
+See [Library References](./docs/reference/srfis.md).
 
 ## Quick start
 
@@ -66,7 +66,7 @@ npl run
 See [Getting Started with NPL](./docs/guide/getting-started.md) for the full
 walkthrough. Installed `npl`, `nplc`, and `npli` locate QBE, the runtime,
 and the standard libraries relative to themselves; see the
-[toolchain guide](docs/toolchain.md).
+[toolchain guide](docs/guide/toolchain/toolchain.md).
 
 ## Platforms
 
@@ -77,25 +77,25 @@ supported, and there is no cross-compilation path at this stage.
 
 - [Getting Started (`nplup` & `npl`)](docs/guide/getting-started.md)
 - [An NPL Primer](docs/guide/npl-primer.md)
-- [Toolchain, `npl`, `nplup`, and install layout](docs/toolchain.md)
-- [Packages and native packages (`package.meta` schema 3)](docs/native-packages.md)
-- [Verification and the gate](docs/testing.md)
-- [R7RS-small conformance](docs/r7rs-conformance.md)
+- [Toolchain, `npl`, `nplup`, and install layout](docs/guide/toolchain/toolchain.md)
+- [Packages and native packages (`package.meta` schema 3)](docs/guide/native-packages.md)
+- [Verification and the gate](docs/reference/testing.md)
+- [R7RS-small conformance](docs/reference/r7rs-conformance.md)
 - [TSPL4 capability gaps and R7RS ports](examples/tspl4/tspl4.md)
-- [Extending NPL](docs/extending.md)
-- [C functions and FFI](docs/ffi.md)
-- [Time and SRFI 19](docs/time.md)
-- [POSIX and SRFI 170](docs/posix.md)
-- [Threads: SRFI 18 and virtual threads](docs/thread.md)
-- [Async I/O, networking, filesystem, and web/data libraries](docs/net-and-web.md)
-- [Atomic operations and SRFI 230](docs/atomic.md)
-- [Control features and the SRFI 226 prototype](docs/control.md)
+- [Extending NPL](docs/reference/extending.md)
+- [C functions and FFI](docs/guide/ffi.md)
+- [Time and SRFI 19](docs/guide/time.md)
+- [POSIX and SRFI 170](docs/guide/posix.md)
+- [Threads: SRFI 18 and virtual threads](docs/guide/thread.md)
+- [Async I/O, networking, filesystem, and web/data libraries](docs/guide/net-and-web.md)
+- [Atomic operations and SRFI 230](docs/guide/atomic.md)
+- [Control features and the SRFI 226 prototype](docs/guide/control.md)
 - [R7RS-small reference](docs/reference/r7rs.html) and
-  [SRFI 125 reference](docs/reference/srfi-125.html)
+  [SRFI 125 reference](https://srfi.schemers.org/srfi-125/srfi-125.html)
 
 Deliberate omissions (R7RS-large features and record inheritance) and the
 SRFI 88/89 keyword extensions are listed in the
-[conformance statement](docs/r7rs-conformance.md#deliberately-outside-the-language-stage).
+[conformance statement](docs/reference/r7rs-conformance.md#deliberately-outside-the-language-stage).
 
 ## Testing
 
@@ -109,11 +109,11 @@ build/bin/npli tools/run-chibi.scm --native              # external conformance 
 The gate builds the toolchain, runs the compiler suites and contracts,
 exercises the shared native/`npli`/Guile fixtures, and checks the runtime and
 GC. The former frozen bootstrap chain is no longer built or checked; its
-artifacts and freeze commits are recorded in `docs/bootstrap.md`. The
+artifacts and freeze commits are recorded in `docs/reference/bootstrap.md`. The
 orchestrator is
 `tools/run-tests.scm`; fixture tests use `(npl test expect)`, unit tests use
 `(npl test)` / `(srfi 64)`, and property tests use `(npl test property)` /
-`(srfi 252)`. See [Verification](docs/testing.md) for stage details and
+`(srfi 252)`. See [Verification](docs/reference/testing.md) for stage details and
 fixture rules.
 
 ## License

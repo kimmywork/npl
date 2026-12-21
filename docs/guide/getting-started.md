@@ -156,6 +156,6 @@ npl --locked run my-app
 ## Next steps
 
 - Learn the Scheme language in NPL: [An NPL Primer](npl-primer.md)
-- Full `package.meta` schema-3 and native package reference: [Packages and Native Packages](../native-packages.md)
-- Extending NPL with standalone packages or C FFI: [Extending NPL](../extending.md) and [C Functions and FFI](../ffi.md)
-- Compiler, `npl`, `nplup`, and install layout reference: [Toolchain](../toolchain.md)
+- Full `package.meta` schema-3 and native package reference: [Packages and Native Packages](native-packages.md)
+- Extending NPL with standalone packages or C FFI: [Extending NPL](../reference/extending.md) and [C Functions and FFI](ffi.md)
+- Compiler, `npl`, `nplup`, and install layout reference: [Toolchain](toolchain/toolchain.md)
