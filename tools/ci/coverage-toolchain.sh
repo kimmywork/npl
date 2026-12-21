@@ -46,7 +46,7 @@ case "$1" in
         ;;
     cli)
         scope '!apps/**' '!lib/npl/lint*' '!lib/npl/lint/**' \
-            '!lib/npl/rainbow*' '!lib/npl/rainbow/**'
+            '!lib/npl/rainbow*' '!lib/npl/rainbow/**' '!lib/npl/doc.sld' '!lib/npl/doc/**'
         "$build/bin/nplc" --profile --native=static apps/npl/main.scm -o "$stage/bin/npl"
         ;;
     helpers)

@@ -393,6 +393,9 @@ jobs:
       - name: Run parallel build & ORGASM cache smoke test
         run: bash ./tools/ci/parallel-build-smoke.sh ./build
 
+      - name: Check package and standard-library API documentation
+        run: bash tools/ci/api-doc-smoke.sh build/bin/npl lib
+
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''
         with:
