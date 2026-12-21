@@ -1,81 +1,50 @@
-# Compiler Toolchain, `npl`, and `nplup`
+# Work with npl, nplc, npli, and nplup
 
-The NPL toolchain consists of four executables:
+Use `nplup` to choose your toolchain. Inside a project use `npl`; outside a project, `npli` evaluates a file and `nplc` builds it. These tools share the language frontend but are not interchangeable.
 
-- **`nplup`** — versioned toolchain installer and switcher (`tools/nplup`)
-- **`npl`** — schema-3 project, package, build, test, and REPL CLI (`apps/npl/`)
-- **`nplc`** — self-hosting native compiler (`src/compiler/`, through NPL-MIR and QBE)
-- **`npli`** — interactive REPL and evaluator (`src/repl/`)
+## Choose a toolchain
 
-The repository stores compiler source and the digests of the released QBE SSA (`bootstrap/seed.lock`).
-
----
-
-## `nplup` (Toolchain Manager)
-
-`nplup` is a self-contained CMake script (`tools/nplup`) installed via `https://npl.kimmy.fun/install.sh` (`docs/install.sh`) into `$NPL_HOME/bin/nplup` (default `NPL_HOME=$HOME/.npl`).
-
-```bash
-nplup init                      # Install and activate master, updating $NPL_HOME/bin/nplup
-nplup doctor                    # Verify C compiler, cmake, git, curl, ninja
-nplup install <selector>        # Build, smoke-test, and install a toolchain under $NPL_HOME/dist/
-nplup dev [PATH]                # Build, smoke-test, and activate a local NPL repo checkout (default: $PWD)
-nplup use <selector>            # Switch $NPL_HOME/dist/current to an installed toolchain
-nplup update                    # Rebuild and activate latest master
-nplup list                      # List installed toolchains
-nplup show                      # Show active toolchain identity
-nplup uninstall <selector>      # Remove an installed toolchain
-nplup self-test                 # Verify selector parsing logic
+```sh
+nplup doctor
+nplup show
+nplup list
+nplup install master
+nplup use master
 ```
 
-Selectors: `master` (alias for `branch/master`), `branch/<name>`, `tag/<name>`, and `dev` (for `use` and `uninstall` after running `nplup dev`).
+`nplup update` builds and activates the latest `master`; it is not a request to stay on the installed tag. To select a published tag, replace `master` with `tag/<published-tag>` in both commands. `nplup dev /path/to/checkout` builds and activates a local tree. The installed compiler is built from the pinned SSA seed, so a change to compiler sources does not by itself replace that compiler. Maintainers should follow [Bootstrap and seed maintenance](../../reference/bootstrap.md) to test and publish a new seed.
 
-`nplup dev [PATH]` lets you test local, unpushed changes to `npl`, `npli`, the runtime, standard libraries, and frontend sources through the exact same installed layout that `nplup` produces. Because `nplc` itself is built from the seed SSA pinned in `bootstrap/seed.lock`, edits under `src/compiler/` take effect in the installed `nplc` after regenerating and pinning the seed with `./tools/update_current_ssa.sh` (see [Verify And Update The Relay](#verify-and-update-the-relay)); when `<PATH>/build/bootstrap/current.ssa` matches `current=` in `<PATH>/bootstrap/seed.lock`, `nplup dev` reuses it automatically without downloading a seed. It maintains an incremental Ninja build directory at `$NPL_HOME/dist/.nplup-dev-build`, stages and smoke-tests into a fresh `$NPL_HOME/dist/dev-local-*` slot, atomically switches both `dev` and `current`, and cleans up the previous slot afterward.
+## Work in a package
 
-Environment variables recognized by `nplup`:
-
-| Variable | Purpose |
-|---|---|
-| `NPL_HOME` | Root directory for `bin/`, `dist/`, `store/`, and caches (default `$HOME/.npl`) |
-| `NPLUP_REPOSITORY` | Git remote URL (default `https://github.com/kimmywork/npl.git`) |
-| `NPLUP_SEED` | Local path to a bootstrap seed SSA file (skips remote seed download) |
-| `NPLUP_MBEDTLS_SOURCE` | Local path to Mbed TLS source directory for offline TLS builds |
-| `NPL_SEED_PUBLICATION_WAIT` | Max seconds (0–3600, default 300) to wait for seed publication |
-
----
-
-## `npl` (Project & Package CLI)
-
-`npl` manages schema-3 packages (`package.meta` / `package.lock`), resolves dependencies, builds external native packages, generates `NPL_PROJECT_MAP`, and delegates compilation and testing to `nplc` and `npli`.
-
-```bash
-npl init [--bin|--lib] [DIR]                    # Scaffold a schema-3 package
-npl pkg resolve|fetch|check|update              # Manage package.lock and Git store
-npl build [--lib | SOURCE | TOOL] [-o OUTPUT]   # Build libraries or compile a tool/source with nplc
-npl run [SOURCE|TOOL] [ARG ...]                 # Compile to a temp dir and execute
-npl test                                        # Run all declared tests with npli
-npl repl [NPLI_ARGS ...]                        # Launch npli with project libraries mapped
-npl --version                                   # Print NPL release version
+```sh
+npl run
+npl build
+npl repl
+npl -j 4 test
 ```
 
-Global flags (placed before the subcommand):
+`npl` finds the manifest by walking up from the current directory. `npl run TOOL ARG ...` chooses a tool explicitly and passes its arguments. `npl build TOOL -o OUTPUT` keeps the executable at a path you choose. `npl repl` loads the project's library map, not all its libraries; enter the usual `import` forms.
 
-- `--manifest PATH` — use an explicit `package.meta` instead of walking upward from `$PWD`
-- `--locked` — require `package.lock` to match `package.meta` without re-resolving
-- `--offline` — forbid network access; use only cached checkouts in `$NPL_HOME/store/git/`
-- `--prune` — pass `--prune --strip-debug` to `nplc`
-- `--precompile` / `--no-precompile` — compile each library into cached `.nplm` / `.o` artifacts and link incrementally (enabled by default; pass `--no-precompile` to disable module caching for tool builds)
+By default, `npl build` reuses compiled module artifacts. Use `npl --no-precompile build TOOL` to compare with a whole-program build. Use `npl cache clean --build` for build caches or `npl cache clean --orgasm` for the evaluator's compiled bytecode cache, rather than deleting the installed SDK.
 
-Automatic native builds and library builds:
+## Work on a single program
 
-- If the root package or any dependency contains a `CMakeLists.txt`, `npl build`, `npl run`, `npl test`, and `npl repl` automatically configure and build it (with Ninja when available) into `$NPL_HOME/cache/native/`, prepend native output directories to `NPL_NATIVE_PATH`, and default to `--native=shared` when linking executables.
-- Running `npl build --lib` (or bare `npl build` in a library-only package with no `tools`) builds native packages and precompiles all declared Scheme libraries into the module cache.
+```sh
+npli hello.scm one two
+nplc hello.scm -o hello
+./hello one two
+nplc --emit=deps hello.scm
+nplc --emit=mir hello.scm -o hello.mir
+nplc --emit=ssa hello.scm -o hello.ssa
+```
 
-See [Getting Started](../getting-started.md) and [Packages and Native Packages](../native-packages.md) for manifest, lockfile, and native package details.
+The first command evaluates the file with arguments visible through `(command-line)`. The next two compile and run it. Use `--emit=deps` to see library resolution, MIR to inspect compiler lowering, or SSA to inspect the QBE input. Use `-S` for assembly, `-c` for an object file, and `--keep-temps` to retain intermediate files when a compilation fails.
 
----
+If an installed tool cannot find its standard libraries, first verify all four tools resolve to the intended installation. The compiler normally finds the runtime, QBE, and libraries relative to its own binary; flags such as `--stdlib-root` and `--qbe` override that layout.
 
-## Build And Install (From Source)
+Next: [Lint](lint.md), [Rainbow](rainbow.md), [Tests and coverage](testing.md), or [Profiling](profiling.md).
+
+## Build and inspect a source installation
 
 ```bash
 ./tools/build_toolchain.sh               # build/bin/nplc, build/bin/npli
@@ -121,7 +90,7 @@ Standalone compiled binaries that use `(scheme eval)` or `(scheme load)` also au
 | native link mode | `--native=static\|shared` | `NPL_NATIVE_LINK` | `static` (`shared` in `npl` when native packages are present) |
 | external native search | (runtime `(npl native)`) | `NPL_NATIVE_PATH` | layout, then `./lib/npl/native` |
 
----
+
 
 ## `nplc` Output Kinds And Options
 
@@ -152,7 +121,7 @@ A program is its top-level forms, run in order as in `npli` (R7RS 5.1); `main` i
 
 SSA to standard output is emitted in-process; this is the relay path. File-producing builds re-run `nplc --emit=ssa` as a child into an isolated temporary directory, then run QBE and the C compiler with argv-based processes. Option errors exit 2; a failed stage reports its name and status.
 
----
+
 
 ## `npli`
 
@@ -171,43 +140,7 @@ npli --version                        # print the release version
 
 A program's `(exit n)` sets the process status (`#t` is 0, `#f` is 1). An evaluation error prints `error: ...` and exits 70; a missing program exits 66; a usage error exits 2.
 
----
-
-## Verify And Update The Relay
-
-Verify the 3-generation self-compilation fixed point (`gen1 == gen2 == gen3`):
-
-```bash
-./tools/check_current_fixed_point.sh
-```
-
-After changing `src/compiler/`, regenerate the canonical artifact and update `bootstrap/seed.lock`:
-
-```bash
-./tools/update_current_ssa.sh
-```
-
-See [bootstrap.md](../../reference/bootstrap.md) and [testing.md](../../reference/testing.md) for seed rotation, publication, and the full repository gate (`./build/bin/npli tools/run-tests.scm`).
-
-## Version
-
-`VERSION` holds the release version (also `project(npl VERSION ...)` in `CMakeLists.txt` and `src/compiler/common/version.scm`; keep the three equal). Changing the version changes `build/bootstrap/current.ssa`, so regenerate the seed with the relay.
-
-## Performance Notes
-
-- Cell allocation is limited to `set!` targets (`collect-assigned`), and closures capture only referenced free variables (`lambda-captures`).
-- The garbage collector is generational and non-moving (`runtime/alloc.c`, `runtime/gc.c`, BIBOP/TLAB): young objects are collected at `NPL_GC_NURSERY_BYTES` (default 1 MiB) and full collections start at `NPL_GC_THRESHOLD_BYTES` (default 128 MiB).
-- `npli` compiles each expanded form to native closures (`lib/scheme/internal/evaluator-compile.scm`).
-
-## Acceptance
-
-Run the full repository gate with:
-
-```bash
-./build/bin/npli tools/run-tests.scm
-```
-
-## Parallel Builds and Cache Management
+## Separate project build caches from evaluator caches
 
 `npl` supports parallel module compilation and test execution via `-j N` (for example, `npl -j 4 build` or `npl -j 4 test`). Each worker stages artifacts in an isolated directory and publishes into `$NPL_HOME/cache/build/` atomically with per-target serialization so concurrent builds sharing standard or workspace libraries do not conflict.
 

@@ -1,46 +1,41 @@
 # Extending NPL
 
-The five ways to extend NPL, in increasing order of cost. "Relay needed" means
-regenerating the canonical compiler seed with `tools/update_current_ssa.sh`
-(see [testing](testing.md#the-seed-and-relay)).
+This is the maintainer path for changing NPL itself. To publish an application library or external C binding, follow [Packages](../guide/native-packages.md) or [C FFI](../guide/ffi.md) instead. Most packages should not require a toolchain change.
 
-| You want to add | Touch | Relay |
-|---|---|---|
-| a standalone library, app, or external native package | your own repo (`package.meta` schema 3) | no |
-| a standard library (most SRFIs, helpers) | `lib/` | no |
-| a C primitive used by an in-tree library | `lib/` + a C file | no |
-| a binding to an existing C library | program/package source + C | no |
-| derived syntax available without imports | `src/compiler/frontend/` | yes |
-| a runtime primitive needed by the compiler or `(scheme base)` | `runtime/` + `primitive-table.scm` | yes |
+## Take a feature from contract to PR
 
-## 0. A standalone package (recommended for new libraries & apps)
+1. **Define the boundary.** State the public library or syntax, example input and output, malformed inputs, and portability or compatibility limits. Check existing libraries and tests before adding a new facility.
+2. **Choose the lowest sufficient layer.** Start in NPL. Move only OS operations or runtime mechanisms that cannot be expressed there into C. Shared language semantics belong in the shared frontend, not in two backend-specific implementations.
+3. **Write a discriminating test.** Assert a result or failure that the old implementation does not satisfy. For changes visible to both `nplc` and `npli`, add a shared fixture or differential check. Use a scoped property test for invariants.
+4. **Wire exports and dependencies.** Keep library imports acyclic and within the existing layering. Update the [SRFI inventory](srfis.md) or [compatibility report](r7rs-conformance.md) if the public contract changes.
+5. **Verify and review.** Run the [relevant suites](testing.md) and `./tools/ast-grep/lint.sh` for Scheme/C edits. Run the [seed relay](bootstrap.md) when appropriate. Include the commands, outcomes, and known limits in the PR.
 
-Most new libraries, tools, and even large native frameworks (such as GPU UI or
-database bindings) do **not** need to live inside the `npl` repository or
-modify the compiler/runtime.
+## In-tree library or SRFI alias
 
-Create a standalone schema-3 package with `npl init --lib my-pkg` (or write a
-schema-3 `package.meta` directly), declare its libraries, tools, tests, and
-dependencies, and distribute it as a Git repository:
+Put the implementation in `lib/npl/` and declare a focused `.sld` export list. Standard Scheme libraries live in `lib/scheme/`; keep low-level runtime primitives and shared frontend support below user-facing packages. An `(srfi N)` compatibility library should re-export from the owning library rather than duplicate definitions. Import narrower dependencies on lower layers; avoid making a bootstrap or base library depend on a higher-level package. Run the library metadata checks to confirm export origins and dependency direction.
 
-```scheme
-(package
-  (schema-version 3)
-  (name my-pkg)
-  (version "0.1.0")
-  (libraries ((my-pkg core) "lib/my-pkg/core.sld"))
-  (tests "tests/core.scm"))
-```
+- **Resolution**: The CLI supplies `NPL_PROJECT_MAP` from the manifest and lock. Outside that map, the standard-library names resolve relative to the SDK's library root. The path key must match the in-tree `define-library` name; keep helpers in sibling files included by the library.
+- **Dependency direction**: Runtime primitives import nothing. Standard libraries may use core helpers, not application extensions. Extensions may use lower-level extensions without cycles. SRFI wrappers are leaves; no owning library should depend on its alias. Check the exceptions and actual dependency graph with the library metadata suite rather than classifying a library by its directory alone.
+- **Binding identity**: Where two libraries intentionally expose the same binding, re-export the original. Defining a new procedure with the same name and behavior does not make it the same import.
 
-If the package needs C/C++/Objective-C/Rust code, add a `CMakeLists.txt` at
-the package root that builds a shared library against
-`<NPL_PREFIX>/include/npl/npl.h` and load it with `(npl native)`
-(`load-native-library` / `native-procedure`); `npl` automatically runs the
-CMake/Ninja build and wires `NPL_NATIVE_PATH` and `--native=shared`. See
-[Packages and Native Packages](../guide/native-packages.md) and
-[Getting Started](../guide/getting-started.md).
+## Runtime primitive or native package
 
-## 1. An in-tree library
+A library-local `define-c-primitive` binds one C symbol taking and returning `NplVal`. The annotations describe the ABI; the C code must validate inputs itself and signal catchable Scheme errors. Add a shared primitive-table entry only for a core binding that genuinely needs it. In-tree native packages integrate through `lib/CMakeLists.txt` and a library `native-package` declaration; follow the existing linked or shared package pattern. Keep C99 for runtime C and avoid embedding a second runtime in a native extension.
+
+- **Ownership**: Account for acquiring, publishing, and releasing every non-GC resource, including error paths. A pointer box does not own its target.
+- **GC**: Register managed values held outside scanned roots, use the write barrier for stores that can create older-to-younger edges, and restore root/cleanup counts on a nonlocal recovery path. Normal-return unrooting is not sufficient if a raise jumps over it.
+- **Errors**: Reject bad arguments with a catchable error; do not exit, silently stub unsupported behavior, or ignore flags. Assert negative cases as well as valid inputs.
+- **Control flow**: A plain synchronous FFI call is not a general C-to-Scheme callback mechanism. Use the existing runtime call paths with their [dispatch contracts](procedure-representations.md) for internal integrations.
+
+## Derived syntax or changes to the runtime model
+
+Prefer a library macro if importing it is sufficient. For an import-free form, trace `lib/scheme/internal/frontend/` and the evaluator/compiler consumers. Preserve binding identities and source diagnostics, cover invalid syntax, and document any R7RS differences. If a data layout changes, check the GC scanner and generated tag constants, and evaluate whether the existing pinned SSA can still link against the runtime before changing it.
+
+See [Architecture](architecture.md) for entry points, [Native ABI and ownership](native-abi.md) for the boundary contract, and [Debugging](diagnostics.md) if only one execution path reproduces your failure.
+
+## Worked changes by layer
+
+### An in-tree library
 
 A library is one file, `lib/<prefix>/<name>.sld`, containing exactly one
 `define-library` whose name matches the path:
@@ -61,7 +56,7 @@ Rules:
   against the standard library root (`--stdlib-root`, `NPL_STDLIB_ROOT`, or
   the install layout); every other name resolves relative to the importing
   program's directory (`library-installed-key?`, `library-path-for-key` in
-  `src/compiler/frontend/library-paths.scm` and `library.scm`).
+  `lib/scheme/internal/frontend/library-paths.scm` and `library.scm`).
 - **Exactly one `define-library` per file**, and its name must equal the path
   key (parts joined by `/`): the loader rejects zero or two forms and a
   mismatched name.
@@ -76,7 +71,7 @@ Rules:
   an index entry: `cond-expand (library ...)` also checks whether the
   library file exists. The feature list belongs in
   `lib/scheme/text-io.scm` (`features`) and `library-feature-name?` in
-  `src/compiler/frontend/library.scm`; keep the two in sync.
+  `lib/scheme/internal/frontend/library.scm`; keep the two in sync.
 - **NPL extension names are canonical; SRFI numbers are aliases.** Put the
   implementation in `lib/npl/…` and keep the `(srfi N)` library as a thin
   re-export. For example, `(npl list)` owns SRFI 1 and `(srfi 1)` imports and
@@ -92,7 +87,7 @@ Rules:
   Use `(import (npl data set) (npl data range))`; there are no aggregate
   libraries.
 
-### Library layers and dependency direction
+#### Library layers and dependency direction
 
 Use the library graph, not directory labels, to keep dependencies acyclic:
 
@@ -135,7 +130,7 @@ Use the library graph, not directory labels, to keep dependencies acyclic:
 Cover the behavior with a fixture or a compiler suite ([testing](testing.md)).
 A library change needs no relay.
 
-## 2. A C primitive (a new runtime function for an in-tree library)
+### A C primitive (a new runtime function for an in-tree library)
 
 ```scheme
 (define-c-primitive (string-trim-left (s string) (chars string)) string)
@@ -159,9 +154,9 @@ A library change needs no relay.
 
 The C side and the full type list are in [C Functions From NPL](../guide/ffi.md).
 
-### When a primitive belongs in the shared table instead
+#### When a primitive belongs in the shared table instead
 
-`src/compiler/frontend/primitive-table.scm` is the compiler's own registry.
+`lib/scheme/internal/frontend/primitive-table.scm` is the frontend registry.
 Add a row there only when the primitive is needed **before any import**: by
 the compiler itself, by `(scheme base)`'s implementation, by derived syntax,
 records, or hash tables. Those rows are exported by `(npl internal primitive)`,
@@ -170,7 +165,7 @@ them changes the seed, so they need a relay. Everything else — anything a
 user program or an ordinary library can declare — belongs in
 `define-c-primitive` or a standalone `(npl native)` package.
 
-## 3. A binding to an existing C library
+### A binding to an existing C library
 
 Use level A (`NplVal` ABI, hand-written against `include/npl/npl.h`) for full
 control, or level B (`define-c-function`) for plain C types:
@@ -190,9 +185,9 @@ This needs no compiler change and no relay. Complete reference, including
 `pointer-out`, multiple values, and the portability limits:
 [C Functions From NPL](../guide/ffi.md).
 
-## 4. Derived syntax (macros available without imports)
+### Derived syntax (macros available without imports)
 
-Two levels, both in `src/compiler/frontend/`:
+Two levels, both in `lib/scheme/internal/frontend/`:
 
 **A `syntax-rules` macro** — add a `define-syntax` to the string
 `DERIVED-SYNTAX-SOURCE` in `derived.scm`, or to `MATCH-SYNTAX_SOURCE` in
@@ -226,15 +221,3 @@ appear **before its first use** in the frontend sources. This is why
 
 Derived-syntax changes are compiler-source changes: relay, and a test that
 fails on the previous seed ([testing](testing.md)).
-
-## What not to do
-
-- Do not add a second implementation of a facility that exists: check
-  `lib/scheme/`, `lib/srfi/`, the derived syntax, and the runtime tables
-  first (AGENTS.md "Reuse before reinvention").
-- Do not implement language or library policy in C; C is for runtime
-  mechanisms, OS and libc wrappers, and FFI boundaries (AGENTS.md
-  "NPL-first implementation").
-- The former frozen bootstrap artifacts (`bootstrap/bootstrap.ssa`,
-  `bootstrap/compiler/`, `bootstrap/runtime/`) were removed; see
-  `docs/bootstrap.md` for their freeze commits and recovery commands.

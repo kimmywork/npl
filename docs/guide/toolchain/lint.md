@@ -1,30 +1,29 @@
-# `npl lint`
+# Check source with npl lint
 
-Built-in linter for NPL packages and Scheme source files (`.scm`, `.sld`).
-
-## Usage
+Run `npl lint` from a package root to check the project, or give it a path to narrow the investigation. Lint reports issues without rewriting files.
 
 ```sh
-npl lint [options] [PATH]
+npl lint src
+npl lint --no-config src/main.scm
+npl lint --output json .
 ```
 
-Options:
+The first command checks source under `src`. The second isolates a single file with defaults, which helps distinguish a source issue from a project rule. The third produces JSON for tooling. The exit status is `0` for no diagnostics, `1` when diagnostics were emitted, or `2` for usage, configuration, or I/O errors.
 
-- `--config FILE`: read configuration from `FILE` (pure Scheme data, never `eval`'d).
-- `--no-config`: ignore `<root>/.npl-lint.scm` and run with built-in defaults.
-- `--output FORMAT`: `text` (default) or `json`.
-- `--exclude DIR`: directory name to skip during recursive discovery (repeatable).
-- `-h`, `--help`: print usage and exit with status `0`.
+## Set a project rule
 
-If `PATH` is omitted, `npl lint` searches upward for `package.meta` and falls back to the current working directory.
+Save `.npl-lint.scm` at the package root to enable syntax checks and customize functional limits. The file is read as data, not evaluated.
 
-## Exit Codes
+```scheme
+((exclude "generated")
+ (rules
+   (style/line-length (max-length 90))
+   (style/import-sort (enabled #t))))
+```
 
-- `0`: no diagnostics (or `--help`).
-- `1`: one or more diagnostics reported (including `linter/internal-error` and `linter/suppression`).
-- `2`: usage error, configuration error, or unreadable target/config path.
+If a long line is intentional, limit the exemption to the relevant rule and line with `; npl-lint-disable-next-line style/line-length`. Unknown rules are errors; do not disable a whole category to hide one report. Use [Rainbow](rainbow.md) for a missing closing delimiter and [Tests](testing.md) for behavioral correctness.
 
-## Configuration (`.npl-lint.scm`)
+## Configure rules for an existing codebase
 
 Configuration is read as a single Scheme datum and recursively merged with defaults. Unknown keys, unknown rule IDs, and invalid value types fail fast with exit code `2`.
 

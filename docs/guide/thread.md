@@ -1,168 +1,212 @@
-# Threads and Concurrency
+# Run work concurrently
 
-NPL provides two coexisting concurrency models plus the SRFI 226 thread/interrupt
-adapter:
+Use `(npl thread)` for OS threads and `(npl thread virtual)` for lightweight tasks that can park during supported waits. Both start with a thunk. Join each worker you start so the calling code gets its result and can observe failures.
 
-- **Native OS threads (`(npl thread)` / `(srfi 18)`)**: 1:1 OS threads backed by
-  pthreads, advertising the `srfi-18` feature.
-- **Virtual threads (`(npl thread virtual)`)**: M:N lightweight heap-suspended
-  threads multiplexed over a work-stealing carrier pool, advertising the
-  `virtual-threads` feature.
-- **SRFI 226 threads and interrupts (`(srfi 226 thread)` / `(srfi 226)`)**:
-  multiple-value joins, absolute-time/boolean timeouts, and nested interrupt
-  masking, advertising the `srfi-226` feature.
-
-Use [`(npl atomic)` / `(srfi 230)`](atomic.md) for lock-free shared counters,
-flags, boxes, and atomic pairs across native and virtual threads.
-
-## Native Threads (`(npl thread)` / `(srfi 18)`)
+## Start and join a worker
 
 ```scheme
-(import (scheme base) (npl thread))
+(import (scheme base) (scheme write) (npl thread) (npl thread virtual))
 
-(define t (make-thread (lambda () 42) 'worker))
-(thread-start! t)
-(thread-join! t) ; => 42
-```
+(define native (make-thread (lambda () (* 6 7)) 'arithmetic))
+(thread-start! native)
+(write (thread-join! native))
+(newline)
 
-### Execution and Dynamic State
-
-- Each thread created with `make-thread` / `thread-start!` runs on its own OS
-  thread with its own stack bounds and safepoint polls (at direct procedure
-  entries, loop backedges, allocations, and trampoline dispatch).
-- A new thread inherits its creator's dynamic environment with fresh per-thread
-  parameter bindings, a fresh initial exception handler, and an empty
-  `dynamic-wind` stack.
-- Uncaught exceptions are captured as an `uncaught-exception` object and
-  re-raised by `thread-join!`.
-- `thread-terminate!` is cooperative: the target observes cancellation at its
-  next safepoint, abandons any owned mutexes, and acknowledges termination
-  before `thread-terminate!` returns. Terminating the primordial thread exits
-  the process.
-
-### Exports
-
-- **Threads**: `current-thread`, `thread?`, `make-thread`, `thread-name`,
-  `thread-specific`, `thread-specific-set!`, `thread-start!`, `thread-yield!`,
-  `thread-sleep!`, `thread-terminate!`, `thread-join!`
-- **Mutexes**: `mutex?`, `make-mutex`, `mutex-name`, `mutex-specific`,
-  `mutex-specific-set!`, `mutex-state`, `mutex-lock!`, `mutex-unlock!`
-- **Condition variables**: `condition-variable?`, `make-condition-variable`,
-  `condition-variable-name`, `condition-variable-specific`,
-  `condition-variable-specific-set!`, `condition-variable-signal!`,
-  `condition-variable-broadcast!`
-- **Time**: `current-time`, `time?`, `time->seconds`, `seconds->time`
-- **Exceptions**: `current-exception-handler`, `with-exception-handler`,
-  `raise`, `join-timeout-exception?`, `abandoned-mutex-exception?`,
-  `terminated-thread-exception?`, `uncaught-exception?`,
-  `uncaught-exception-reason`
-
-### Timeouts
-
-`thread-join!`, `thread-sleep!`, `mutex-lock!`, and `mutex-unlock!` accept:
-- a `time` object (absolute point on the monotonic clock),
-- an exact or inexact real number (relative seconds), or
-- `#f` for no timeout (`thread-sleep!` rejects `#f`).
-
-An already-reached timeout checks the synchronization condition first without
-blocking. `thread-join!` returns its optional `timeout-val` on timeout, or
-raises `join-timeout-exception` when omitted.
-
-### Mutexes and Condition Variables
-
-Mutexes are non-recursive and have four states: `unlocked/not-abandoned`,
-`unlocked/abandoned`, `locked/not-owned`, and `locked/owned`. If a thread
-terminates while owning a mutex, the mutex becomes `unlocked/abandoned` and the
-next successful `mutex-lock!` raises an `abandoned-mutex-exception` after
-acquiring ownership.
-
-SRFI 18 waits on a condition variable using `mutex-unlock!`, which atomically
-unlocks the mutex and enqueues the thread without re-locking on wake:
-
-```scheme
-(let loop ()
-  (mutex-lock! m)
-  (if (condition-is-true?)
-      (begin (do-work) (mutex-unlock! m))
-      (begin (mutex-unlock! m cv) (loop))))
-```
-
-## Virtual Threads (`(npl thread virtual)`)
-
-Virtual threads suspend at CPS boundaries into heap-allocated one-shot
-continuations, retaining no C stack frame while parked.
-
-```scheme
-(import (scheme base) (npl thread virtual))
-
-(define t
+(define virtual
   (make-virtual-thread
     (lambda ()
-      (virtual-thread-sleep! 0.05)
-      (virtual-thread-yield!)
-      42)))
-(virtual-thread-start! t)
-(virtual-thread-join! t) ; => 42
+      (virtual-thread-sleep! 0.01)
+      'ready)))
+(virtual-thread-start! virtual)
+(write (virtual-thread-join! virtual))
+(newline)
 ```
 
-### API
+Run as a script with `npli`. The lines are `42` and `ready`. The native worker owns an OS thread; the virtual worker's sleep lets its carrier work on another task. An arbitrary blocking C call is not a virtual-thread parking operation.
 
-- `make-virtual-thread thunk [name]`
-- `virtual-thread? obj`
-- `current-virtual-thread` (returns the mounted virtual thread, or `#f`)
-- `virtual-thread-start! vt`
-- `virtual-thread-yield!` (suspends transparently without running `dynamic-wind` thunks)
-- `virtual-thread-join! vt` (parks directly on `vt` when called from a virtual thread, using zero helper threads)
-- `virtual-thread-sleep! timeout` (parks on the scheduler's dedicated timer thread, using zero helper threads)
-- `virtual-thread-block! thunk` (offloads arbitrary blocking C/FFI work onto the bounded helper pool without blocking a carrier)
+## Protect shared state
 
-### Scheduler Configuration
+Prefer passing a result through a join when no sharing is needed. Use a [single atomic operation](atomic.md) for a shared counter and a mutex for an invariant across several objects. For a condition variable in `(npl thread)`, `(mutex-unlock! mutex cv)` releases the mutex and waits; it does not reacquire the mutex on wakeup. Acquire it again and recheck the predicate in a loop. A wakeup is not proof that the condition is still true.
 
-- **Carrier pool**: uses local-first enqueue with bounded work stealing by idle
-  carriers. The default carrier count is derived from available CPUs (capped at
-  4 by default to avoid queue-lock contention) and can be overridden via
-  `NPL_VTHREAD_CARRIERS` (1–256).
-- **Helper pool**: bounded by `NPL_VTHREAD_MAX_HELPERS` (default 64) for
-  blocking `virtual-thread-block!` thunks. Virtual sleeps and virtual-to-virtual
-  joins do not consume helper threads.
+SRFI 18 joins accept a relative timeout in seconds, a time object, or `#f`. The [SRFI 226](../reference/srfis.md#srfi-226-components) thread adapter has a different contract: absolute time or `#f`, plus multiple-value joins and interrupt controls. Do not mix the two APIs implicitly.
 
-## SRFI 226 Threads and Interrupts (`(srfi 226 thread)`)
+## Choose a thread model before writing the worker
 
-`(srfi 226 thread)` (also re-exported by `(srfi 226)`) provides:
-- `make-thread`, `thread-start!`, `thread-yield!`, `thread-terminate!`,
-  `thread-schedule-terminate!`, `thread-join!` (supports multiple return values
-  and accepts only absolute `time` objects or `#f` as timeouts).
-- `current-interrupt-level`, `disable-interrupts!`, `enable-interrupts!`, and
-  `thread-interrupt!` (queues interrupt thunks independently of
-  `thread-specific`, wakes condition-variable waiters, and delivers pending
-  thunks when the interrupt level returns to 0).
+An OS thread is a good starting point for a small number of long-lived workers or when calling a blocking native interface. Each owns an OS stack and the OS can schedule several in parallel. Make the number of workers explicit rather than creating one thread per input item. An uncaught exception becomes a worker failure observed by `thread-join!`; a successful start is not proof the job completed.
 
-## Cross-Thread Continuations
+A virtual thread is a logical task that runs on a carrier until it parks or yields. Pick it for many mostly waiting jobs: TCP connections, retry delays, or work that waits on another virtual task. A virtual thread does not grant extra CPU cores, and an arbitrary blocking call can monopolize a carrier. `virtual-thread-block!` runs bounded blocking work on the helper pool instead; regular virtual sleeps and virtual-to-virtual joins do not consume helpers.
 
-A `call/cc` continuation captured on one thread can be invoked on another,
-including after the source thread has exited. Invocation reinstates the saved
-dynamic environment (parameters, `dynamic-wind` stack, exception handlers) on
-the invoking thread while `current-thread` remains the invoking thread.
+| Workload | Start with | Reason |
+| --- | --- | --- |
+| A few independent CPU jobs | Fixed number of OS threads | Simple ownership and parallel execution. |
+| Hundreds of sleeping or socket-waiting tasks | Virtual threads | Waiting tasks can release carriers under supported operations. |
+| Blocking C attached to an otherwise virtual service | `virtual-thread-block!` or a dedicated native worker | Keep arbitrary waits off the carrier. |
+| A producer handing state to a native consumer | Mutex plus condition variable | The shared predicate, not a notification, determines readiness. |
 
-## GC, I/O, and Concurrency Safety
+## Keep an invariant with a mutex
 
-- The collector is a stop-the-world conservative collector. Mutators publish
-  register snapshots and stack bounds at safepoints; blocking libc calls park
-  through a safe blocked-state transition so collections never stall.
-- Ports use striped per-port locks, and symbol interning and FFI memory each
-  use dedicated subsystem locks, so unrelated ports, symbol interning, and GC
-  progress independently while another thread blocks on a pipe or file.
-- Unsynchronized concurrent mutation of ordinary shared Scheme objects is
-  outside the contract; use mutexes or `(npl atomic)`.
+Save as `locked-update.scm`. Two workers transfer units between accounts. The mutex belongs to the two-field invariant, not to one variable. Even the observer takes the same lock when it needs a consistent snapshot.
 
-## Verified Performance
+```scheme doc-run
+(import (scheme base) (scheme write) (npl thread))
 
-Steady-state measurements from `tools/bench_threads.py` (Windows 11, 12 CPUs,
-compiled native executables, median of 5 runs, startup excluded):
+(define lock (make-mutex 'accounts))
+(define left 100)
+(define right 0)
 
-| Workload | Operations | NPL (`nplc`) | Throughput |
-|---|---:|---:|---:|
-| Native thread create/start/join | 500 | 55.86 ms (111.7 us/op) | 8,951 ops/s |
-| Virtual thread create/start/join | 2,000 | 11.01 ms (5.51 us/op) | 181,651 ops/s |
-| Virtual thread yield ring (16 tasks) | 32,000 | 21.37 ms (668 ns/op) | 1,497,391 ops/s |
-| Contended mutex lock/unlock (4 OS threads) | 100,000 | 87.59 ms (876 ns/op) | 1,141,688 ops/s |
+(define (with-lock thunk)
+  (dynamic-wind
+    (lambda () (mutex-lock! lock))
+    thunk
+    (lambda () (mutex-unlock! lock))))
+
+(define (transfer n)
+  (with-lock
+    (lambda ()
+      (if (< left n)
+          (error "not enough units" n)
+          (begin
+            (set! left (- left n))
+            (set! right (+ right n)))))))
+
+(define a (make-thread (lambda () (transfer 25))))
+(define b (make-thread (lambda () (transfer 35))))
+(thread-start! a)
+(thread-start! b)
+(thread-join! a)
+(thread-join! b)
+(write (with-lock (lambda () (list left right (+ left right)))))
+(newline)
+;; (40 60 100)
+```
+
+Every worker performs both updates before a second worker can enter. The example uses `dynamic-wind` so an error in `transfer` releases the lock. Never call a user callback or perform slow I/O while holding a lock unless the surrounding API requires it and you understand the consequences. SRFI 18 mutexes are not recursive: reacquiring the same lock from a nested call can stall. If a thread terminates while it owns a mutex, the next claimant gets an abandoned-mutex exception after obtaining ownership; the previous owner's updates may be incomplete, so do not simply resume work with that state.
+
+## Wait for work without busy polling
+
+Save as `mailbox.scm`. This mailbox distinguishes an empty slot from a value using a separate predicate, so `#f` can itself be delivered later if needed. This example has one producer and one consumer.
+
+```scheme doc-run
+(import (scheme base) (scheme write) (npl thread))
+
+(define lock (make-mutex 'mailbox))
+(define ready (make-condition-variable 'mailbox-ready))
+(define full? #f)
+(define item #f)
+
+(define (publish value)
+  (mutex-lock! lock)
+  (set! item value)
+  (set! full? #t)
+  (condition-variable-signal! ready)
+  (mutex-unlock! lock))
+
+(define (receive)
+  (let wait ()
+    (mutex-lock! lock)
+    (if full?
+        (let ((result item))
+          (set! full? #f)
+          (mutex-unlock! lock)
+          result)
+        (begin (mutex-unlock! lock ready) (wait)))))
+
+(define consumer (make-thread receive))
+(thread-start! consumer)
+(publish '(report 3))
+(write (thread-join! consumer))
+(newline)
+;; (report 3)
+```
+
+The lock prevents a publication from slipping between the check and waiter registration. `(mutex-unlock! lock ready)` atomically unlocks and waits; on return the caller has **not** retaken the lock. The loop reacquires it and checks `full?` again. This also handles a producer arriving before the consumer first waits. To generalize it, use a queue and a closed flag, notify one consumer for an item and broadcast when closing to wake everyone. Recheck the predicate after every wake; broadcasting does not reserve a job for any particular worker.
+
+## Give the caller a deadline without losing the worker
+
+The result of a timed join is separate from the lifetime of the task. This example waits until the main thread explicitly opens the gate, so the first join always times out regardless of scheduling.
+
+```scheme doc-run
+(import (scheme base) (scheme write) (npl thread))
+
+(define gate (make-mutex))
+(mutex-lock! gate)
+(define worker
+  (make-thread
+    (lambda ()
+      (mutex-lock! gate)
+      (mutex-unlock! gate)
+      'finished)))
+(thread-start! worker)
+(write (thread-join! worker 0 'pending))
+(newline)
+(mutex-unlock! gate)
+(write (thread-join! worker))
+(newline)
+;; pending
+;; finished
+```
+
+SRFI 18 accepts relative seconds, an absolute time on the monotonic clock, or `#f` for an unbounded join. A passed deadline still checks whether the worker is already done. If you omit the timeout value, a timeout is an exception. Choose a sentinel that cannot also be returned by your worker. Timeouts do not cancel the worker. Use cooperative shutdown with an explicit signal first; outbound native calls and unreleased resources complicate forced termination.
+
+## Compose virtual tasks
+
+Save as `virtual-tree.scm`. A parent starts two child jobs and joins each while mounted as a virtual thread. Its own caller can be the main native thread.
+
+```scheme doc-run
+(import (scheme base) (scheme write) (npl thread virtual))
+
+(define (start-job label)
+  (let ((task (make-virtual-thread
+               (lambda ()
+                 (virtual-thread-sleep! 0.01)
+                 (virtual-thread-yield!)
+                 (list label (virtual-thread? (current-virtual-thread))))
+               label)))
+    (virtual-thread-start! task)
+    task))
+
+(define parent
+  (make-virtual-thread
+    (lambda ()
+      (let* ((a (start-job 'fetch))
+             (b (start-job 'parse))
+             (first-result (virtual-thread-join! a))
+             (second-result (virtual-thread-join! b)))
+        (list first-result second-result)))))
+(virtual-thread-start! parent)
+(write (virtual-thread-join! parent))
+(newline)
+;; ((fetch #t) (parse #t))
+```
+
+The child order in the result comes from the order of the joins, not the scheduler. Try running with `NPL_VTHREAD_CARRIERS=1`. The parent cannot keep the only carrier while waiting, so the children still get to run. A worker can migrate between carriers. Thread-local data tied to Scheme tasks should follow the logical thread, not an OS thread ID.
+
+`NPL_VTHREAD_CARRIERS` sets the size of the carrier pool; `NPL_VTHREAD_MAX_HELPERS` bounds blocking-helper work. Tune against a measured workload instead of treating either variable as a concurrency limit for incoming requests. Use batching, a queue, or a request limit to bound application work.
+
+## Use the SRFI 226 adapter when you need multiple values
+
+Avoid importing both thread interfaces under the same unqualified names. Here the adapter returns two values directly, instead of asking the worker to return a container.
+
+```scheme doc-run
+(import (scheme base) (scheme write)
+        (prefix (srfi 226 thread) t:))
+
+(define worker
+  (t:make-thread (lambda () (values 'ready 2))))
+(t:thread-start! worker)
+(write (call-with-values (lambda () (t:thread-join! worker)) list))
+(newline)
+;; (ready 2)
+```
+
+Use SRFI 226 time values for its deadlines, not relative numbers. Its nested interrupt masks defer queued interrupts until the level returns to zero. A queued interrupt can wake a condition-variable waiter; it is not the same as replacing its `thread-specific` value. Prefer simple shared predicates and explicit shutdown for ordinary worker pools.
+
+Ordinary continuations are not a portable way to move work between threads. The native runtime has a tested cross-thread reentry path for particular continuations: their dynamic environment is reinstated on the invoking thread, not the source OS thread. Do not rely on that behavior in code that must also run under `npli`. Continuation barriers, resource ownership, and thread-local state remain separate concerns; see [Control](control.md).
+
+## Practice and debug
+
+1. Make the mailbox return a list of three results. Add a second consumer and ensure each item is removed exactly once while holding the lock.
+2. Name each task and add a timeout at the caller boundary. Keep success, timeout, and failure distinct rather than using `#f` for all three.
+3. Run the virtual example with one carrier, then with the default. Do not add a sleep to make a producer/consumer test pass: use the predicate and notification instead.
+
+If the process hangs, check whether you joined a thread before starting it or waited while holding a lock the worker needs. A condition-variable hang often means a change to the readiness predicate was not made under the same lock. For stalls that reproduce only under load, capture [runtime diagnostics](../reference/diagnostics.md) and follow [the performance workflow](../reference/performance.md).

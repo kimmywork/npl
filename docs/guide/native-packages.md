@@ -1,19 +1,61 @@
-# Packages and Native Packages
+# Share code with a package
 
-NPL supports standalone **schema-3 packages** managed by the `npl` CLI (for
-both pure Scheme and external native libraries) as well as **in-tree native
-packages** built alongside the NPL runtime.
+Use a standalone package to share libraries or programs without modifying NPL. A `package.meta` declares the package interface; adding a library file to a directory does not automatically make it importable.
 
----
+## Add a local library dependency
 
-## 1. Schema-3 Packages (`package.meta` + `package.lock`)
+Create two sibling directories:
 
-A standalone NPL package is a directory containing a schema-3 `package.meta`
-manifest. The `npl` CLI (`npl init`, `npl pkg`, `npl build`, `npl run`,
-`npl test`, `npl repl`) discovers `package.meta` by walking upward from the
-working directory (or via `--manifest PATH`).
+```sh
+npl init --lib greetings
+npl init hello-app
+cd hello-app
+```
 
-### Manifest format
+Replace the app's `package.meta` with the following. The generated library exports `answer`, which returns `42`.
+
+```scheme
+(package
+  (schema-version 3)
+  (name hello-app)
+  (version "0.1.0")
+  (tools (hello-app "src/main.scm"))
+  (dependencies (path "../greetings")))
+```
+
+Replace `src/main.scm`:
+
+```scheme
+(import (scheme base) (scheme write) (greetings))
+(display (answer))
+(newline)
+```
+
+```sh
+npl pkg resolve
+npl --locked run
+```
+
+The app prints `42`. `resolve` creates `package.lock`; commit it when sharing reproducible builds. The local dependency is relative to the manifest; anyone building it needs the same sibling layout. For a GitHub dependency use `(github (owner repo) v1.2.3)` with the actual owner, repository, and published tag, or replace the tag with `(commit "FULL_COMMIT_SHA")`. Use `npl pkg fetch` to populate cached Git checkouts, `npl pkg check` to verify the lock and cache, and `npl pkg update` to intentionally resolve again. `--locked` rejects lockfile drift; `--offline` uses cached checkouts without network access.
+
+## Add a native dependency
+
+For a package with a root `CMakeLists.txt`, `npl` configures dependencies first, passes `NPL_PREFIX` and `NPL_NATIVE_OUTPUT_DIR` to CMake, and adds native outputs to `NPL_NATIVE_PATH`. Write your shared library to `NPL_NATIVE_OUTPUT_DIR`. Keep a single runtime instance; don't embed a private copy of `libnpl_runtime.a` in your shared library.
+
+For example, a Scheme wrapper around a shared library called `libmy_pkg.so` (Linux) or `libmy_pkg.dylib` (macOS) can name the C entry point and arity:
+
+```scheme
+(define-library (my-pkg native)
+  (export my-op)
+  (import (scheme base) (npl native))
+  (begin
+    (load-native-library "my_pkg")
+    (define my-op (native-procedure "my_pkg_op" 1))))
+```
+
+Declare the wrapper's name and `.sld` path under `libraries` in `package.meta`. The native entry takes and returns `NplVal`. Test this library with `npl repl` or `npl test` before you make it a dependency. For plain C arguments instead of `NplVal`, follow the [FFI guide](ffi.md). For a manually staged shared package, point `NPL_NATIVE_PATH` at its directory and use `--native=shared` when compiling directly with `nplc`.
+
+## Read the manifest and lock as separate contracts
 
 ```scheme
 (package
@@ -40,7 +82,7 @@ Supported top-level fields (unknown or duplicate fields are rejected):
 | `version` | Yes | String using `[A-Za-z0-9._-]`. |
 | `libraries` | No | Zero or more `((lib name ...) "relative/path.sld")` entries. Each file must exist inside the package root and contain a matching `(define-library (lib name ...) ...)`. Library names must not collide with `(npl internal primitive)` or any library already installed under `share/npl/lib/`. |
 | `tools` | No | Zero or more `(cmd-name "relative/path.scm")` entries. Reserved command names (`npl`, `nplup`, `nplc`, `npli`, `qbe`) are rejected. |
-| `tests` | No | Zero or more `"relative/path.scm"` test files run by `npl test` via `npli`. |
+| `tests` | No | Zero or more `"relative/path.scm"` test files run by `npl test` (defaults to the evaluator; coverage can also use `nplc`). |
 | `dependencies` | No | Zero or more dependency specs: `(path "relative/dir")` or `(github (owner repo) <selector>)`, where `<selector>` is an exact Git tag symbol (e.g. `v0.1.0`) or `(commit "<40-or-64-hex-sha>")`. |
 
 ### Dependency resolution and `package.lock`
@@ -68,7 +110,7 @@ temporary library map file mapping every declared library key (for example
 `"npl-pkg-demo/answer"`) to its resolved `.sld` path and sets
 `NPL_PROJECT_MAP` in the child environment. Both `nplc` and `npli` consult
 `NPL_PROJECT_MAP` before falling back to `NPL_STDLIB_ROOT` or program-relative
-paths (`src/compiler/frontend/library-paths.scm`).
+paths (`lib/scheme/internal/frontend/library-paths.scm`).
 
 ### Library builds and incremental module caching
 
@@ -88,14 +130,7 @@ source/dependency hashes) so unchanged libraries are reused across builds.
   bare `npl build` in a library-only package) require precompilation and
   reject `--no-precompile`.
 
----
-
-## 2. Standalone External Native Packages
-
-You do **not** need to modify `npl` or add entries to `lib/CMakeLists.txt` to
-ship a package with C, Objective-C, Rust, or system-library bindings.
-
-### Automatic CMake / Ninja native builds (recommended)
+## Build a native package from source or stage a prebuilt one
 
 If a schema-3 package (either the root package or any transitive dependency)
 contains a `CMakeLists.txt` at its root, `npl build`, `npl run`, `npl test`,
@@ -171,43 +206,3 @@ npl --locked run my-app
 NPL_NATIVE_PATH=/path/to/pkg/lib/npl/native nplc --native=shared app.scm -o app
 NPL_NATIVE_PATH=/path/to/pkg/lib/npl/native ./app
 ```
-
----
-
-## 3. In-Tree Native Packages (`lib/CMakeLists.txt`)
-
-Core standard-library bindings that ship with NPL itself (`(npl time)`,
-`(npl unix)`, `(npl fs)`, `(npl net)`, `(npl tls)`, and the `(npl demo ...)`
-samples) are built by CMake from `lib/CMakeLists.txt` using legacy in-tree
-manifests (`abi-version 1`):
-
-- **Core tier (`tier core`)**: CMake builds both `libnpl_<name>.a` and a shared
-  object. `nplc --native=static` (default) links the archive;
-  `nplc --native=shared` links the shared object with relocatable
-  `$ORIGIN` / `@loader_path` rpaths; `npli` links the shared object.
-- **External in-tree tier (`tier external`)**: CMake builds both artifacts, and
-  the `.sld` declares `(native-package "npl_<name>")` with a `cond-expand`
-  switching between `define-c-primitive` (`npl-native-linked`) and
-  `(npl native)` dynamic loading (`npli`).
-
-CMake writes `native.meta` (and `core.meta` for compatibility) beside the
-runtime listing each in-tree package, its tier, artifact names, and system
-libraries. The `nplc` driver links only the packages actually imported by a
-program. CMake also generates `c-struct-layouts.meta` via
-`nplc --emit=c-structs` so `npli` never invokes a C compiler at run time
-(`NPL_C_STRUCT_LAYOUTS` prepends additional layout cache files).
-
-### ABI and GC safety rules
-
-- Every exported `NplVal` FFI function has the signature
-  `NplVal f(NplVal, ...)` matching its declared arity.
-- Always check boxed types with `npl_is_boxed(v)` before dereferencing
-  `NplHeader` (`npl_is_ptr(v)` also matches `TAG_PAIR`, which has no header).
-- External packages must **never** link a second copy of `libnpl_runtime.a`.
-  Either use pure inline `npl-value.h` accessors on caller-owned buffers or
-  resolve `npl_*` helpers from the host's single shared `libnpl_runtime`.
-- Use `npl_gc_block_begin` / `npl_gc_block_end` around blocking OS/GPU/I/O
-  calls so virtual threads and GC safepoints are not stalled.
-
-See [Getting Started](getting-started.md), [Extending NPL](../reference/extending.md),
-[C Functions and FFI](ffi.md), and [Toolchain](toolchain/toolchain.md).

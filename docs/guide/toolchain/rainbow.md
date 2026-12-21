@@ -1,23 +1,25 @@
-# `npl rainbow`
+# Find a missing closing delimiter
 
-Indentation- and structure-aware parenthesis imbalance pinpointer and verified auto-fixer for NPL / R7RS Scheme files, with Rust-style diagnostics and ANSI rainbow depth coloring.
+`npl rainbow` points to unmatched brackets and parentheses. When the parser reports a problem near the end of a file, Rainbow can identify the opener and show a likely insertion point.
 
-## Usage
+## Preview, then apply
 
-```sh
-npl rainbow [options] [PATH]
+Save a scratch file called `defs.scm` containing:
+
+```scheme
+(define (add-one x)
+  (+ x 1)
 ```
 
-Options:
+```sh
+npl rainbow --fix-preview defs.scm
+npl rainbow --fix defs.scm
+npl rainbow --color never defs.scm
+```
 
-- `--fix`: automatically insert missing closing brackets, fix mismatched bracket types, or remove extra closing brackets in place (plain source text is written; files are only modified if the patched source passes exact lexical and structural balance verification).
-- `--fix-preview`: show exact pinpoint locations and proposed fixes without modifying files.
-- `--output FORMAT`: `text` (default, Rust-style multi-line snippet with rainbow bracket coloring) or `json`.
-- `--color MODE`: `auto` (default), `always`, or `never`.
-- `--exclude DIR`: directory name to skip during recursive discovery (repeatable).
-- `-h`, `--help`: print usage and exit with status `0`.
+The preview proposes closing the definition without changing the file. The second command applies the fix; Rainbow verifies balance before writing. Review the diff, since lexically balanced code can still have the wrong meaning. The final command should exit `0`. Exit `1` means imbalance remains, and `2` indicates a usage or I/O error. Use `--output json` for machine-readable diagnostics.
 
-## Example Output
+## Read the annotation output
 
 ```text
 error[rainbow/missing-close]: missing ')' for (define ...) opened at 1:1 (before (define ...) at 4:1)

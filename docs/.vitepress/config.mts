@@ -5,8 +5,9 @@ import llmstxt, { copyOrDownloadAsMarkdownButtons } from 'vitepress-plugin-llms'
 // https://vitepress.dev/reference/site-config
 export default defineConfig({
   title: "NPL Programming Language",
-  description: "Another Scheme Implementation/Dialect.",
-  ignoreDeadLinks: true,
+  description: "Tutorials and implementation references for NPL, an R7RS-small Scheme.",
+  // This temporary review note links to repository files and local CI artifacts.
+  ignoreDeadLinks: [(_link, source) => /(?:^|[/\\])coverage-ci-review\.md$/.test(source)],
   markdown: {
     config: (md) => {
       md.use(copyOrDownloadAsMarkdownButtons);
@@ -21,64 +22,81 @@ export default defineConfig({
     // https://vitepress.dev/reference/default-theme-config
     nav: [
       { text: 'Home', link: '/' },
-      { text: 'Guides', link: '/guide' },
-      { text: 'Reference', link: '/reference/srfis' }
+      { text: 'Guides', link: '/guide/' },
+      { text: 'References', link: '/reference/' }
     ],
 
     sidebar: {
       "/guide/": [
         {
-          text: 'Guides',
-          base: "/guide",
+          text: 'Start here',
           items: [
-            { text: 'Getting Started', link: '/getting-started' },
-            { text: 'NPL Primer', link: '/npl-primer' }
+            { text: 'Guide index', link: '/guide/' },
+            { text: 'Getting Started', link: '/guide/getting-started' },
+            { text: 'NPL Primer', link: '/guide/npl-primer' }
           ]
         },
         {
-          text: 'Library & utility',
-          base: "/guide",
+          text: 'Language fundamentals',
           items: [
-            { text: "Package & Native Packages", link: "/native-packages"},
-            { text: "Threads and Concurrency", link: "/thread"},
-            { text: "Atomic Operations", link: "/atomic"},
-            { text: "Control Operators", link: "/control"},
-            { text: "Async I/O, Networking, Filesystem, and Web/Data Libraries", link: "/net-and-web"},
-            { text: "Platform & Standard Library Extensions", link: "/platform-and-stdlib-extensions"},
-            { text: "Time", link: "/time"},
-            { text: "POSIX Library", link: "/posix"},
-            { text: "C Functions From NPL", link: "/ffi"},
+            { text: 'Libraries and imports', link: '/guide/libraries' },
+            { text: 'Records, values, and errors', link: '/guide/program-structure' },
+            { text: 'Dynamic scope and control', link: '/guide/control' },
+            { text: 'Macros', link: '/guide/macros' }
           ]
         },
         {
-          text: 'Toolchain',
-          base: "/guide/toolchain",
+          text: 'Common libraries',
           items: [
-            { text: "Compiler Toolchain, `npl`, and `nplup`", link: "/toolchain"},
-            { text: "Rainbow tool", link: "/rainbow"},
-            { text: "Linter", link: "/lint"},
+            { text: 'Files, ports, and paths', link: '/guide/io' },
+            { text: 'Networking and async I/O', link: '/guide/net-and-web' },
+            { text: 'Concurrency', link: '/guide/thread' },
+            { text: 'Atomics', link: '/guide/atomic' },
+            { text: 'Web and data', link: '/guide/web' },
+            { text: 'Choosing data libraries', link: '/guide/platform-and-stdlib-extensions' },
+            { text: 'Time', link: '/guide/time' },
+            { text: 'POSIX', link: '/guide/posix' }
           ]
         },
+        {
+          text: 'Toolchain and extensions',
+          items: [
+            { text: 'npl, nplc, npli, and nplup', link: '/guide/toolchain/toolchain' },
+            { text: 'Lint', link: '/guide/toolchain/lint' },
+            { text: 'Rainbow', link: '/guide/toolchain/rainbow' },
+            { text: 'Tests and coverage', link: '/guide/toolchain/testing' },
+            { text: 'Profiling', link: '/guide/toolchain/profiling' },
+            { text: 'Packages and native packages', link: '/guide/native-packages' },
+            { text: 'C FFI', link: '/guide/ffi' }
+          ]
+        }
       ],
-      "/": [
+      "/reference/": [
         {
-          text: "References",
-          base: "/reference",
+          text: 'Standards and compatibility',
           items: [
-            { text: "Implemented SRFIs", link: "/srfis"}
+            { text: 'Reference index', link: '/reference/' },
+            { text: 'Implemented SRFIs', link: '/reference/srfis' },
+            { text: 'R7RS-small compatibility', link: '/reference/r7rs-conformance' }
           ]
         },
         {
-          text: "Advanced Topics",
-          base: "/reference",
-          collapsed: true,
+          text: 'Developing NPL',
           items: [
-            { text: "In-process diagnostics", link: "/diagnostics"},
-            { text: "Procedure representations and the application paths", link: "/procedure-representations"},
-            { text: "R7RS-small Conformance", link: "/r7rs-conformance"},
-            { text: "Extending NPL", link: "/extending"},
-            { text: "Verification", link: "/testing"},
-            { text: "Frozen Bootstrap Artifacts", link: "/bootstrap"},
+            { text: 'Extending NPL', link: '/reference/extending' },
+            { text: 'Testing and CI', link: '/reference/testing' },
+            { text: 'Debugging and diagnostics', link: '/reference/diagnostics' },
+            { text: 'Performance and profiling', link: '/reference/performance' }
+          ]
+        },
+        {
+          text: 'Project core knowledge',
+          items: [
+            { text: 'Architecture and runtime models', link: '/reference/architecture' },
+            { text: 'Shared reader and frontend', link: '/reference/frontend-convergence' },
+            { text: 'Procedure representations', link: '/reference/procedure-representations' },
+            { text: 'Native ABI and ownership', link: '/reference/native-abi' },
+            { text: 'Bootstrap and seed maintenance', link: '/reference/bootstrap' }
           ]
         },
       ]

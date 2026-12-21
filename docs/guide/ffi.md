@@ -1,17 +1,45 @@
-# C Functions From NPL
+# Call C from NPL
 
-NPL code can call C functions written against the runtime ABI: each takes
-and returns `NplVal`. A declaration in a program or library makes such a
-function an ordinary NPL procedure, with no compiler change and no seed
-relay. Under `nplc` calls compile to a direct C call, as for built-in
-primitives; `npli` looks the function up when the declaration is evaluated.
+Use `define-c-function` for a C API with supported plain types. Use `define-c-primitive` only when the C function intentionally works with the NPL runtime's `NplVal` ABI. Neither requires changing the compiler.
 
-An existing C library with plain C types (`int`, `double`, `const char *`,
-pointers) is declared with `define-c-function` instead; see "Typed C
-Functions". Callbacks from C into NPL are not yet supported; see
-"Limitations".
+## Call an ordinary C function
 
-## Declaring A Function
+Save as `absolute.scm`:
+
+```scheme
+(import (scheme base) (scheme write))
+
+(define-c-function c-abs "abs" (int) -> int)
+(write (c-abs -7))
+(newline)
+```
+
+```sh
+nplc absolute.scm -o absolute
+./absolute
+```
+
+This prints `7`. `nplc` generates a type-converting stub and links it with the program. Since `abs` is in libc, no extra library flag is needed. With another library, add `-L DIR -l NAME` to the compile command. The stub validates the Scheme argument before calling C; e.g., a fraction is not a valid C `int`.
+
+## Run the same program in npli
+
+`npli` needs the stub as a shared library. Set `NPL_PREFIX` to your installed SDK prefix, such as `$HOME/.npl/dist/current`, then run on Linux:
+
+```sh
+nplc --emit=c-stubs absolute.scm -o stubs.c
+cc -std=c99 -I "$NPL_PREFIX/include/npl" -shared -fPIC -o libstubs.so stubs.c
+npli -l ./libstubs.so absolute.scm
+```
+
+On macOS use `-dynamiclib -undefined dynamic_lookup` in place of `-shared -fPIC` and `libstubs.dylib` for the filename. Regenerate the shared stub when its declaration changes.
+
+## Manage native ownership
+
+`string` arguments are temporary UTF-8 copies; C must not retain them. `pointer` represents an address, not an owned Scheme object; collecting the box does not free the pointed-to memory. Pair each successful acquisition with its corresponding C release function, using `with-resource` from `(npl ffi)` for scoped ownership. `pointer-out` returns the output as an additional Scheme value, so check the status before using the pointer.
+
+If you need to call NPL from C, do not assume the typed FFI can create a callback. For native packages and files that travel with your application, see [Packages and native packages](native-packages.md). For the supported types, GC roots, barriers, and ownership model, see [Native ABI and ownership](../reference/native-abi.md).
+
+## Build an NplVal primitive and link it both ways
 
 ```scheme
 (define-c-primitive (name (param type) ...) result-type ["c-symbol"])
@@ -49,7 +77,9 @@ Two expression forms do the same without binding a name:
 (%c-procedure "demo_clamp" (fixnum fixnum fixnum))    ; procedure value
 ```
 
-## Writing The C Side
+### Write the C side
+
+Save this as `clamp.c`. Each argument is a tagged value, not a C integer, so inspect its tag before extracting the number.
 
 ```c
 #include "npl.h"
@@ -96,12 +126,27 @@ checkout, `runtime/npl.h`):
 - **C pointers.** `npl_pointer(address)` boxes a C address as an NPL
   pointer value and `npl_pointer_address(value, who)` returns it, raising
   "who: expected a pointer" for any other value. The collector never
-  follows or frees the address; see "Pointers And Release".
+  follows or frees the address; see [pointer ownership](#follow-the-ownership-of-a-c-pointer).
 - **Synchronous only.** The function must return normally or raise through
   `npl_primitive_error`. It must not call NPL procedures, capture
   continuations, or `longjmp` itself.
 
-## Building
+### Build and load the library
+
+Save this as `main.scm` next to `clamp.c`. The failed call is deliberately caught in Scheme so you can verify that the C argument check reports a normal condition.
+
+```scheme
+(import (scheme base) (scheme write))
+
+(define-c-primitive (clamp (x fixnum) (lo fixnum) (hi fixnum)) fixnum "demo_clamp")
+(write (clamp 12 0 10))
+(newline)
+(write (guard (e ((error-object? e) (error-object-message e)))
+         (clamp 'not-a-number 0 10)))
+(newline)
+;; 10
+;; "clamp: expected a fixnum"
+```
 
 Build the C functions into a library and name it with `-l`; `-L` adds a
 search directory. Both take the value attached (`-lclamp`) or as the next
@@ -109,9 +154,10 @@ argument (`-l clamp`), and are passed to the linker in order, before the
 runtime archive:
 
 ```bash
-cc -std=c99 -I path/to/npl/runtime -c clamp.c      # clamp.o
+cc -std=c99 -I "$NPL_PREFIX/include/npl" -c clamp.c
 ar rcs libclamp.a clamp.o
 nplc main.scm -L . -l clamp -o main
+./main
 ```
 
 A library the C functions themselves use is linked the same way
@@ -132,10 +178,10 @@ Build the same C file as a shared library and load it with `npli -l`
 before the program:
 
 ```bash
-cc -std=c99 -I path/to/npl/runtime -dynamiclib -undefined dynamic_lookup \
+cc -std=c99 -I "$NPL_PREFIX/include/npl" -dynamiclib -undefined dynamic_lookup \
     -o libclamp.dylib clamp.c                      # macOS
-cc -std=c99 -I path/to/npl/runtime -shared -fPIC -o libclamp.so clamp.c   # Linux
-npli -l ./libclamp.dylib main.scm
+cc -std=c99 -I "$NPL_PREFIX/include/npl" -shared -fPIC -o libclamp.so clamp.c   # Linux
+npli -l ./libclamp.so main.scm    # on macOS, use ./libclamp.dylib
 ```
 
 - The path goes to `dlopen` unchanged: a name without a slash
@@ -156,7 +202,7 @@ The complete example is `src/compiler/tests/c-extension/` (`main.scm`,
 `(tools toolchain)` exercises `-L`/`-l`, and `(tools repl-suites)` runs it
 under `npli -l`.
 
-## Typed C Functions
+## Match the exact C signature
 
 ```scheme
 (define-c-function name "c_symbol" (type ...) -> result)
@@ -187,6 +233,9 @@ output in order.
 (define-c-function sqlite-close "sqlite3_close" (pointer) -> int)
 
 (let-values (((status db) (sqlite-open "x.db")))
+  (unless (= status 0)
+    (unless (pointer-null? db) (sqlite-close db))
+    (error "sqlite3_open failed" status))
   (with-resource (db db sqlite-close)
     ...))
 ```
@@ -197,33 +246,7 @@ String copies are freed after the call, so a C function must not keep a
 `const char *` argument. A `string` result is copied; ownership of the C
 memory stays with the library.
 
-### Building With Stubs
-
-A generated C stub, `npl_cfn_<c_symbol>`, converts the arguments, calls the
-function, and boxes the results; one file holds the stubs of a program and
-the libraries it imports.
-
-- `nplc` builds an executable's stubs itself: it generates them, compiles
-  them with `-I PREFIX/include/npl` (or `NPL_INCLUDE`), and links them
-  before the `-l` libraries. Only the C library is named on the command
-  line: `nplc main.scm -l sqlite3`.
-- `npli` loads them from a shared library built from
-  `nplc --emit=c-stubs`:
-
-```bash
-nplc --emit=c-stubs main.scm -o stubs.c
-cc -std=c99 -I PREFIX/include/npl -shared -fPIC -o libstubs.so stubs.c -lsqlite3
-npli -l ./libstubs.so main.scm
-```
-
-On macOS use `-dynamiclib -undefined dynamic_lookup` instead of `-shared
--fPIC`. Rebuild the stub library after changing a declaration. A program
-without `define-c-function` has an empty stub file.
-
-The example built by the gate is `src/compiler/tests/c-extension/typed.scm`
-with the plain C functions in `typed.c` and libc's `strlen` and `abs`.
-
-## Pointers And Release
+## Follow the ownership of a C pointer
 
 `(npl ffi)` exports pointer operations and `with-resource`:
 
@@ -276,9 +299,7 @@ platform pointer alignment. Free the block with `foreign-free` or
 
 `type` is `u8 u16 u32 u64 i8 i16 i32 i64 float double pointer`. The typed
 forms `pointer-ref-u8`, `pointer-ref-i64`, `pointer-set-double!`, and so on
-omit the type symbol. Loads and stores check the view's known bounds and
-natural alignment; a freed or foreign pointer has unknown size, so only
-alignment and null checks apply.
+omit the type symbol. Loads and stores check a view's known bounds and natural alignment. An address imported from C can have unknown size, so the runtime cannot verify its extent. Never use a freed pointer, including through an alias.
 
 ```scheme
 (import (scheme base) (npl ffi))
@@ -408,8 +429,8 @@ symbol. Under `npli`:
 ## Limitations
 
 - **npli** calls at most 8 arguments, and the declaration must be evaluated
-  after its library is loaded (see "Running Under npli").
-- **`define-c-function` types** are the table in "Typed C Functions" plus
+  after its library is loaded (see [Running Under npli](#running-under-npli)).
+- **`define-c-function` types** are the [type table](#match-the-exact-c-signature) plus
   `struct:name` pointer arguments: no by-value structs, raw C arrays, `float`,
   or unsigned types other than `size_t`, no callbacks into NPL, and no
   variadic C functions (`printf`). Write an `NplVal` wrapper with
@@ -419,62 +440,23 @@ symbol. Under `npli`:
   may use the cheap ones (`pair`, `fixnum`, `char`, `index`) for inline
   checks, keeping the C checks.
 
-## Native Packages
+## Practice with an owned buffer and a borrowed view
 
-Library C can live outside the runtime and primitive table. A package keeps
-its NPL library, C sources, and `package.meta` together:
+The following example needs only `(npl ffi)`. It writes through a typed C array view, catches a range error, then lets the owner release the allocation exactly once.
 
-```
-lib/npl/time.sld
-lib/npl/time/native/time.c
-lib/npl/time/package.meta
-```
+```scheme doc-run
+(import (scheme base) (scheme write) (npl ffi))
 
-Native packages use one `NplVal` ABI and two artifact forms:
-
-- **Core (linked, A).** CMake builds `libnpl_<name>.a` and a shared object.
-  `nplc --native=static` links imported archives; `nplc --native=shared`
-  links the shared runtime and imported shared objects; `npli` links the
-  shared objects with a relocatable rpath. No `-l` flags are needed.
-  `(npl time)` and `(npl unix)` are core packages.
-- **External (optional package, B).** CMake builds both forms and the `.sld`
-  declares `(native-package "npl_<name>")`. In linked modes the C symbols
-  come from the archive or shared object; in `npli` the library binds them
-  through `(npl native)` / `ffi-procedure`. `(npl demo crc32)` and
-  `(npl demo zlib)` are the samples; zlib adds `-lz` through `native.meta`
-  in static mode.
-
-```scheme
-(import (npl native))
-
-(load-native-library "npl_demo_crc32")
-(define crc32 (native-procedure "npl_demo_crc32" 1))
+(with-resource (memory (foreign-alloc 16) foreign-free)
+  (let ((view (c-array (pointer+offset memory 4) 3 'u32)))
+    (c-array-set! view 0 10)
+    (c-array-set! view 2 30)
+    (write (list (c-array->vector view)
+                 (pointer-offset (c-array-pointer view))
+                 (guard (e ((error-object? e) 'out-of-bounds))
+                   (c-array-ref view 3))))
+    (newline)))
+;; (#(10 0 30) 4 out-of-bounds)
 ```
 
-`(npl native)` searches `NPL_NATIVE_PATH`, then
-`<executable-dir>/../lib/npl/native`, then `./lib/npl/native`, trying
-`lib<name>.dylib` and `lib<name>.so`. Core packages use linked mode and do
-not import it.
-
-External C should be allocation-free first: read bytevectors and struct
-views, write caller-provided buffers, and return status codes. It must not
-link a second runtime or call `npl_primitive_error`. Core packages may use
-runtime helpers because they are part of the same build.
-
-`package.meta` (provisional) records the tier, ABI version, sources,
-system libraries, shared/static names, and bindings. The current CMake flow
-builds the checked-in packages, writes `lib/npl/native/native.meta` (the
-artifact index `nplc` reads) and keeps `core.meta` for compatibility. It
-also runs
-`nplc --emit=c-structs` once and installs
-`lib/npl/native/c-struct-layouts.meta`, so importing the core packages does
-not invoke a C compiler.
-
-## Platform Features
-
-`cond-expand` and `(features)` share the runtime feature list. The OS and
-architecture names are `darwin`, `linux`, `aarch64`, `x86_64`, and
-`64-bit`; because an identifier cannot start with a digit, write the width
-feature as `|64-bit|` in `cond-expand`. `(npl platform)` exposes
-`platform-triple`, `platform-features`, and `platform-feature?`; the triple
-is for diagnostics and build metadata, not for feature tests.
+The starting offset keeps each element naturally aligned and leaves space for three 32-bit values. The view borrows the original pointer; freeing it separately is an error. Read back C-width numbers only after you know the native call succeeded. Values and byte order in foreign buffers follow the host representation; use [binary codecs](platform-and-stdlib-extensions.md#read-and-write-a-binary-record) for a portable wire format.
