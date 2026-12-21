@@ -1,28 +1,16 @@
-# Unified Reader & Frontend Convergence Plan
+# Shared reader and frontend
 
-This document records the convergence of reader, expander, and frontend semantics across `nplc`, `npli` (evaluator/REPL), and the LSP:
+NPL's compiler, evaluator, and LSP must agree on source meaning. They do not all use the same source adapter: an interactive port reader has different needs from a compiler or editor that tracks source spans.
 
-## 1. Current Converged Architecture
+| Concern | Where to start | Invariant |
+| --- | --- | --- |
+| Streaming datums | `lib/scheme/internal/reader.sld` and `reader/` in the same directory | Port reads preserve reader options and handle labels, quoting, and literal validation. |
+| Frontend source parsing | `lib/scheme/internal/frontend/lexer.scm`, `datum.scm`, `source.scm` | Source spans and directive positions are preserved for diagnostics and probes. |
+| Numeric tokens | `runtime/number_read.c` | Port reads, frontend parsing, and `string->number` use the shared numeric substrate. |
+| Bindings and macros | `lib/scheme/internal/frontend.sld` and `frontend/{expand,syntax-bindings,toplevel}.scm` | Lexical identity and hygiene survive expansion; compiler, evaluator, and LSP reuse frontend semantics. |
+| Imports and modules | `frontend/{library,library-paths,nplm-load}.scm` | Imports resolve the same bindings by name, including aliases and explicit project mappings. |
+| Evaluation | `lib/scheme/internal/evaluator-compile.scm` and `orgasm.scm` | Reuse the frontend's derived forms before lowering to evaluator bytecode. |
 
-### A. Unified Scheme/NPL Reader (`(scheme internal reader)` & `(npl reader)`)
-- **Legacy C runtime reader removed**: `runtime/read.c`, `runtime/read-array.c`, `runtime/read-buffer.c`, `runtime/read-directive.c`, `runtime/read-ext.c`, and `runtime/read-neoteric.c` have been removed from `runtime/`.
-- **Single port-streaming Scheme reader**: `(scheme internal reader)` (`lib/scheme/internal/reader.sld`, Layer 1) implements R7RS + NPL datum reading (comments, `#n=`/`#n#` datum labels, vectors, `#u8(...)`, SRFI 47 `#nA(...)` arrays, curly-infix/neoteric, keywords, barred identifiers, uppercase/lowercase hex escapes, per-port directive state, and readtable hooks).
-- **Extensible `#!...` reader directives**: `(npl reader)` exports `define-reader-directive`, `register-reader-directive!`, `unregister-reader-directive!`, `reader-directive-ref`, `reader-directives`, `reader-skip`, and per-port `reader-state-*` accessors. Built-in directives (`#!fold-case`, `#!no-fold-case`, `#!colon-keyword`, `#!srfi-88`, `#!curly-infix`, `#!no-curly-infix`) are registered through the same directive registry.
-- **Numeric parsing substrate**: `runtime/number_read.c` (`npl_number_from_string`) remains the single shared numeric parser used by `string->number`, `(scheme internal reader)`, and `(scheme internal frontend)`.
+The `(npl reader)` registry supports runtime reader directives for the streaming reader. Do not assume a runtime registration is available to the compiler or to the evaluator's coverage parser. Built-in diagnostics should preserve the error category and location at both entry points.
 
-### B. Shared Frontend & Evaluator (`(scheme internal frontend)`)
-| Layer | Implementation | Status |
-|---|---|---|
-| **AST Tag Constants (100–230)** | `tools/schema/tags_and_flags.json` → `lib/scheme/internal/ast-tags.scm`, `formal/NplFormal/Core/TagDefs.lean`, `runtime/npl-flags.h` | **Complete** (verified by `tools/gen_tags.py --check`) |
-| **Macro Expansion (`syntax-rules`)** | `(scheme internal frontend)` | **Complete** (shared by `nplc`, `npli`, LSP; verified by Lean formal oracle) |
-| **Core Normalization (`let*`, `letrec`/`letrec*`, internal `define`, `begin`)** | `(scheme internal frontend)` (`forms.scm`) | **Complete** (`evaluator-compile.scm` and AOT frontend share `core-expand-letstar` / `core-body-expression`) |
-| **Library Resolution (`define-library`, `import`, `cond-expand`, `.nplm`)** | `(scheme internal frontend)` (`library.scm`, `library-paths.scm`, `nplm-load.scm`) | **Complete** (unified across `nplc`, `npli`, and LSP) |
-| **Primitive Error Propagation** | `(scheme base)` (`lib/scheme/primitives.scm`, `integer.scm`, `vector.scm`, `string.scm`) | **Expanded** (19 core R7RS data primitives validate & raise via Scheme/CPS `raise` in both `nplc` and `npli`) |
-
-## 2. Step 1 Completed (This Commit)
-- Created `tools/schema/tags_and_flags.json` and `tools/gen_tags.py` (`--check` mode for CI).
-- Generated and synchronized:
-  - `runtime/npl-flags.h` (included by `runtime/npl-value.h` / `runtime/npl.h`)
-  - `formal/NplFormal/Core/TagDefs.lean` (imported by `formal/NplFormal/Core/Syntax.lean`)
-  - `lib/scheme/internal/ast-tags.scm` (canonical Scheme AST tag definitions)
-- Verified three-way semantic equivalence across Lean oracle, `npli`, and `nplc` via `tools/diff_formal.py` (1,000 random programs).
+When changing a datum or derived form, test port reading and program parsing as appropriate. For binding and macro changes, add a native/evaluator fixture and run the [toolchain and compiler suites](testing.md). If the change falls inside the modeled language subset, use the Lean differential oracle in `tools/diff_formal.py` as an extra check, not as evidence for behavior outside that subset.

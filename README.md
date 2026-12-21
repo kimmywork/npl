@@ -30,7 +30,7 @@ is claimed and how it is checked.
   characters, ports, `read`, and `write`; records, pattern matching, and
   hash tables as `(npl hashtable)` / `(srfi 125)`.
 - **Concurrency, async I/O, & FFI**: SRFI 18 OS threads, lightweight
-  virtual threads (`(npl thread)`), SRFI 230 atomics, async networking,
+  virtual threads (`(npl thread virtual)`), SRFI 230 atomics, async networking,
   HTTP/1.1, TLS, JSON, and a C FFI with typed `define-c-function` stubs and
   `(npl ffi)` resources.
 - **Toolchain & packages**: `nplup` installs and switches versioned
@@ -41,10 +41,6 @@ is claimed and how it is checked.
 - **Self-hosting**: clean builds fetch the release pinned in
   `bootstrap/seed.lock` and verify its SHA-256. CI checks the gen1/gen2/gen3
   relay. See [bootstrap recovery and updates](docs/reference/bootstrap.md#publishing-the-current-seed).
-
-## Libraries
-
-See [Library References](./docs/reference/srfis.md).
 
 ## Quick start
 
@@ -75,27 +71,15 @@ supported, and there is no cross-compilation path at this stage.
 
 ## Documentation
 
-- [Getting Started (`nplup` & `npl`)](docs/guide/getting-started.md)
-- [An NPL Primer](docs/guide/npl-primer.md)
-- [Toolchain, `npl`, `nplup`, and install layout](docs/guide/toolchain/toolchain.md)
-- [Packages and native packages (`package.meta` schema 3)](docs/guide/native-packages.md)
-- [Verification and the gate](docs/reference/testing.md)
-- [R7RS-small conformance](docs/reference/r7rs-conformance.md)
-- [TSPL4 capability gaps and R7RS ports](examples/tspl4/tspl4.md)
-- [Extending NPL](docs/reference/extending.md)
-- [C functions and FFI](docs/guide/ffi.md)
-- [Time and SRFI 19](docs/guide/time.md)
-- [POSIX and SRFI 170](docs/guide/posix.md)
-- [Threads: SRFI 18 and virtual threads](docs/guide/thread.md)
-- [Async I/O, networking, filesystem, and web/data libraries](docs/guide/net-and-web.md)
-- [Atomic operations and SRFI 230](docs/guide/atomic.md)
-- [Control features and the SRFI 226 prototype](docs/guide/control.md)
-- [R7RS-small reference](docs/reference/r7rs.html) and
-  [SRFI 125 reference](https://srfi.schemers.org/srfi-125/srfi-125.html)
+The [documentation site](https://npl.kimmy.fun/) separates tutorials from
+implementation references:
 
-Deliberate omissions (R7RS-large features and record inheritance) and the
-SRFI 88/89 keyword extensions are listed in the
-[conformance statement](docs/reference/r7rs-conformance.md#deliberately-outside-the-language-stage).
+- [Guides](docs/guide/index.md): [Getting Started](docs/guide/getting-started.md),
+  the [NPL Primer](docs/guide/npl-primer.md), library tutorials, the toolchain,
+  testing and profiling, and packages and C FFI.
+- [References](docs/reference/index.md): [Implemented SRFIs](docs/reference/srfis.md),
+  [R7RS-small compatibility](docs/reference/r7rs-conformance.md), contributor
+  workflows, and [core architecture](docs/reference/architecture.md).
 
 ## Testing
 

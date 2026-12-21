@@ -423,12 +423,12 @@ is two separate data.
 `f(x)`, `f[x]`, and `f{x}` are the neoteric application, bracket-apply,
 and curly-argument forms. `'f(1)` reads as the datum `(f 1)`, and
 `f(. rest)` is the improper call `(f . rest)`. Dotted curly lists stay
-improper and are mixed: `{a + b . c}` reads as `($nfx$ a + b . c)`. The
-`#!curly-infix` activation is one-way and lasts for the rest of the file;
-there is no `#!no-curly-infix`. A fresh file or port starts from the
-default reader behavior.
+improper and are mixed: `{a + b . c}` reads as `($nfx$ a + b . c)`.
+The evaluator's streaming reader accepts `#!no-curly-infix` to turn
+neoteric adjacency off again; the compiler rejects that directive. In
+portable NPL source, use a fresh file or port to start from the default.
 
-Reader directives are one-way activations. `#!colon-keyword` enables
+`#!colon-keyword` enables
 trailing-colon keywords (`foo:`), and `#!srfi-88` remains a compatibility
 alias. The `#:foo` spelling always works without a directive. R7RS's
 `#!fold-case` / `#!no-fold-case` pair remains the one standardized
@@ -932,7 +932,7 @@ environment, not a claim that every NPL program is sandboxed.
 | `(use-modules (ice-9 match))` | `match` is built in; `(import (npl match))` is optional |
 | `(format #t "~a" x)` | `(import (npl format))` and the same `format` call |
 | `(define* (f a #:optional b #:key c) ...)` | `define*`, `#:optional`, `#:key` (NPL extension) |
-| `(f 1 c: 2)` / `(f 1 #:c 2)` | both spellings are accepted |
+| `(f 1 c: 2)` / `(f 1 #:c 2)` | `#:c` works by default; `c:` requires `#!colon-keyword` |
 | `(define-macro ...)` | `define-syntax` + `syntax-rules`, or `syntax-case` |
 | `REPL>` | `> ` |
 | `(lambda (. vals) ...)` | `(lambda vals ...)` |
