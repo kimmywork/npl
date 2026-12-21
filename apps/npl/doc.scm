@@ -36,7 +36,7 @@
                                         (if (fs-directory? sdk) (list sdk) '()))))))
          (display "npl doc: generated ")
          (display count)
-         (display " library pages and index.html\n")
+         (display " library pages, index.html, and glossary.html\n")
          0))
       ((member (car rest) '("-h" "--help")) (doc-usage))
       ((member (car rest) '("-o" "--output" "--stdlib"))

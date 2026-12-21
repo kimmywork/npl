@@ -127,11 +127,17 @@
 ;; procedure bodies are not recursively searched for definitions.
 ;; Outline item: #(form relative-path line comments conditions source).
 (define (doc-outline raw-forms path location roots trace conditions)
+  (define (outline-item raw loc)
+    (vector (frontend-datum->runtime raw) (doc-relative-path path roots)
+            (vector-ref loc 0) (vector-ref loc 1) conditions (vector-ref loc 2)))
   (append-map
     (lambda (raw)
       (case (doc-head raw)
         ((begin)
-         (doc-outline (cdr raw) path location roots trace conditions))
+         (if (null? (cdr raw))
+             (let ((loc (location raw)))
+               (if (null? (vector-ref loc 1)) '() (list (outline-item raw loc))))
+             (doc-outline (cdr raw) path location roots trace conditions)))
         ((cond-expand)
          (append-map (lambda (clause)
                        (if (pair? clause)
@@ -157,10 +163,7 @@
            (cdr raw)))
         (else
          (if (doc-head raw)
-             (let ((loc (location raw)))
-               (list (vector (frontend-datum->runtime raw)
-                             (doc-relative-path path roots) (vector-ref loc 0) (vector-ref loc 1)
-                             conditions (vector-ref loc 2))))
+             (list (outline-item raw (location raw)))
              '()))))
     raw-forms))
 

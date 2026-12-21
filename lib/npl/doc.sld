@@ -4,6 +4,7 @@
   (export generate-api-docs)
   (import (scheme base) (scheme char) (scheme cxr) (scheme file) (scheme time) (scheme write)
           (npl fs) (npl hashtable)
+          (only (npl sxml) sxml->xml)
           (only (npl internal primitive) npl_hash_table_ref)
           (only (npl list) append-map every filter filter-map find)
           (only (npl sort) list-sort)
@@ -18,4 +19,4 @@
                 PRIMITIVE-MACRO-SOURCE library-primitive-names
                 library-primitive-value-names primitive-row primitive-row-required
                 primitive-row-optional))
-  (include "doc/source.scm" "doc/model.scm" "doc/html.scm"))
+  (include "doc/source.scm" "doc/model.scm" "doc/navigation.scm" "doc/html.scm"))
