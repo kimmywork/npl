@@ -81,6 +81,9 @@ jobs:
             ./build/tools/ci-changes --all | tee -a "$GITHUB_OUTPUT"
           fi
 
+      - name: Check static API documentation generation
+        run: bash tools/ci/api-doc-smoke.sh build/bin/npl
+
       - name: Compile library checker and regression tests
         if: steps.classify.outputs.libraries == 'true' || steps.classify.outputs.coverage == 'true'
         run: cmake --build build --target library_checks

@@ -21,9 +21,12 @@ npl run
 npl build
 npl repl
 npl -j 4 test
+npl doc
 ```
 
 `npl` finds the manifest by walking up from the current directory. `npl run TOOL ARG ...` chooses a tool explicitly and passes its arguments. `npl build TOOL -o OUTPUT` keeps the executable at a path you choose. `npl repl` loads the project's library map, not all its libraries; enter the usual `import` forms.
+
+Use [`npl doc`](./doc) to generate HTML for a package's exported libraries. The generator reads source without running the package.
 
 By default, `npl build` reuses compiled module artifacts. Use `npl --no-precompile build TOOL` to compare with a whole-program build. Use `npl cache clean --build` for build caches or `npl cache clean --orgasm` for the evaluator's compiled bytecode cache, rather than deleting the installed SDK.
 

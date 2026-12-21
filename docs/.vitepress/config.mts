@@ -23,7 +23,8 @@ export default defineConfig({
     nav: [
       { text: 'Home', link: '/' },
       { text: 'Guides', link: '/guide/' },
-      { text: 'References', link: '/reference/' }
+      { text: 'References', link: '/reference/' },
+      { text: 'API', link: '/api/index.html', target: '_self' }
     ],
 
     sidebar: {
@@ -64,6 +65,7 @@ export default defineConfig({
             { text: 'npl, nplc, npli, and nplup', link: '/guide/toolchain/toolchain' },
             { text: 'Lint', link: '/guide/toolchain/lint' },
             { text: 'Rainbow', link: '/guide/toolchain/rainbow' },
+            { text: 'Generate API documentation', link: '/guide/toolchain/doc' },
             { text: 'Tests and coverage', link: '/guide/toolchain/testing' },
             { text: 'Profiling', link: '/guide/toolchain/profiling' },
             { text: 'Packages and native packages', link: '/guide/native-packages' },

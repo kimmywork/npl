@@ -5,6 +5,14 @@ on:
     branches: [master]
     paths:
       - 'docs/**'
+      - 'apps/npl/**'
+      - 'lib/**'
+      - 'src/**'
+      - 'runtime/**'
+      - 'bootstrap/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'tools/prepare_bootstrap.sh'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -19,9 +27,9 @@ concurrency:
 
 jobs:
   build:
-    name: Build VitePress site
+    name: Build site and library API
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: docs
@@ -29,6 +37,17 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v7
+
+      - name: Install NPL build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build clang
+
+      - name: Prepare verified bootstrap seed
+        working-directory: .
+        env:
+          NPL_SEED_PUBLICATION_WAIT: "30"
+        run: tools/prepare_bootstrap.sh "${{ github.sha }}"
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -45,6 +64,14 @@ jobs:
 
       - name: Build documentation
         run: npm run docs:build
+
+      - name: Build NPL CLI and generate API reference
+        working-directory: .
+        run: |
+          cmake -S . -B build -G Ninja -DNPL_ENABLE_TLS=OFF
+          cmake --build build --target npl
+          build/bin/npl doc --stdlib lib --output docs/.vitepress/dist/api
+          test -s docs/.vitepress/dist/api/index.html
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
