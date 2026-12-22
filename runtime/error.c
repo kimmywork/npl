@@ -162,8 +162,10 @@ static const char *posix_error_name(int code)
 /* An operating-system refusal with kind "posix": satisfies posix-error?
  * (lib/npl/unix.sld).  The first irritant is the symbolic errno name, as
  * SRFI 170 specifies; the caller's irritant follows. */
-void npl_primitive_posix_error(const char *who, int code, NplVal irritant)
+NplVal npl_make_posix_error_object_internal(const char *who, int code,
+                                            NplVal irritant)
 {
+    (void)who;
     const char *name = posix_error_name(code);
     const char *message = strerror(code);
     npl_gc_root(&irritant);
@@ -184,5 +186,10 @@ void npl_primitive_posix_error(const char *who, int code, NplVal irritant)
     npl_gc_unroot(&message_value);
     npl_gc_unroot(&name_value);
     npl_gc_unroot(&irritant);
-    raise_error_object(object);
+    return object;
+}
+
+void npl_primitive_posix_error(const char *who, int code, NplVal irritant)
+{
+    raise_error_object(npl_make_posix_error_object_internal(who, code, irritant));
 }

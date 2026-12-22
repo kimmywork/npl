@@ -804,6 +804,12 @@ static int port_write_bytes_status(NplPort *port, const uint8_t *bytes,
                 (NplVal)(uintptr_t)port | TAG_BOXED);
             return 1;
         }
+        if (count) {
+            if (bytes[count - 1] == '\n')
+                port->mode &= ~NPL_PORT_MID_LINE;
+            else
+                port->mode |= NPL_PORT_MID_LINE;
+        }
         return 0;
     }
     if (count > UINT32_MAX - port->position) npl_runtime_oom_internal();
@@ -1281,6 +1287,14 @@ void npl_port_write_char_internal(NplPort *port, uint32_t code)
     uint8_t bytes[4];
     size_t count = npl_utf8_encode_internal(code, bytes);
     port_write_bytes(port, bytes, count, "write");
+}
+
+NplVal npl_port_mid_line_p(NplVal value)
+{
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PORT)
+        return npl_false();
+    const NplPort *port = (const NplPort *)npl_header(value);
+    return (port->mode & NPL_PORT_MID_LINE) != 0 ? npl_true() : npl_false();
 }
 
 NplVal npl_port_eof_internal(void)

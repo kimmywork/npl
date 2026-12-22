@@ -18,7 +18,8 @@
 #define NPL_PORT_TEXTUAL 16u
 #define NPL_PORT_BINARY  32u
 #define NPL_PORT_MEMORY  64u
-#define NPL_PORT_CUSTOM  128u
+#define NPL_PORT_CUSTOM   128u
+#define NPL_PORT_MID_LINE 256u
 
 NplPort *npl_port_value_internal(NplVal value, const char *who);
 NplPort *npl_port_require_mode_internal(NplVal value, uint32_t access,

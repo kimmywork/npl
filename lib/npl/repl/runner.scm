@@ -85,6 +85,9 @@ Options:
 ; Interactive TTY REPL powered by (npl readline) and (npl repl):
 ; line editing, multiline S-expression continuation, Tab completion over
 ; live environment bindings, and history persistence.
+(define-c-primitive (npli-port-mid-line? (port any)) any
+  "npl_port_mid_line_p")
+
 (define (repl-readline-loop environment)
   (let ((history-path (repl-default-history-path)))
     (when history-path
@@ -104,7 +107,13 @@ Options:
                (readline-add-history! entry)
                (if (repl-eval-port (open-input-string entry) environment)
                    0
-                   (loop)))))))
+                   (begin
+                     (let ((out (current-output-port)))
+                       (flush-output-port out)
+                       (when (npli-port-mid-line? out)
+                         (newline out)
+                         (flush-output-port out)))
+                     (loop))))))))
       (lambda ()
         (readline-set-completer! #f)
         (when history-path

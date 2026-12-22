@@ -1408,6 +1408,8 @@ static NplVal orgasm_loop(NplVal vm_pack)
         }
         CASE_OP(OP_STR_REF): {
             SYNC_IP();
+            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
+                VM_RAISE_PRIM("string-ref", "expected a string", regs[b]);
             NplVal r = npl_false();
             if (npl_string_char_ref_status(regs[b], regs[c], &r) != 0)
                 VM_RAISE_ERR(r);
@@ -1416,6 +1418,8 @@ static NplVal orgasm_loop(NplVal vm_pack)
         }
         CASE_OP(OP_STR_LEN): {
             SYNC_IP();
+            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
+                VM_RAISE_PRIM("string-length", "expected a string", regs[b]);
             NplVal r = npl_false();
             if (npl_string_length_status(regs[b], &r) != 0) VM_RAISE_ERR(r);
             regs[a] = r;
@@ -1431,6 +1435,10 @@ static NplVal orgasm_loop(NplVal vm_pack)
         }
         CASE_OP(OP_STR_EQ): {
             SYNC_IP();
+            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
+                VM_RAISE_PRIM("string=?", "expected a string", regs[b]);
+            if (!npl_is_boxed(regs[c]) || npl_header(regs[c])->tag != BOX_STRING)
+                VM_RAISE_PRIM("string=?", "expected a string", regs[c]);
             NplVal r = npl_false();
             if (npl_string_equal_status(regs[b], regs[c], &r) != 0)
                 VM_RAISE_ERR(r);
@@ -1489,6 +1497,10 @@ static NplVal orgasm_loop(NplVal vm_pack)
         }
         CASE_OP(OP_STR_APPEND2): {
             SYNC_IP();
+            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
+                VM_RAISE_PRIM("string-append", "expected a string", regs[b]);
+            if (!npl_is_boxed(regs[c]) || npl_header(regs[c])->tag != BOX_STRING)
+                VM_RAISE_PRIM("string-append", "expected a string", regs[c]);
             NplVal r = npl_false();
             if (npl_string_append_status(regs[b], regs[c], &r) != 0)
                 VM_RAISE_ERR(r);
@@ -1498,6 +1510,8 @@ static NplVal orgasm_loop(NplVal vm_pack)
         }
         CASE_OP(OP_SUBSTRING): {
             SYNC_IP();
+            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
+                VM_RAISE_PRIM("substring", "expected a string", regs[b]);
             NplVal r = npl_false();
             if (npl_substring_status(regs[b], regs[b + 1u], regs[b + 2u], &r) != 0)
                 VM_RAISE_ERR(r);

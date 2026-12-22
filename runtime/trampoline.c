@@ -513,35 +513,56 @@ static NplVal sync_apply_entry(NplVal procedure, int64_t argc, NplVal *argv)
     return npl_nil();
 }
 
-int npl_apply_sync_status(NplVal value, int64_t argc, NplVal *argv, NplVal *out)
+typedef struct {
+    NplVal value;
+    int status;
+} NplSyncResult;
+
+static NplSyncResult call_sync_core(NplGenericFunction function,
+                                    NplVal environment,
+                                    int64_t argc, NplVal *argv);
+
+static NplSyncResult apply_sync_core(NplVal value, int64_t argc, NplVal *argv)
 {
     if (npl_is_boxed(value) && npl_header(value)->tag == BOX_CLOSURE) {
         NplClosure *closure = (NplClosure *)npl_header(value);
         if (!closure_accepts_arity(closure, argc + 1)) {
-            *out = make_closure_arity_error("npl_apply_sync", closure, argc + 1);
-            return 1;
+            NplSyncResult err = {
+                make_closure_arity_error("npl_apply_sync", closure, argc + 1), 1
+            };
+            return err;
         }
-        return npl_call_sync_status(closure->function, closure->environment,
-                                    argc, argv, out);
+        return call_sync_core(closure->function, closure->environment,
+                              argc, argv);
     }
     if (npl_is_false(npl_procedure_p(value)) &&
         (!npl_is_boxed(value) ||
          npl_header(value)->tag != BOX_CONTINUATION_SEGMENT)) {
-        *out = npl_make_error_object_internal(
-            "error", "application", "not a procedure", value);
-        return 1;
+        NplSyncResult err = {
+            npl_make_error_object_internal("error", "application",
+                                           "not a procedure", value),
+            1
+        };
+        return err;
     }
-    return npl_call_sync_status(sync_apply_entry, value, argc, argv, out);
+    return call_sync_core(sync_apply_entry, value, argc, argv);
+}
+
+int npl_apply_sync_status(NplVal value, int64_t argc, NplVal *argv, NplVal *out)
+{
+    NplSyncResult r = apply_sync_core(value, argc, argv);
+    *out = r.value;
+    return r.status;
 }
 
 /* (procedure argument ...) from C, returning its value: hash table
  * equality and hash procedures (hashtable.c). */
 NplVal npl_apply_sync(NplVal value, int64_t argc, NplVal *argv)
 {
-    NplVal out = npl_nil();
-    if (npl_apply_sync_status(value, argc, argv, &out) != 0)
-        npl_raise_record(out);
-    return out;
+    NplSyncResult r = apply_sync_core(value, argc, argv);
+    if (r.status != 0)
+        npl_raise_record(r.value);
+    return r.value;
 }
 
 /* ---- Escape-only continuations ----
@@ -676,8 +697,9 @@ static void tail_buffers_release_to(NplTailBuffer *checkpoint)
     }
 }
 
-int npl_call_sync_status(NplGenericFunction function, NplVal environment,
-                         int64_t argc, NplVal *argv, NplVal *out)
+static NplSyncResult call_sync_core(NplGenericFunction function,
+                                    NplVal environment,
+                                    int64_t argc, NplVal *argv)
 {
     if (argc < 0 || (uint64_t)argc >= UINT32_MAX) {
         fprintf(stderr, "npl_call_sync: unsupported arity %lld\n",
@@ -712,8 +734,8 @@ int npl_call_sync_status(NplGenericFunction function, NplVal environment,
     CTX->sync_frame = frame.previous;
     if (!frame.did_raise) {
         npl_handler_pop(handler);
-        *out = result;
-        return 0;
+        NplSyncResult ok = {result, 0};
+        return ok;
     }
 
     /* npl_raise already made the sentinel's parent the current handler, and
@@ -722,20 +744,28 @@ int npl_call_sync_status(NplGenericFunction function, NplVal environment,
     npl_shared_release_to(saved_shared);
     npl_gc_restore_root_count_internal(frame.saved_root_count);
     npl_handle_restore_count_internal(frame.saved_handle_count);
-    *out = frame.raised;
-    return 1;
+    NplSyncResult err = {frame.raised, 1};
+    return err;
+}
+
+int npl_call_sync_status(NplGenericFunction function, NplVal environment,
+                         int64_t argc, NplVal *argv, NplVal *out)
+{
+    NplSyncResult r = call_sync_core(function, environment, argc, argv);
+    *out = r.value;
+    return r.status;
 }
 
 NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
                      int64_t argc, NplVal *argv)
 {
-    NplVal out = npl_nil();
-    if (npl_call_sync_status(function, environment, argc, argv, &out) != 0) {
-        if (!npl_raise_from_primitive(out)) {
-            npl_report_error_object(out);
+    NplSyncResult r = call_sync_core(function, environment, argc, argv);
+    if (r.status != 0) {
+        if (!npl_raise_from_primitive(r.value)) {
+            npl_report_error_object(r.value);
             exit(1);
         }
         exit(1);
     }
-    return out;
+    return r.value;
 }

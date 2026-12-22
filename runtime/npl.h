@@ -582,6 +582,8 @@ NplVal npl_little_endian_p(void);
 void npl_raise_record(NplVal object);
 NplVal npl_make_error_object_internal(const char *kind, const char *who,
                                       const char *message, NplVal irritant);
+NplVal npl_make_posix_error_object_internal(const char *who, int code,
+                                            NplVal irritant);
 /* Status-code primitive error propagation (Issue #41): return 0 on success
  * with result in *out, or non-zero on error with the R7RS error record in *out
  * without longjmping. */
@@ -847,7 +849,7 @@ int npl_process_run_status(NplVal arguments, NplVal output, NplVal *out);
 int npl_process_run_full_status(NplVal arguments, NplVal input, NplVal output,
                                 NplVal error, NplVal *out);
 int npl_process_run_measured_status(NplVal arguments, NplVal input, NplVal output,
-                                    NplVal error, NplVal cwd, NplVal *out);
+                                    NplVal error, NplVal timeout, NplVal *out);
 int npl_get_environment_variable_status(NplVal name_value, NplVal *out);
 int npl_set_environment_variable_status(NplVal name_value, NplVal value_value,
                                         NplVal *out);
@@ -873,6 +875,7 @@ int npl_close_input_port_status(NplVal port, NplVal *out);
 int npl_close_output_port_status(NplVal port, NplVal *out);
 int npl_close_port_status(NplVal value, NplVal *out);
 int npl_flush_output_port_status(NplVal value, NplVal *out);
+NplVal npl_port_mid_line_p(NplVal value);
 int npl_read_char_status(NplVal value, NplVal *out);
 int npl_peek_char_status(NplVal value, NplVal *out);
 int npl_write_char_status(NplVal character, NplVal value, NplVal *out);

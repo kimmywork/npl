@@ -534,8 +534,11 @@ int npl_set_environment_variable_status(NplVal name_value, NplVal value_value,
 #endif
     free(name);
     free(value);
-    if (status != 0)
-        npl_primitive_posix_error("set-environment-variable!", code, name_value);
+    if (status != 0) {
+        *out = npl_make_posix_error_object_internal(
+            "set-environment-variable!", code, name_value);
+        return 1;
+    }
     *out = npl_unspecified();
     return 0;
 }
@@ -563,8 +566,11 @@ int npl_delete_environment_variable_status(NplVal name_value, NplVal *out)
     if (status == 0 && strcmp(name, "TZ") == 0) tzset();
 #endif
     free(name);
-    if (status != 0)
-        npl_primitive_posix_error("delete-environment-variable!", code, name_value);
+    if (status != 0) {
+        *out = npl_make_posix_error_object_internal(
+            "delete-environment-variable!", code, name_value);
+        return 1;
+    }
     *out = npl_unspecified();
     return 0;
 }
@@ -677,8 +683,11 @@ int npl_delete_directory_status(NplVal path_value, NplVal *out)
 #endif
     int code = errno;
     free(path);
-    if (failed)
-        npl_primitive_posix_error("delete-directory", code, path_value);
+    if (failed) {
+        *out = npl_make_posix_error_object_internal(
+            "delete-directory", code, path_value);
+        return 1;
+    }
     *out = npl_unspecified();
     return 0;
 }
