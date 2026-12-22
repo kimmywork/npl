@@ -589,38 +589,21 @@ Options:
 (define (driver-native-rpath-args config)
   (if (driver-windows?)
       ()
-      (let ((runtime (driver-runtime-shared config))
-            (native (driver-native-directory config))
-            (pkg-dirs (driver-package-shared-dirs)))
-        (let ((absolute
-                (append
-                  (cons (path-dir runtime) ())
-                  (append
-                    (if native (cons native ()) ())
-                    pkg-dirs))))
-          (if (npl_platform_feature "darwin")
-              (append
-                (cons "-Wl,-rpath,@loader_path"
-                  (cons "-Wl,-rpath,@loader_path/../lib/npl"
-                    (cons "-Wl,-rpath,@loader_path/../lib/npl/native" ())))
-                (let loop ((rest absolute) (out ()))
-                  (if (null? rest)
-                      (rev out)
-                      (loop (cdr rest)
-                            (cons (string-append "-Wl,-rpath,"
-                                                 (car rest))
-                                  out)))))
-              (append
-                (cons "-Wl,-rpath,$ORIGIN"
-                  (cons "-Wl,-rpath,$ORIGIN/../lib/npl"
-                    (cons "-Wl,-rpath,$ORIGIN/../lib/npl/native" ())))
-                (let loop ((rest absolute) (out ()))
-                  (if (null? rest)
-                      (rev out)
-                      (loop (cdr rest)
-                            (cons (string-append "-Wl,-rpath,"
-                                                 (car rest))
-                                  out))))))))))
+      (let* ((origin (if (npl_platform_feature "darwin") "@loader_path" "$ORIGIN"))
+             (native (driver-native-directory config))
+             (dirs (append
+                     (list origin (string-append origin "/../lib/npl")
+                           (string-append origin "/../lib/npl/native")
+                           (path-dir (driver-runtime-shared config)))
+                     (append (if native (list native) ())
+                             (driver-package-shared-dirs)))))
+        ;; The compiler driver splits -Wl values on commas. Keep each
+        ;; pathname as one linker argument, including package paths with commas.
+        (let loop ((rest dirs))
+          (if (null? rest)
+              ()
+              (cons "-Xlinker" (cons "-rpath" (cons "-Xlinker"
+                (cons (car rest) (loop (cdr rest)))))))))))
 
 (define (driver-shared-runtime-args config)
   (append (driver-runtime-slots config)

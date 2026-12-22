@@ -73,6 +73,10 @@ Binary ports return bytes, not characters. Read a fixed-size buffer and use the 
 
 The five bytes can be split inside the two-byte encoding of `é`. Do not decode each arbitrary chunk independently; use a textual input port, buffer the full framed field, or use a decoder that preserves state across chunks. With real files use `open-binary-input-file` and `open-binary-output-file` from `(scheme file)` and close both ports on errors as well as success. For text use `call-with-input-file` or an explicit resource scope.
 
+## Handle partial writes from custom ports
+
+With `(npl port custom)`, a binary output callback reports bytes consumed, and a textual output callback reports characters consumed. A positive short write can be retried for the remainder while the port is open. If the callback closes the port and leaves data unwritten, the write raises a file error without invoking the callback again; the portion already accepted is not rolled back.
+
 ## Discover files without depending on directory order
 
 From an empty scratch directory, create a small input tree, then read the directory, select regular text files, and sort the names before printing. `fs-lstat` inspects a link itself, whereas `fs-stat` follows it. That distinction matters when enumerating a directory that can contain dangling links.

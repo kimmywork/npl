@@ -95,21 +95,9 @@
               (flush-output-port)
               (set! FAILED (+ FAILED 1)))))))
 
-(define (shard-select items)
-  (if (= SHARD-TOTAL 1)
-      items
-      (let ((target (- SHARD-INDEX 1)))
-        (let loop ((rest items) (index 0) (out '()))
-          (if (null? rest)
-              (reverse out)
-              (loop (cdr rest)
-                    (+ index 1)
-                    (if (= (modulo index SHARD-TOTAL) target)
-                        (cons (car rest) out)
-                        out)))))))
-
 (define (run-fixtures)
-  (let loop ((names (shard-select (fixture-directories))))
+  (let loop ((names (balanced-test-shard (fixture-directories) values
+                                         fixture-test-seconds SHARD-INDEX SHARD-TOTAL)))
     (if (null? names)
         0
         (begin

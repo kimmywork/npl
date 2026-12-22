@@ -1,0 +1,9 @@
+id: c-no-vector-set-with-nested-cons
+language: c
+severity: error
+message: "Allocate the pair first, then reload the rooted vector before storing."
+note: "C may load the vector argument before npl_cons moves it during GC."
+files:
+  - runtime/**/*.c
+rule:
+  pattern: npl_vector_set($VECTOR, $INDEX, npl_cons($CAR, $CDR))

@@ -77,6 +77,27 @@
            flushed
            (string=? (apply string-append (reverse chunks)) "hello 世界")))))
 
+(define (check-close-during-partial-write make-port write-to-port data)
+  (let ((port #f)
+        (calls 0))
+    (set! port (make-port "closes-after-one"
+                (lambda (buffer start count)
+                  (set! calls (+ calls 1))
+                  (close-output-port port)
+                  1)
+                #f #f #f))
+    (let ((caught? (guard (condition ((file-error? condition) #t))
+                     (write-to-port data port)
+                     #f)))
+      (and caught? (= calls 1) (not (output-port-open? port))))))
+
+(test-assert "partial textual write is not retried on a closed port"
+  (check-close-during-partial-write make-custom-textual-output-port write-string "ab"))
+
+(test-assert "partial binary write is not retried on a closed port"
+  (check-close-during-partial-write make-custom-binary-output-port write-bytevector
+                                    (bytevector 97 98)))
+
 (test-assert "custom-binary-output-and-io"
   (let* ((out-bytes '())
          (out (make-custom-binary-output-port

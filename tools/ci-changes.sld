@@ -6,7 +6,7 @@
           (only (npl string) string-prefix? string-suffix?))
   (begin
     (define CI-ALL-SUITES
-      '("libraries" "coverage" "runtime" "toolchain" "fixed_point" "repl"
+      '("libraries" "coverage_contract" "runtime" "toolchain" "fixed_point" "repl"
         "compiler" "fixtures" "unit_property"))
 
     (define (ci-any-prefix? path prefixes)
@@ -82,33 +82,37 @@
                              enabled))
               ((ci-core-infra-path? path)
                (ci-add-flags CI-ALL-SUITES enabled))
+              ((string-prefix? "tests/runtime/" path)
+               (ci-add-flags '("runtime") enabled))
               ((string-prefix? "runtime/" path)
-               (ci-add-flags '("runtime" "coverage" "compiler" "toolchain"
+               (ci-add-flags '("runtime" "compiler" "toolchain"
                                "repl" "fixtures" "unit_property")
-                             enabled))
+                             (if (string-prefix? "runtime/profile" path)
+                                 (ci-add-flags '("coverage_contract") enabled)
+                                 enabled)))
               ((string-prefix? "lib/" path)
-               (ci-add-flags '("libraries" "coverage" "compiler" "toolchain"
+               (ci-add-flags '("libraries" "compiler" "toolchain"
                                "repl" "fixtures" "unit_property")
                              enabled))
               ((or (string-prefix? "src/repl/" path)
                    (string-prefix? "tests/repl/" path))
-               (ci-add-flags '("repl" "coverage" "fixtures" "toolchain") enabled))
+               (ci-add-flags '("repl" "fixtures" "toolchain") enabled))
               ((string-prefix? "tests/evaluator/" path)
-               (ci-add-flags '("repl" "coverage" "fixtures" "toolchain" "libraries")
+               (ci-add-flags '("repl" "fixtures" "toolchain" "libraries")
                              enabled))
               ((string-prefix? "tests/fixtures/core-bindings/" path)
                (ci-add-flags '("fixtures" "repl" "libraries") enabled))
               ((string-prefix? "tests/fixtures/" path)
                (ci-add-flags '("fixtures" "libraries") enabled))
               ((string-prefix? "tests/unit/" path)
-               (ci-add-flags '("unit_property" "coverage" "compiler" "libraries")
+               (ci-add-flags '("unit_property" "compiler" "libraries")
                              enabled))
               ((string-prefix? "tests/property/" path)
                (ci-add-flags '("unit_property" "libraries") enabled))
               ((or (string-prefix? "tests/coverage/" path)
                    (string-prefix? "tools/ci/library-coverage" path)
                    (string=? ".nplcovignore" path))
-               (ci-add-flags '("coverage") enabled))
+               (ci-add-flags '("coverage_contract") enabled))
               ((string-prefix? "tests/numeric/" path)
                (ci-add-flags '("runtime") enabled))
               ((if (string-prefix? "tools/libraries/" path)
@@ -150,9 +154,9 @@
         (list (cons "ast_lint" (ci-flag-enabled? "ast_lint" enabled))
               (cons "upload" upload)
               (cons "libraries" (ci-flag-enabled? "libraries" enabled))
-              ; A repo-wide report is comparable only when all execution
-              ; stages run, including changes to test/harness code alone.
-              (cons "coverage" upload)
+              ; The workflow enables repository-wide instrumentation by event,
+              ; never as a side effect of needing an ordinary SDK artifact.
+              (cons "coverage_contract" (ci-flag-enabled? "coverage_contract" enabled))
               (cons "runtime" (ci-flag-enabled? "runtime" enabled))
               (cons "toolchain" (ci-flag-enabled? "toolchain" enabled))
               (cons "fixed_point" (ci-flag-enabled? "fixed_point" enabled))

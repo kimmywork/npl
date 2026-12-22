@@ -1,5 +1,5 @@
 (import (scheme base) (npl test) (only (npl sort) list-sort)
-        (only (tools test-shards) balanced-test-shard))
+        (only (tools test-shards) balanced-test-shard fixture-test-seconds))
 
 (define tests '("d" "e" "c" "a" "f" "b" "g"))
 (define (name test) test)
@@ -27,4 +27,9 @@
 (test-equal "more shards than cases preserves empty slots" '(("a") () ())
             (plan '("a") 3))
 (test-end "test-shards")
+(test-begin "fixture-weights")
+(test-equal "slow fixtures do not pile onto one shard" '("control")
+            (balanced-test-shard '("control" "hash-tables" "web-data") values
+                                 fixture-test-seconds 1 2))
+(test-end "fixture-weights")
 (finish-tests "test-shards")

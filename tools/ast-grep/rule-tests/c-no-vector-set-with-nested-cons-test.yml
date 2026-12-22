@@ -1,0 +1,5 @@
+id: c-no-vector-set-with-nested-cons
+valid:
+  - 'void store(NplVal *root) { NplVal pair = npl_cons(a, b); npl_vector_set(*root, i, pair); }'
+invalid:
+  - 'void store(NplVal *root) { npl_vector_set(*root, i, npl_cons(a, b)); }'

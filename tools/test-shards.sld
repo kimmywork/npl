@@ -1,5 +1,5 @@
 (define-library (tools test-shards)
-  (export balanced-test-shard unit-test-seconds compiler-test-seconds)
+  (export balanced-test-shard unit-test-seconds compiler-test-seconds fixture-test-seconds)
   (import (scheme base) (only (scheme cxr) caddr) (only (npl sort) list-sort))
   (begin
     ;; Approximate elapsed seconds from CI logs; use a small default for new
@@ -11,7 +11,7 @@
         ("frontend-display-name" . 45) ("compiler-control" . 45)
         ("http-test" . 39) ("compiler-mir-effects" . 38)
         ("compiler-support" . 36) ("pr65-73-audit-regression-test" . 86)
-        ("reader-ext-test" . 68) ("regexp-test" . 39)
+        ("reader-ext-test" . 68) ("regexp-test" . 75) ("npli-readline-test" . 127)
         ("tls-test" . 26) ("socket-srfi106-test" . 24)
         ("typed-vector-test" . 22) ("fixnum-web-fuzz" . 35)
         ("wave2b-3-stdlib" . 16) ("wave1-2a-stdlib" . 16)
@@ -19,11 +19,18 @@
     (define compiler-weights
       '(("control-marks" . 104) ("srfi-review-foundation" . 15)
         ("srfi-review-vectors-arrays" . 15) ("srfi-review-lazy-data" . 15)))
+    ;; Long fixtures measured in execution-coverage run 50653942737.
+    (define fixture-weights
+      '(("control" . 114) ("hash-tables" . 107) ("web-data" . 98)
+        ("r5rs" . 91) ("wave1-3-stdlib" . 54) ("wave4-stdlib" . 29)
+        ("srfi-i2-i3" . 24) ("text-io-time" . 17) ("unix" . 15)
+        ("rational-arithmetic" . 13) ("srfi-core" . 10)))
     (define (estimate table fallback name)
       (let ((entry (assoc name table)))
         (if entry (cdr entry) fallback)))
     (define (unit-test-seconds name) (estimate unit-weights 6 name))
     (define (compiler-test-seconds name) (estimate compiler-weights 4 name))
+    (define (fixture-test-seconds name) (estimate fixture-weights 5 name))
     (define (lightest loads)
       (let loop ((i 1) (best 0))
         (if (= i (vector-length loads))
