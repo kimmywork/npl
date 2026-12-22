@@ -25,25 +25,40 @@ static int tagged(NplVal value, uint32_t tag)
     return npl_is_boxed(value) && npl_header(value)->tag == tag;
 }
 
-static NplThread *require_thread(NplVal value, const char *who)
+static int require_thread_status(NplVal value, const char *who,
+                                 NplThread **thread_out, NplVal *err_out)
 {
-    if (!tagged(value, BOX_THREAD))
-        npl_primitive_error(who, "expected a thread", value);
-    return (NplThread *)npl_header(value);
+    if (!tagged(value, BOX_THREAD)) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "expected a thread", value);
+        return 1;
+    }
+    *thread_out = (NplThread *)npl_header(value);
+    return 0;
 }
 
-static NplMutex *require_mutex(NplVal value, const char *who)
+static int require_mutex_status(NplVal value, const char *who,
+                                NplMutex **mutex_out, NplVal *err_out)
 {
-    if (!tagged(value, BOX_MUTEX))
-        npl_primitive_error(who, "expected a mutex", value);
-    return (NplMutex *)npl_header(value);
+    if (!tagged(value, BOX_MUTEX)) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "expected a mutex", value);
+        return 1;
+    }
+    *mutex_out = (NplMutex *)npl_header(value);
+    return 0;
 }
 
-static NplCondvar *require_condvar(NplVal value, const char *who)
+static int require_condvar_status(NplVal value, const char *who,
+                                  NplCondvar **cv_out, NplVal *err_out)
 {
-    if (!tagged(value, BOX_CONDVAR))
-        npl_primitive_error(who, "expected a condition variable", value);
-    return (NplCondvar *)npl_header(value);
+    if (!tagged(value, BOX_CONDVAR)) {
+        *err_out = npl_make_error_object_internal(
+            "error", who, "expected a condition variable", value);
+        return 1;
+    }
+    *cv_out = (NplCondvar *)npl_header(value);
+    return 0;
 }
 
 static void raise_object(NplVal object)
@@ -164,7 +179,7 @@ static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
                      void *data, struct timespec *deadline, int has_deadline)
 {
     /* Publish the safe blocked snapshot before releasing exclusion. The
- * thread stays parked for GC for the whole wait. */
+     * thread stays parked for GC for the whole wait. */
     npl_gc_block_begin();
     npl_sched_lock_enter();
     int timed_out = 0;
@@ -185,7 +200,7 @@ static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
                                             &wait_deadline);
             if (rc == ETIMEDOUT) {
                 /* A forward CLOCK_REALTIME jump can make the converted
- * deadline expire early; recheck the monotonic deadline. */
+                 * deadline expire early; recheck the monotonic deadline. */
                 struct timespec check;
                 clock_gettime(CLOCK_MONOTONIC, &check);
                 if (check.tv_sec > deadline->tv_sec ||
@@ -202,7 +217,7 @@ static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
         done = ready(self, data);
     }
     /* Capture the wait fields before clearing them: a cancellation longjmps
- * out of this function, so the waiter entry must be retired first. */
+     * out of this function, so the waiter entry must be retired first. */
     int cancelled = self->cancel_requested;
     int saved_wait_kind = self->wait_kind;
     void *saved_wait_target = self->wait_target;
@@ -223,20 +238,23 @@ static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
 
 /* ---- thread primitives ---- */
 
-NplVal npl_thread_make_prim(NplVal thunk, NplVal name)
+int npl_thread_make_prim_status(NplVal thunk, NplVal name, NplVal *out)
 {
     /* The library-level make-thread must reject a non-procedure thunk here:
- * the error is catchable and happens before the thread object exists.
- * npl_thread_make itself is also used for the primordial thread object,
- * whose thunk is nil, so validation belongs in this primitive. Parameter
- * objects are procedures too (npl_procedure_p / npl_apply accept them). */
-    if (npl_is_false(npl_procedure_p(thunk)))
-        npl_primitive_error("make-thread", "expected a procedure", thunk);
+     * the error is catchable and happens before the thread object exists.
+     * npl_thread_make itself is also used for the primordial thread object,
+     * whose thunk is nil, so validation belongs in this primitive. Parameter
+     * objects are procedures too (npl_procedure_p / npl_apply accept them). */
+    if (npl_is_false(npl_procedure_p(thunk))) {
+        *out = npl_make_error_object_internal("error", "make-thread",
+                                              "expected a procedure", thunk);
+        return 1;
+    }
     /* SRFI 18: the child inherits the dynamic environment from the creating
- * thread AT make-thread time. Snapshot it now so later parent mutations
- * between make-thread and thread-start! cannot leak into the child.
- * D adds the ordinary parameterization (shared unless it is the
- * creator's private root) and a clone of inheritable thread locals. */
+     * thread AT make-thread time. Snapshot it now so later parent mutations
+     * between make-thread and thread-start! cannot leak into the child.
+     * D adds the ordinary parameterization (shared unless it is the
+     * creator's private root) and a clone of inheritable thread locals. */
     NplVal snapshot = npl_clone_parameter_bindings(
         npl_ctx()->current_parameters);
     npl_gc_root(&snapshot);
@@ -256,21 +274,32 @@ NplVal npl_thread_make_prim(NplVal thunk, NplVal name)
     npl_gc_unroot(&thread_cells);
     npl_gc_unroot(&parameterization);
     npl_gc_unroot(&snapshot);
-    return result;
+    *out = result;
+    return 0;
+}
+
+NplVal npl_thread_make_prim(NplVal thunk, NplVal name)
+{
+    NplVal out = npl_unspecified();
+    if (npl_thread_make_prim_status(thunk, name, &out) != 0)
+        raise_object(out);
+    return out;
 }
 
 NplVal npl_thread_current(void) { return npl_thread_current_object(); }
 
-NplVal npl_thread_start(NplVal value)
+int npl_thread_start_status(NplVal value, NplVal *out)
 {
-    NplThread *thread = require_thread(value, "thread-start!");
+    NplThread *thread = NULL;
+    if (require_thread_status(value, "thread-start!", &thread, out) != 0)
+        return 1;
     /* Hold a root across the startup window: between pthread_create and the
- * new thread publishing its own context root, no other root is
- * guaranteed. npl_safepoint_poll in the handshake keeps this thread
- * parkable while it waits. */
+     * new thread publishing its own context root, no other root is
+     * guaranteed. npl_safepoint_poll in the handshake keeps this thread
+     * parkable while it waits. */
     npl_gc_root(&value);
     /* Allocate the possible termination exception outside the scheduler lock:
- * npl_thread_exception() polls at allocation entry. */
+     * npl_thread_exception() polls at allocation entry. */
     NplVal terminated_exception =
         npl_thread_exception(NPL_EXC_TERMINATED_THREAD, npl_unspecified());
     npl_gc_root(&terminated_exception);
@@ -280,7 +309,9 @@ NplVal npl_thread_start(NplVal value)
         npl_pending_thread_remove(value);
         npl_gc_unroot(&terminated_exception);
         npl_gc_unroot(&value);
-        npl_primitive_error("thread-start!", "thread is not new", value);
+        *out = npl_make_error_object_internal("error", "thread-start!",
+                                              "thread is not new", value);
+        return 1;
     }
     if (thread->cancel_requested) {
         /* not-started -> terminated: no poll site exists, complete here. */
@@ -291,17 +322,18 @@ NplVal npl_thread_start(NplVal value)
         npl_pending_thread_remove(value);
         npl_gc_unroot(&terminated_exception);
         npl_gc_unroot(&value);
-        return value;
+        *out = value;
+        return 0;
     }
     thread->state = NPL_THREAD_RUNNABLE;
     thread->started = 1;
     /* Publish has_native before pthread_create: the worker may run user code
- * (and observe a cancellation) before the creator returns from create. */
+     * (and observe a cancellation) before the creator returns from create. */
     thread->has_native = 1;
     /* Independent of the creator's root stack: after this point the worker
- * may start before the creator finishes its registration handshake. No
- * safepoint or allocating NPL operation separates this root publication
- * from pthread_create. */
+     * may start before the creator finishes its registration handshake. No
+     * safepoint or allocating NPL operation separates this root publication
+     * from pthread_create. */
     npl_pending_thread_add(value);
     int rc = pthread_create(&thread->handle, NULL, npl_thread_entry,
                             (void *)npl_header(value));
@@ -313,7 +345,9 @@ NplVal npl_thread_start(NplVal value)
         npl_pending_thread_remove(value);
         npl_gc_unroot(&terminated_exception);
         npl_gc_unroot(&value);
-        npl_primitive_error("thread-start!", "pthread_create failed", value);
+        *out = npl_make_error_object_internal("error", "thread-start!",
+                                              "pthread_create failed", value);
+        return 1;
     }
     npl_sched_lock_leave();
     npl_gc_unroot(&terminated_exception);
@@ -322,7 +356,15 @@ NplVal npl_thread_start(NplVal value)
         sched_yield();
     }
     npl_gc_unroot(&value);
-    return value;
+    *out = value;
+    return 0;
+}
+
+NplVal npl_thread_start(NplVal value)
+{
+    NplVal out = npl_unspecified();
+    if (npl_thread_start_status(value, &out) != 0) raise_object(out);
+    return out;
 }
 
 static int join_ready(NplThread *self, void *data)
@@ -332,28 +374,48 @@ static int join_ready(NplThread *self, void *data)
     return target->state == NPL_THREAD_TERMINATED;
 }
 
-NplVal npl_thread_join(NplVal value, NplVal timeout, NplVal timeout_val,
-                       NplVal supplied)
+int npl_thread_join_status(NplVal value, NplVal timeout, NplVal timeout_val,
+                           NplVal supplied, NplVal *out)
 {
-    NplThread *target = require_thread(value, "thread-join!");
+    NplThread *target = NULL;
+    if (require_thread_status(value, "thread-join!", &target, out) != 0)
+        return 1;
     struct timespec deadline;
     int has_deadline = 0;
     int count = (int)npl_fixnum_value(supplied);
-    if (count >= 1)
-        (void)npl_thread_timeout(timeout, &deadline, &has_deadline,
-                                 "thread-join!");
+    if (count >= 1) {
+        if (npl_thread_timeout_status(timeout, &deadline, &has_deadline,
+                                      "thread-join!", out) != 0)
+            return 1;
+    }
     NplThread *self = (NplThread *)npl_header(npl_thread_current_object());
     self->wait_kind = NPL_WAIT_JOIN;
     self->wait_target = target;
     int result = wait_loop(self, join_ready, target, &deadline, has_deadline);
     if (result == 0) {
-        if (count >= 2) return timeout_val;
-        raise_object(npl_thread_exception(NPL_EXC_JOIN_TIMEOUT,
-                                          npl_unspecified()));
+        if (count >= 2) {
+            *out = timeout_val;
+            return 0;
+        }
+        *out = npl_thread_exception(NPL_EXC_JOIN_TIMEOUT, npl_unspecified());
+        return 1;
     }
-    if (!npl_is_false(target->end_exception))
-        raise_object(target->end_exception);
-    return target->end_result;
+    if (!npl_is_false(target->end_exception)) {
+        *out = target->end_exception;
+        return 1;
+    }
+    *out = target->end_result;
+    return 0;
+}
+
+NplVal npl_thread_join(NplVal value, NplVal timeout, NplVal timeout_val,
+                       NplVal supplied)
+{
+    NplVal out = npl_unspecified();
+    if (npl_thread_join_status(value, timeout, timeout_val, supplied,
+                               &out) != 0)
+        raise_object(out);
+    return out;
 }
 
 NplVal npl_thread_yield(void)
@@ -370,17 +432,31 @@ static int sleep_ready(NplThread *self, void *data)
     return 0;   /* a sleep only ends at its deadline */
 }
 
-NplVal npl_thread_sleep(NplVal timeout)
+int npl_thread_sleep_status(NplVal timeout, NplVal *out)
 {
     struct timespec deadline;
     int has_deadline = 0;
-    if (!npl_thread_timeout(timeout, &deadline, &has_deadline,
-                            "thread-sleep!") || !has_deadline)
-        npl_primitive_error("thread-sleep!", "timeout must not be #f", timeout);
+    if (npl_thread_timeout_status(timeout, &deadline, &has_deadline,
+                                  "thread-sleep!", out) != 0)
+        return 1;
+    if (!has_deadline) {
+        *out = npl_make_error_object_internal("error", "thread-sleep!",
+                                              "timeout must not be #f",
+                                              timeout);
+        return 1;
+    }
     NplThread *self = (NplThread *)npl_header(npl_thread_current_object());
     self->wait_kind = NPL_WAIT_SLEEP;
     (void)wait_loop(self, sleep_ready, NULL, &deadline, 1);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_thread_sleep(NplVal timeout)
+{
+    NplVal out = npl_unspecified();
+    if (npl_thread_sleep_status(timeout, &out) != 0) raise_object(out);
+    return out;
 }
 
 static int terminated_ready(NplThread *self, void *data)
@@ -390,7 +466,7 @@ static int terminated_ready(NplThread *self, void *data)
     return target->state == NPL_THREAD_TERMINATED;
 }
 
-NplVal npl_thread_terminate(NplVal value)
+int npl_thread_terminate_status(NplVal value, NplVal *out)
 {
     if (tagged(value, BOX_VIRTUAL_THREAD)) {
         /* Virtual threads have no forced cancellation of their own; what
@@ -398,15 +474,18 @@ NplVal npl_thread_terminate(NplVal value)
          * its poller waiter resumes it with NPL_IO_RES_INTERRUPTED and drops
          * the lease it held on the descriptor. */
         npl_io_poller_wake_vthread((NplVirtualThread *)npl_header(value));
-        return npl_unspecified();
+        *out = npl_unspecified();
+        return 0;
     }
-    NplThread *target = require_thread(value, "thread-terminate!");
+    NplThread *target = NULL;
+    if (require_thread_status(value, "thread-terminate!", &target, out) != 0)
+        return 1;
     NplVal current = npl_thread_current_object();
     NplThread *self = (NplThread *)npl_header(current);
     if (target == self) {
         /* Self-termination does not return. The primordial thread has no
- * thread_entry setjmp target, so end the process: SRFI 18 terminates
- * all threads when the primordial thread terminates. */
+         * thread_entry setjmp target, so end the process: SRFI 18 terminates
+         * all threads when the primordial thread terminates. */
         self->end_exception =
             npl_thread_exception(NPL_EXC_TERMINATED_THREAD, npl_unspecified());
         npl_gc_write_barrier(self, self->end_exception);
@@ -426,7 +505,8 @@ NplVal npl_thread_terminate(NplVal value)
     if (target->state == NPL_THREAD_TERMINATED) {
         npl_sched_lock_leave();
         npl_gc_unroot(&terminated_exception);
-        return npl_unspecified();
+        *out = npl_unspecified();
+        return 0;
     }
     if (target->state == NPL_THREAD_NEW) {
         /* No poll site on a never-started thread: complete here. */
@@ -435,13 +515,14 @@ NplVal npl_thread_terminate(NplVal value)
         npl_sched_finish(target, 1);
         npl_sched_lock_leave();
         npl_gc_unroot(&terminated_exception);
-        return npl_unspecified();
+        *out = npl_unspecified();
+        return 0;
     }
     if (!target->has_native) {
         /* The primordial thread has no generated poll sites, no context for
- * npl_thread_request_cancel and no jump target, so a remote
- * thread-terminate! would wait forever. SRFI 18: terminating the
- * primordial thread terminates all threads. */
+         * npl_thread_request_cancel and no jump target, so a remote
+         * thread-terminate! would wait forever. SRFI 18: terminating the
+         * primordial thread terminates all threads. */
         target->end_exception = terminated_exception;
         npl_gc_write_barrier(target, terminated_exception);
         npl_sched_finish(target, 1);
@@ -453,9 +534,9 @@ NplVal npl_thread_terminate(NplVal value)
     __atomic_store_n(&target->cancel_requested, 1, __ATOMIC_RELEASE);
     target->wake = 1;
     /* Wake the coordinator's cancellation flag too, but ONLY once the worker
- * has armed its terminate_jump. A request forwarded earlier would make a
- * startup-time poll longjmp through a zeroed jmp_buf (UB). Before arming,
- * thread_entry's post-setjmp replay delivers the request. */
+     * has armed its terminate_jump. A request forwarded earlier would make a
+     * startup-time poll longjmp through a zeroed jmp_buf (UB). Before arming,
+     * thread_entry's post-setjmp replay delivers the request. */
     if (target->armed && target->context)
         npl_thread_request_cancel((void *)target->context);
     npl_sched_wake_all();
@@ -467,19 +548,30 @@ NplVal npl_thread_terminate(NplVal value)
     self->wait_target = target;
     struct timespec unused;
     (void)wait_loop(self, terminated_ready, target, &unused, 0);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
 }
 
-NplVal npl_thread_wake(NplVal value)
+NplVal npl_thread_terminate(NplVal value)
+{
+    NplVal out = npl_unspecified();
+    if (npl_thread_terminate_status(value, &out) != 0) raise_object(out);
+    return out;
+}
+
+int npl_thread_wake_status(NplVal value, NplVal *out)
 {
     if (tagged(value, BOX_VIRTUAL_THREAD)) {
         /* A virtual thread parked on network I/O holds no NplThread, but
          * interrupting it still has to reach the poller: complete its waiter
          * with NPL_IO_RES_INTERRUPTED (-3) and re-queue it. */
         npl_io_poller_wake_vthread((NplVirtualThread *)npl_header(value));
-        return npl_unspecified();
+        *out = npl_unspecified();
+        return 0;
     }
-    NplThread *target = require_thread(value, "thread-interrupt!");
+    NplThread *target = NULL;
+    if (require_thread_status(value, "thread-interrupt!", &target, out) != 0)
+        return 1;
     npl_sched_lock_enter();
     if (target->state != NPL_THREAD_TERMINATED) {
         __atomic_store_n(&target->interrupt_pending, 1, __ATOMIC_RELEASE);
@@ -488,7 +580,15 @@ NplVal npl_thread_wake(NplVal value)
     }
     npl_sched_lock_leave();
     npl_io_poller_wake_thread(target);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_thread_wake(NplVal value)
+{
+    NplVal out = npl_unspecified();
+    if (npl_thread_wake_status(value, &out) != 0) raise_object(out);
+    return out;
 }
 
 NplVal npl_thread_clear_interrupt(void)
@@ -525,16 +625,20 @@ static void wake_one_mutex_waiter(NplMutex *mutex)
     npl_sched_wake_all();
 }
 
-NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
-                      NplVal supplied)
+int npl_mutex_lock_status(NplVal value, NplVal timeout, NplVal thread_value,
+                          NplVal supplied, NplVal *out)
 {
-    NplMutex *mutex = require_mutex(value, "mutex-lock!");
+    NplMutex *mutex = NULL;
+    if (require_mutex_status(value, "mutex-lock!", &mutex, out) != 0)
+        return 1;
     struct timespec deadline;
     int has_deadline = 0;
     int count = (int)npl_fixnum_value(supplied);
-    if (count >= 1)
-        (void)npl_thread_timeout(timeout, &deadline, &has_deadline,
-                                 "mutex-lock!");
+    if (count >= 1) {
+        if (npl_thread_timeout_status(timeout, &deadline, &has_deadline,
+                                      "mutex-lock!", out) != 0)
+            return 1;
+    }
     NplVal self_value = npl_thread_current_object();
     NplVal owner_thread = self_value;
     int not_owned = 0;
@@ -543,7 +647,9 @@ NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
         if (npl_is_false(thread_value)) {
             not_owned = 1;
         } else {
-            requested_owner = require_thread(thread_value, "mutex-lock!");
+            if (require_thread_status(thread_value, "mutex-lock!",
+                                      &requested_owner, out) != 0)
+                return 1;
             owner_thread = thread_value;
         }
     }
@@ -551,7 +657,7 @@ NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
 
     int abandoned = 0;
     /* Allocate owned_cell only if needed, and waiter_cell lazily on contention
- * so uncontended and short-spin locks do not churn nursery cons cells. */
+     * so uncontended and short-spin locks do not churn nursery cons cells. */
     NplVal owned_cell = not_owned ? npl_nil() : list_cell(value);
     npl_gc_root(&owned_cell);
     NplVal waiter_cell = npl_nil();
@@ -580,45 +686,49 @@ NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
             }
             npl_sched_lock_leave();
             /* Publish the descriptor only while a wait is active. wait_loop
- * clears it on return, and an uncontended acquisition never sets
- * it, so no stale wait_target (an untraced void*) can survive to
- * a later cancellation's npl_sched_remove_waiter. */
+             * clears it on return, and an uncontended acquisition never sets
+             * it, so no stale wait_target (an untraced void*) can survive to
+             * a later cancellation's npl_sched_remove_waiter. */
             self->wait_kind = NPL_WAIT_MUTEX;
             self->wait_target = mutex;
             int result = wait_loop(self, mutex_free, mutex, &deadline,
                                    has_deadline);
             if (result == 0) {
                 /* Timed out: retire this thread's waiter entry under the lock
- * instead of leaving it on the mutex forever. */
+                 * instead of leaving it on the mutex forever. */
                 npl_sched_lock_enter();
                 list_unlink(&mutex->waiters, mutex, self_value);
                 npl_sched_lock_leave();
                 npl_gc_unroot(&waiter_cell);
                 npl_gc_unroot(&owned_cell);
-                return npl_false();
+                *out = npl_false();
+                return 0;
             }
             spins = 0;
             continue;
         }
         abandoned = mutex->state == NPL_MUTEX_UNLOCKED_ABANDONED;
         /* A termination race on an explicitly requested owner is resolved
- * INSIDE the acquisition transaction: never clear a busy mutex's
- * ownership just because the requested owner has terminated. */
+         * INSIDE the acquisition transaction: never clear a busy mutex's
+         * ownership just because the requested owner has terminated. */
         if (requested_owner &&
             requested_owner->state == NPL_THREAD_TERMINATED) {
             /* SRFI 18: an abandoned-mutex exception is raised only if the
- * mutex was unlocked/abandoned BEFORE this state change. A
- * terminated requested owner merely leaves it unlocked/abandoned
- * and mutex-lock! returns #t. */
+             * mutex was unlocked/abandoned BEFORE this state change. A
+             * terminated requested owner merely leaves it unlocked/abandoned
+             * and mutex-lock! returns #t. */
             mutex->state = NPL_MUTEX_UNLOCKED_ABANDONED;
             mutex->owner = npl_false();
             npl_sched_lock_leave();
             npl_gc_unroot(&waiter_cell);
             npl_gc_unroot(&owned_cell);
-            if (abandoned)
-                raise_object(npl_thread_exception(NPL_EXC_ABANDONED_MUTEX,
-                                                  npl_unspecified()));
-            return npl_true();
+            if (abandoned) {
+                *out = npl_thread_exception(NPL_EXC_ABANDONED_MUTEX,
+                                            npl_unspecified());
+                return 1;
+            }
+            *out = npl_true();
+            return 0;
         }
         list_unlink(&mutex->waiters, mutex, self_value);
         if (not_owned) {
@@ -637,10 +747,23 @@ NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
     }
     npl_gc_unroot(&waiter_cell);
     npl_gc_unroot(&owned_cell);
-    if (abandoned)
-        raise_object(npl_thread_exception(NPL_EXC_ABANDONED_MUTEX,
-                                          npl_unspecified()));
-    return npl_true();
+    if (abandoned) {
+        *out = npl_thread_exception(NPL_EXC_ABANDONED_MUTEX,
+                                    npl_unspecified());
+        return 1;
+    }
+    *out = npl_true();
+    return 0;
+}
+
+NplVal npl_mutex_lock(NplVal value, NplVal timeout, NplVal thread_value,
+                      NplVal supplied)
+{
+    NplVal out = npl_unspecified();
+    if (npl_mutex_lock_status(value, timeout, thread_value, supplied,
+                              &out) != 0)
+        raise_object(out);
+    return out;
 }
 
 static int cv_ready(NplThread *self, void *data)
@@ -649,19 +772,26 @@ static int cv_ready(NplThread *self, void *data)
     return self->wake || self->interrupt_pending;
 }
 
-NplVal npl_mutex_unlock(NplVal value, NplVal condvar_value, NplVal timeout,
-                        NplVal supplied)
+int npl_mutex_unlock_status(NplVal value, NplVal condvar_value, NplVal timeout,
+                            NplVal supplied, NplVal *out)
 {
-    NplMutex *mutex = require_mutex(value, "mutex-unlock!");
+    NplMutex *mutex = NULL;
+    if (require_mutex_status(value, "mutex-unlock!", &mutex, out) != 0)
+        return 1;
     struct timespec deadline;
     int has_deadline = 0;
     int count = (int)npl_fixnum_value(supplied);
     NplCondvar *cv = NULL;
-    if (count >= 1 && !npl_is_false(condvar_value))
-        cv = require_condvar(condvar_value, "mutex-unlock!");
-    if (count >= 2)
-        (void)npl_thread_timeout(timeout, &deadline, &has_deadline,
-                                 "mutex-unlock!");
+    if (count >= 1 && !npl_is_false(condvar_value)) {
+        if (require_condvar_status(condvar_value, "mutex-unlock!", &cv,
+                                   out) != 0)
+            return 1;
+    }
+    if (count >= 2) {
+        if (npl_thread_timeout_status(timeout, &deadline, &has_deadline,
+                                      "mutex-unlock!", out) != 0)
+            return 1;
+    }
 
     NplVal self_value = npl_thread_current_object();
     NplThread *self = (NplThread *)npl_header(self_value);
@@ -670,15 +800,15 @@ NplVal npl_mutex_unlock(NplVal value, NplVal condvar_value, NplVal timeout,
     npl_sched_lock_enter();
     self->wake = 0;
     /* A plain unlock is not a wait; clear any stale descriptor so a later
- * cancellation cannot dereference an untraced, collected wait_target. */
+     * cancellation cannot dereference an untraced, collected wait_target. */
     if (!cv) {
         self->wait_kind = NPL_WAIT_NONE;
         self->wait_target = NULL;
     }
     /* Unlocking an unlocked mutex or one owned by any thread is not an error.
- * Remove the mutex from its ACTUAL owner's list, not the caller's: a
- * foreign unlock must not leave a stale entry in the previous owner's
- * owned_mutexes (it would later abandon a mutex owned by someone else). */
+     * Remove the mutex from its ACTUAL owner's list, not the caller's: a
+     * foreign unlock must not leave a stale entry in the previous owner's
+     * owned_mutexes (it would later abandon a mutex owned by someone else). */
     NplVal previous_owner = mutex->owner;
     if (tagged(previous_owner, BOX_THREAD)) {
         NplThread *owner = (NplThread *)npl_header(previous_owner);
@@ -702,14 +832,31 @@ NplVal npl_mutex_unlock(NplVal value, NplVal condvar_value, NplVal timeout,
         npl_sched_lock_enter();
         list_unlink(&cv->waiters, cv, self_value);
         npl_sched_lock_leave();
-        if (result == 0) return npl_false();
+        if (result == 0) {
+            *out = npl_false();
+            return 0;
+        }
     }
-    return npl_true();
+    *out = npl_true();
+    return 0;
 }
 
-NplVal npl_condvar_signal(NplVal value)
+NplVal npl_mutex_unlock(NplVal value, NplVal condvar_value, NplVal timeout,
+                        NplVal supplied)
 {
-    NplCondvar *cv = require_condvar(value, "condition-variable-signal!");
+    NplVal out = npl_unspecified();
+    if (npl_mutex_unlock_status(value, condvar_value, timeout, supplied,
+                                &out) != 0)
+        raise_object(out);
+    return out;
+}
+
+int npl_condvar_signal_status(NplVal value, NplVal *out)
+{
+    NplCondvar *cv = NULL;
+    if (require_condvar_status(value, "condition-variable-signal!", &cv,
+                               out) != 0)
+        return 1;
     npl_sched_lock_enter();
     NplVal rest = cv->waiters;
     if (npl_is_pair(rest)) {
@@ -717,18 +864,29 @@ NplVal npl_condvar_signal(NplVal value)
         if (tagged(waiter, BOX_THREAD)) {
             ((NplThread *)npl_header(waiter))->wake = 1;
             /* Consume this waiter so a second signal wakes the NEXT one
- * rather than setting wake=1 on an already-woken thread. */
+             * rather than setting wake=1 on an already-woken thread. */
             list_unlink(&cv->waiters, cv, waiter);
         }
     }
     npl_sched_wake_all();
     npl_sched_lock_leave();
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
 }
 
-NplVal npl_condvar_broadcast(NplVal value)
+NplVal npl_condvar_signal(NplVal value)
 {
-    NplCondvar *cv = require_condvar(value, "condition-variable-broadcast!");
+    NplVal out = npl_unspecified();
+    if (npl_condvar_signal_status(value, &out) != 0) raise_object(out);
+    return out;
+}
+
+int npl_condvar_broadcast_status(NplVal value, NplVal *out)
+{
+    NplCondvar *cv = NULL;
+    if (require_condvar_status(value, "condition-variable-broadcast!", &cv,
+                               out) != 0)
+        return 1;
     npl_sched_lock_enter();
     for (NplVal rest = cv->waiters;
          npl_is_pair(rest);
@@ -739,5 +897,13 @@ NplVal npl_condvar_broadcast(NplVal value)
     }
     npl_sched_wake_all();
     npl_sched_lock_leave();
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_condvar_broadcast(NplVal value)
+{
+    NplVal out = npl_unspecified();
+    if (npl_condvar_broadcast_status(value, &out) != 0) raise_object(out);
+    return out;
 }

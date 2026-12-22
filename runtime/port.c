@@ -60,11 +60,17 @@ static NplVal make_byte_buffer(uint32_t capacity)
     return (NplVal)(uintptr_t)buffer | TAG_BOXED;
 }
 
-static NplBytevector *require_bytevector(NplVal value, const char *who)
+static int require_bytevector_status(NplVal value, const char *who,
+                                     NplBytevector **bv_out, NplVal *err_out)
 {
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_BYTEVECTOR)
-        npl_primitive_error(who, "expected a bytevector", value);
-    return (NplBytevector *)npl_header(value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_BYTEVECTOR) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "expected a bytevector",
+                                                  value);
+        return 1;
+    }
+    *bv_out = (NplBytevector *)npl_header(value);
+    return 0;
 }
 
 static NplVal copy_bytevector_range(const uint8_t *bytes, uint32_t length)
@@ -75,11 +81,16 @@ static NplVal copy_bytevector_range(const uint8_t *bytes, uint32_t length)
     return value;
 }
 
-static NplString *require_string(NplVal value, const char *who)
+static int require_string_status(NplVal value, const char *who,
+                                 NplString **str_out, NplVal *err_out)
 {
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING)
-        npl_primitive_error(who, "expected a string", value);
-    return (NplString *)npl_header(value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "expected a string", value);
+        return 1;
+    }
+    *str_out = (NplString *)npl_header(value);
+    return 0;
 }
 
 /* A malloc'd NUL-terminated UTF-8 copy of a string, for C APIs (paths,
@@ -143,47 +154,70 @@ void npl_port_init_internal(void)
 
 /* ---- standard port substrate ---- */
 
-static NplPort *port_value(NplVal value, const char *who)
+static int port_value_status(NplVal value, const char *who,
+                             NplPort **port_out, NplVal *err_out)
 {
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PORT)
-        npl_primitive_error(who, "expected a port", value);
-    return (NplPort *)npl_header(value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PORT) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "expected a port", value);
+        return 1;
+    }
+    *port_out = (NplPort *)npl_header(value);
+    return 0;
 }
 
-static NplPort *require_port(NplVal value, uint32_t access,
-                             const char *who)
+static int require_port_status(NplVal value, uint32_t access,
+                               const char *who, NplPort **port_out,
+                               NplVal *err_out)
 {
-    NplPort *port = port_value(value, who);
-    if ((port->mode & NPL_PORT_CLOSED) != 0)
-        npl_primitive_error(who, "port is closed", value);
-    if ((port->mode & access) == 0)
-        npl_primitive_error(who, "wrong port direction", value);
-    return port;
+    NplPort *port = NULL;
+    if (port_value_status(value, who, &port, err_out) != 0) return 1;
+    if ((port->mode & NPL_PORT_CLOSED) != 0) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "port is closed", value);
+        return 1;
+    }
+    if ((port->mode & access) == 0) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "wrong port direction", value);
+        return 1;
+    }
+    *port_out = port;
+    return 0;
 }
 
-static NplPort *require_port_mode(NplVal value, uint32_t access,
-                                  uint32_t kind, const char *who)
+static int require_port_mode_status(NplVal value, uint32_t access,
+                                    uint32_t kind, const char *who,
+                                    NplPort **port_out, NplVal *err_out)
 {
-    NplPort *port = require_port(value, access, who);
-    if ((port->mode & kind) == 0)
-        npl_primitive_error(who, "wrong port type", value);
-    return port;
+    NplPort *port = NULL;
+    if (require_port_status(value, access, who, &port, err_out) != 0) return 1;
+    if ((port->mode & kind) == 0) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "wrong port type", value);
+        return 1;
+    }
+    *port_out = port;
+    return 0;
 }
 
 /* Open a file port, or return #f when the OS refuses (missing file,
  * permission). (scheme file) turns #f into a file-error object. */
-static NplVal try_open_file_port(NplVal path, const char *mode,
-                                 uint32_t port_mode, const char *who)
+static int try_open_file_port_status(NplVal path, const char *mode,
+                                     uint32_t port_mode, const char *who,
+                                     NplVal *out)
 {
-    char *buffer = npl_c_string_internal(npl_require_bytes_internal(path, who));
+    const NplString *ps = NULL;
+    if (npl_require_bytes_status_internal(path, who, &ps, out) != 0) return 1;
+    char *buffer = npl_c_string_internal(ps);
 #ifdef _WIN32
     FILE *stream = npl_win32_fopen(buffer, mode);
 #else
     FILE *stream = fopen(buffer, mode);
 #endif
     free(buffer);
-    return stream ? make_port(stream, port_mode | NPL_PORT_OWNED)
-                  : npl_false();
+    *out = stream ? make_port(stream, port_mode | NPL_PORT_OWNED) : npl_false();
+    return 0;
 }
 
 static uint64_t g_exclusive_tmp_seq = 0;
@@ -261,30 +295,53 @@ NplVal npl_open_exclusive_temp_file(NplVal prefix_val)
 }
 
 /* kind: 0 text input, 1 text output, 2 binary input, 3 binary output. */
-NplVal npl_try_open_file(NplVal path, NplVal kind)
+int npl_try_open_file_status(NplVal path, NplVal kind, NplVal *out)
 {
     switch (npl_is_fixnum(kind) ? npl_fixnum_value(kind) : -1) {
-    case 0: return try_open_file_port(path, "rb",
-                NPL_PORT_INPUT | NPL_PORT_TEXTUAL, "open-input-file");
-    case 1: return try_open_file_port(path, "wb",
-                NPL_PORT_OUTPUT | NPL_PORT_TEXTUAL, "open-output-file");
-    case 2: return try_open_file_port(path, "rb",
-                NPL_PORT_INPUT | NPL_PORT_BINARY, "open-binary-input-file");
-    case 3: return try_open_file_port(path, "wb",
-                NPL_PORT_OUTPUT | NPL_PORT_BINARY, "open-binary-output-file");
+    case 0: return try_open_file_port_status(path, "rb",
+                NPL_PORT_INPUT | NPL_PORT_TEXTUAL, "open-input-file", out);
+    case 1: return try_open_file_port_status(path, "wb",
+                NPL_PORT_OUTPUT | NPL_PORT_TEXTUAL, "open-output-file", out);
+    case 2: return try_open_file_port_status(path, "rb",
+                NPL_PORT_INPUT | NPL_PORT_BINARY, "open-binary-input-file", out);
+    case 3: return try_open_file_port_status(path, "wb",
+                NPL_PORT_OUTPUT | NPL_PORT_BINARY, "open-binary-output-file", out);
     default:
-        npl_primitive_error("open file", "invalid port kind", kind);
-        return npl_nil();
+        *out = npl_make_error_object_internal("error", "open file",
+                                              "invalid port kind", kind);
+        return 1;
     }
+}
+
+NplVal npl_try_open_file(NplVal path, NplVal kind)
+{
+    NplVal out = npl_false();
+    if (npl_try_open_file_status(path, kind, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+static int open_file_port_status(NplVal path, const char *mode,
+                                 uint32_t port_mode, const char *who,
+                                 NplVal *out)
+{
+    if (try_open_file_port_status(path, mode, port_mode, who, out) != 0)
+        return 1;
+    if (npl_is_false(*out)) {
+        *out = npl_make_error_object_internal("file", who,
+                                              "cannot open file", path);
+        return 1;
+    }
+    return 0;
 }
 
 static NplVal open_file_port(NplVal path, const char *mode,
                              uint32_t port_mode, const char *who)
 {
-    NplVal port = try_open_file_port(path, mode, port_mode, who);
-    if (npl_is_false(port))
-        npl_primitive_file_error(who, "cannot open file", path);
-    return port;
+    NplVal out = npl_false();
+    if (open_file_port_status(path, mode, port_mode, who, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* File descriptor behind a port, or #f for memory ports.  Core native
@@ -309,24 +366,48 @@ NplVal npl_port_reader_state(NplVal value)
     return ((NplPort *)npl_header(value))->reader_state;
 }
 
-NplVal npl_port_reader_state_set(NplVal value, NplVal state)
+int npl_port_reader_state_set_status(NplVal value, NplVal state, NplVal *out)
 {
     NPL_PORT_GUARD(value);
-    NplPort *port = port_value(value, "port-reader-state");
+    NplPort *port = NULL;
+    if (port_value_status(value, "port-reader-state", &port, out) != 0)
+        return 1;
     port->reader_state = state;
     npl_gc_write_barrier(port, state);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_port_reader_state_set(NplVal value, NplVal state)
+{
+    NplVal out = npl_false();
+    if (npl_port_reader_state_set_status(value, state, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_port_reader_state_init_status(NplVal value, NplVal fresh, NplVal *out)
+{
+    NPL_PORT_GUARD(value);
+    NplPort *port = NULL;
+    if (port_value_status(value, "port-reader-state", &port, out) != 0)
+        return 1;
+    if (port->reader_state != npl_false()) {
+        *out = port->reader_state;
+        return 0;
+    }
+    port->reader_state = fresh;
+    npl_gc_write_barrier(port, fresh);
+    *out = fresh;
+    return 0;
 }
 
 NplVal npl_port_reader_state_init(NplVal value, NplVal fresh)
 {
-    NPL_PORT_GUARD(value);
-    NplPort *port = port_value(value, "port-reader-state");
-    if (port->reader_state != npl_false())
-        return port->reader_state;
-    port->reader_state = fresh;
-    npl_gc_write_barrier(port, fresh);
-    return fresh;
+    NplVal out = npl_false();
+    if (npl_port_reader_state_init_status(value, fresh, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 static void cleanup_fclose(void *pointer)
@@ -334,10 +415,8 @@ static void cleanup_fclose(void *pointer)
     fclose((FILE *)pointer);
 }
 
-/* Wrap an already open file descriptor as a port.  The port owns the
- * descriptor.  input/output select the access mode; textual selects UTF-8
- * text rather than binary. */
-NplVal npl_port_from_fd(int fd, int input, int output, int textual)
+int npl_port_from_fd_status(int fd, int input, int output, int textual,
+                            NplVal *out)
 {
     const char *mode = output ? (input ? "r+" : "w") : "r";
     uint32_t flags = NPL_PORT_OWNED |
@@ -346,13 +425,26 @@ NplVal npl_port_from_fd(int fd, int input, int output, int textual)
     FILE *stream = fdopen(fd, mode);
     if (!stream) {
         close(fd);
-        npl_primitive_error("fd->port", "cannot wrap file descriptor",
-                            npl_fixnum(fd));
+        *out = npl_make_error_object_internal(
+            "error", "fd->port", "cannot wrap file descriptor", npl_fixnum(fd));
+        return 1;
     }
     npl_cleanup_push(cleanup_fclose, stream);
     NplVal port = make_port(stream, flags);
     npl_cleanup_pop();
-    return port;
+    *out = port;
+    return 0;
+}
+
+/* Wrap an already open file descriptor as a port.  The port owns the
+ * descriptor.  input/output select the access mode; textual selects UTF-8
+ * text rather than binary. */
+NplVal npl_port_from_fd(int fd, int input, int output, int textual)
+{
+    NplVal out = npl_false();
+    if (npl_port_from_fd_status(fd, input, output, textual, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_current_input_port(void)
@@ -369,16 +461,25 @@ NplVal npl_current_error_port(void)
 }
 
 /* kind: 0 input, 1 output, 2 error; the parameter object itself. */
-NplVal npl_port_parameter(NplVal kind)
+int npl_port_parameter_status(NplVal kind, NplVal *out)
 {
     switch (npl_is_fixnum(kind) ? npl_fixnum_value(kind) : -1) {
-    case 0: return g_current_input_port;
-    case 1: return g_current_output_port;
-    case 2: return g_current_error_port;
+    case 0: *out = g_current_input_port; return 0;
+    case 1: *out = g_current_output_port; return 0;
+    case 2: *out = g_current_error_port; return 0;
     default:
-        npl_primitive_error("port parameter", "invalid port kind", kind);
-        return npl_nil();
+        *out = npl_make_error_object_internal("error", "port parameter",
+                                              "invalid port kind", kind);
+        return 1;
     }
+}
+
+NplVal npl_port_parameter(NplVal kind)
+{
+    NplVal out = npl_false();
+    if (npl_port_parameter_status(kind, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_open_input_file(NplVal path)
@@ -405,11 +506,22 @@ NplVal npl_open_binary_output_file(NplVal path)
                           "open-binary-output-file");
 }
 
+int npl_open_input_bytevector_status(NplVal value, NplVal *out)
+{
+    NplBytevector *bytes = NULL;
+    if (require_bytevector_status(value, "open-input-bytevector", &bytes, out) != 0)
+        return 1;
+    *out = make_memory_port(value, NPL_PORT_INPUT | NPL_PORT_BINARY,
+                            bytes->length);
+    return 0;
+}
+
 NplVal npl_open_input_bytevector(NplVal value)
 {
-    NplBytevector *bytes = require_bytevector(value, "open-input-bytevector");
-    return make_memory_port(value, NPL_PORT_INPUT | NPL_PORT_BINARY,
-                            bytes->length);
+    NplVal out = npl_false();
+    if (npl_open_input_bytevector_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_open_output_bytevector(void)
@@ -418,26 +530,53 @@ NplVal npl_open_output_bytevector(void)
                             NPL_PORT_OUTPUT | NPL_PORT_BINARY, 0);
 }
 
-NplVal npl_get_output_bytevector(NplVal value)
+int npl_get_output_bytevector_status(NplVal value, NplVal *out)
 {
     NPL_PORT_GUARD(value);
-    NplPort *port = require_port(value, NPL_PORT_OUTPUT,
-                                 "get-output-bytevector");
+    NplPort *port = NULL;
+    if (require_port_status(value, NPL_PORT_OUTPUT, "get-output-bytevector",
+                            &port, out) != 0)
+        return 1;
     if ((port->mode & (NPL_PORT_MEMORY | NPL_PORT_BINARY)) !=
-        (NPL_PORT_MEMORY | NPL_PORT_BINARY))
-        npl_primitive_error("get-output-bytevector",
-                            "expected a bytevector output port", value);
-    NplBytevector *buffer = require_bytevector(
-        port->buffer, "get-output-bytevector");
-    return copy_bytevector_range(buffer->data, port->length);
+        (NPL_PORT_MEMORY | NPL_PORT_BINARY)) {
+        *out = npl_make_error_object_internal(
+            "error", "get-output-bytevector",
+            "expected a bytevector output port", value);
+        return 1;
+    }
+    NplBytevector *buffer = NULL;
+    if (require_bytevector_status(port->buffer, "get-output-bytevector",
+                                  &buffer, out) != 0)
+        return 1;
+    *out = copy_bytevector_range(buffer->data, port->length);
+    return 0;
+}
+
+NplVal npl_get_output_bytevector(NplVal value)
+{
+    NplVal out = npl_false();
+    if (npl_get_output_bytevector_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_open_input_string_status(NplVal value, NplVal *out)
+{
+    NplString *string = NULL;
+    if (require_string_status(value, "open-input-string", &string, out) != 0)
+        return 1;
+    NplVal bytes = utf8_bytevector(string);
+    *out = make_memory_port(bytes, NPL_PORT_INPUT | NPL_PORT_TEXTUAL,
+                            ((NplBytevector *)npl_header(bytes))->length);
+    return 0;
 }
 
 NplVal npl_open_input_string(NplVal value)
 {
-    NplString *string = require_string(value, "open-input-string");
-    NplVal bytes = utf8_bytevector(string);
-    return make_memory_port(bytes, NPL_PORT_INPUT | NPL_PORT_TEXTUAL,
-                            ((NplBytevector *)npl_header(bytes))->length);
+    NplVal out = npl_false();
+    if (npl_open_input_string_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_open_output_string(void)
@@ -446,134 +585,189 @@ NplVal npl_open_output_string(void)
                             NPL_PORT_OUTPUT | NPL_PORT_TEXTUAL, 0);
 }
 
-NplVal npl_get_output_string(NplVal value)
+int npl_get_output_string_status(NplVal value, NplVal *out)
 {
     NPL_PORT_GUARD(value);
-    NplPort *port = require_port(value, NPL_PORT_OUTPUT,
-                                 "get-output-string");
+    NplPort *port = NULL;
+    if (require_port_status(value, NPL_PORT_OUTPUT, "get-output-string",
+                            &port, out) != 0)
+        return 1;
     if ((port->mode & (NPL_PORT_MEMORY | NPL_PORT_TEXTUAL)) !=
-        (NPL_PORT_MEMORY | NPL_PORT_TEXTUAL))
-        npl_primitive_error("get-output-string",
-                            "expected a string output port", value);
-    NplBytevector *buffer = require_bytevector(port->buffer,
-                                               "get-output-string");
-    return npl_string_from_utf8(buffer->data, port->length, BOX_STRING);
+        (NPL_PORT_MEMORY | NPL_PORT_TEXTUAL)) {
+        *out = npl_make_error_object_internal(
+            "error", "get-output-string",
+            "expected a string output port", value);
+        return 1;
+    }
+    NplBytevector *buffer = NULL;
+    if (require_bytevector_status(port->buffer, "get-output-string",
+                                  &buffer, out) != 0)
+        return 1;
+    *out = npl_string_from_utf8(buffer->data, port->length, BOX_STRING);
+    return 0;
 }
 
-static NplVal close_port_direction(NplVal value, uint32_t access,
-                                   const char *who)
+NplVal npl_get_output_string(NplVal value)
+{
+    NplVal out = npl_false();
+    if (npl_get_output_string_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+static int close_port_direction_status(NplVal value, uint32_t access,
+                                       const char *who, NplVal *out)
 {
     NPL_PORT_GUARD(value);
-    NplPort *port = port_value(value, who);
-    if ((port->mode & access) == 0)
-        npl_primitive_error(who, "wrong port direction", value);
-    if ((port->mode & NPL_PORT_CLOSED) != 0) return npl_unspecified();
+    NplPort *port = NULL;
+    if (port_value_status(value, who, &port, out) != 0) return 1;
+    if ((port->mode & access) == 0) {
+        *out = npl_make_error_object_internal("error", who,
+                                              "wrong port direction", value);
+        return 1;
+    }
+    if ((port->mode & NPL_PORT_CLOSED) != 0) {
+        *out = npl_unspecified();
+        return 0;
+    }
     port->mode |= NPL_PORT_CLOSED;
     FILE *stream = ((port->mode & NPL_PORT_OWNED) != 0) ? port->stream : NULL;
     port->stream = NULL;
-    if ((port->mode & NPL_PORT_CUSTOM) != 0) npl_custom_port_close_internal(port);
+    if ((port->mode & NPL_PORT_CUSTOM) != 0) {
+        if (npl_custom_port_close_status_internal(port, out) != 0) return 1;
+    }
     if (stream) {
-        /* fclose can block (e.g. flushing a pipe with no reader). Publish the
-         * safe context and park so a concurrent collection neither waits on
-         * this thread nor loses its C-stack roots. The raise happens after
-         * block_end so a longjmp cannot leave the blocked state set. */
         int failed;
         npl_gc_block_begin();
         failed = fclose(stream) != 0;
         npl_gc_block_end();
-        if (failed)
-            npl_primitive_file_error(who, "close failed", value);
+        if (failed) {
+            *out = npl_make_error_object_internal("file", who,
+                                                  "close failed", value);
+            return 1;
+        }
     }
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+int npl_close_input_port_status(NplVal port, NplVal *out)
+{
+    return close_port_direction_status(port, NPL_PORT_INPUT, "close-input-port", out);
+}
+
+int npl_close_output_port_status(NplVal port, NplVal *out)
+{
+    return close_port_direction_status(port, NPL_PORT_OUTPUT, "close-output-port", out);
+}
+
+int npl_close_port_status(NplVal value, NplVal *out)
+{
+    NplPort *port = NULL;
+    if (port_value_status(value, "close-port", &port, out) != 0) return 1;
+    uint32_t direction = port->mode & (NPL_PORT_INPUT | NPL_PORT_OUTPUT);
+    return close_port_direction_status(value, direction, "close-port", out);
 }
 
 NplVal npl_close_input_port(NplVal port)
 {
-    return close_port_direction(port, NPL_PORT_INPUT, "close-input-port");
+    NplVal out = npl_false();
+    if (npl_close_input_port_status(port, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_close_output_port(NplVal port)
 {
-    return close_port_direction(port, NPL_PORT_OUTPUT, "close-output-port");
+    NplVal out = npl_false();
+    if (npl_close_output_port_status(port, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_close_port(NplVal value)
 {
-    NplPort *port = port_value(value, "close-port");
-    uint32_t direction = port->mode & (NPL_PORT_INPUT | NPL_PORT_OUTPUT);
-    return close_port_direction(value, direction, "close-port");
+    NplVal out = npl_false();
+    if (npl_close_port_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
-NplVal npl_flush_output_port(NplVal value)
+int npl_flush_output_port_status(NplVal value, NplVal *out)
 {
     NPL_PORT_GUARD(value);
-    NplPort *port = require_port(value, NPL_PORT_OUTPUT, "flush-output-port");
-    int failed = 0;
-    if ((port->mode & NPL_PORT_CUSTOM) != 0) { npl_custom_port_flush_internal(port); return npl_unspecified(); }
+    NplPort *port = NULL;
+    if (require_port_status(value, NPL_PORT_OUTPUT, "flush-output-port",
+                            &port, out) != 0)
+        return 1;
+    if ((port->mode & NPL_PORT_CUSTOM) != 0) {
+        if (npl_custom_port_flush_status_internal(port, out) != 0) return 1;
+        *out = npl_unspecified();
+        return 0;
+    }
     if ((port->mode & NPL_PORT_MEMORY) == 0) {
         int status;
         npl_gc_block_begin();
         status = fflush(port->stream);
         npl_gc_block_end();
-        failed = status != 0;
-        if (failed) npl_primitive_file_error("flush-output-port", "flush failed",
-                                             value);
+        if (status != 0) {
+            *out = npl_make_error_object_internal("file", "flush-output-port",
+                                                  "flush failed", value);
+            return 1;
+        }
     }
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
 }
 
-static const uint8_t *memory_input_data(NplPort *port, const char *who)
+NplVal npl_flush_output_port(NplVal value)
 {
-    return require_bytevector(port->buffer, who)->data;
+    NplVal out = npl_false();
+    if (npl_flush_output_port_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
-static uint32_t memory_output_capacity(NplPort *port, const char *who)
-{
-    return require_bytevector(port->buffer, who)->capacity;
-}
-
-static uint8_t *memory_output_data(NplPort *port, const char *who)
-{
-    return require_bytevector(port->buffer, who)->data;
-}
-
-static size_t port_read_bytes(NplPort *port, uint8_t *output, size_t count)
+static int port_read_bytes_status(NplPort *port, uint8_t *output, size_t count,
+                                  size_t *got_out, NplVal *err_out)
 {
     NPL_PORT_GUARD((NplVal)(uintptr_t)port);
-    if ((port->mode & NPL_PORT_CUSTOM) != 0) return npl_custom_port_read_bytes_internal(port, output, count);
+    if ((port->mode & NPL_PORT_CUSTOM) != 0)
+        return npl_custom_port_read_bytes_status_internal(
+            port, output, count, got_out, err_out);
     if ((port->mode & NPL_PORT_MEMORY) == 0) {
         size_t taken = 0;
         while (port->pushed && taken < count) {
             output[taken++] = port->pushback[0];
             memmove(port->pushback, port->pushback + 1, --port->pushed);
         }
-        if (taken == count) return taken;
-        /* fread may block indefinitely on a pipe with no writer. Publish the
-         * safe context and park; the collector scans this thread's stack
-         * instead of waiting for it. The output buffer is a caller-owned
-         * bytevector, kept alive by the caller's stack and roots. */
+        if (taken == count) { *got_out = taken; return 0; }
         size_t got;
         npl_gc_block_begin();
         got = fread(output + taken, 1, count - taken, port->stream);
         npl_gc_block_end();
-        return taken + got;
+        *got_out = taken + got;
+        return 0;
     }
-    const uint8_t *data = memory_input_data(port, "read");
+    NplBytevector *bv = NULL;
+    if (require_bytevector_status(port->buffer, "read", &bv, err_out) != 0)
+        return 1;
     uint32_t available = port->position < port->length
         ? port->length - port->position : 0;
     if (count > available) count = available;
     if (count) {
-        memcpy(output, data + port->position, count);
+        memcpy(output, bv->data + port->position, count);
         port->position += (uint32_t)count;
     }
-    return count;
+    *got_out = count;
+    return 0;
 }
 
-static void ensure_memory_output(NplPort *port, uint32_t needed)
+static int ensure_memory_output_status(NplPort *port, uint32_t needed,
+                                       NplVal *err_out)
 {
     NPL_PORT_GUARD((NplVal)(uintptr_t)port);
-    uint32_t current_capacity = memory_output_capacity(port, "write");
-    if (needed <= current_capacity) return;
+    NplBytevector *bv = NULL;
+    if (require_bytevector_status(port->buffer, "write", &bv, err_out) != 0)
+        return 1;
+    uint32_t current_capacity = bv->capacity;
+    if (needed <= current_capacity) return 0;
     uint32_t capacity = current_capacity ? current_capacity : 64;
     while (capacity < needed) {
         if (capacity > UINT32_MAX / 2) npl_runtime_oom_internal();
@@ -584,43 +778,77 @@ static void ensure_memory_output(NplPort *port, uint32_t needed)
     port->buffer = grown_value;
     npl_gc_write_barrier(port, grown_value);
     if (port->length)
-        memcpy(memory_output_data(port, "write"),
+        memcpy(((NplBytevector *)npl_header(grown_value))->data,
                ((NplBytevector *)npl_header(previous))->data, port->length);
+    return 0;
+}
+
+static int port_write_bytes_status(NplPort *port, const uint8_t *bytes,
+                                   size_t count, const char *who,
+                                   NplVal *err_out)
+{
+    NPL_PORT_GUARD((NplVal)(uintptr_t)port);
+    if ((port->mode & NPL_PORT_CUSTOM) != 0)
+        return npl_custom_port_write_bytes_status_internal(
+            port, bytes, count, who, err_out);
+    if ((port->mode & NPL_PORT_MEMORY) == 0) {
+        size_t written = count;
+        if (count) {
+            npl_gc_block_begin();
+            written = fwrite(bytes, 1, count, port->stream);
+            npl_gc_block_end();
+        }
+        if (written != count) {
+            *err_out = npl_make_error_object_internal(
+                "file", who, "write failed",
+                (NplVal)(uintptr_t)port | TAG_BOXED);
+            return 1;
+        }
+        if (count) {
+            if (bytes[count - 1] == '\n')
+                port->mode &= ~NPL_PORT_MID_LINE;
+            else
+                port->mode |= NPL_PORT_MID_LINE;
+        }
+        return 0;
+    }
+    if (count > UINT32_MAX - port->position) npl_runtime_oom_internal();
+    uint32_t end = port->position + (uint32_t)count;
+    if (ensure_memory_output_status(port, end, err_out) != 0) return 1;
+    NplBytevector *bv = NULL;
+    if (require_bytevector_status(port->buffer, who, &bv, err_out) != 0)
+        return 1;
+    if (count) memcpy(bv->data + port->position, bytes, count);
+    port->position = end;
+    if (port->length < end) port->length = end;
+    return 0;
 }
 
 static void port_write_bytes(NplPort *port, const uint8_t *bytes, size_t count,
                              const char *who)
 {
-    NPL_PORT_GUARD((NplVal)(uintptr_t)port);
-    if ((port->mode & NPL_PORT_CUSTOM) != 0) { npl_custom_port_write_bytes_internal(port, bytes, count, who); return; }
-    if ((port->mode & NPL_PORT_MEMORY) == 0) {
-        size_t written = count;
-        if (count) {
-            /* fwrite can block on a pipe with no reader. Publish the safe
-             * context and park; raise only after block_end so a longjmp
-             * cannot leave the blocked state set. */
-            npl_gc_block_begin();
-            written = fwrite(bytes, 1, count, port->stream);
-            npl_gc_block_end();
-        }
-        if (written != count)
-            npl_primitive_file_error(who, "write failed",
-                                     (NplVal)(uintptr_t)port | TAG_BOXED);
-        return;
-    }
-    if (count > UINT32_MAX - port->position) npl_runtime_oom_internal();
-    uint32_t end = port->position + (uint32_t)count;
-    ensure_memory_output(port, end);
-    uint8_t *buffer = memory_output_data(port, who);
-    if (count) memcpy(buffer + port->position, bytes, count);
-    port->position = end;
-    if (port->length < end) port->length = end;
+    NplVal err = npl_false();
+    if (port_write_bytes_status(port, bytes, count, who, &err) != 0)
+        npl_raise_record(err);
+}
+
+static int port_read_byte_raw_status(NplPort *port, int *byte_out,
+                                     NplVal *err_out)
+{
+    uint8_t byte;
+    size_t got = 0;
+    if (port_read_bytes_status(port, &byte, 1, &got, err_out) != 0) return 1;
+    *byte_out = got == 1 ? (int)byte : EOF;
+    return 0;
 }
 
 static int port_read_byte_raw(NplPort *port)
 {
-    uint8_t byte;
-    return port_read_bytes(port, &byte, 1) == 1 ? byte : EOF;
+    int byte = EOF;
+    NplVal err = npl_false();
+    if (port_read_byte_raw_status(port, &byte, &err) != 0)
+        npl_raise_record(err);
+    return byte;
 }
 
 /* Return bytes just read to the front of the input. */
@@ -641,14 +869,17 @@ static void port_unread_bytes(NplPort *port, const uint8_t *bytes,
     port->pushed += (uint32_t)count;
 }
 
-static int port_peek_byte_raw(NplPort *port, const char *who)
+static int port_peek_byte_raw_status(NplPort *port, int *byte_out,
+                                     NplVal *err_out)
 {
-    (void)who;
-    int byte = port_read_byte_raw(port);
-    if (byte == EOF) return EOF;
-    uint8_t raw = (uint8_t)byte;
-    port_unread_bytes(port, &raw, 1);
-    return byte;
+    int byte = EOF;
+    if (port_read_byte_raw_status(port, &byte, err_out) != 0) return 1;
+    if (byte != EOF) {
+        uint8_t raw = (uint8_t)byte;
+        port_unread_bytes(port, &raw, 1);
+    }
+    *byte_out = byte;
+    return 0;
 }
 
 NplVal npl_eof_object_p(NplVal value);
@@ -657,19 +888,21 @@ NplVal npl_eof_object_p(NplVal value);
  * read_utf8_char consumes one character; peek_utf8_char reads it and
  * returns its bytes to the port (memory position or stream pushback), so
  * byte and character operations on the same port stay consistent. */
-static int read_utf8_sequence(NplPort *port, uint8_t *bytes, size_t *got)
+static int read_utf8_sequence_status(NplPort *port, uint8_t *bytes, size_t *got,
+                                     int *code_out, NplVal *err_out)
 {
-    int lead = port_read_byte_raw(port);
+    int lead = EOF;
     *got = 0;
-    if (lead == EOF) return EOF;
+    if (port_read_byte_raw_status(port, &lead, err_out) != 0) return 1;
+    if (lead == EOF) { *code_out = EOF; return 0; }
     bytes[0] = (uint8_t)lead;
     *got = 1;
     int count = npl_utf8_sequence_length_internal((uint8_t)lead);
     while ((int)*got < count) {
-        int next = port_read_byte_raw(port);
+        int next = EOF;
+        if (port_read_byte_raw_status(port, &next, err_out) != 0) return 1;
         if (next == EOF) break;
         if ((next & 0xC0) != 0x80) {
-            /* Not a continuation: leave it for the next character. */
             uint8_t raw = (uint8_t)next;
             port_unread_bytes(port, &raw, 1);
             break;
@@ -678,170 +911,315 @@ static int read_utf8_sequence(NplPort *port, uint8_t *bytes, size_t *got)
     }
     size_t index = 0;
     uint32_t code = npl_utf8_decode_internal(bytes, *got, &index);
-    /* A truncated or invalid sequence reads as U+FFFD (Guile, Racket) and
-     * consumes only its first byte; the rest is read again. */
     if (index != *got) {
         port_unread_bytes(port, bytes + index, *got - index);
         *got = index;
     }
-    return (int)code;
+    *code_out = (int)code;
+    return 0;
+}
+
+static int read_utf8_char_status(NplPort *port, int *code_out, NplVal *err_out)
+{
+    uint8_t bytes[4];
+    size_t got;
+    return read_utf8_sequence_status(port, bytes, &got, code_out, err_out);
+}
+
+static int peek_utf8_char_status(NplPort *port, int *code_out, NplVal *err_out)
+{
+    uint8_t bytes[4];
+    size_t got = 0;
+    if (read_utf8_sequence_status(port, bytes, &got, code_out, err_out) != 0)
+        return 1;
+    if (got) port_unread_bytes(port, bytes, got);
+    return 0;
 }
 
 static int read_utf8_char(NplPort *port)
 {
-    uint8_t bytes[4];
-    size_t got;
-    return read_utf8_sequence(port, bytes, &got);
+    int code = EOF;
+    NplVal err = npl_false();
+    if (read_utf8_char_status(port, &code, &err) != 0) npl_raise_record(err);
+    return code;
 }
 
-static int peek_utf8_char(NplPort *port)
+int npl_read_char_status(NplVal value, NplVal *out)
 {
-    uint8_t bytes[4];
-    size_t got;
-    int code = read_utf8_sequence(port, bytes, &got);
-    if (got) port_unread_bytes(port, bytes, got);
-    return code;
+    NPL_PORT_GUARD(value);
+    NplPort *port = NULL;
+    if (require_port_mode_status(value, NPL_PORT_INPUT, NPL_PORT_TEXTUAL,
+                                 "read-char", &port, out) != 0)
+        return 1;
+    int code = EOF;
+    if (read_utf8_char_status(port, &code, out) != 0) return 1;
+    *out = code == EOF ? g_eof_object : npl_char((uint32_t)code);
+    return 0;
 }
 
 NplVal npl_read_char(NplVal value)
 {
-    NPL_PORT_GUARD(value);  /* validate and use port->stream under one lock */
-    NplPort *port = require_port_mode(value, NPL_PORT_INPUT,
-                                     NPL_PORT_TEXTUAL, "read-char");
-    int code = read_utf8_char(port);
-    return code == EOF ? g_eof_object : npl_char((uint32_t)code);
+    NplVal out = npl_false();
+    if (npl_read_char_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_peek_char_status(NplVal value, NplVal *out)
+{
+    NPL_PORT_GUARD(value);
+    NplPort *port = NULL;
+    if (require_port_mode_status(value, NPL_PORT_INPUT, NPL_PORT_TEXTUAL,
+                                 "peek-char", &port, out) != 0)
+        return 1;
+    int code = EOF;
+    if (peek_utf8_char_status(port, &code, out) != 0) return 1;
+    *out = code == EOF ? g_eof_object : npl_char((uint32_t)code);
+    return 0;
 }
 
 NplVal npl_peek_char(NplVal value)
 {
-    NPL_PORT_GUARD(value);  /* validate and use port->stream under one lock */
-    NplPort *port = require_port_mode(value, NPL_PORT_INPUT,
-                                     NPL_PORT_TEXTUAL, "peek-char");
-    int code = peek_utf8_char(port);
-    return code == EOF ? g_eof_object : npl_char((uint32_t)code);
+    NplVal out = npl_false();
+    if (npl_peek_char_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_write_char_status(NplVal character, NplVal value, NplVal *out)
+{
+    NPL_PORT_GUARD(value);
+    NplPort *port = NULL;
+    if (require_port_mode_status(value, NPL_PORT_OUTPUT, NPL_PORT_TEXTUAL,
+                                 "write-char", &port, out) != 0)
+        return 1;
+    if (!npl_is_char(character)) {
+        *out = npl_make_error_object_internal("error", "write-char",
+                                              "expected a character",
+                                              character);
+        return 1;
+    }
+    uint8_t bytes[4];
+    size_t count = npl_utf8_encode_internal(npl_char_value(character), bytes);
+    if (port_write_bytes_status(port, bytes, count, "write-char", out) != 0)
+        return 1;
+    *out = npl_unspecified();
+    return 0;
 }
 
 NplVal npl_write_char(NplVal character, NplVal value)
 {
-    NPL_PORT_GUARD(value);  /* validate and use port->stream under one lock */
-    NplPort *port = require_port_mode(value, NPL_PORT_OUTPUT,
-                                     NPL_PORT_TEXTUAL, "write-char");
-    if (!npl_is_char(character))
-        npl_primitive_error("write-char", "expected a character", character);
-    npl_port_write_char_internal(port, npl_char_value(character));
-    return npl_unspecified();
+    NplVal out = npl_false();
+    if (npl_write_char_status(character, value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_read_byte_status(NplVal value, NplVal *out)
+{
+    NPL_PORT_GUARD(value);
+    NplPort *port = NULL;
+    if (require_port_mode_status(value, NPL_PORT_INPUT, NPL_PORT_BINARY,
+                                 "read-u8", &port, out) != 0)
+        return 1;
+    int byte = EOF;
+    if (port_read_byte_raw_status(port, &byte, out) != 0) return 1;
+    *out = byte == EOF ? g_eof_object : npl_fixnum(byte);
+    return 0;
 }
 
 NplVal npl_read_byte(NplVal value)
 {
-    NPL_PORT_GUARD(value);  /* validate and use port->stream under one lock */
-    NplPort *port = require_port_mode(value, NPL_PORT_INPUT,
-                                     NPL_PORT_BINARY, "read-u8");
-    int byte = port_read_byte_raw(port);
-    return byte == EOF ? g_eof_object : npl_fixnum(byte);
+    NplVal out = npl_false();
+    if (npl_read_byte_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_peek_byte_status(NplVal value, NplVal *out)
+{
+    NPL_PORT_GUARD(value);
+    NplPort *port = NULL;
+    if (require_port_mode_status(value, NPL_PORT_INPUT, NPL_PORT_BINARY,
+                                 "peek-u8", &port, out) != 0)
+        return 1;
+    int byte = EOF;
+    if (port_peek_byte_raw_status(port, &byte, out) != 0) return 1;
+    *out = byte == EOF ? g_eof_object : npl_fixnum(byte);
+    return 0;
 }
 
 NplVal npl_peek_byte(NplVal value)
 {
-    NPL_PORT_GUARD(value);  /* validate and use port->stream under one lock */
-    NplPort *port = require_port_mode(value, NPL_PORT_INPUT,
-                                     NPL_PORT_BINARY, "peek-u8");
-    int byte = port_peek_byte_raw(port, "peek-u8");
-    return byte == EOF ? g_eof_object : npl_fixnum(byte);
+    NplVal out = npl_false();
+    if (npl_peek_byte_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_write_byte_status(NplVal byte, NplVal value, NplVal *out)
+{
+    NPL_PORT_GUARD(value);
+    NplPort *port = NULL;
+    if (require_port_mode_status(value, NPL_PORT_OUTPUT, NPL_PORT_BINARY,
+                                 "write-u8", &port, out) != 0)
+        return 1;
+    if (!npl_is_fixnum(byte) || npl_fixnum_value(byte) < 0 ||
+        npl_fixnum_value(byte) > UINT8_MAX) {
+        *out = npl_make_error_object_internal("error", "write-u8",
+                                              "expected a byte", byte);
+        return 1;
+    }
+    uint8_t raw = (uint8_t)npl_fixnum_value(byte);
+    if (port_write_bytes_status(port, &raw, 1, "write-u8", out) != 0) return 1;
+    *out = npl_unspecified();
+    return 0;
 }
 
 NplVal npl_write_byte(NplVal byte, NplVal value)
 {
-    NPL_PORT_GUARD(value);  /* validate and use port->stream under one lock */
-    NplPort *port = require_port_mode(value, NPL_PORT_OUTPUT,
-                                     NPL_PORT_BINARY, "write-u8");
-    if (!npl_is_fixnum(byte) || npl_fixnum_value(byte) < 0 ||
-        npl_fixnum_value(byte) > UINT8_MAX)
-        npl_primitive_error("write-u8", "expected a byte", byte);
-    uint8_t raw = (uint8_t)npl_fixnum_value(byte);
-    port_write_bytes(port, &raw, 1, "write-u8");
-    return npl_unspecified();
+    NplVal out = npl_false();
+    if (npl_write_byte_status(byte, value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
-static uint32_t require_nonnegative_count(NplVal value, const char *who)
+static int require_nonnegative_count_status(NplVal value, const char *who,
+                                            uint32_t *count_out,
+                                            NplVal *err_out)
 {
     if (!npl_is_fixnum(value) || npl_fixnum_value(value) < 0 ||
-        (uint64_t)npl_fixnum_value(value) > UINT32_MAX)
-        npl_primitive_error(who, "expected a non-negative exact integer",
-                            value);
-    return (uint32_t)npl_fixnum_value(value);
+        (uint64_t)npl_fixnum_value(value) > UINT32_MAX) {
+        *err_out = npl_make_error_object_internal(
+            "error", who, "expected a non-negative exact integer", value);
+        return 1;
+    }
+    *count_out = (uint32_t)npl_fixnum_value(value);
+    return 0;
 }
 
-static void require_bytevector_range(NplBytevector *bytes, NplVal start_value,
-                                     NplVal end_value, const char *who,
-                                     uint32_t *start, uint32_t *end)
+static int require_bytevector_range_status(NplBytevector *bytes,
+                                           NplVal start_value, NplVal end_value,
+                                           const char *who, uint32_t *start,
+                                           uint32_t *end, NplVal *err_out)
 {
-    *start = require_nonnegative_count(start_value, who);
-    *end = require_nonnegative_count(end_value, who);
-    if (*start > *end || *end > bytes->length)
-        npl_primitive_error(who, "index out of range",
-                            npl_cons(start_value,
-                                     npl_cons(end_value, npl_nil())));
+    if (require_nonnegative_count_status(start_value, who, start, err_out) != 0)
+        return 1;
+    if (require_nonnegative_count_status(end_value, who, end, err_out) != 0)
+        return 1;
+    if (*start > *end || *end > bytes->length) {
+        *err_out = npl_make_error_object_internal(
+            "error", who, "index out of range",
+            npl_cons(start_value, npl_cons(end_value, npl_nil())));
+        return 1;
+    }
+    return 0;
 }
 
-NplVal npl_read_bytevector(int64_t argc, NplVal *argv)
+int npl_read_bytevector_status(int64_t argc, NplVal *argv, NplVal *out)
 {
     if (argc != 2) {
         fprintf(stderr, "read-bytevector: internal arity mismatch\n");
         exit(1);
     }
-    NPL_PORT_GUARD(argv[1]);  /* validate and use port->stream under one lock */
-    uint32_t count = require_nonnegative_count(argv[0], "read-bytevector");
-    NplPort *port = require_port_mode(argv[1], NPL_PORT_INPUT,
-                                     NPL_PORT_BINARY, "read-bytevector");
+    NPL_PORT_GUARD(argv[1]);
+    uint32_t count = 0;
+    if (require_nonnegative_count_status(argv[0], "read-bytevector",
+                                         &count, out) != 0)
+        return 1;
+    NplPort *port = NULL;
+    if (require_port_mode_status(argv[1], NPL_PORT_INPUT, NPL_PORT_BINARY,
+                                 "read-bytevector", &port, out) != 0)
+        return 1;
     NplVal value = make_byte_buffer(count);
     NplBytevector *bytes = (NplBytevector *)npl_header(value);
-    size_t got = port_read_bytes(port, bytes->data, count);
-    if (got == 0 && count != 0) return g_eof_object;
+    size_t got = 0;
+    if (port_read_bytes_status(port, bytes->data, count, &got, out) != 0)
+        return 1;
+    if (got == 0 && count != 0) { *out = g_eof_object; return 0; }
     bytes->length = (uint32_t)got;
     bytes->capacity = (uint32_t)got;
-    return value;
+    *out = value;
+    return 0;
 }
 
-NplVal npl_read_bytevector_into(int64_t argc, NplVal *argv)
+NplVal npl_read_bytevector(int64_t argc, NplVal *argv)
+{
+    NplVal out = npl_false();
+    if (npl_read_bytevector_status(argc, argv, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_read_bytevector_into_status(int64_t argc, NplVal *argv, NplVal *out)
 {
     if (argc != 4) {
         fprintf(stderr, "read-bytevector!: internal arity mismatch\n");
         exit(1);
     }
-    NPL_PORT_GUARD(argv[1]);  /* validate and use port->stream under one lock */
-    NplBytevector *bytes = require_bytevector(argv[0], "read-bytevector!");
-    if (npl_header_is_immutable(&bytes->header))
-        npl_primitive_error("read-bytevector!", "cannot mutate a literal",
-                            argv[0]);
-    NplPort *port = require_port_mode(argv[1], NPL_PORT_INPUT,
-                                     NPL_PORT_BINARY, "read-bytevector!");
-    uint32_t start;
-    uint32_t end;
-    require_bytevector_range(bytes, argv[2], argv[3], "read-bytevector!",
-                             &start, &end);
-    size_t got = port_read_bytes(port, bytes->data + start, end - start);
-    if (got == 0 && end != start) return g_eof_object;
-    return npl_fixnum((int64_t)got);
+    NPL_PORT_GUARD(argv[1]);
+    NplBytevector *bytes = NULL;
+    if (require_bytevector_status(argv[0], "read-bytevector!", &bytes, out) != 0)
+        return 1;
+    if (npl_header_is_immutable(&bytes->header)) {
+        *out = npl_make_error_object_internal("error", "read-bytevector!",
+                                              "cannot mutate a literal",
+                                              argv[0]);
+        return 1;
+    }
+    NplPort *port = NULL;
+    if (require_port_mode_status(argv[1], NPL_PORT_INPUT, NPL_PORT_BINARY,
+                                 "read-bytevector!", &port, out) != 0)
+        return 1;
+    uint32_t start = 0, end = 0;
+    if (require_bytevector_range_status(bytes, argv[2], argv[3],
+                                        "read-bytevector!", &start, &end,
+                                        out) != 0)
+        return 1;
+    size_t got = 0;
+    if (port_read_bytes_status(port, bytes->data + start, end - start,
+                               &got, out) != 0)
+        return 1;
+    if (got == 0 && end != start) { *out = g_eof_object; return 0; }
+    *out = npl_fixnum((int64_t)got);
+    return 0;
 }
 
-NplVal npl_write_bytevector(int64_t argc, NplVal *argv)
+NplVal npl_read_bytevector_into(int64_t argc, NplVal *argv)
+{
+    NplVal out = npl_false();
+    if (npl_read_bytevector_into_status(argc, argv, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_write_bytevector_status(int64_t argc, NplVal *argv, NplVal *out)
 {
     if (argc != 4) {
         fprintf(stderr, "write-bytevector: internal arity mismatch\n");
         exit(1);
     }
-    NPL_PORT_GUARD(argv[1]);  /* validate and use port->stream under one lock */
-    NplBytevector *bytes = require_bytevector(argv[0], "write-bytevector");
-    NplPort *port = require_port_mode(argv[1], NPL_PORT_OUTPUT,
-                                     NPL_PORT_BINARY, "write-bytevector");
-    uint32_t start;
-    uint32_t end;
-    require_bytevector_range(bytes, argv[2], argv[3], "write-bytevector",
-                             &start, &end);
-    port_write_bytes(port, bytes->data + start, end - start,
-                     "write-bytevector");
-    return npl_unspecified();
+    NPL_PORT_GUARD(argv[1]);
+    NplBytevector *bytes = NULL;
+    if (require_bytevector_status(argv[0], "write-bytevector", &bytes, out) != 0)
+        return 1;
+    NplPort *port = NULL;
+    if (require_port_mode_status(argv[1], NPL_PORT_OUTPUT, NPL_PORT_BINARY,
+                                 "write-bytevector", &port, out) != 0)
+        return 1;
+    uint32_t start = 0, end = 0;
+    if (require_bytevector_range_status(bytes, argv[2], argv[3],
+                                        "write-bytevector", &start, &end,
+                                        out) != 0)
+        return 1;
+    if (port_write_bytes_status(port, bytes->data + start, end - start,
+                                "write-bytevector", out) != 0)
+        return 1;
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_write_bytevector(int64_t argc, NplVal *argv)
+{
+    NplVal out = npl_false();
+    if (npl_write_bytevector_status(argc, argv, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_eof_object(void) { return g_eof_object; }
@@ -851,15 +1229,35 @@ NplVal npl_eof_object_p(NplVal value)
 }
 /* ---- private interface for write.c, read.c, io.c (port.h) ---- */
 
+int npl_port_value_status_internal(NplVal value, const char *who,
+                                   NplPort **port_out, NplVal *err_out)
+{
+    return port_value_status(value, who, port_out, err_out);
+}
+
+int npl_port_require_mode_status_internal(NplVal value, uint32_t access,
+                                          uint32_t kind, const char *who,
+                                          NplPort **port_out, NplVal *err_out)
+{
+    return require_port_mode_status(value, access, kind, who, port_out, err_out);
+}
+
 NplPort *npl_port_value_internal(NplVal value, const char *who)
 {
-    return port_value(value, who);
+    NplPort *port = NULL;
+    NplVal err = npl_false();
+    if (port_value_status(value, who, &port, &err) != 0) npl_raise_record(err);
+    return port;
 }
 
 NplPort *npl_port_require_mode_internal(NplVal value, uint32_t access,
                                         uint32_t kind, const char *who)
 {
-    return require_port_mode(value, access, kind, who);
+    NplPort *port = NULL;
+    NplVal err = npl_false();
+    if (require_port_mode_status(value, access, kind, who, &port, &err) != 0)
+        npl_raise_record(err);
+    return port;
 }
 
 void npl_port_write_bytes_internal(NplPort *port, const uint8_t *bytes,
@@ -889,6 +1287,14 @@ void npl_port_write_char_internal(NplPort *port, uint32_t code)
     uint8_t bytes[4];
     size_t count = npl_utf8_encode_internal(code, bytes);
     port_write_bytes(port, bytes, count, "write");
+}
+
+NplVal npl_port_mid_line_p(NplVal value)
+{
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PORT)
+        return npl_false();
+    const NplPort *port = (const NplPort *)npl_header(value);
+    return (port->mode & NPL_PORT_MID_LINE) != 0 ? npl_true() : npl_false();
 }
 
 NplVal npl_port_eof_internal(void)

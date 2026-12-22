@@ -3,11 +3,20 @@
 #include "thread.h"
 void npl_fiber_entry_c(void) {}
 NplVal npl_fiber_run(NplVal proc) { return npl_apply_sync(proc, 0, NULL); }
-NplVal npl_fiber_call_cc(NplVal proc)
+int npl_fiber_call_cc_status(NplVal proc, NplVal *out)
 {
     (void)proc;
-    npl_primitive_error("fiber-call/cc", "not supported on Windows yet", npl_nil());
-    return npl_nil();
+    *out = npl_make_error_object_internal("error", "fiber-call/cc",
+                                          "not supported on Windows yet",
+                                          npl_nil());
+    return 1;
+}
+NplVal npl_fiber_call_cc(NplVal proc)
+{
+    NplVal out = npl_nil();
+    if (npl_fiber_call_cc_status(proc, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 NplVal npl_fiber_active_p(void) { return npl_false(); }
 #else
@@ -242,10 +251,6 @@ static void relocate_fp_chain(uintptr_t bp, uintptr_t old_sp, uintptr_t old_top,
     }
 }
 
-/* Optimized native callers can cache &scope or a root-slot address in a
- * callee-saved register. While a deeper call is active the ABI may spill
- * that register anywhere in its frame. Record the addresses of registered
- * frame objects; never treat the whole stack-address range as pointers. */
 static void register_stack_address(uint8_t *map, uintptr_t sp, size_t bytes,
                                    const void *ptr)
 {
@@ -340,15 +345,19 @@ static void restore_captured_onto_fiber(NplCapturedStack *cap, NplFiber *target,
                                      &target->restore_regs);
 }
 
-static NplVal fiber_k_invoke(NplVal env, NplVal val)
+static int fiber_k_invoke_status(NplVal env, NplVal val, NplVal *out)
 {
     if (!npl_is_boxed(env) || npl_header(env)->tag != BOX_CAPTURED_STACK) {
         fprintf(stderr, "fiber-call/cc: invalid continuation\n");
         exit(1);
     }
     NplCapturedStack *cap = (NplCapturedStack *)npl_header(env);
-    if (!npl_is_nil(cap->handles) && cap->thread_id != CTX->id)
-        npl_primitive_error("fiber-call/cc", "native handles belong to another thread", val);
+    if (!npl_is_nil(cap->handles) && cap->thread_id != CTX->id) {
+        *out = npl_make_error_object_internal(
+            "error", "fiber-call/cc",
+            "native handles belong to another thread", val);
+        return 1;
+    }
     NplFiber *target = CTX->current_fiber;
 
     if (target != NULL) {
@@ -381,13 +390,17 @@ static NplVal fiber_k_invoke(NplVal env, NplVal val)
     NPL_STACK_LIMIT_SET(f->prev_stack_limit);
     NplVal res = f->result;
     fiber_free(f);
-    return res;
+    *out = res;
+    return 0;
 }
 
 static NplVal fiber_k_direct(NplVal closure_val, NplVal val)
 {
     NplClosure *cl = (NplClosure *)npl_header(closure_val);
-    return fiber_k_invoke(cl->environment, val);
+    NplVal out = npl_nil();
+    if (fiber_k_invoke_status(cl->environment, val, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 static NplVal fiber_k_cps(NplVal env, int64_t argc, NplVal *argv)
@@ -398,8 +411,13 @@ static NplVal fiber_k_cps(NplVal env, int64_t argc, NplVal *argv)
     }
     NplVal cont = argv[1];
     npl_gc_root(&cont);
-    NplVal res = fiber_k_invoke(env, argv[0]);
+    NplVal res = npl_nil();
+    int status = fiber_k_invoke_status(env, argv[0], &res);
     npl_gc_unroot(&cont);
+    if (status != 0) {
+        npl_raise(res, npl_nil(), 0);
+        return npl_nil();
+    }
     npl_tail_request_closure(cont, 1, &res);
     return npl_nil();
 }
@@ -444,9 +462,6 @@ static uintptr_t reloc_ptr(uintptr_t addr, uintptr_t old_sp,
     return addr;
 }
 
-/* Only the nodes in the copied interval belong to the continuation. Graft
- * their last link onto the invoking fiber's live parent. Never follow a
- * pointer into the stack of a parent that has already returned. */
 static void *restore_link(void *saved, uintptr_t sp, uintptr_t top,
                           intptr_t delta, void *parent)
 {
@@ -493,7 +508,6 @@ static void restore_dynamic_state(const NplCapturedStack *cap, intptr_t delta)
         scope = &(*scope)->previous;
     }
     f->handle_base = cap->handle_base;
-    /* A shallower invoking scope may never have initialized the gap. */
     CTX->handle_count = f->parent_handle_count;
     while (CTX->handle_count < f->handle_base) npl_handle_new(npl_nil());
     npl_handle_install_internal(f->handle_base, cap->handles);
@@ -508,6 +522,12 @@ static void restore_dynamic_state(const NplCapturedStack *cap, intptr_t delta)
     CTX->thread_local_cells = cap->thread_cells;
     CTX->default_prompt = cap->default_prompt;
     CTX->marks = cap->marks;
+}
+
+int npl_fiber_call_cc_status(NplVal proc, NplVal *out)
+{
+    *out = npl_fiber_call_cc(proc);
+    return 0;
 }
 
 NplVal npl_fiber_call_cc(NplVal proc)
@@ -561,8 +581,6 @@ NplVal npl_fiber_call_cc(NplVal proc)
         cap->stack_bv = bv;
         npl_gc_write_barrier(cap, bv);
 
-        /* The fresh stack bytevector edge remembers an old cap. Its raw
-         * words and saved registers are validated and pinned during marking. */
         NplVal k = npl_make_closure(fiber_k_cps, cap_val, 2);
         NplDirectCast kc; kc.d1 = fiber_k_direct; ((NplClosure *)npl_header(k))->direct = kc.gen;
         npl_gc_unroot(&cap_val);
@@ -570,7 +588,6 @@ NplVal npl_fiber_call_cc(NplVal proc)
         return call_direct_or_apply(proc, 1, &k);
     }
 
-    /* Restored here via fiber_k_direct / npl_fiber_restore_stack_and_jump. */
     NplCapturedStack *restored =
         (NplCapturedStack *)npl_header(CTX->fiber_restored_cap);
     if (CTX->fiber_reloc_delta != 0) {

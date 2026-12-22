@@ -18,7 +18,8 @@
 #define NPL_PORT_TEXTUAL 16u
 #define NPL_PORT_BINARY  32u
 #define NPL_PORT_MEMORY  64u
-#define NPL_PORT_CUSTOM  128u
+#define NPL_PORT_CUSTOM   128u
+#define NPL_PORT_MID_LINE 256u
 
 NplPort *npl_port_value_internal(NplVal value, const char *who);
 NplPort *npl_port_require_mode_internal(NplVal value, uint32_t access,
@@ -42,5 +43,20 @@ void npl_custom_port_close_internal(NplPort *port);
 /* C text (UTF-8) <-> strings, for C APIs. c_string results are malloc'd. */
 char *npl_c_string_internal(const NplString *string);
 NplVal npl_c_text_internal(const char *text, size_t length);
+
+int npl_port_value_status_internal(NplVal value, const char *who,
+                                   NplPort **port_out, NplVal *err_out);
+int npl_port_require_mode_status_internal(NplVal value, uint32_t access,
+                                          uint32_t kind, const char *who,
+                                          NplPort **port_out, NplVal *err_out);
+int npl_custom_port_read_bytes_status_internal(NplPort *port, uint8_t *output,
+                                               size_t count, size_t *got_out,
+                                               NplVal *err_out);
+int npl_custom_port_write_bytes_status_internal(NplPort *port,
+                                                const uint8_t *bytes,
+                                                size_t count, const char *who,
+                                                NplVal *err_out);
+int npl_custom_port_flush_status_internal(NplPort *port, NplVal *err_out);
+int npl_custom_port_close_status_internal(NplPort *port, NplVal *err_out);
 
 #endif

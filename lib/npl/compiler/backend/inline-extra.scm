@@ -23,10 +23,7 @@
       (func-line (string-append result " =l shl " length ", 2")))
     (func-line (string-append "jmp " done))
     (func-line fail)
-    (let ((raw (new-tmp)))
-      (func-line (string-append raw " =l call $npl_string_length(l " s ")"))
-      (func-line (string-append result " =l shl " raw ", 2"))
-      (func-line (string-append "jmp " done)))
+    (emit-call-status result "npl_string_length_status" (cons s ()) done)
     (func-line done)
     result))
 
@@ -41,7 +38,7 @@
       (func-line (string-append result " =l shl " length ", 2")))
     (func-line (string-append "jmp " done))
     (func-line fail)
-    (emit-failing-call result "npl_bytevector_length" (cons bv ()) done)
+    (emit-failing-call-status result "npl_bytevector_length_status" (cons bv ()) done)
     (func-line done)
     result))
 
@@ -69,7 +66,7 @@
         (func-line (string-append result " =l shl " byte ", 2")))
       (func-line (string-append "jmp " done))
       (func-line fail)
-      (emit-failing-call result "npl_bytevector_ref" ops done)
+      (emit-failing-call-status result "npl_bytevector_ref_status" ops done)
       (func-line done)
       result)))
 
@@ -106,8 +103,7 @@
                                   (byte-element-address bv index))))
       (func-line (string-append "jmp " done))
       (func-line fail)
-      (func-line (string-append "call $npl_bytevector_set(" (args-join ops) ")"))
-      (func-line (string-append "jmp " done))
+      (emit-failing-call-status (new-tmp) "npl_bytevector_set_status" ops done)
       (func-line done)
       "18")))
 
@@ -139,8 +135,8 @@
           (func-line (string-append result " =l copy " qt))))
       (func-line (string-append "jmp " done))
       (func-line slow)
-      (func-line (string-append result " =l call $npl_number_quotient(l "
-                                va ", l " vb ")"))
+      (emit-call-status result "npl_number_quotient_status"
+                        (cons va (cons vb ())) done)
       (func-line done)
       result)))
 
@@ -162,8 +158,8 @@
           (func-line (string-append result " =l copy " rt))))
       (func-line (string-append "jmp " done))
       (func-line slow)
-      (func-line (string-append result " =l call $npl_number_remainder(l "
-                                va ", l " vb ")"))
+      (emit-call-status result "npl_number_remainder_status"
+                        (cons va (cons vb ())) done)
       (func-line done)
       result)))
 
@@ -189,7 +185,8 @@
       (func-line (string-append result " =l copy " (emit-inline-float dr))))
     (func-line (string-append "jmp " merge))
     (func-line generic)
-    (func-line (string-append result " =l call $" fn "(l " va ", l " vb ")"))))
+    (emit-call-status result (string-append fn "_status")
+                      (cons va (cons vb ())) merge)))
 
 (define (inline-number-div args env)
   (check-arity args 2 2)
@@ -219,9 +216,26 @@
                                 " " da ", " db)))
     (func-line (string-append "jmp " merge))
     (func-line generic)
-    (let ((order (new-tmp)))
-      (func-line (string-append order " =w call $npl_number_compare(l "
-                                va ", l " vb ")"))
+    (let ((out-slot (new-tmp)) (status (new-tmp)) (val (new-tmp))
+          (order64 (new-tmp)) (order (new-tmp))
+          (saved (cell-get DIRECT-SAVED-ROOTS))
+          (on-ok (new-label)) (on-err (new-label)))
+      (emit-alloc8 out-slot "8")
+      (func-line (string-append status " =w call $npl_number_compare_status(l "
+                                va ", l " vb ", l " out-slot ")"))
+      (func-line (string-append val " =l loadl " out-slot))
+      (func-line (string-append "jnz " status ", " on-err ", " on-ok))
+      (func-line on-err)
+      (if saved
+          (func-line (string-append "call $npl_gc_restore_root_count_internal(w "
+                                    saved ")"))
+          0)
+      (func-line (string-append "call $npl_raise_record(l " val ")"))
+      (func-line (string-append raw " =w copy 0"))
+      (func-line (string-append "jmp " merge))
+      (func-line on-ok)
+      (func-line (string-append order64 " =l sar " val ", 2"))
+      (func-line (string-append order " =w copy " order64))
       (cond
         ((string=? opn ">")
          (func-line (string-append raw " =w ceqw " order ", 1")))

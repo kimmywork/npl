@@ -129,28 +129,42 @@ NplVal npl_read_file(NplVal path) {
     return out;
 }
 
-static const NplString *process_string(NplVal value, const char *who)
+static int process_string_status(NplVal value, const char *who,
+                                 const NplString **str_out, NplVal *err_out)
 {
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING)
-        npl_primitive_error(who, "expected a string", value);
-    return (const NplString *)npl_header(value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "expected a string", value);
+        return 1;
+    }
+    *str_out = (const NplString *)npl_header(value);
+    return 0;
 }
 
-static size_t process_argument_count(NplVal arguments)
+static int process_argument_count_status(NplVal arguments, size_t *count_out,
+                                         NplVal *err_out)
 {
     size_t count = 0;
     while (!npl_is_nil(arguments)) {
-        if (!npl_is_pair(arguments))
-            npl_primitive_error("run-process", "expected a proper list",
-                                arguments);
-        (void)process_string(npl_car(arguments), "run-process");
-        arguments = npl_cdr(arguments);
+        if (!npl_is_pair(arguments)) {
+            *err_out = npl_make_error_object_internal(
+                "error", "run-process", "expected a proper list", arguments);
+            return 1;
+        }
+        const NplString *ignored = NULL;
+        if (process_string_status(npl_pair_ptr(arguments)->car, "run-process",
+                                  &ignored, err_out) != 0)
+            return 1;
+        arguments = npl_pair_ptr(arguments)->cdr;
         count++;
     }
-    if (count == 0)
-        npl_primitive_error("run-process", "expected a program name",
-                            npl_nil());
-    return count;
+    if (count == 0) {
+        *err_out = npl_make_error_object_internal(
+            "error", "run-process", "expected a program name", npl_nil());
+        return 1;
+    }
+    *count_out = count;
+    return 0;
 }
 
 /* A wall-clock deadline for programs this process spawns. It is exported as
@@ -193,36 +207,55 @@ static void child_deadline_clear(void)
 #endif
 }
 
-NplVal npl_process_set_deadline_prim(NplVal seconds)
+int npl_process_set_deadline_prim_status(NplVal seconds, NplVal *out)
 {
     if (!npl_is_fixnum(seconds) || npl_fixnum_value(seconds) < 0 ||
-        npl_fixnum_value(seconds) > 3600)
-        npl_primitive_error("child-process-deadline!",
-                            "expected seconds between 0 and 3600", seconds);
+        npl_fixnum_value(seconds) > 3600) {
+        *out = npl_make_error_object_internal(
+            "error", "child-process-deadline!",
+            "expected seconds between 0 and 3600", seconds);
+        return 1;
+    }
     npl_process_set_child_deadline((int)npl_fixnum_value(seconds));
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_process_set_deadline_prim(NplVal seconds)
+{
+    NplVal out = npl_false();
+    if (npl_process_set_deadline_prim_status(seconds, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 #ifdef _WIN32
-static NplVal run_process_win32(NplVal arguments, const char *who,
-                                NplVal input_path, NplVal output_path,
-                                NplVal error_path)
+static int run_process_win32_status(NplVal arguments, const char *who,
+                                    NplVal input_path, NplVal output_path,
+                                    NplVal error_path, NplVal *out)
 {
-    size_t count = process_argument_count(arguments);
+    size_t count = 0;
+    if (process_argument_count_status(arguments, &count, out) != 0) return 1;
+    const NplString *in_s = NULL, *out_s = NULL, *err_s = NULL;
+    if (input_path != npl_false() &&
+        process_string_status(input_path, who, &in_s, out) != 0) return 1;
+    if (output_path != npl_false() &&
+        process_string_status(output_path, who, &out_s, out) != 0) return 1;
+    if (error_path != npl_false() &&
+        process_string_status(error_path, who, &err_s, out) != 0) return 1;
+
     char **argv = (char **)malloc((count + 1) * sizeof(char *));
     if (!argv) npl_runtime_oom_internal();
     NplVal rest = arguments;
     for (size_t index = 0; index < count; index++) {
-        argv[index] = npl_c_string_internal(process_string(npl_car(rest), who));
-        rest = npl_cdr(rest);
+        argv[index] = npl_c_string_internal(
+            (const NplString *)npl_header(npl_pair_ptr(rest)->car));
+        rest = npl_pair_ptr(rest)->cdr;
     }
     argv[count] = NULL;
-    char *in_file = (input_path != npl_false())
-        ? npl_c_string_internal(process_string(input_path, who)) : NULL;
-    char *out_file = (output_path != npl_false())
-        ? npl_c_string_internal(process_string(output_path, who)) : NULL;
-    char *err_file = (error_path != npl_false())
-        ? npl_c_string_internal(process_string(error_path, who)) : NULL;
+    char *in_file = in_s ? npl_c_string_internal(in_s) : NULL;
+    char *out_file = out_s ? npl_c_string_internal(out_s) : NULL;
+    char *err_file = err_s ? npl_c_string_internal(err_s) : NULL;
 
     int exit_code = 1;
     child_deadline_export();
@@ -234,48 +267,87 @@ static NplVal run_process_win32(NplVal arguments, const char *who,
     free(in_file);
     free(out_file);
     free(err_file);
-    if (status == -2)
-        npl_primitive_file_error(who, "cannot configure process", arguments);
-    if (status == -1) return npl_fixnum(127);
-    if (status < 0)
-        npl_primitive_error(who, "wait failed", arguments);
-    return npl_fixnum(exit_code);
+    if (status == -2) {
+        *out = npl_make_error_object_internal("file", who,
+                                              "cannot configure process",
+                                              arguments);
+        return 1;
+    }
+    if (status == -1) { *out = npl_fixnum(127); return 0; }
+    if (status < 0) {
+        *out = npl_make_error_object_internal("error", who, "wait failed",
+                                              arguments);
+        return 1;
+    }
+    *out = npl_fixnum(exit_code);
+    return 0;
+}
+
+int npl_process_run_status(NplVal arguments, NplVal output_path, NplVal *out)
+{
+    return run_process_win32_status(arguments, "run-process",
+                                    npl_false(), output_path, npl_false(), out);
+}
+
+int npl_process_run_full_status(NplVal arguments, NplVal input_path,
+                                NplVal output_path, NplVal error_path,
+                                NplVal *out)
+{
+    return run_process_win32_status(arguments, "run-process*",
+                                    input_path, output_path, error_path, out);
 }
 
 NplVal npl_process_run(NplVal arguments, NplVal output_path)
 {
-    return run_process_win32(arguments, "run-process",
-                             npl_false(), output_path, npl_false());
+    NplVal out = npl_false();
+    if (npl_process_run_status(arguments, output_path, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_process_run_full(NplVal arguments, NplVal input_path,
                            NplVal output_path, NplVal error_path)
 {
-    return run_process_win32(arguments, "run-process*",
-                             input_path, output_path, error_path);
+    NplVal out = npl_false();
+    if (npl_process_run_full_status(arguments, input_path, output_path,
+                                    error_path, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 #else
 static int redirect_stream(posix_spawn_file_actions_t *actions, int fd, NplVal path)
 {
     if (path == npl_false()) return 0;
-    char *filename = npl_c_string_internal(process_string(path, "run-process*"));
+    char *filename = npl_c_string_internal((const NplString *)npl_header(path));
     int flags = fd == STDIN_FILENO ? O_RDONLY : O_WRONLY | O_CREAT | O_TRUNC;
     int rc = posix_spawn_file_actions_addopen(actions, fd, filename, flags, 0666);
     free(filename);
     return rc;
 }
 
-static NplVal run_posix(NplVal arguments, NplVal input, NplVal output,
-                        NplVal error, int timeout_ms, int64_t *cpu_us)
+static int run_posix_status(NplVal arguments, NplVal input, NplVal output,
+                            NplVal error, int timeout_ms, int64_t *cpu_us,
+                            NplVal *out)
 {
-    size_t count = process_argument_count(arguments);
+    size_t count = 0;
+    if (process_argument_count_status(arguments, &count, out) != 0) return 1;
     NplVal paths[] = {input, output, error};
-    for (int fd = 0; fd < 3; ++fd)
-        if (paths[fd] != npl_false()) (void)process_string(paths[fd], "run-process*");
+    for (int fd = 0; fd < 3; ++fd) {
+        if (paths[fd] != npl_false()) {
+            const NplString *ignored = NULL;
+            if (process_string_status(paths[fd], "run-process*", &ignored, out) != 0)
+                return 1;
+        }
+    }
 
     posix_spawn_file_actions_t actions;
     int config = posix_spawn_file_actions_init(&actions);
-    if (config) npl_primitive_file_error("run-process*", "cannot configure process", arguments);
+    if (config) {
+        *out = npl_make_error_object_internal("file", "run-process*",
+                                              "cannot configure process",
+                                              arguments);
+        return 1;
+    }
     for (int fd = 0; fd < 3 && !config; ++fd)
         config = redirect_stream(&actions, fd, paths[fd]);
 
@@ -293,8 +365,9 @@ static NplVal run_posix(NplVal arguments, NplVal input, NplVal output,
         char **argv = calloc(count + 1, sizeof(*argv));
         if (!argv) npl_runtime_oom_internal();
         NplVal rest = arguments;
-        for (size_t i = 0; i < count; i++, rest = npl_cdr(rest))
-            argv[i] = npl_c_string_internal(process_string(npl_car(rest), "run-process"));
+        for (size_t i = 0; i < count; i++, rest = npl_pair_ptr(rest)->cdr)
+            argv[i] = npl_c_string_internal(
+                (const NplString *)npl_header(npl_pair_ptr(rest)->car));
         child_deadline_export();
         spawn_status = posix_spawnp(&child, argv[0], &actions, have_attr ? &attr : NULL, argv, environ);
         child_deadline_clear();
@@ -303,8 +376,13 @@ static NplVal run_posix(NplVal arguments, NplVal input, NplVal output,
     }
     posix_spawn_file_actions_destroy(&actions);
     if (have_attr) posix_spawnattr_destroy(&attr);
-    if (config) npl_primitive_file_error("run-process*", "cannot configure process", arguments);
-    if (spawn_status) return npl_fixnum(127);
+    if (config) {
+        *out = npl_make_error_object_internal("file", "run-process*",
+                                              "cannot configure process",
+                                              arguments);
+        return 1;
+    }
+    if (spawn_status) { *out = npl_fixnum(127); return 0; }
     int code;
     npl_gc_block_begin();
     if (cpu_us) {
@@ -317,38 +395,90 @@ static NplVal run_posix(NplVal arguments, NplVal input, NplVal output,
             WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1;
     }
     npl_gc_block_end();
-    if (code < 0) npl_primitive_error("run-process*", "wait failed", arguments);
-    return npl_fixnum(code);
+    if (code < 0) {
+        *out = npl_make_error_object_internal("error", "run-process*",
+                                              "wait failed", arguments);
+        return 1;
+    }
+    *out = npl_fixnum(code);
+    return 0;
+}
+
+int npl_process_run_status(NplVal arguments, NplVal output, NplVal *out)
+{
+    return run_posix_status(arguments, npl_false(), output, npl_false(), 0, NULL, out);
+}
+
+int npl_process_run_full_status(NplVal arguments, NplVal input, NplVal output,
+                                NplVal error, NplVal *out)
+{
+    return run_posix_status(arguments, input, output, error, 0, NULL, out);
+}
+
+int npl_process_run_measured_status(NplVal arguments, NplVal input, NplVal output,
+                                    NplVal error, NplVal timeout, NplVal *out)
+{
+    if (!npl_is_fixnum(timeout) || npl_fixnum_value(timeout) <= 0 || npl_fixnum_value(timeout) > INT_MAX) {
+        *out = npl_make_error_object_internal(
+            "error", "run-process/measured",
+            "expected positive timeout in milliseconds (up to INT_MAX)", timeout);
+        return 1;
+    }
+    int64_t cpu = 0;
+    NplVal status = npl_false();
+    if (run_posix_status(arguments, input, output, error,
+                         (int)npl_fixnum_value(timeout), &cpu, &status) != 0) {
+        *out = status;
+        return 1;
+    }
+    *out = npl_cons(status, npl_fixnum(cpu));
+    return 0;
 }
 
 NplVal npl_process_run(NplVal arguments, NplVal output)
 {
-    return run_posix(arguments, npl_false(), output, npl_false(), 0, NULL);
+    NplVal out = npl_false();
+    if (npl_process_run_status(arguments, output, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_process_run_full(NplVal arguments, NplVal input, NplVal output, NplVal error)
 {
-    return run_posix(arguments, input, output, error, 0, NULL);
+    NplVal out = npl_false();
+    if (npl_process_run_full_status(arguments, input, output, error, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_process_run_measured(NplVal arguments, NplVal input, NplVal output,
                                 NplVal error, NplVal timeout)
 {
-    if (!npl_is_fixnum(timeout) || npl_fixnum_value(timeout) <= 0 || npl_fixnum_value(timeout) > INT_MAX)
-        npl_primitive_error("run-process/measured", "expected positive timeout in milliseconds (up to INT_MAX)", timeout);
-    int64_t cpu = 0;
-    NplVal status = run_posix(arguments, input, output, error, (int)npl_fixnum_value(timeout), &cpu);
-    return npl_cons(status, npl_fixnum(cpu));
+    NplVal out = npl_false();
+    if (npl_process_run_measured_status(arguments, input, output, error, timeout, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 #endif /* _WIN32 */
 
-NplVal npl_get_environment_variable(NplVal name_value)
+int npl_get_environment_variable_status(NplVal name_value, NplVal *out)
 {
-    char *name = npl_c_string_internal(process_string(name_value,
-                                         "get-environment-variable"));
+    const NplString *s = NULL;
+    if (process_string_status(name_value, "get-environment-variable", &s, out) != 0)
+        return 1;
+    char *name = npl_c_string_internal(s);
     const char *value = getenv(name);
     free(name);
-    return value ? npl_c_text_internal(value, strlen(value)) : npl_false();
+    *out = value ? npl_c_text_internal(value, strlen(value)) : npl_false();
+    return 0;
+}
+
+NplVal npl_get_environment_variable(NplVal name_value)
+{
+    NplVal out = npl_false();
+    if (npl_get_environment_variable_status(name_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_get_environment_variables(void)
@@ -384,14 +514,16 @@ NplVal npl_get_environment_variables(void)
     return variables;
 }
 
-NplVal npl_set_environment_variable(NplVal name_value, NplVal value_value)
+int npl_set_environment_variable_status(NplVal name_value, NplVal value_value,
+                                        NplVal *out)
 {
-    char *name = npl_c_string_internal(process_string(name_value,
-                                         "set-environment-variable!"));
-    npl_cleanup_push(free, name);
-    char *value = npl_c_string_internal(process_string(value_value,
-                                          "set-environment-variable!"));
-    npl_cleanup_pop();
+    const NplString *ns = NULL, *vs = NULL;
+    if (process_string_status(name_value, "set-environment-variable!", &ns, out) != 0)
+        return 1;
+    if (process_string_status(value_value, "set-environment-variable!", &vs, out) != 0)
+        return 1;
+    char *name = npl_c_string_internal(ns);
+    char *value = npl_c_string_internal(vs);
 #ifdef _WIN32
     int status = npl_win32_set_env(name, value);
     int code = errno;
@@ -402,15 +534,29 @@ NplVal npl_set_environment_variable(NplVal name_value, NplVal value_value)
 #endif
     free(name);
     free(value);
-    if (status != 0)
-        npl_primitive_posix_error("set-environment-variable!", code, name_value);
-    return npl_unspecified();
+    if (status != 0) {
+        *out = npl_make_posix_error_object_internal(
+            "set-environment-variable!", code, name_value);
+        return 1;
+    }
+    *out = npl_unspecified();
+    return 0;
 }
 
-NplVal npl_delete_environment_variable(NplVal name_value)
+NplVal npl_set_environment_variable(NplVal name_value, NplVal value_value)
 {
-    char *name = npl_c_string_internal(process_string(name_value,
-                                         "delete-environment-variable!"));
+    NplVal out = npl_false();
+    if (npl_set_environment_variable_status(name_value, value_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_delete_environment_variable_status(NplVal name_value, NplVal *out)
+{
+    const NplString *ns = NULL;
+    if (process_string_status(name_value, "delete-environment-variable!", &ns, out) != 0)
+        return 1;
+    char *name = npl_c_string_internal(ns);
 #ifdef _WIN32
     int status = npl_win32_unset_env(name);
     int code = errno;
@@ -420,36 +566,74 @@ NplVal npl_delete_environment_variable(NplVal name_value)
     if (status == 0 && strcmp(name, "TZ") == 0) tzset();
 #endif
     free(name);
-    if (status != 0)
-        npl_primitive_posix_error("delete-environment-variable!", code, name_value);
-    return npl_unspecified();
+    if (status != 0) {
+        *out = npl_make_posix_error_object_internal(
+            "delete-environment-variable!", code, name_value);
+        return 1;
+    }
+    *out = npl_unspecified();
+    return 0;
 }
 
-NplVal npl_file_exists(NplVal path_value)
+NplVal npl_delete_environment_variable(NplVal name_value)
 {
-    char *path = npl_c_string_internal(process_string(path_value, "file-exists?"));
+    NplVal out = npl_false();
+    if (npl_delete_environment_variable_status(name_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_file_exists_status(NplVal path_value, NplVal *out)
+{
+    const NplString *ps = NULL;
+    if (process_string_status(path_value, "file-exists?", &ps, out) != 0)
+        return 1;
+    char *path = npl_c_string_internal(ps);
 #ifdef _WIN32
     int exists = npl_win32_file_exists(path);
 #else
     int exists = access(path, F_OK) == 0;
 #endif
     free(path);
-    return exists ? npl_true() : npl_false();
+    *out = exists ? npl_true() : npl_false();
+    return 0;
 }
 
-NplVal npl_delete_file(NplVal path_value)
+NplVal npl_file_exists(NplVal path_value)
 {
-    char *path = npl_c_string_internal(process_string(path_value, "delete-file"));
+    NplVal out = npl_false();
+    if (npl_file_exists_status(path_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_delete_file_status(NplVal path_value, NplVal *out)
+{
+    const NplString *ps = NULL;
+    if (process_string_status(path_value, "delete-file", &ps, out) != 0)
+        return 1;
+    char *path = npl_c_string_internal(ps);
 #ifdef _WIN32
     int failed = npl_win32_unlink(path) != 0;
 #else
     int failed = unlink(path) != 0;
 #endif
     free(path);
-    if (failed)
-        npl_primitive_file_error("delete-file", "cannot delete file",
-                                 path_value);
-    return npl_unspecified();
+    if (failed) {
+        *out = npl_make_error_object_internal("file", "delete-file",
+                                              "cannot delete file", path_value);
+        return 1;
+    }
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_delete_file(NplVal path_value)
+{
+    NplVal out = npl_false();
+    if (npl_delete_file_status(path_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_make_temporary_directory(void)
@@ -486,9 +670,12 @@ NplVal npl_make_temporary_directory(void)
 #endif
 }
 
-NplVal npl_delete_directory(NplVal path_value)
+int npl_delete_directory_status(NplVal path_value, NplVal *out)
 {
-    char *path = npl_c_string_internal(process_string(path_value, "delete-directory"));
+    const NplString *ps = NULL;
+    if (process_string_status(path_value, "delete-directory", &ps, out) != 0)
+        return 1;
+    char *path = npl_c_string_internal(ps);
 #ifdef _WIN32
     int failed = npl_win32_rmdir(path) != 0;
 #else
@@ -496,9 +683,21 @@ NplVal npl_delete_directory(NplVal path_value)
 #endif
     int code = errno;
     free(path);
-    if (failed)
-        npl_primitive_posix_error("delete-directory", code, path_value);
-    return npl_unspecified();
+    if (failed) {
+        *out = npl_make_posix_error_object_internal(
+            "delete-directory", code, path_value);
+        return 1;
+    }
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_delete_directory(NplVal path_value)
+{
+    NplVal out = npl_false();
+    if (npl_delete_directory_status(path_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* Absolute path of the running executable, or #f when the OS cannot say.
@@ -519,18 +718,23 @@ static int npl_mkdir_one(const char *path)
 #endif
 }
 
-NplVal npl_ensure_directory(NplVal path_value)
+int npl_ensure_directory_status(NplVal path_value, NplVal *out)
 {
-    char *path = npl_c_string_internal(process_string(path_value, "ensure-directory"));
+    const NplString *ps = NULL;
+    if (process_string_status(path_value, "ensure-directory", &ps, out) != 0)
+        return 1;
+    char *path = npl_c_string_internal(ps);
     size_t len = strlen(path);
     if (len == 0) {
         free(path);
-        return npl_false();
+        *out = npl_false();
+        return 0;
     }
     char *buf = (char *)malloc(len + 1);
     if (!buf) {
         free(path);
-        return npl_false();
+        *out = npl_false();
+        return 0;
     }
     memcpy(buf, path, len + 1);
     free(path);
@@ -550,13 +754,27 @@ NplVal npl_ensure_directory(NplVal path_value)
     }
     int ok = (npl_mkdir_one(buf) == 0);
     free(buf);
-    return ok ? npl_true() : npl_false();
+    *out = ok ? npl_true() : npl_false();
+    return 0;
 }
 
-NplVal npl_atomic_rename_file(NplVal src_value, NplVal dst_value)
+NplVal npl_ensure_directory(NplVal path_value)
 {
-    char *src = npl_c_string_internal(process_string(src_value, "atomic-rename-file"));
-    char *dst = npl_c_string_internal(process_string(dst_value, "atomic-rename-file"));
+    NplVal out = npl_false();
+    if (npl_ensure_directory_status(path_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_atomic_rename_file_status(NplVal src_value, NplVal dst_value, NplVal *out)
+{
+    const NplString *ss = NULL, *ds = NULL;
+    if (process_string_status(src_value, "atomic-rename-file", &ss, out) != 0)
+        return 1;
+    if (process_string_status(dst_value, "atomic-rename-file", &ds, out) != 0)
+        return 1;
+    char *src = npl_c_string_internal(ss);
+    char *dst = npl_c_string_internal(ds);
 #ifdef _WIN32
     int ok = npl_win32_atomic_rename(src, dst);
 #else
@@ -564,7 +782,16 @@ NplVal npl_atomic_rename_file(NplVal src_value, NplVal dst_value)
 #endif
     free(src);
     free(dst);
-    return ok ? npl_true() : npl_false();
+    *out = ok ? npl_true() : npl_false();
+    return 0;
+}
+
+NplVal npl_atomic_rename_file(NplVal src_value, NplVal dst_value)
+{
+    NplVal out = npl_false();
+    if (npl_atomic_rename_file_status(src_value, dst_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_executable_path(void)

@@ -33,6 +33,13 @@
 #define FFI_POINTER 10
 #define FFI_BOOL 11
 
+static int ffi_mem_error(const char *who, const char *message,
+                         NplVal irritant, NplVal *out)
+{
+    *out = npl_make_error_object_internal("error", who, message, irritant);
+    return 1;
+}
+
 static size_t ffi_type_width(int code)
 {
     switch (code) {
@@ -71,35 +78,50 @@ static NplFfiBlock *ffi_new_block(void *base, size_t size)
     return block;
 }
 
-static NplPointer *ffi_pointer_object(NplVal value, const char *who)
+static int ffi_pointer_object_status(NplVal value, const char *who,
+                                     NplPointer **ptr_out, NplVal *err_out)
 {
     if (!npl_is_pointer(value))
-        npl_primitive_error(who, "expected a pointer", value);
-    return (NplPointer *)npl_header(value);
+        return ffi_mem_error(who, "expected a pointer", value, err_out);
+    *ptr_out = (NplPointer *)npl_header(value);
+    return 0;
 }
 
-static size_t ffi_size_value(NplVal value, const char *who)
+static int ffi_size_value_status(NplVal value, const char *who,
+                                 size_t *size_out, NplVal *err_out)
 {
-    uint64_t size = npl_ffi_to_uint64(value, (uint64_t)SIZE_MAX, "size_t", who);
-    return (size_t)size;
+    uint64_t size = 0;
+    if (npl_ffi_to_uint64_status(value, (uint64_t)SIZE_MAX, "size_t", who,
+                                 &size, err_out) != 0)
+        return 1;
+    *size_out = (size_t)size;
+    return 0;
 }
 
-static size_t ffi_alignment_value(NplVal value, const char *who)
+static int ffi_alignment_value_status(NplVal value, const char *who,
+                                      size_t *align_out, NplVal *err_out)
 {
-    uint64_t alignment =
-        npl_ffi_to_uint64(value, UINT64_C(1) << 20, "alignment", who);
+    uint64_t alignment = 0;
+    if (npl_ffi_to_uint64_status(value, UINT64_C(1) << 20, "alignment", who,
+                                 &alignment, err_out) != 0)
+        return 1;
     if (alignment == 0 || (alignment & (alignment - 1)) != 0)
-        npl_primitive_error(who,
-            "alignment must be a power of two", value);
+        return ffi_mem_error(who, "alignment must be a power of two",
+                             value, err_out);
     if (alignment < sizeof(void *)) alignment = sizeof(void *);
-    return (size_t)alignment;
+    *align_out = (size_t)alignment;
+    return 0;
 }
 
-static int ffi_type_code(NplVal value, const char *who)
+static int ffi_type_code_status(NplVal value, const char *who,
+                                int *code_out, NplVal *err_out)
 {
-    uint64_t code = npl_ffi_to_uint64(value, FFI_TYPE_COUNT - 1,
-                                      "type code", who);
-    return (int)code;
+    uint64_t code = 0;
+    if (npl_ffi_to_uint64_status(value, FFI_TYPE_COUNT - 1, "type code", who,
+                                 &code, err_out) != 0)
+        return 1;
+    *code_out = (int)code;
+    return 0;
 }
 
 static NplVal ffi_alloc_block(size_t size, size_t alignment)
@@ -117,8 +139,9 @@ static NplVal ffi_alloc_block(size_t size, size_t alignment)
     memset(memory, 0, actual);
     {
         NplVal value = npl_pointer(memory);
-        NplPointer *pointer = ffi_pointer_object(value, "foreign-alloc");
+        npl_gc_root(&value);
         NplFfiBlock *block = ffi_new_block(memory, size);
+        NplPointer *pointer = (NplPointer *)npl_header(value);
         pointer->base = memory;
         pointer->size = size;
         pointer->offset = 0;
@@ -129,26 +152,46 @@ static NplVal ffi_alloc_block(size_t size, size_t alignment)
          * collection may have promoted the box.  Record the old-to-young
          * edge before the box can outlive the block. */
         npl_gc_write_barrier(pointer, pointer->block);
+        npl_gc_unroot(&value);
         return value;
     }
 }
 
-NplVal npl_ffi_alloc(NplVal size_value, NplVal alignment_value)
+int npl_ffi_alloc_status(NplVal size_value, NplVal alignment_value, NplVal *out)
 {
-    size_t size = ffi_size_value(size_value, "foreign-alloc");
-    size_t alignment = ffi_alignment_value(alignment_value, "foreign-alloc");
-    return ffi_alloc_block(size, alignment);
+    size_t size = 0;
+    size_t alignment = 0;
+    if (ffi_size_value_status(size_value, "foreign-alloc", &size, out) != 0)
+        return 1;
+    if (ffi_alignment_value_status(alignment_value, "foreign-alloc",
+                                   &alignment, out) != 0)
+        return 1;
+    *out = ffi_alloc_block(size, alignment);
+    return 0;
 }
 
-NplVal npl_ffi_foreign_free(NplVal value)
+NplVal npl_ffi_alloc(NplVal size_value, NplVal alignment_value)
+{
+    NplVal out = npl_nil();
+    if (npl_ffi_alloc_status(size_value, alignment_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_ffi_foreign_free_status(NplVal value, NplVal *out)
 {
     NPL_FFI_GUARD();
-    NplPointer *pointer = ffi_pointer_object(value, "foreign-free");
-    if (pointer->address == NULL && !pointer->owned)
-        return npl_unspecified();
+    NplPointer *pointer = NULL;
+    if (ffi_pointer_object_status(value, "foreign-free", &pointer, out) != 0)
+        return 1;
+    if (pointer->address == NULL && !pointer->owned) {
+        *out = npl_unspecified();
+        return 0;
+    }
     if (!pointer->owned)
-        npl_primitive_error("foreign-free",
-            "pointer was not allocated by foreign-alloc", value);
+        return ffi_mem_error("foreign-free",
+                             "pointer was not allocated by foreign-alloc",
+                             value, out);
     {
         NplFfiBlock *block = ffi_block(pointer);
         if (block) block->live = 0;
@@ -164,245 +207,392 @@ NplVal npl_ffi_foreign_free(NplVal value)
     pointer->offset = 0;
     pointer->sized = 0;
     pointer->owned = 0;
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_ffi_foreign_free(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_ffi_foreign_free_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_ffi_foreign_size_status(NplVal value, NplVal *out)
+{
+    NPL_FFI_GUARD();
+    NplPointer *pointer = NULL;
+    if (ffi_pointer_object_status(value, "foreign-size", &pointer, out) != 0)
+        return 1;
+    if (pointer->sized && !ffi_block_live(pointer)) {
+        *out = npl_fixnum(0);
+        return 0;
+    }
+    *out = npl_ffi_from_uint64((uint64_t)pointer->size);
+    return 0;
 }
 
 NplVal npl_ffi_foreign_size(NplVal value)
 {
+    NplVal out = npl_nil();
+    if (npl_ffi_foreign_size_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_ffi_foreign_copy_status(NplVal value, NplVal size_value,
+                                NplVal alignment_value, NplVal *out)
+{
     NPL_FFI_GUARD();
-    NplPointer *pointer = ffi_pointer_object(value, "foreign-size");
-    if (pointer->sized && !ffi_block_live(pointer))
-        return npl_fixnum(0);
-    return npl_ffi_from_uint64((uint64_t)pointer->size);
+    NplPointer *source = NULL;
+    size_t size = 0;
+    size_t alignment = 0;
+    if (ffi_pointer_object_status(value, "foreign-copy", &source, out) != 0)
+        return 1;
+    if (ffi_size_value_status(size_value, "foreign-copy", &size, out) != 0)
+        return 1;
+    if (ffi_alignment_value_status(alignment_value, "foreign-copy",
+                                   &alignment, out) != 0)
+        return 1;
+    if (source->sized && !ffi_block_live(source))
+        return ffi_mem_error("foreign-copy", "allocation was freed",
+                             value, out);
+    if (source->sized && size > source->size)
+        return ffi_mem_error("foreign-copy",
+                             "copy size exceeds the source allocation",
+                             size_value, out);
+    if (size != 0 && source->address == NULL)
+        return ffi_mem_error("foreign-copy",
+                             "cannot copy from a null pointer", value, out);
+    {
+        NplVal result = ffi_alloc_block(size, alignment);
+        if (size != 0)
+            memcpy(((NplPointer *)npl_header(result))->address,
+                   source->address, size);
+        *out = result;
+        return 0;
+    }
 }
 
 NplVal npl_ffi_foreign_copy(NplVal value, NplVal size_value,
                             NplVal alignment_value)
 {
-    NPL_FFI_GUARD();
-    NplPointer *source = ffi_pointer_object(value, "foreign-copy");
-    size_t size = ffi_size_value(size_value, "foreign-copy");
-    size_t alignment = ffi_alignment_value(alignment_value, "foreign-copy");
-    if (source->sized && !ffi_block_live(source))
-        npl_primitive_error("foreign-copy", "allocation was freed", value);
-    if (source->sized && size > source->size)
-        npl_primitive_error("foreign-copy",
-            "copy size exceeds the source allocation", size_value);
-    if (size != 0 && source->address == NULL)
-        npl_primitive_error("foreign-copy",
-            "cannot copy from a null pointer", value);
-    {
-        NplVal result = ffi_alloc_block(size, alignment);
-        if (size != 0)
-            memcpy(ffi_pointer_object(result, "foreign-copy")->address,
-                   source->address, size);
-        return result;
-    }
+    NplVal out = npl_nil();
+    if (npl_ffi_foreign_copy_status(value, size_value, alignment_value,
+                                    &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-NplVal npl_ffi_pointer_add(NplVal value, NplVal offset_value)
+int npl_ffi_pointer_add_status(NplVal value, NplVal offset_value, NplVal *out)
 {
     NPL_FFI_GUARD();
-    NplPointer *pointer = ffi_pointer_object(value, "pointer+offset");
-    size_t offset = ffi_size_value(offset_value, "pointer+offset");
+    NplPointer *pointer = NULL;
+    size_t offset = 0;
+    if (ffi_pointer_object_status(value, "pointer+offset", &pointer, out) != 0)
+        return 1;
+    if (ffi_size_value_status(offset_value, "pointer+offset",
+                              &offset, out) != 0)
+        return 1;
     if (pointer->sized && !ffi_block_live(pointer))
-        npl_primitive_error("pointer+offset", "allocation was freed", value);
+        return ffi_mem_error("pointer+offset", "allocation was freed",
+                             value, out);
     if (pointer->address == NULL && offset != 0)
-        npl_primitive_error("pointer+offset",
-            "cannot offset a null pointer", value);
+        return ffi_mem_error("pointer+offset",
+                             "cannot offset a null pointer", value, out);
     if (pointer->sized && offset > pointer->size)
-        npl_primitive_error("pointer+offset",
-            "offset is beyond the allocation", offset_value);
+        return ffi_mem_error("pointer+offset",
+                             "offset is beyond the allocation",
+                             offset_value, out);
     if (offset > (size_t)-1 - pointer->offset)
-        npl_primitive_error("pointer+offset", "offset overflow", offset_value);
+        return ffi_mem_error("pointer+offset", "offset overflow",
+                             offset_value, out);
     {
         NplVal result = npl_pointer((char *)pointer->address + offset);
-        NplPointer *view = ffi_pointer_object(result, "pointer+offset");
+        NplPointer *view = (NplPointer *)npl_header(result);
         view->base = pointer->base;
         view->offset = pointer->offset + offset;
         view->sized = pointer->sized;
         view->size = pointer->sized ? pointer->size - offset : 0;
         view->owned = 0;
         view->block = pointer->block;
-        return result;
+        *out = result;
+        return 0;
     }
+}
+
+NplVal npl_ffi_pointer_add(NplVal value, NplVal offset_value)
+{
+    NplVal out = npl_nil();
+    if (npl_ffi_pointer_add_status(value, offset_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_ffi_pointer_offset_status(NplVal value, NplVal *out)
+{
+    NplPointer *pointer = NULL;
+    if (ffi_pointer_object_status(value, "pointer-offset", &pointer, out) != 0)
+        return 1;
+    *out = npl_ffi_from_uint64((uint64_t)pointer->offset);
+    return 0;
 }
 
 NplVal npl_ffi_pointer_offset(NplVal value)
 {
-    NplPointer *pointer = ffi_pointer_object(value, "pointer-offset");
-    return npl_ffi_from_uint64((uint64_t)pointer->offset);
+    NplVal out = npl_nil();
+    if (npl_ffi_pointer_offset_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_ffi_type_size_status(NplVal code_value, NplVal *out)
+{
+    int code = 0;
+    if (ffi_type_code_status(code_value, "c-type-size", &code, out) != 0)
+        return 1;
+    *out = npl_ffi_from_uint64((uint64_t)ffi_type_width(code));
+    return 0;
 }
 
 NplVal npl_ffi_type_size(NplVal code_value)
 {
-    int code = ffi_type_code(code_value, "c-type-size");
-    return npl_ffi_from_uint64((uint64_t)ffi_type_width(code));
+    NplVal out = npl_nil();
+    if (npl_ffi_type_size_status(code_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-static unsigned char *ffi_access_address(NplVal value, int code,
-                                         size_t offset, const char *who)
+static int ffi_access_address_status(NplVal value, int code, size_t offset,
+                                     const char *who,
+                                     unsigned char **addr_out,
+                                     NplVal *err_out)
 {
-    NplPointer *pointer = ffi_pointer_object(value, who);
+    NplPointer *pointer = NULL;
+    if (ffi_pointer_object_status(value, who, &pointer, err_out) != 0)
+        return 1;
     size_t width = ffi_type_width(code);
     if (pointer->address == NULL)
-        npl_primitive_error(who, "null pointer access", value);
+        return ffi_mem_error(who, "null pointer access", value, err_out);
     if (pointer->sized && !ffi_block_live(pointer))
-        npl_primitive_error(who, "allocation was freed", value);
+        return ffi_mem_error(who, "allocation was freed", value, err_out);
     if (pointer->sized &&
         (offset > pointer->size || width > pointer->size - offset))
-        npl_primitive_error(who, "offset is beyond the allocation",
-                            npl_ffi_from_uint64((uint64_t)offset));
+        return ffi_mem_error(who, "offset is beyond the allocation",
+                             npl_ffi_from_uint64((uint64_t)offset), err_out);
     if (((uintptr_t)pointer->address + offset) % (uintptr_t)width != 0)
-        npl_primitive_error(who, "misaligned access",
-                            npl_ffi_from_uint64((uint64_t)offset));
-    return (unsigned char *)pointer->address + offset;
+        return ffi_mem_error(who, "misaligned access",
+                             npl_ffi_from_uint64((uint64_t)offset), err_out);
+    *addr_out = (unsigned char *)pointer->address + offset;
+    return 0;
+}
+
+int npl_ffi_pointer_ref_status(NplVal value, NplVal code_value,
+                               NplVal offset_value, NplVal *out)
+{
+    NPL_FFI_GUARD();
+    int code = 0;
+    size_t offset = 0;
+    unsigned char *address = NULL;
+    if (ffi_type_code_status(code_value, "pointer-ref", &code, out) != 0)
+        return 1;
+    if (ffi_size_value_status(offset_value, "pointer-ref", &offset, out) != 0)
+        return 1;
+    if (ffi_access_address_status(value, code, offset, "pointer-ref",
+                                  &address, out) != 0)
+        return 1;
+    switch (code) {
+    case FFI_U8: {
+        uint8_t item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_uint64(item);
+        return 0;
+    }
+    case FFI_U16: {
+        uint16_t item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_uint64(item);
+        return 0;
+    }
+    case FFI_U32: {
+        uint32_t item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_uint64(item);
+        return 0;
+    }
+    case FFI_U64: {
+        uint64_t item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_uint64(item);
+        return 0;
+    }
+    case FFI_I8: {
+        int8_t item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_int64(item);
+        return 0;
+    }
+    case FFI_I16: {
+        int16_t item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_int64(item);
+        return 0;
+    }
+    case FFI_I32: {
+        int32_t item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_int64(item);
+        return 0;
+    }
+    case FFI_I64: {
+        int64_t item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_int64(item);
+        return 0;
+    }
+    case FFI_FLOAT: {
+        float item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_double((double)item);
+        return 0;
+    }
+    case FFI_DOUBLE: {
+        double item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_double(item);
+        return 0;
+    }
+    case FFI_POINTER: {
+        void *item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_pointer(item);
+        return 0;
+    }
+    case FFI_BOOL: {
+        uint8_t item;
+        memcpy(&item, address, sizeof item);
+        *out = npl_ffi_from_bool(item != 0);
+        return 0;
+    }
+    default:
+        return ffi_mem_error("pointer-ref", "unknown C type", code_value, out);
+    }
 }
 
 NplVal npl_ffi_pointer_ref(NplVal value, NplVal code_value,
                            NplVal offset_value)
 {
-    NPL_FFI_GUARD();
-    int code = ffi_type_code(code_value, "pointer-ref");
-    size_t offset = ffi_size_value(offset_value, "pointer-ref");
-    unsigned char *address = ffi_access_address(value, code, offset,
-                                                "pointer-ref");
-    switch (code) {
-    case FFI_U8: {
-        uint8_t item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_uint64(item);
-    }
-    case FFI_U16: {
-        uint16_t item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_uint64(item);
-    }
-    case FFI_U32: {
-        uint32_t item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_uint64(item);
-    }
-    case FFI_U64: {
-        uint64_t item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_uint64(item);
-    }
-    case FFI_I8: {
-        int8_t item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_int64(item);
-    }
-    case FFI_I16: {
-        int16_t item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_int64(item);
-    }
-    case FFI_I32: {
-        int32_t item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_int64(item);
-    }
-    case FFI_I64: {
-        int64_t item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_int64(item);
-    }
-    case FFI_FLOAT: {
-        float item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_double((double)item);
-    }
-    case FFI_DOUBLE: {
-        double item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_double(item);
-    }
-    case FFI_POINTER: {
-        void *item;
-        memcpy(&item, address, sizeof item);
-        return npl_pointer(item);
-    }
-    case FFI_BOOL: {
-        uint8_t item;
-        memcpy(&item, address, sizeof item);
-        return npl_ffi_from_bool(item != 0);
-    }
-    default:
-        npl_primitive_error("pointer-ref", "unknown C type", code_value);
-        return npl_false();
-    }
+    NplVal out = npl_nil();
+    if (npl_ffi_pointer_ref_status(value, code_value, offset_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-NplVal npl_ffi_pointer_set(NplVal value, NplVal code_value,
-                           NplVal offset_value, NplVal item)
+int npl_ffi_pointer_set_status(NplVal value, NplVal code_value,
+                               NplVal offset_value, NplVal item, NplVal *out)
 {
     NPL_FFI_GUARD();
-    int code = ffi_type_code(code_value, "pointer-set!");
-    size_t offset = ffi_size_value(offset_value, "pointer-set!");
-    unsigned char *address = ffi_access_address(value, code, offset,
-                                                "pointer-set!");
+    int code = 0;
+    size_t offset = 0;
+    unsigned char *address = NULL;
+    if (ffi_type_code_status(code_value, "pointer-set!", &code, out) != 0)
+        return 1;
+    if (ffi_size_value_status(offset_value, "pointer-set!", &offset, out) != 0)
+        return 1;
+    if (ffi_access_address_status(value, code, offset, "pointer-set!",
+                                  &address, out) != 0)
+        return 1;
     switch (code) {
     case FFI_U8: {
-        uint8_t narrowed = (uint8_t)npl_ffi_to_uint64(item, UINT8_MAX,
-                                                      "uint8_t", "pointer-set!");
+        uint64_t raw = 0;
+        if (npl_ffi_to_uint64_status(item, UINT8_MAX, "uint8_t",
+                                     "pointer-set!", &raw, out) != 0)
+            return 1;
+        uint8_t narrowed = (uint8_t)raw;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     case FFI_U16: {
-        uint16_t narrowed = (uint16_t)npl_ffi_to_uint64(item, UINT16_MAX,
-                                                        "uint16_t", "pointer-set!");
+        uint64_t raw = 0;
+        if (npl_ffi_to_uint64_status(item, UINT16_MAX, "uint16_t",
+                                     "pointer-set!", &raw, out) != 0)
+            return 1;
+        uint16_t narrowed = (uint16_t)raw;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     case FFI_U32: {
-        uint32_t narrowed = (uint32_t)npl_ffi_to_uint64(item, UINT32_MAX,
-                                                        "uint32_t", "pointer-set!");
+        uint64_t raw = 0;
+        if (npl_ffi_to_uint64_status(item, UINT32_MAX, "uint32_t",
+                                     "pointer-set!", &raw, out) != 0)
+            return 1;
+        uint32_t narrowed = (uint32_t)raw;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     case FFI_U64: {
-        uint64_t narrowed = npl_ffi_to_uint64(item, UINT64_MAX, "uint64_t",
-                                              "pointer-set!");
+        uint64_t narrowed = 0;
+        if (npl_ffi_to_uint64_status(item, UINT64_MAX, "uint64_t",
+                                     "pointer-set!", &narrowed, out) != 0)
+            return 1;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     case FFI_I8: {
-        int8_t narrowed = (int8_t)npl_ffi_to_int64(item, INT8_MIN, INT8_MAX,
-                                                   "int8_t", "pointer-set!");
+        int64_t raw = 0;
+        if (npl_ffi_to_int64_status(item, INT8_MIN, INT8_MAX, "int8_t",
+                                    "pointer-set!", &raw, out) != 0)
+            return 1;
+        int8_t narrowed = (int8_t)raw;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     case FFI_I16: {
-        int16_t narrowed = (int16_t)npl_ffi_to_int64(item, INT16_MIN, INT16_MAX,
-                                                     "int16_t", "pointer-set!");
+        int64_t raw = 0;
+        if (npl_ffi_to_int64_status(item, INT16_MIN, INT16_MAX, "int16_t",
+                                    "pointer-set!", &raw, out) != 0)
+            return 1;
+        int16_t narrowed = (int16_t)raw;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     case FFI_I32: {
-        int32_t narrowed = (int32_t)npl_ffi_to_int64(item, INT32_MIN, INT32_MAX,
-                                                     "int32_t", "pointer-set!");
+        int64_t raw = 0;
+        if (npl_ffi_to_int64_status(item, INT32_MIN, INT32_MAX, "int32_t",
+                                    "pointer-set!", &raw, out) != 0)
+            return 1;
+        int32_t narrowed = (int32_t)raw;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     case FFI_I64: {
-        int64_t narrowed = npl_ffi_to_int64(item, INT64_MIN, INT64_MAX,
-                                            "int64_t", "pointer-set!");
+        int64_t narrowed = 0;
+        if (npl_ffi_to_int64_status(item, INT64_MIN, INT64_MAX, "int64_t",
+                                    "pointer-set!", &narrowed, out) != 0)
+            return 1;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     case FFI_FLOAT: {
-        float narrowed = (float)npl_ffi_to_double(item, "pointer-set!");
+        double raw = 0.0;
+        if (npl_ffi_to_double_status(item, "pointer-set!", &raw, out) != 0)
+            return 1;
+        float narrowed = (float)raw;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     case FFI_DOUBLE: {
-        double narrowed = npl_ffi_to_double(item, "pointer-set!");
+        double narrowed = 0.0;
+        if (npl_ffi_to_double_status(item, "pointer-set!", &narrowed, out) != 0)
+            return 1;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     case FFI_POINTER: {
-        void *narrowed = npl_pointer_address(item, "pointer-set!");
+        void *narrowed = NULL;
+        if (npl_pointer_address_status(item, "pointer-set!", &narrowed, out) != 0)
+            return 1;
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
@@ -410,16 +600,25 @@ NplVal npl_ffi_pointer_set(NplVal value, NplVal code_value,
         uint8_t narrowed;
         if (npl_is_true(item)) narrowed = 1;
         else if (npl_is_false(item)) narrowed = 0;
-        else {
-            npl_primitive_error("pointer-set!", "expected a boolean", item);
-            narrowed = 0;
-        }
+        else
+            return ffi_mem_error("pointer-set!", "expected a boolean",
+                                 item, out);
         memcpy(address, &narrowed, sizeof narrowed);
         break;
     }
     default:
-        npl_primitive_error("pointer-set!", "unknown C type", code_value);
-        break;
+        return ffi_mem_error("pointer-set!", "unknown C type", code_value, out);
     }
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_ffi_pointer_set(NplVal value, NplVal code_value,
+                           NplVal offset_value, NplVal item)
+{
+    NplVal out = npl_nil();
+    if (npl_ffi_pointer_set_status(value, code_value, offset_value,
+                                   item, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }

@@ -208,8 +208,13 @@ void npl_safepoint_cancelled(void);
 void npl_thread_finish_current(NplVal end_exception);
 
 /* Timeout decoding shared by thread-lifecycle.c / thread-sync.c. */
+int npl_thread_timeout_status(NplVal timeout, struct timespec *deadline,
+                              int *has_deadline, const char *who,
+                              NplVal *err_out);
 int npl_thread_timeout(NplVal timeout, struct timespec *deadline,
                        int *has_deadline, const char *who);
+int npl_thread_real_status(NplVal value, const char *who, double *out,
+                           NplVal *err_out);
 double npl_thread_real(NplVal value, const char *who);
 
 /* Public C primitives backing (npl thread). All return one NplVal and take

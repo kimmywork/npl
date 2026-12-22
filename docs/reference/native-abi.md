@@ -26,6 +26,23 @@ For unresolved symbols in native output, check the link flags and library order.
 
 `with-resource` calls the release procedure once when the dynamic body exits. It neither reacquires the resource nor makes an old pointer valid if a continuation re-enters the scope. Native error recovery must independently restore the pre-call root and cleanup state when unwinding skips C locals.
 
+## Error propagation and status-code primitives
+
+Runtime primitives implement a non-`longjmp` status-code entry point so compiler fast paths (`lib/npl/compiler/backend/inline*.scm`), the ORGASM VM (`runtime/orgasm_vm.c`), custom port callbacks (`runtime/port_custom.c`), and reentrant FFI boundaries (`npl_apply_sync_status`) propagate errors without skipping C epilogues:
+
+```c
+int npl_<op>_status(..., NplVal *out);
+```
+
+- **Success (`0`)**: writes the resulting `NplVal` (or typed out-parameter) to `*out`.
+- **Error (`1`)**: writes a catchable R7RS `npl-error-object` record (or SRFI 18 exception record where applicable) to `*out` and returns without calling `longjmp`.
+- **Mandatory cleanup order before returning non-zero**:
+  1. Unroot all local GC roots (`npl_gc_unroot`) in LIFO order.
+  2. Free temporary C allocations (`free`) and pop any `npl_cleanup_push` frames (`npl_cleanup_pop`).
+  3. Release all held locks (`npl_shared_unlock`, `npl_sched_lock_leave`, `npl_vthread_sched_unlock`).
+
+Legacy `NplVal npl_<op>(...)` entry points remain as thin compatibility wrappers over `*_status` for existing bootstrap seeds and direct C callers. `npl_primitive_error` is retained only in `runtime/error.c` (definition and legacy seed-transition stubs). Remaining `setjmp`/`longjmp` sites are restricted to GC register spilling (`coordinator.c`, `gc.c`), top-level trampoline and synchronous callback unwinding (`trampoline.c`), root prompt completion (`prompt.c`), native thread termination (`thread-entry.c`, `thread-lifecycle.c`, `thread-sched.c`), and virtual-thread carrier mount aborts (`virtual-thread.c`).
+
 ## SDK and linkage
 
 The install prefix contains `bin/{npl,nplc,npli}`, `libexec/npl/qbe`, `include/npl/npl.h`, `share/npl/lib/`, and static/shared runtimes under `lib/npl/`. Native package artifacts and `native.meta` live in `lib/npl/native/`. The runtime and any extensions in a process must agree on one ABI and a single heap.

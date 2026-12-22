@@ -30,11 +30,13 @@ NplVal npl_integer_string_p(NplVal value)
     return npl_true();
 }
 
-NplVal npl_integer_from_string(NplVal value)
+int npl_integer_from_string_status(NplVal value, NplVal *out)
 {
-    if (npl_integer_string_p(value) != npl_true())
-        npl_primitive_error("integer-from-string", "invalid decimal integer",
-                            value);
+    if (npl_integer_string_p(value) != npl_true()) {
+        *out = npl_make_error_object_internal("error", "integer-from-string",
+                                              "invalid decimal integer", value);
+        return 1;
+    }
     const NplString *text = (const NplString *)npl_header(value);
     uint32_t index = 0;
     int32_t sign = 1;
@@ -61,7 +63,16 @@ NplVal npl_integer_from_string(NplVal value)
     while (count > 0 && limbs[count - 1] == 0) count--;
     NplVal result = npl_box_integer_limbs_internal(sign, limbs, count);
     free(limbs);
-    return result;
+    *out = result;
+    return 0;
+}
+
+NplVal npl_integer_from_string(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_integer_from_string_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_integer_p(NplVal value)
@@ -88,19 +99,43 @@ NplVal npl_inexact_eqv(NplVal left, NplVal right)
     return abits == bbits ? npl_true() : npl_false();
 }
 
+int npl_exact_to_inexact_status(NplVal value, NplVal *out)
+{
+    if (npl_number_p(value) != npl_true()) {
+        *out = npl_make_error_object_internal("error", "exact->inexact",
+                                              "expected a number", value);
+        return 1;
+    }
+    *out = npl_is_inexact(value) ? value : npl_float(npl_real_double(value));
+    return 0;
+}
+
 NplVal npl_exact_to_inexact(NplVal value)
 {
-    if (npl_number_p(value) != npl_true())
-        npl_primitive_error("exact->inexact", "expected a number", value);
-    return npl_is_inexact(value) ? value : npl_float(npl_real_double(value));
+    NplVal out = npl_nil();
+    if (npl_exact_to_inexact_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_inexact_to_exact_status(NplVal value, NplVal *out)
+{
+    if (npl_number_p(value) != npl_true() || !npl_is_inexact(value)) {
+        *out = npl_make_error_object_internal("error", "inexact->exact",
+                                              "expected an inexact number",
+                                              value);
+        return 1;
+    }
+    *out = npl_real_exact(value);
+    return 0;
 }
 
 NplVal npl_inexact_to_exact(NplVal value)
 {
-    if (npl_number_p(value) != npl_true() || !npl_is_inexact(value))
-        npl_primitive_error("inexact->exact", "expected an inexact number",
-                            value);
-    return npl_real_exact(value);
+    NplVal out = npl_nil();
+    if (npl_inexact_to_exact_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 static int radix_digit(unsigned char character)

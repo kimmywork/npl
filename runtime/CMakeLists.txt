@@ -233,6 +233,7 @@ npl_add_runtime_test(io_poller_test          io_poller_test.c)
 npl_add_runtime_test(hardening_test          hardening_test.c)
 npl_add_runtime_test(pbt_runtime_test        pbt_runtime_test.c)
 npl_add_runtime_test(handle_pin_test         handle_pin_test.c)
+npl_add_runtime_test(status_primitives_test  status_primitives_test.c)
 
 # P0 acceptance: late-loaded native package shares one registry, heap, and TLS
 # context across executable, runtime, and dlopen'd plugin (shared & static).

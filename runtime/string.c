@@ -191,12 +191,27 @@ NplVal npl_string_from_utf8(const uint8_t *bytes, size_t length, uint32_t tag)
 
 /* ---- access ---- */
 
-const NplString *npl_require_bytes_internal(NplVal v, const char *who)
+int npl_require_bytes_status_internal(NplVal v, const char *who,
+                                      const NplString **out_str,
+                                      NplVal *err_out)
 {
     if (!npl_is_boxed(v) || (npl_header(v)->tag != BOX_STRING &&
-                           npl_header(v)->tag != BOX_SYMBOL))
-        npl_primitive_error(who, "expected a string", v);
-    return (const NplString *)npl_header(v);
+                           npl_header(v)->tag != BOX_SYMBOL)) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "expected a string", v);
+        return 1;
+    }
+    *out_str = (const NplString *)npl_header(v);
+    return 0;
+}
+
+const NplString *npl_require_bytes_internal(NplVal v, const char *who)
+{
+    const NplString *str = NULL;
+    NplVal err = npl_nil();
+    if (npl_require_bytes_status_internal(v, who, &str, &err) != 0)
+        npl_raise_record(err);
+    return str;
 }
 
 uint32_t npl_string_char_count_internal(const NplString *string)
@@ -320,16 +335,22 @@ int npl_string_scalar_value_internal(uint32_t code)
 /* ---- (scheme base) UTF-8 conversion (R7RS 6.7) ---- */
 
 /* string->utf8 over characters [start, end) of a string. */
-NplVal npl_string_to_utf8(NplVal value, NplVal start, NplVal end)
+int npl_string_to_utf8_status(NplVal value, NplVal start, NplVal end,
+                              NplVal *out)
 {
-    const NplString *string = npl_require_bytes_internal(value, "string->utf8");
+    const NplString *string = NULL;
+    if (npl_require_bytes_status_internal(value, "string->utf8", &string, out) != 0)
+        return 1;
     uint32_t count = npl_string_char_count_internal(string);
     if (!npl_is_fixnum(start) || !npl_is_fixnum(end) ||
         npl_fixnum_value(start) < 0 ||
         npl_fixnum_value(start) > npl_fixnum_value(end) ||
-        npl_fixnum_value(end) > (int64_t)count)
-        npl_primitive_error("string->utf8", "index out of range",
-                            npl_cons(start, npl_cons(end, npl_nil())));
+        npl_fixnum_value(end) > (int64_t)count) {
+        *out = npl_make_error_object_internal(
+            "error", "string->utf8", "index out of range",
+            npl_cons(start, npl_cons(end, npl_nil())));
+        return 1;
+    }
     uint32_t from = (uint32_t)npl_fixnum_value(start);
     uint32_t to = (uint32_t)npl_fixnum_value(end);
     size_t length = 0;
@@ -350,24 +371,40 @@ NplVal npl_string_to_utf8(NplVal value, NplVal start, NplVal end)
     for (uint32_t i = from; i < to; i++)
         used += npl_utf8_encode_internal(npl_string_char_at_internal(string, i),
                                          bytes->data + used);
-    return (NplVal)(uintptr_t)bytes | TAG_BOXED;
+    *out = (NplVal)(uintptr_t)bytes | TAG_BOXED;
+    return 0;
+}
+
+NplVal npl_string_to_utf8(NplVal value, NplVal start, NplVal end)
+{
+    NplVal out = npl_nil();
+    if (npl_string_to_utf8_status(value, start, end, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* A cancellation can longjmp out of the decode loop. */
 static void free_utf8_chars(void *argument) { free(argument); }
 
 /* utf8->string over bytes [start, end); invalid UTF-8 raises (as Guile). */
-NplVal npl_utf8_to_string(NplVal value, NplVal start, NplVal end)
+int npl_utf8_to_string_status(NplVal value, NplVal start, NplVal end,
+                              NplVal *out)
 {
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_BYTEVECTOR)
-        npl_primitive_error("utf8->string", "expected a bytevector", value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_BYTEVECTOR) {
+        *out = npl_make_error_object_internal("error", "utf8->string",
+                                              "expected a bytevector", value);
+        return 1;
+    }
     const NplBytevector *bytes = (const NplBytevector *)npl_header(value);
     if (!npl_is_fixnum(start) || !npl_is_fixnum(end) ||
         npl_fixnum_value(start) < 0 ||
         npl_fixnum_value(start) > npl_fixnum_value(end) ||
-        npl_fixnum_value(end) > (int64_t)bytes->length)
-        npl_primitive_error("utf8->string", "index out of range",
-                            npl_cons(start, npl_cons(end, npl_nil())));
+        npl_fixnum_value(end) > (int64_t)bytes->length) {
+        *out = npl_make_error_object_internal(
+            "error", "utf8->string", "index out of range",
+            npl_cons(start, npl_cons(end, npl_nil())));
+        return 1;
+    }
     size_t from = (size_t)npl_fixnum_value(start);
     size_t to = (size_t)npl_fixnum_value(end);
     uint32_t *chars = (uint32_t *)malloc((to - from + 1) * sizeof(uint32_t));
@@ -390,14 +427,25 @@ NplVal npl_utf8_to_string(NplVal value, NplVal start, NplVal end)
             free(chars);
             npl_cleanup_pop();
             npl_gc_unroot(&value);
-            npl_primitive_error("utf8->string", "invalid UTF-8 sequence",
-                                npl_fixnum((int64_t)(from + before)));
+            *out = npl_make_error_object_internal(
+                "error", "utf8->string", "invalid UTF-8 sequence",
+                npl_fixnum((int64_t)(from + before)));
+            return 1;
         }
         chars[count++] = code;
     }
-    NplVal out = npl_string_from_chars_internal(chars, count, BOX_STRING);
+    NplVal result = npl_string_from_chars_internal(chars, count, BOX_STRING);
     free(chars);
     npl_cleanup_pop();
     npl_gc_unroot(&value);
+    *out = result;
+    return 0;
+}
+
+NplVal npl_utf8_to_string(NplVal value, NplVal start, NplVal end)
+{
+    NplVal out = npl_nil();
+    if (npl_utf8_to_string_status(value, start, end, &out) != 0)
+        npl_raise_record(out);
     return out;
 }

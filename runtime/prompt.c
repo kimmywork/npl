@@ -20,11 +20,16 @@
 
 #define CTX npl_ctx()
 
-static NplPromptFrame *require_prompt(NplVal value, const char *who)
+static int require_prompt_status(NplVal value, const char *who,
+                                 NplPromptFrame **frame_out, NplVal *err_out)
 {
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PROMPT_FRAME)
-        npl_primitive_error(who, "not a prompt frame", value);
-    return (NplPromptFrame *)npl_header(value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PROMPT_FRAME) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "not a prompt frame", value);
+        return 1;
+    }
+    *frame_out = (NplPromptFrame *)npl_header(value);
+    return 0;
 }
 
 NplVal npl_prompt_make(NplVal tag, NplVal handler)
@@ -54,59 +59,144 @@ NplVal npl_prompt_p(NplVal value)
                : npl_false();
 }
 
+int npl_prompt_tag_status(NplVal value, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-tag", &frame, out) != 0) return 1;
+    *out = frame->tag;
+    return 0;
+}
+
 NplVal npl_prompt_tag(NplVal value)
 {
-    return require_prompt(value, "prompt-tag")->tag;
+    NplVal out = npl_nil();
+    if (npl_prompt_tag_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_handler_status(NplVal value, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-handler", &frame, out) != 0)
+        return 1;
+    *out = frame->handler;
+    return 0;
 }
 
 NplVal npl_prompt_handler(NplVal value)
 {
-    return require_prompt(value, "prompt-handler")->handler;
+    NplVal out = npl_nil();
+    if (npl_prompt_handler_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_escape_status(NplVal value, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-escape", &frame, out) != 0)
+        return 1;
+    *out = frame->escape;
+    return 0;
 }
 
 NplVal npl_prompt_escape(NplVal value)
 {
-    return require_prompt(value, "prompt-escape")->escape;
+    NplVal out = npl_nil();
+    if (npl_prompt_escape_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_set_escape_status(NplVal value, NplVal escape, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-escape-set!", &frame, out) != 0)
+        return 1;
+    frame->escape = escape;
+    npl_gc_write_barrier(frame, escape);
+    *out = npl_unspecified();
+    return 0;
 }
 
 NplVal npl_prompt_set_escape(NplVal value, NplVal escape)
 {
-    NplPromptFrame *frame = require_prompt(value, "prompt-escape-set!");
-    frame->escape = escape;
-    npl_gc_write_barrier(frame, escape);
-    return npl_unspecified();
+    NplVal out = npl_nil();
+    if (npl_prompt_set_escape_status(value, escape, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_return_status(NplVal value, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-return", &frame, out) != 0)
+        return 1;
+    *out = frame->return_;
+    return 0;
 }
 
 NplVal npl_prompt_return(NplVal value)
 {
-    return require_prompt(value, "prompt-return")->return_;
+    NplVal out = npl_nil();
+    if (npl_prompt_return_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_set_return_status(NplVal value, NplVal return_value, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-return-set!", &frame, out) != 0)
+        return 1;
+    frame->return_ = return_value;
+    npl_gc_write_barrier(frame, return_value);
+    *out = npl_unspecified();
+    return 0;
 }
 
 NplVal npl_prompt_set_return(NplVal value, NplVal return_value)
 {
-    NplPromptFrame *frame = require_prompt(value, "prompt-return-set!");
-    frame->return_ = return_value;
-    npl_gc_write_barrier(frame, return_value);
-    return npl_unspecified();
+    NplVal out = npl_nil();
+    if (npl_prompt_set_return_status(value, return_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-NplVal npl_prompt_push(NplVal value)
+int npl_prompt_push_status(NplVal value, NplVal *out)
 {
-    NplPromptFrame *frame = require_prompt(value, "prompt-push!");
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-push!", &frame, out) != 0)
+        return 1;
     frame->parent = CTX->current_prompts;
     frame->origin = CTX->current_segment;
     npl_gc_write_barrier(frame, frame->parent);
     npl_gc_write_barrier(frame, frame->origin);
     CTX->current_prompts = value;
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_prompt_push(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_prompt_push_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_pop_status(NplVal value, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-pop!", &frame, out) != 0)
+        return 1;
+    if (CTX->current_prompts == value)
+        CTX->current_prompts = frame->parent;
+    *out = npl_unspecified();
+    return 0;
 }
 
 NplVal npl_prompt_pop(NplVal value)
 {
-    NplPromptFrame *frame = require_prompt(value, "prompt-pop!");
-    if (CTX->current_prompts == value)
-        CTX->current_prompts = frame->parent;
-    return npl_unspecified();
+    NplVal out = npl_nil();
+    if (npl_prompt_pop_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_prompt_enter(NplVal tag, NplVal handler, NplVal escape, NplVal barrier)
@@ -131,19 +221,29 @@ NplVal npl_prompt_enter(NplVal tag, NplVal handler, NplVal escape, NplVal barrie
     return value;
 }
 
-NplVal npl_prompt_leave(NplVal value)
+int npl_prompt_take_return_status(NplVal prompt, NplVal *out);
+
+int npl_prompt_leave_status(NplVal value, NplVal *out)
 {
-    NplPromptFrame *frame = require_prompt(value, "prompt-leave!");
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-leave!", &frame, out) != 0)
+        return 1;
     if (CTX->current_prompts == value)
         CTX->current_prompts = frame->parent;
-    if (npl_is_nil(CTX->prompt_overrides))
-        return npl_false();
-    return npl_prompt_take_return(value);
+    if (npl_is_nil(CTX->prompt_overrides)) {
+        *out = npl_false();
+        return 0;
+    }
+    return npl_prompt_take_return_status(value, out);
 }
 
-/* activation-local splice from the captured delimiter to the
- * invoking continuation's prompt chain. Entries are (origin . tail); the
- * head is the innermost activation. */
+NplVal npl_prompt_leave(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_prompt_leave_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
 NplVal npl_prompt_splice_next(NplVal frame)
 {
     for (NplVal rest = CTX->prompt_splices;
@@ -157,7 +257,6 @@ NplVal npl_prompt_splice_next(NplVal frame)
     return npl_false();
 }
 
-/* Removal mutates the live spine; snapshots keep an independent spine. */
 NplVal npl_prompt_splices_capture(void)
 {
     NplVal result = npl_nil();
@@ -173,12 +272,24 @@ NplVal npl_prompt_splices_capture(void)
     return result;
 }
 
-NplVal npl_prompt_install_splice(NplVal origin, NplVal tail)
+int npl_prompt_install_splice_status(NplVal origin, NplVal tail, NplVal *out)
 {
-    (void)require_prompt(origin, "prompt-install-splice!");
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(origin, "prompt-install-splice!",
+                              &frame, out) != 0)
+        return 1;
     NplVal entry = npl_cons(origin, tail);
     CTX->prompt_splices = npl_cons(entry, CTX->prompt_splices);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_prompt_install_splice(NplVal origin, NplVal tail)
+{
+    NplVal out = npl_nil();
+    if (npl_prompt_install_splice_status(origin, tail, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_prompt_remove_splice(NplVal origin)
@@ -255,31 +366,44 @@ NplVal npl_prompt_list_from(NplVal origin)
     return prompt_list(CTX->current_prompts, origin);
 }
 
-NplVal npl_prompt_origin(NplVal value)
+int npl_prompt_origin_status(NplVal value, NplVal *out)
 {
-    return require_prompt(value, "prompt-origin")->origin;
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-origin", &frame, out) != 0)
+        return 1;
+    *out = frame->origin;
+    return 0;
 }
 
-/* is a semantic frame inside the dynamic extent of PROMPT? Frame
- * chains are not required to contain the delimiter's origin segment object
- * (evaluator helpers and copy-on-write mark frames may use a different node
- * for the same semantic frame), so decide from the frame's origin prompt:
- * a frame created while PROMPT (or a descendant) was current belongs to the
- * prompt's extent, and a frame created outside does not. The root prompt
- * encloses every frame. */
-NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment, NplVal splices)
+NplVal npl_prompt_origin(NplVal value)
 {
-    NplPromptFrame *frame = require_prompt(prompt, "prompt-inside?");
-    if (frame->root) return npl_true();
+    NplVal out = npl_nil();
+    if (npl_prompt_origin_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_inside_p_status(NplVal prompt, NplVal segment, NplVal splices,
+                               NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(prompt, "prompt-inside?", &frame, out) != 0)
+        return 1;
+    if (frame->root) {
+        *out = npl_true();
+        return 0;
+    }
     if (!npl_is_boxed(segment) ||
-        npl_header(segment)->tag != BOX_CONTINUATION_SEGMENT)
-        return npl_false();
+        npl_header(segment)->tag != BOX_CONTINUATION_SEGMENT) {
+        *out = npl_false();
+        return 0;
+    }
     NplVal origin =
         ((NplContinuationSegment *)npl_header(segment))->origin_prompt;
-    /* Use the capture-time splice relation, including origins that are no
- * longer on the querying thread's active prompt chain. */
     while (npl_is_boxed(origin) && npl_header(origin)->tag == BOX_PROMPT_FRAME) {
-        if (origin == prompt) return npl_true();
+        if (origin == prompt) {
+            *out = npl_true();
+            return 0;
+        }
         NplVal next = ((NplPromptFrame *)npl_header(origin))->parent;
         for (NplVal rest = splices; !npl_is_nil(rest); rest = npl_cdr(rest)) {
             NplVal entry = npl_car(rest);
@@ -287,28 +411,66 @@ NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment, NplVal splices)
         }
         origin = next;
     }
-    return npl_false();
+    *out = npl_false();
+    return 0;
+}
+
+NplVal npl_prompt_inside_p(NplVal prompt, NplVal segment, NplVal splices)
+{
+    NplVal out = npl_nil();
+    if (npl_prompt_inside_p_status(prompt, segment, splices, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_set_barrier_status(NplVal value, NplVal flag, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-set-barrier!", &frame, out) != 0)
+        return 1;
+    frame->barrier = npl_is_false(flag) ? 0 : 1;
+    *out = npl_unspecified();
+    return 0;
 }
 
 NplVal npl_prompt_set_barrier(NplVal value, NplVal flag)
 {
-    NplPromptFrame *frame = require_prompt(value, "prompt-set-barrier!");
-    frame->barrier = npl_is_false(flag) ? 0 : 1;
-    return npl_unspecified();
+    NplVal out = npl_nil();
+    if (npl_prompt_set_barrier_status(value, flag, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_barrier_p_status(NplVal value, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-barrier?", &frame, out) != 0)
+        return 1;
+    *out = frame->barrier ? npl_true() : npl_false();
+    return 0;
 }
 
 NplVal npl_prompt_barrier_p(NplVal value)
 {
-    return require_prompt(value, "prompt-barrier?")->barrier
-               ? npl_true()
-               : npl_false();
+    NplVal out = npl_nil();
+    if (npl_prompt_barrier_p_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_root_p_status(NplVal value, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-root?", &frame, out) != 0)
+        return 1;
+    *out = frame->root ? npl_true() : npl_false();
+    return 0;
 }
 
 NplVal npl_prompt_root_p(NplVal value)
 {
-    return require_prompt(value, "prompt-root?")->root
-               ? npl_true()
-               : npl_false();
+    NplVal out = npl_nil();
+    if (npl_prompt_root_p_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_prompt_override_total(void)
@@ -321,17 +483,32 @@ NplVal npl_prompt_override_total(void)
     return npl_fixnum(count);
 }
 
-NplVal npl_prompt_install_override(NplVal prompt, NplVal target)
+int npl_prompt_install_override_status(NplVal prompt, NplVal target,
+                                       NplVal *out)
 {
-    (void)require_prompt(prompt, "prompt-install-override!");
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(prompt, "prompt-install-override!",
+                              &frame, out) != 0)
+        return 1;
     NplVal entry = npl_cons(prompt, target);
     CTX->prompt_overrides = npl_cons(entry, CTX->prompt_overrides);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
 }
 
-NplVal npl_prompt_take_return(NplVal prompt)
+NplVal npl_prompt_install_override(NplVal prompt, NplVal target)
 {
-    (void)require_prompt(prompt, "prompt-take-return!");
+    NplVal out = npl_nil();
+    if (npl_prompt_install_override_status(prompt, target, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_take_return_status(NplVal prompt, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(prompt, "prompt-take-return!", &frame, out) != 0)
+        return 1;
     NplVal previous = npl_false();
     NplVal rest = CTX->prompt_overrides;
     while (npl_is_pair(rest)) {
@@ -343,26 +520,30 @@ NplVal npl_prompt_take_return(NplVal prompt)
                 CTX->prompt_overrides = next;
             else
                 npl_set_cdr(previous, next);
-            /* A composable activation's splice lives exactly as long as its
- * one-shot return relation at this prompt. */
             npl_prompt_remove_splice(prompt);
-            return npl_cdr(entry);
+            *out = npl_cdr(entry);
+            return 0;
         }
         previous = rest;
         rest = next;
     }
     npl_prompt_remove_splice(prompt);
-    return npl_false();
+    *out = npl_false();
+    return 0;
+}
+
+NplVal npl_prompt_take_return(NplVal prompt)
+{
+    NplVal out = npl_nil();
+    if (npl_prompt_take_return_status(prompt, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* ---- default prompt root ---- */
 
 static NplVal g_default_prompt_tag = 0;
 
-/* Initialized by program entry (or the first prompt in a C harness) before
- * user threads run. The allocation intentionally stays outside pthread_once:
- * npl_alloc_object may poll and collect, and running that inside the once
- * guard would invert the allocator/GC lock order. */
 NplVal npl_default_prompt_tag(void)
 {
     if (g_default_prompt_tag == 0) {
@@ -433,9 +614,6 @@ NplVal npl_default_prompt_begin(void)
     frame->escape = escape;
     frame->return_ = escape;
     npl_gc_write_barrier(frame, escape);
-    /* Capture the environment outside the root prompt: a root abort
- * transfers here, so the default handler runs with the root params,
- * handlers and prompt chain, after every wind has been exited. */
     NplVal context = npl_capture_dynamic_context();
     frame = (NplPromptFrame *)npl_header(prompt);
     frame->root_context = context;
@@ -456,10 +634,20 @@ void npl_default_prompt_set_root(NplVal target, uint32_t kind)
     frame->root_kind = kind;
 }
 
+int npl_prompt_root_kind_status(NplVal value, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(value, "prompt-root-kind", &frame, out) != 0)
+        return 1;
+    *out = npl_fixnum((int64_t)frame->root_kind);
+    return 0;
+}
+
 NplVal npl_prompt_root_kind(NplVal value)
 {
-    return npl_fixnum((int64_t)require_prompt(value, "prompt-root-kind")
-                          ->root_kind);
+    NplVal out = npl_nil();
+    if (npl_prompt_root_kind_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_default_prompt_current(void)
@@ -474,9 +662,6 @@ NplVal npl_default_prompt_finish_value(NplVal value)
         (NplPromptFrame *)npl_header(CTX->default_prompt);
     NplVal target = npl_prompt_take_return(CTX->default_prompt);
     if (npl_is_false(target)) return value;
-    /* The root escape/return closure is CPS-shaped (values plus a trailing
- * continuation); this packed completion delivers one value. Identity
- * means the ordinary root return, whose caller already owns delivery. */
     if (target == frame->return_ || target == frame->escape)
         return value;
     NplVal argument = value;
@@ -506,7 +691,6 @@ static NplVal root_handler_done(NplVal environment, int64_t argc,
     return npl_prompt_root_finish(abort->prompt, argv[0]);
 }
 
-/* Runs after npl_wind_transfer has installed the root environment. */
 static NplVal root_abort_entry(NplVal environment, int64_t argc,
                                NplVal *argv)
 {
@@ -517,14 +701,9 @@ static NplVal root_abort_entry(NplVal environment, int64_t argc,
         fprintf(stderr, "default prompt: invalid root abort\n");
         exit(1);
     }
-    /* Root the abort activation before allocating the handler completion,
- * then re-read it: the argument list is the only owner of the abort
- * objects across the allocation. */
     npl_gc_root(&environment);
     NplVal continuation = npl_make_closure(root_handler_done, environment, 1);
     NplRootAbort *abort = (NplRootAbort *)npl_header(environment);
-    /* The root prompt is no longer active: a handler may install a fresh
- * prompt with the same tag, as SRFI 226's default handler does. */
     if (CTX->default_prompt == abort->prompt)
         CTX->default_prompt = npl_nil();
 
@@ -553,9 +732,6 @@ static NplVal root_abort_entry(NplVal environment, int64_t argc,
     return npl_nil();
 }
 
-/* The abort primitive returns a closure that performs the transfer. It is
- * applied in tail position so the transfer's tail request is not overwritten
- * by the caller's normal return continuation. */
 static NplVal root_abort_start(NplVal environment, int64_t argc, NplVal *argv)
 {
     if (!npl_is_boxed(environment) ||
@@ -573,9 +749,11 @@ static NplVal root_abort_start(NplVal environment, int64_t argc, NplVal *argv)
     return npl_nil();
 }
 
-NplVal npl_prompt_root_abort(NplVal prompt, NplVal handler)
+int npl_prompt_root_abort_status(NplVal prompt, NplVal handler, NplVal *out)
 {
-    NplPromptFrame *frame = require_prompt(prompt, "prompt-root-abort");
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(prompt, "prompt-root-abort", &frame, out) != 0)
+        return 1;
     if (!frame->root) {
         fprintf(stderr, "default prompt: root abort on a non-root prompt\n");
         exit(1);
@@ -591,12 +769,23 @@ NplVal npl_prompt_root_abort(NplVal prompt, NplVal handler)
     npl_gc_root(&abort_value);
     NplVal closure = npl_make_closure(root_abort_start, abort_value, 2);
     npl_gc_unroot(&abort_value);
-    return closure;
+    *out = closure;
+    return 0;
 }
 
-NplVal npl_prompt_root_finish(NplVal prompt, NplVal values)
+NplVal npl_prompt_root_abort(NplVal prompt, NplVal handler)
 {
-    NplPromptFrame *frame = require_prompt(prompt, "prompt-root-finish");
+    NplVal out = npl_nil();
+    if (npl_prompt_root_abort_status(prompt, handler, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_prompt_root_finish_status(NplVal prompt, NplVal values, NplVal *out)
+{
+    NplPromptFrame *frame = NULL;
+    if (require_prompt_status(prompt, "prompt-root-finish", &frame, out) != 0)
+        return 1;
     if (!frame->root) {
         fprintf(stderr, "default prompt: finish on a non-root prompt\n");
         exit(1);
@@ -638,7 +827,16 @@ NplVal npl_prompt_root_finish(NplVal prompt, NplVal values)
         fprintf(stderr, "default prompt: unset root kind\n");
         exit(1);
     }
-    return npl_nil();
+    *out = npl_nil();
+    return 0;
+}
+
+NplVal npl_prompt_root_finish(NplVal prompt, NplVal values)
+{
+    NplVal out = npl_nil();
+    if (npl_prompt_root_finish_status(prompt, values, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* Generated main runs the program body here so a root completion can unwind
@@ -652,6 +850,7 @@ NplVal npl_program_run(NplVal body, NplVal halt)
     NplVal previous_prompts = CTX->current_prompts;
     NplVal previous_default = CTX->default_prompt;
     int saved_root_count = npl_gc_root_count_internal();
+    int saved_cleanup = npl_cleanup_depth();
     int saved_handle_count = npl_handle_count_internal();
     uintptr_t saved_stack_bottom = npl_gc_stack_bottom_internal();
     NplVal result;
@@ -665,6 +864,7 @@ NplVal npl_program_run(NplVal body, NplVal halt)
         result = npl_apply(body, 1, &halt);
     } else {
         npl_shared_release_all();
+        npl_cleanup_release_to(saved_cleanup);
         npl_trampoline_release_abandoned();
         npl_gc_restore_root_count_internal(saved_root_count);
         npl_handle_restore_count_internal(saved_handle_count);

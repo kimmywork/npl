@@ -124,22 +124,41 @@ void npl_tail_request(NplGenericFunction function, NplVal environment,
 
 /* apply in CPS: argv = procedure, fixed arguments..., list, continuation.
  * Spread the list and tail-call the procedure with the continuation last. */
+static void raise_in_tail(NplVal err)
+{
+    if (CTX->tail_context) {
+        npl_raise(err, npl_nil(), 0);
+        return;
+    }
+    npl_report_error_object(err);
+    exit(1);
+}
+
 void npl_apply_tail(int64_t argc, NplVal *argv)
 {
-    if (argc < 3)
-        npl_primitive_error("apply", "wrong number of arguments",
-                            npl_fixnum(argc - 1));
+    if (argc < 3) {
+        raise_in_tail(npl_make_error_object_internal(
+            "error", "apply", "wrong number of arguments",
+            npl_fixnum(argc - 1)));
+        return;
+    }
     NplVal procedure = argv[0];
     NplVal list = argv[argc - 2];
     NplVal continuation = argv[argc - 1];
     int64_t fixed = argc - 3;
     int64_t spread = 0;
-    for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest)) {
-        if (!npl_is_pair(rest))
-            npl_primitive_error("apply", "expected a proper list", list);
+    for (NplVal rest = list; !npl_is_nil(rest); rest = npl_pair_ptr(rest)->cdr) {
+        if (!npl_is_pair(rest)) {
+            raise_in_tail(npl_make_error_object_internal(
+                "error", "apply", "expected a proper list", list));
+            return;
+        }
         if ((spread & 1023) == 1023) npl_safepoint_poll();
-        if (spread >= (int64_t)UINT32_MAX - fixed - 1)
-            npl_primitive_error("apply", "argument list too long", list);
+        if (spread >= (int64_t)UINT32_MAX - fixed - 1) {
+            raise_in_tail(npl_make_error_object_internal(
+                "error", "apply", "argument list too long", list));
+            return;
+        }
         spread++;
     }
     int64_t count = fixed + spread + 1;
@@ -168,7 +187,8 @@ void npl_wrong_argument_count(int64_t argc)
     char msg[96];
     snprintf(msg, sizeof(msg), "wrong number of arguments (got %lld)",
              (long long)got);
-    npl_primitive_error(name, msg, npl_fixnum(got));
+    raise_in_tail(npl_make_error_object_internal(
+        "error", name, msg, npl_fixnum(got)));
 }
 
 static int closure_accepts_arity(const NplClosure *closure, int64_t argc)
@@ -180,9 +200,11 @@ static int closure_accepts_arity(const NplClosure *closure, int64_t argc)
 
 /* argc counts the trailing continuation; the irritant is the user-visible
  * argument count. */
-static void report_closure_arity(const char *who, const NplClosure *closure,
-                                 int64_t argc)
+static NplVal make_closure_arity_error(const char *who,
+                                       const NplClosure *closure,
+                                       int64_t argc)
 {
+    (void)who;
     int64_t got = argc > 0 ? argc - 1 : 0;
     const char *name = NULL;
     if (closure && closure->function) {
@@ -206,7 +228,7 @@ static void report_closure_arity(const char *who, const NplClosure *closure,
     } else {
         snprintf(msg, sizeof(msg), "wrong number of arguments");
     }
-    npl_primitive_error(name, msg, npl_fixnum(got));
+    return npl_make_error_object_internal("error", name, msg, npl_fixnum(got));
 }
 
 static int segment_frame_same(NplVal left, NplVal right)
@@ -284,11 +306,17 @@ void npl_tail_request_closure(NplVal value, int64_t argc, NplVal *argv)
         npl_parameter_dispatch(value, argc, argv);
         return;
     }
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE)
-        npl_primitive_error("application", "not a procedure", value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE) {
+        raise_in_tail(npl_make_error_object_internal(
+            "error", "application", "not a procedure", value));
+        return;
+    }
     NplClosure *closure = (NplClosure *)npl_header(value);
-    if (!closure_accepts_arity(closure, argc))
-        report_closure_arity("npl_tail_request_closure", closure, argc);
+    if (!closure_accepts_arity(closure, argc)) {
+        raise_in_tail(make_closure_arity_error("npl_tail_request_closure",
+                                               closure, argc));
+        return;
+    }
     npl_tail_request(closure->function, closure->environment, argc, argv);
 }
 
@@ -440,12 +468,40 @@ NplVal npl_apply(NplVal value, int64_t argc, NplVal *argv)
         npl_parameter_dispatch(value, argc, argv);
         return npl_nil();
     }
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE)
-        npl_primitive_error("application", "not a procedure", value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE) {
+        NplVal err = npl_make_error_object_internal(
+            "error", "application", "not a procedure", value);
+        npl_raise_record(err);
+    }
     NplClosure *closure = (NplClosure *)npl_header(value);
-    if (!closure_accepts_arity(closure, argc))
-        report_closure_arity("npl_apply", closure, argc);
+    if (!closure_accepts_arity(closure, argc)) {
+        npl_raise_record(make_closure_arity_error("npl_apply", closure, argc));
+    }
     return npl_trampoline(closure->function, closure->environment, argc, argv);
+}
+
+int npl_apply_status(NplVal value, int64_t argc, NplVal *argv, NplVal *out)
+{
+    while (npl_is_boxed(value) &&
+           npl_header(value)->tag == BOX_CONTINUATION)
+        value = ((NplContinuation *)npl_header(value))->procedure;
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_PARAMETER) {
+        npl_parameter_dispatch(value, argc, argv);
+        *out = npl_nil();
+        return 0;
+    }
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CLOSURE) {
+        *out = npl_make_error_object_internal(
+            "error", "application", "not a procedure", value);
+        return 1;
+    }
+    NplClosure *closure = (NplClosure *)npl_header(value);
+    if (!closure_accepts_arity(closure, argc)) {
+        *out = make_closure_arity_error("npl_apply", closure, argc);
+        return 1;
+    }
+    *out = npl_trampoline(closure->function, closure->environment, argc, argv);
+    return 0;
 }
 
 /* Entry bridge for npl_call_sync so non-closure procedures (parameters,
@@ -457,22 +513,56 @@ static NplVal sync_apply_entry(NplVal procedure, int64_t argc, NplVal *argv)
     return npl_nil();
 }
 
+typedef struct {
+    NplVal value;
+    int status;
+} NplSyncResult;
+
+static NplSyncResult call_sync_core(NplGenericFunction function,
+                                    NplVal environment,
+                                    int64_t argc, NplVal *argv);
+
+static NplSyncResult apply_sync_core(NplVal value, int64_t argc, NplVal *argv)
+{
+    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_CLOSURE) {
+        NplClosure *closure = (NplClosure *)npl_header(value);
+        if (!closure_accepts_arity(closure, argc + 1)) {
+            NplSyncResult err = {
+                make_closure_arity_error("npl_apply_sync", closure, argc + 1), 1
+            };
+            return err;
+        }
+        return call_sync_core(closure->function, closure->environment,
+                              argc, argv);
+    }
+    if (npl_is_false(npl_procedure_p(value)) &&
+        (!npl_is_boxed(value) ||
+         npl_header(value)->tag != BOX_CONTINUATION_SEGMENT)) {
+        NplSyncResult err = {
+            npl_make_error_object_internal("error", "application",
+                                           "not a procedure", value),
+            1
+        };
+        return err;
+    }
+    return call_sync_core(sync_apply_entry, value, argc, argv);
+}
+
+int npl_apply_sync_status(NplVal value, int64_t argc, NplVal *argv, NplVal *out)
+{
+    NplSyncResult r = apply_sync_core(value, argc, argv);
+    *out = r.value;
+    return r.status;
+}
+
 /* (procedure argument ...) from C, returning its value: hash table
  * equality and hash procedures (hashtable.c). */
 NplVal npl_apply_sync(NplVal value, int64_t argc, NplVal *argv)
 {
-    if (npl_is_boxed(value) && npl_header(value)->tag == BOX_CLOSURE) {
-        NplClosure *closure = (NplClosure *)npl_header(value);
-        if (!closure_accepts_arity(closure, argc + 1))
-            report_closure_arity("npl_apply_sync", closure, argc + 1);
-        return npl_call_sync(closure->function, closure->environment,
-                             argc, argv);
-    }
-    if (npl_is_false(npl_procedure_p(value)) &&
-        (!npl_is_boxed(value) ||
-         npl_header(value)->tag != BOX_CONTINUATION_SEGMENT))
-        npl_primitive_error("application", "not a procedure", value);
-    return npl_call_sync(sync_apply_entry, value, argc, argv);
+    NplSyncResult r = apply_sync_core(value, argc, argv);
+    if (r.status != 0)
+        npl_raise_record(r.value);
+    return r.value;
 }
 
 /* ---- Escape-only continuations ----
@@ -607,8 +697,9 @@ static void tail_buffers_release_to(NplTailBuffer *checkpoint)
     }
 }
 
-NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
-                     int64_t argc, NplVal *argv)
+static NplSyncResult call_sync_core(NplGenericFunction function,
+                                    NplVal environment,
+                                    int64_t argc, NplVal *argv)
 {
     if (argc < 0 || (uint64_t)argc >= UINT32_MAX) {
         fprintf(stderr, "npl_call_sync: unsupported arity %lld\n",
@@ -643,7 +734,8 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     CTX->sync_frame = frame.previous;
     if (!frame.did_raise) {
         npl_handler_pop(handler);
-        return result;
+        NplSyncResult ok = {result, 0};
+        return ok;
     }
 
     /* npl_raise already made the sentinel's parent the current handler, and
@@ -652,10 +744,28 @@ NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
     npl_shared_release_to(saved_shared);
     npl_gc_restore_root_count_internal(frame.saved_root_count);
     npl_handle_restore_count_internal(frame.saved_handle_count);
-    NplVal raised = frame.raised;
-    if (!npl_raise_from_primitive(raised)) {
-        npl_report_error_object(raised);
+    NplSyncResult err = {frame.raised, 1};
+    return err;
+}
+
+int npl_call_sync_status(NplGenericFunction function, NplVal environment,
+                         int64_t argc, NplVal *argv, NplVal *out)
+{
+    NplSyncResult r = call_sync_core(function, environment, argc, argv);
+    *out = r.value;
+    return r.status;
+}
+
+NplVal npl_call_sync(NplGenericFunction function, NplVal environment,
+                     int64_t argc, NplVal *argv)
+{
+    NplSyncResult r = call_sync_core(function, environment, argc, argv);
+    if (r.status != 0) {
+        if (!npl_raise_from_primitive(r.value)) {
+            npl_report_error_object(r.value);
+            exit(1);
+        }
         exit(1);
     }
-    exit(1);
+    return r.value;
 }

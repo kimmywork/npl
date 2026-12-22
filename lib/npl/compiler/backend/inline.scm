@@ -54,6 +54,30 @@
     (func-line (string-append result " =l copy 2"))
     (func-line (string-append "jmp " done))))
 
+; Status-code slow path that may either succeed (status == 0, result in *out)
+; or fail (status != 0, R7RS error record in *out).
+(define (emit-call-status result fn-status ops done)
+  (let ((out-slot (new-tmp)) (status (new-tmp)) (val (new-tmp))
+        (saved (cell-get DIRECT-SAVED-ROOTS))
+        (on-ok (new-label)) (on-err (new-label)))
+    (emit-alloc8 out-slot "8")
+    (func-line (string-append status " =w call $" fn-status "("
+                              (args-join (append ops (cons out-slot ())))
+                              ")"))
+    (func-line (string-append val " =l loadl " out-slot))
+    (func-line (string-append "jnz " status ", " on-err ", " on-ok))
+    (func-line on-err)
+    (if saved
+        (func-line (string-append "call $npl_gc_restore_root_count_internal(w "
+                                  saved ")"))
+        0)
+    (func-line (string-append "call $npl_raise_record(l " val ")"))
+    (func-line (string-append result " =l copy 2"))
+    (func-line (string-append "jmp " done))
+    (func-line on-ok)
+    (func-line (string-append result " =l copy " val))
+    (func-line (string-append "jmp " done))))
+
 (define (inline-pair-field fn offset args env)
   (check-arity args 1 1)
   (let ((op (emit-expr (car args) env)) (result (new-tmp))
@@ -250,8 +274,7 @@
                                 (element-address record index)))
       (emit-inline-write-barrier record field done)
       (func-line fail)
-      (func-line (string-append "call $npl_record_set(" (args-join ops) ")"))
-      (func-line (string-append "jmp " done))
+      (emit-failing-call-status (new-tmp) "npl_record_set_status" ops done)
       (func-line done)
       "18")))
 

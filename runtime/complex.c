@@ -14,13 +14,22 @@ int npl_is_complex(NplVal value)
 
 /* Canonical rectangular form: an exact-zero imaginary part denotes a real
  * number, and a complex box never mixes exact and inexact components. */
-NplVal npl_complex_make(NplVal real, NplVal imag)
+int npl_complex_make_status(NplVal real, NplVal imag, NplVal *out)
 {
-    if (npl_number_p(real) != npl_true() || npl_is_complex(real))
-        npl_primitive_error("make-rectangular", "expected a real number", real);
-    if (npl_number_p(imag) != npl_true() || npl_is_complex(imag))
-        npl_primitive_error("make-rectangular", "expected a real number", imag);
-    if (imag == npl_fixnum(0)) return real;
+    if (npl_number_p(real) != npl_true() || npl_is_complex(real)) {
+        *out = npl_make_error_object_internal("error", "make-rectangular",
+                                              "expected a real number", real);
+        return 1;
+    }
+    if (npl_number_p(imag) != npl_true() || npl_is_complex(imag)) {
+        *out = npl_make_error_object_internal("error", "make-rectangular",
+                                              "expected a real number", imag);
+        return 1;
+    }
+    if (imag == npl_fixnum(0)) {
+        *out = real;
+        return 0;
+    }
     npl_gc_root(&real);
     npl_gc_root(&imag);
     if (npl_is_inexact(real) != npl_is_inexact(imag)) {
@@ -34,7 +43,16 @@ NplVal npl_complex_make(NplVal real, NplVal imag)
     complex->imag = imag;
     npl_gc_unroot(&imag);
     npl_gc_unroot(&real);
-    return (NplVal)(uintptr_t)complex | TAG_BOXED;
+    *out = (NplVal)(uintptr_t)complex | TAG_BOXED;
+    return 0;
+}
+
+NplVal npl_complex_make(NplVal real, NplVal imag)
+{
+    NplVal out = npl_nil();
+    if (npl_complex_make_status(real, imag, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_complex_p(NplVal value)

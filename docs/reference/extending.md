@@ -24,7 +24,7 @@ A library-local `define-c-primitive` binds one C symbol taking and returning `Np
 
 - **Ownership**: Account for acquiring, publishing, and releasing every non-GC resource, including error paths. A pointer box does not own its target.
 - **GC**: Register managed values held outside scanned roots, use the write barrier for stores that can create older-to-younger edges, and restore root/cleanup counts on a nonlocal recovery path. Normal-return unrooting is not sufficient if a raise jumps over it.
-- **Errors**: Reject bad arguments with a catchable error; do not exit, silently stub unsupported behavior, or ignore flags. Assert negative cases as well as valid inputs.
+- **Errors**: Reject bad arguments with a catchable error; do not exit, silently stub unsupported behavior, or ignore flags. For runtime primitives, implement the non-`longjmp` `int npl_<op>_status(..., NplVal *out)` contract (unrooting GC roots, freeing temporary buffers, and releasing locks before returning `1`) and keep the legacy `NplVal` entry point as a thin wrapper; see [Native ABI and ownership](native-abi.md#error-propagation-and-status-code-primitives). Assert negative cases as well as valid inputs.
 - **Control flow**: A plain synchronous FFI call is not a general C-to-Scheme callback mechanism. Use the existing runtime call paths with their [dispatch contracts](procedure-representations.md) for internal integrations.
 
 ## Derived syntax or changes to the runtime model
@@ -143,8 +143,11 @@ A library change needs no relay.
 - Types: `any pair fixnum index integer number real char string symbol
   vector bytevector procedure port boolean`, plus `values` as a result type
   (`npl_make_values(count, array)`). Types are recorded, not checked; the C
-  function validates its arguments with `npl_primitive_error(who, message,
-  irritant)`.
+  function validates its arguments and signals a catchable error (in-tree
+  runtime primitives use the non-`longjmp` `*_status` contract in
+  [Native ABI and ownership](native-abi.md#error-propagation-and-status-code-primitives);
+  external `define-c-primitive` extensions may raise with
+  `npl_primitive_error(who, message, irritant)`).
 - Top level only (program body or library `begin`), must precede uses, must
   not rebind a name.
 - `(%c-call "sym" (types ...) args ...)` and `(%c-procedure "sym" (types ...))`

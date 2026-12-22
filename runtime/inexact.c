@@ -17,17 +17,30 @@ NplVal npl_inexact_p(NplVal value)
     return npl_is_inexact(value) ? npl_true() : npl_false();
 }
 
-NplVal npl_inexact_bits(NplVal value)
+int npl_inexact_bits_status(NplVal value, NplVal *out)
 {
-    if (!npl_is_inexact(value))
-        npl_primitive_error("inexact-bits", "expected an inexact number", value);
+    if (!npl_is_inexact(value)) {
+        *out = npl_make_error_object_internal("error", "inexact-bits",
+                                              "expected an inexact number",
+                                              value);
+        return 1;
+    }
     uint64_t bits;
     double real = ((NplFloat *)npl_header(value))->value;
     memcpy(&bits, &real, sizeof(bits));
     char text[32];
     int length = snprintf(text, sizeof(text), "%llu",
                           (unsigned long long)bits);
-    return npl_integer_from_string(npl_string(text, (uint32_t)length));
+    return npl_integer_from_string_status(npl_string(text, (uint32_t)length),
+                                          out);
+}
+
+NplVal npl_inexact_bits(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_inexact_bits_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 static NplVal power_two(unsigned exponent)
