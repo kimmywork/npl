@@ -107,7 +107,9 @@ macOS arm64，用当前构建的 virtual_thread_test、NPL_STATS=1 和 64 KiB nu
 
 本地 GCC ASan 加 4 KiB 初始 nursery 时，启用 fake stack 的一次运行在保守栈扫描处失败；按现有 CI 设定关闭 `detect_stack_use_after_return` 后，同一 status harness 通过。这个观测不等于复现 #81，也没有扩展现有 sanitizer 的支持范围。
 
-[#59](https://github.com/kimmywork/npl/issues/59) 缺少可定位到具体 case 的失败样本；分片和检查分层不等于修好 flaky test。[#63](https://github.com/kimmywork/npl/issues/63) 应用库、[#80](https://github.com/kimmywork/npl/issues/80) formatter、[#85](https://github.com/kimmywork/npl/issues/85) 常量去重及链接时间不随本轮关闭。
+[#59](https://github.com/kimmywork/npl/issues/59) 缺少可定位到具体 case 的失败样本；分片和检查分层不等于修好 flaky test。[#63](https://github.com/kimmywork/npl/issues/63) 应用库和 [#80](https://github.com/kimmywork/npl/issues/80) formatter 不随本轮关闭。[#85](https://github.com/kimmywork/npl/issues/85) 新增同一 QBE 编译单元内的不可变字符串池；[回归样例](../tests/compiler-checks/p28/string-literal-pool.scm) 的同一宽字符串从 4 份 SSA 定义合为 1 份，可变副本仍然独立。跨模块和链接期去重仍未实现，也不据此推断原应用的链接时间改善。
+
+Reader 后续把 SRFI 105 的花括号重排移到编译 frontend 与流式 reader 共用的 Scheme 实现，覆盖默认花括号内的递归邻接、带点列表、注释和循环 datum label。[Reader reference](reference/reader.md) 说明内置指令、运行时 readtable 和编译边界；[DAP 接入](reference/debug-adapter.md)、[QBE 路径](reference/architecture.md) 和[预编译与裁剪](guide/toolchain/toolchain.md) 仅描述本仓库可验证的实现。异步 I/O、工具链与 native packages 的公开说明已分别在架构、网络与工具链指南中。LLVM、Wasm 与 GUI 的设计未作为现行功能发布。
 
 ### CI 分片回算
 

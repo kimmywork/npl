@@ -16,6 +16,8 @@
 (define (peek-neoteric cur)
   (skip-datum-comments! cur)
   (cdr (cdr (cdr (car (car cur))))))
+(define (neoteric-source? cur)
+  (or (eq? (cdr cur) #t) (peek-neoteric cur)))
 (define (advance! cur)
   (let ((state (cell-get PROFILE-READING)))
     (if state
@@ -27,9 +29,11 @@
   (if (= (car (car (car cur))) 18)
       (begin
         (advance! cur)
-        (let ((saved-labels (cell-get ACTIVE-DATUM-LABELS)))
+        (let ((saved-labels (cell-get DATUM-LABELS))
+              (saved-active (cell-get ACTIVE-DATUM-LABELS)))
           (parse-quote-datum cur)
-          (cell-set! ACTIVE-DATUM-LABELS saved-labels))
+          (cell-set! DATUM-LABELS saved-labels)
+          (cell-set! ACTIVE-DATUM-LABELS saved-active))
         (skip-datum-comments! cur))))
 
 (define (close-kind open)
@@ -78,12 +82,14 @@
         (fatal "datum label cannot directly reference itself"))
     (cdr entry)))
 
-(define (new-datum-placeholder kind)
+(define (new-datum-placeholder kind neoteric?)
   (case kind
-    ((1 21) (cons 0 ()))
+    ; A reference to an open label in a dotted curly tail must not
+    ; look like a proper list before its final value is installed.
+    ((1 21 24) (cons 0 #f))
     ((14) (datum-vector ()))
     ((15) (datum-bytevector ()))
-    (else UNRESOLVED-DATUM)))
+    (else (if neoteric? (cons 0 #f) UNRESOLVED-DATUM))))
 
 (define (fill-datum-placeholder placeholder datum)
   (if (eq? placeholder UNRESOLVED-DATUM)
@@ -99,7 +105,7 @@
   (if (not (null? (datum-label-entry (cell-get DATUM-LABELS) label)))
       (fatal "duplicate datum label"))
   (advance! cur)
-  (let ((placeholder (new-datum-placeholder (peek-kind cur))))
+  (let ((placeholder (new-datum-placeholder (peek-kind cur) (neoteric-source? cur))))
     (let ((entry (cons label placeholder)))
       (cell-set! DATUM-LABELS (cons entry (cell-get DATUM-LABELS)))
       (cell-set! ACTIVE-DATUM-LABELS
@@ -107,6 +113,8 @@
       (let ((datum (parse-quote-datum cur)))
         (cell-set! ACTIVE-DATUM-LABELS
                    (cdr (cell-get ACTIVE-DATUM-LABELS)))
+        (if (eq? datum placeholder)
+            (fatal "datum label cannot directly reference itself"))
         (let ((value (fill-datum-placeholder placeholder datum)))
           (set-cdr! entry value)
           value)))))
@@ -196,89 +204,13 @@
                        (cons (datum-vector shape)
                              (cons (datum-vector flat) ())))))))))
 
-(define (curly-length items n)
-  (if (null? items) n (curly-length (cdr items) (+ n 1))))
+(define (curly-source-pair? value)
+  (and (pair? value) (not (array-tagged-datum? value))))
 
-(define (curly-pair-seen? left right seen)
-  (if (null? seen)
-      #f
-      (if (if (eq? (car (car seen)) left)
-              (eq? (cdr (car seen)) right)
-              #f)
-          #t
-          (curly-pair-seen? left right (cdr seen)))))
-
-(define (curly-equal-tracked left right seen)
-  (cond
-    ((eq? left right) #t)
-    ((if (null? left) (null? right) #f) #t)
-    ((if (number? left) (number? right) #f) (= left right))
-    ((if (datum-symbol? left) (datum-symbol? right) #f)
-     (string=? (datum-symbol-name left) (datum-symbol-name right)))
-    ((if (datum-keyword? left) (datum-keyword? right) #f)
-     (string=? (datum-keyword-name left) (datum-keyword-name right)))
-    ((if (datum-string? left) (datum-string? right) #f)
-     (string=? (datum-string-text left) (datum-string-text right)))
-    ((if (datum-char? left) (datum-char? right) #f)
-     (= (datum-char-code left) (datum-char-code right)))
-    ((if (datum-true? left) (datum-true? right) #f) #t)
-    ((if (datum-false? left) (datum-false? right) #f) #t)
-    ((if (datum-vector? left) (datum-vector? right) #f)
-     (if (curly-pair-seen? left right seen)
-         #t
-         (curly-equal-tracked
-           (datum-vector-items left) (datum-vector-items right)
-           (cons (cons left right) seen))))
-    ((if (pair? left) (pair? right) #f)
-     (if (curly-pair-seen? left right seen)
-         #t
-         (let ((seen (cons (cons left right) seen)))
-           (if (curly-equal-tracked (car left) (car right) seen)
-               (curly-equal-tracked (cdr left) (cdr right) seen)
-               #f))))
-    (else #f)))
-
-(define (curly-equal? left right)
-  (curly-equal-tracked left right ()))
-
-(define (curly-operands items out)
-  (if (null? items)
-      (rev out)
-      (let ((rest (cdr items)))
-        (if (null? rest)
-            (rev (cons (car items) out))
-            (curly-operands (cdr rest) (cons (car items) out))))))
-
-(define (curly-map items)
-  (let ((count (curly-length items 0)))
-    (cond
-      ((= count 0) ())
-      ((= count 1) (car items))
-      ((= count 2) (cons (car items) (cons (car (cdr items)) ())))
-      ((= 0 (npl_number_remainder count 2))
-       (cons (datum-symbol "$nfx$") items))
-      (else
-       (let ((operator (car (cdr items)))
-             (rest (cdr (cdr items))))
-         (let loop ((rest rest))
-           (if (null? rest)
-               (cons operator (curly-operands items ()))
-               (let ((next (cdr rest)))
-                 (if (null? next)
-                     (cons operator (curly-operands items ()))
-                     (if (curly-equal? operator (car next))
-                         (loop (cdr next))
-                         (cons (datum-symbol "$nfx$") items)))))))))))
-
-(define (append-onto left right)
-  (if (null? left)
-      right
-      (cons (car left) (append-onto (cdr left) right))))
-
-; Returns (proper? . items).  A dotted curly list is always mixed.
+; Returns (shape . items), separating a leading dot from a dotted tail.
 (define (curly-items cur acc)
   (if (= (peek-kind cur) 25)
-      (begin (advance! cur) (cons #t (rev acc)))
+      (begin (advance! cur) (cons 'proper (rev acc)))
       (if (= (peek-kind cur) 7)
           (fatal "unexpected end of input in curly-infix list")
           (if (dot-token? cur)
@@ -288,15 +220,24 @@
                   (if (not (= (peek-kind cur) 25))
                       (fatal "expected } after dotted curly-infix datum"))
                   (advance! cur)
-                  (cons #f (append-onto (rev acc) tail))))
+                  (cons (if (null? acc) 'leading 'dotted) (rev-into acc tail))))
               (curly-items cur (cons (parse-quote-datum cur) acc))))))
 
-(define (parse-curly-datum cur)
+(define (parse-curly-items cur)
   (advance! cur)
-  (let ((items (curly-items cur ())))
-    (if (car items)
-        (curly-map (cdr items))
-        (cons (datum-symbol "$nfx$") (cdr items)))))
+  (let ((outer (cdr cur)))
+    (set-cdr! cur #t)
+    (let ((items (curly-items cur ())))
+      (set-cdr! cur outer)
+      items)))
+
+(define (map-curly-source form)
+  (let ((shape (car form)) (items (cdr form)))
+    (cond
+      ((eq? shape 'leading) items)
+      ((and (eq? shape 'dotted) (not (curly-proper? items curly-source-pair?)))
+       (cons (datum-symbol "$nfx$") items))
+      (else (curly-map-list items (datum-symbol "$nfx$"))))))
 
 (define (parse-source-identifier cur name)
   (let ((id (datum-symbol name)) (table (cell-get LEX-SOURCE-SPANS)))
@@ -358,13 +299,16 @@
       ((17) (let ((label (peek-payload cur)))
               (advance! cur)
               (datum-label-ref label)))
-      ((1) (begin (advance! cur) (datum-items cur 1)))
+      ((1) (let ((allow-dot (neoteric-source? cur)))
+             (advance! cur)
+             (datum-items-loop cur 1 allow-dot)))
       ((21) (begin (advance! cur) (datum-items cur 21)))
-      ((24) (parse-curly-datum cur))
+      ((24) (map-curly-source (parse-curly-items cur)))
       ((25) (fatal "unexpected }"))
       (else (fatal "bad quoted datum")))))
 
-; SRFI 105 neoteric forms are enabled by #!curly-infix.  Adjacency comes
+; Curly contents are always neoteric; #!curly-infix also enables them at
+; outer source positions. Adjacency comes
 ; from the lexer's tight flag: f(x) is an application, f (x) is two data.
 (define (parse-quote-datum cur)
   (let ((state (cell-get PROFILE-READING)))
@@ -372,9 +316,8 @@
 
 (define (parse-quote-datum-inner cur)
   (let ((value (parse-quote-plain cur)))
-    (if (peek-neoteric cur)
-        (let loop ((value value))
-          (if (peek-tight cur)
+    (let loop ((value value))
+      (if (and (peek-tight cur) (neoteric-source? cur))
               (cond
                 ((= (peek-kind cur) 1)
                  (advance! cur)
@@ -382,15 +325,14 @@
                 ((= (peek-kind cur) 21)
                  (advance! cur)
                  (loop (cons (datum-symbol "$bracket-apply$")
-                             (cons value (datum-items cur 21)))))
+                             (cons value (datum-items-loop cur 21 #t)))))
                 ((= (peek-kind cur) 24)
-                 (let ((content (parse-curly-datum cur)))
-                   (loop (if (null? content)
+                 (let ((form (parse-curly-items cur)))
+                   (loop (if (and (eq? (car form) 'proper) (null? (cdr form)))
                              (cons value ())
-                             (cons value (cons content ()))))))
+                             (cons value (cons (map-curly-source form) ()))))))
                 (else value))
-              value))
-        value)))
+              value))))
 
 (define (parse-quasiquote-abbreviation cur)
   (cell-set! QUASIQUOTE-LEVEL (+ 1 (cell-get QUASIQUOTE-LEVEL)))

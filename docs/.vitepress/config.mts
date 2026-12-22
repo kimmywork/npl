@@ -79,6 +79,8 @@ export default defineConfig({
           items: [
             { text: 'Reference index', link: '/reference/' },
             { text: 'Implemented SRFIs', link: '/reference/srfis' },
+            { text: 'Reader syntax and extensions', link: '/reference/reader' },
+            { text: 'Debug Adapter Protocol', link: '/reference/debug-adapter' },
             { text: 'R7RS-small compatibility', link: '/reference/r7rs-conformance' }
           ]
         },

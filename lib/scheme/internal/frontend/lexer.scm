@@ -186,6 +186,7 @@
 ; One registry entry for simple and parenthesized directives.  Arguments
 ; are identifiers; current entries take no argument or one option.
 (define (apply-directive name args)
+  (cell-set! LEX-PENDING-SPACE #t)
   (cond
     ((string=? name "fold-case")
      (if (not (null? args)) (fatal "directive takes no arguments"))
@@ -194,16 +195,24 @@
      (if (not (null? args)) (fatal "directive takes no arguments"))
      (cell-set! LEX-FOLD-CASE #f))
     ((string=? name "curly-infix")
-     (if (not (if (null? args) #t
-                  (directive-single-arg? args "neoteric")))
-         (fatal "curly-infix directive takes no arguments or neoteric"))
-     (cell-set! LEX-NEOTERIC #t))
+     (cond
+       ((or (null? args) (directive-single-arg? args "neoteric"))
+        (cell-set! LEX-NEOTERIC #t))
+       ((directive-single-arg? args "no-neoteric")
+        (cell-set! LEX-NEOTERIC #f))
+       (else (fatal "curly-infix directive takes no arguments, neoteric, or no-neoteric"))))
+    ((string=? name "no-curly-infix")
+     (if (not (null? args)) (fatal "directive takes no arguments"))
+     (cell-set! LEX-NEOTERIC #f))
     ((string=? name "srfi-88")
      (if (not (null? args)) (fatal "directive takes no arguments"))
      (cell-set! LEX-SRFI-88 #t))
     ((string=? name "colon-keyword")
      (if (not (null? args)) (fatal "directive takes no arguments"))
      (cell-set! LEX-SRFI-88 #t))
+    ((string=? name "no-colon-keyword")
+     (if (not (null? args)) (fatal "directive takes no arguments"))
+     (cell-set! LEX-SRFI-88 #f))
     (else (fatal "unknown directive"))))
 
 (define (directive-skip-line s i)
@@ -251,10 +260,10 @@
           (let ((parsed (directive-atoms s (+ i 1) ())))
             (let ((atoms (cdr parsed)))
               (if (null? atoms) (fatal "malformed directive"))
-              (apply-directive (car atoms) (cdr atoms)))
+              (apply-directive (npl_string_full_case (car atoms) 2) (cdr atoms)))
             (lex-loop s (car parsed) acc))
           (let ((end (lex-directive-end s i)))
-            (apply-directive (substring s i end) ())
+            (apply-directive (npl_string_full_case (substring s i end) 2) ())
             (lex-loop s end acc)))))
 
 (define (lex-hash s j acc)
@@ -630,19 +639,26 @@
                           #f)
                       #f)
                   (check-parens-block s (+ i 2) line (+ col 2) opens 3 (- left 2)))
+                 ((if (= code 35)
+                      (if (< (+ i 1) (string-length s))
+                          (= (string-byte-ref s (+ i 1)) 59)
+                          #f)
+                      #f)
+                  ; A datum comment is followed by a balanced datum, not a
+                  ; line comment. The token parser decides which datum to skip.
+                  (check-parens-block s (+ i 2) line (+ col 2) opens 0 (- left 2)))
                  ((= code 124)
                   (check-parens-block s (+ i 1) line (+ col 1) opens 4 (- left 1)))
-                 ((if (= code 40) #t (= code 91))
+                 ((or (= code 40) (= code 91) (= code 123))
                   (check-parens-block s (+ i 1) line (+ col 1)
                     (cons (cons line (cons col (cons code ()))) opens)
                     0 (- left 1)))
-                 ((if (= code 41) #t (= code 93))
+                 ((or (= code 41) (= code 93) (= code 125))
                   (if (null? opens)
                       (paren-close-error code line col)
                       (let ((open (car opens)))
                         (if (not (= code
-                                    (if (= (car (cdr (cdr open))) 40)
-                                        41 93)))
+                                    (paren-matching-close (car (cdr (cdr open))))))
                             (paren-mismatch-error code line col open)
                             (check-parens-block s (+ i 1) line (+ col 1)
                               (cdr opens) 0 (- left 1))))))
@@ -657,10 +673,12 @@
         (if (= (string-byte-ref s i) 10) (+ count 1) count))
       count))
 
+(define (paren-matching-close code)
+  (case code ((40) 41) ((91) 93) (else 125)))
+
 (define (paren-code-text code)
-  (if (= code 40) "("
-      (if (= code 41) ")"
-          (if (= code 91) "[" "]"))))
+  (case code
+    ((40) "(") ((41) ")") ((91) "[") ((93) "]") ((123) "{") (else "}")))
 
 (define (lexer-error-or-exit message)
   (if (null? (cell-get FRONTEND-ERROR-HANDLER))
@@ -683,7 +701,7 @@
                    " at line " (number->string line)
                    " col " (number->string col)
                    "; expected "
-                   (paren-code-text (if (= (car (cdr (cdr open))) 40) 41 93))
+                   (paren-code-text (paren-matching-close (car (cdr (cdr open)))))
                    " for " (paren-code-text (car (cdr (cdr open))))
                    " at line " (number->string (car open))
                    " col " (number->string (car (cdr open))))))
@@ -694,7 +712,7 @@
                    " at line " (number->string (car open))
                    " col " (number->string (car (cdr open)))
                    "; expected "
-                   (paren-code-text (if (= (car (cdr (cdr open))) 40) 41 93))
+                   (paren-code-text (paren-matching-close (car (cdr (cdr open)))))
                    " before end of input")))
 
 ; The line and column of byte INDEX, scanning from the start of the source.

@@ -4,6 +4,7 @@
 ;; # dispatch macros (e.g. #j{ ... } for embedded JS-in-Scheme),
 ;; extensible #!... reader directives via (define-reader-directive ...),
 ;; or full custom datum readers scoped via (current-readtable) / (with-readtable).
+;; These overrides apply to streaming reads, not nplc's source parser.
 (define-library (npl reader)
   (export make-readtable
           copy-readtable
@@ -68,6 +69,8 @@
         (error who "expected a readtable" rt))
       rt)
 
+    ;;> \procedure{(make-readtable)}
+    ;;> Make an empty table whose unset entries use the built-in reader.
     (define (make-readtable)
       (vector '() '() #f 'npl-readtable))
 
@@ -97,6 +100,8 @@
       (let ((pair (assv ch alist)))
         (and pair (cdr pair))))
 
+    ;;> \procedure{(set-macro-character! rt ch proc)}
+    ;;> Install PROC, called as (proc port ch) after consuming CH.
     (define (set-macro-character! rt ch proc)
       (check-rt 'set-macro-character! rt)
       (unless (char? ch) (error 'set-macro-character! "expected char" ch))
@@ -113,6 +118,8 @@
       (unless (char? ch) (error 'remove-macro-character! "expected char" ch))
       (vector-set! rt 0 (rt-alist-remove (vector-ref rt 0) ch)))
 
+    ;;> \procedure{(set-dispatch-macro-character! rt ch proc)}
+    ;;> Install PROC, called as (proc port ch) after consuming # and CH.
     (define (set-dispatch-macro-character! rt ch proc)
       (check-rt 'set-dispatch-macro-character! rt)
       (unless (char? ch) (error 'set-dispatch-macro-character! "expected char" ch))
@@ -133,18 +140,24 @@
       (check-rt 'readtable-reader rt)
       (vector-ref rt 2))
 
+    ;;> \procedure{(set-readtable-reader! rt proc-or-false)}
+    ;;> Set a full (proc port) reader, or clear this override with #f.
     (define (set-readtable-reader! rt proc-or-false)
       (check-rt 'set-readtable-reader! rt)
       (unless (or (not proc-or-false) (procedure? proc-or-false))
         (error 'set-readtable-reader! "expected procedure or #f" proc-or-false))
       (vector-set! rt 2 proc-or-false))
 
+    ;;> \procedure{(with-readtable rt thunk)}
+    ;;> Call THUNK with RT dynamically active. Use #f to delegate without overrides.
     (define (with-readtable rt thunk)
       (unless (or (not rt) (readtable? rt))
         (error 'with-readtable "expected readtable or #f" rt))
       (parameterize ((*readtable-param* rt))
         (thunk)))
 
+    ;;> \procedure{(read-with-readtable rt [port])}
+    ;;> Read one datum using RT; PORT defaults to the current input port.
     (define read-with-readtable
       (case-lambda
         ((rt) (read-with-readtable rt (current-input-port)))

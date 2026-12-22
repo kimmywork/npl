@@ -11,6 +11,6 @@ NPL's compiler, evaluator, and LSP must agree on source meaning. They do not all
 | Imports and modules | `frontend/{library,library-paths,nplm-load}.scm` | Imports resolve the same bindings by name, including aliases and explicit project mappings. |
 | Evaluation | `lib/scheme/internal/evaluator-compile.scm` and `orgasm.scm` | Reuse the frontend's derived forms before lowering to evaluator bytecode. |
 
-The `(npl reader)` registry supports runtime reader directives for the streaming reader. Do not assume a runtime registration is available to the compiler or to the evaluator's coverage parser. Built-in diagnostics should preserve the error category and location at both entry points.
+The [reader reference](reader.md) documents the shared built-in syntax and the `(npl reader)` registry for the streaming reader. Do not assume a runtime registration is available to the compiler or to the evaluator's coverage parser. Built-in diagnostics should preserve the error category and location at both entry points.
 
 When changing a datum or derived form, test port reading and program parsing as appropriate. For binding and macro changes, add a native/evaluator fixture and run the [toolchain and compiler suites](testing.md). If the change falls inside the modeled language subset, use the Lean differential oracle in `tools/diff_formal.py` as an extra check, not as evidence for behavior outside that subset.

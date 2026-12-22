@@ -186,7 +186,7 @@
              (func-line (string-append r " =l copy 18"))
              r))
     ((100) (symbol-value (cdr e) env))
-    ((101) (fresh-string-op (cdr e)))
+    ((101) (string-literal-op (cdr e)))
     ((102 103 104 205) (walk-boxed e))
     ((204) (walk-datum (car (cdr e))))
     ((212) (emit-lambda e env))

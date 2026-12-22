@@ -92,7 +92,7 @@ A core feature identifier, an importable library, and complete behavior under ev
 
 - **Strings and collections**: SRFI 130 uses cursor-based operations and SRFI 140 includes immutable string operations. Use [Choosing data libraries](../guide/platform-and-stdlib-extensions.md) to compare hash tables, persistent hash collections, ordered mappings, arrays and numeric vectors. Similar names do not guarantee the same representation or mutation contract.
 - **Concurrency**: SRFI 18 joins and SRFI 226 joins differ in timeout and result conventions. See [Threads](../guide/thread.md) before mixing imports. Virtual threads are NPL's own extension; a standard threads import alone does not provide their constructors.
-- **Reader and macro extensions**: Test feature detection, source syntax, and the relevant reader separately. A directive interpreted by a port does not imply the compiler accepts arbitrary registered directives. See [the compatibility report](r7rs-conformance.md#reader-extensions-and-portability) and [Macros](../guide/macros.md).
+- **Reader and macro extensions**: Test feature detection, source syntax, and the relevant reader separately. A directive interpreted by a port does not imply the compiler accepts arbitrary registered directives. See the [reader reference](reader.md) for SRFI 105 and dynamic directives, and [Macros](../guide/macros.md) for macro extensions.
 - **Portability and partial implementations**: Library presence alone does not tell you if an FFI backend, host OS feature, or networking mode is usable. Check stated limitations, and run a concrete example in each execution path you plan to support.
 
 ### Update the evidence when adding or changing an alias

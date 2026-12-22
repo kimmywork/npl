@@ -95,15 +95,22 @@
             (data-line (string-append (sym-slot-label lab) " = align 8 { l " lab "+5 }"))
             lab)))))
 
-(define (fresh-string-label text)
-  (cell-set! DATAN (+ 1 (cell-get DATAN)))
-  (let ((lab (string-append "$s_" (number->string (cell-get DATAN)))))
-    ; flags 129 = NPL_FLAG_LITERAL | NPL_FLAG_STATIC
-    (data-line (static-text-data lab 1 129 text))
-    lab))
+(define (string-literal-label text)
+  (let* ((pool (cell-get STRING-LITERALS))
+         (found (npl_hash_table_ref pool text #f)))
+    (if found
+        found
+        (begin
+          (cell-set! DATAN (+ 1 (cell-get DATAN)))
+          (let ((lab (string-append "$s_" (number->string (cell-get DATAN)))))
+            ; flags 129 = NPL_FLAG_LITERAL | NPL_FLAG_STATIC.
+            ; This never receives a dynamically allocated Scheme string.
+            (data-line (static-text-data lab 1 129 text))
+            (npl_hash_table_set pool text lab)
+            lab)))))
 
-(define (fresh-string-op text)
-  (label-ref-op (fresh-string-label text)))
+(define (string-literal-op text)
+  (label-ref-op (string-literal-label text)))
 
 (define (label-constant lab)
   (string-append lab "+5"))
@@ -154,7 +161,7 @@
     ((number? d) (integer-literal-op d #f))
     ((datum-symbol? d) (sym-ref-op (intern-sym (datum-symbol-name d))))
     ((datum-keyword? d) (sym-ref-op (intern-keyword (datum-keyword-name d))))
-    ((datum-string? d) (fresh-string-op (datum-string-text d)))
+    ((datum-string? d) (string-literal-op (datum-string-text d)))
     ((datum-char? d)
      (number->string (+ (* (datum-char-code d) 256) 14)))
     ((datum-vector? d) (label-ref-op (ensure-static-vector d)))
@@ -178,7 +185,7 @@
   (case (car d)
     ((100) (sym-ref-op (intern-sym (cdr d))))
     ((205) (sym-ref-op (intern-keyword (cdr d))))
-    ((101) (fresh-string-op (cdr d)))
+    ((101) (string-literal-op (cdr d)))
     ((102) (number->string (+ (* (cdr d) 256) 14)))
     ((103) (label-ref-op (ensure-static-vector d)))
     ((104) (label-ref-op (ensure-static-bytevector d)))
@@ -195,7 +202,7 @@
     ((datum-keyword? datum)
      (label-constant (intern-keyword (datum-keyword-name datum))))
     ((datum-string? datum)
-     (label-constant (fresh-string-label (datum-string-text datum))))
+     (label-constant (string-literal-label (datum-string-text datum))))
     ((datum-char? datum)
      (number->string (+ (* (datum-char-code datum) 256) 14)))
     ((datum-vector? datum)

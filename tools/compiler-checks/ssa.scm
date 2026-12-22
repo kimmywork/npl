@@ -87,6 +87,17 @@
     (checked (list (tmp "prune-numeric-argument")) (tmp "out") #f)
     (expect-text (tmp "out") "10142\n")))
 
+(define (check-string-literal-pool)
+  (let ((ssa (emit "tests/compiler-checks/p28/string-literal-pool.scm" "string-pool")))
+    ;; Wide immutable string "pool-λ": one definition across a static
+    ;; global initializer, a function operand, and a quoted list.
+    (checked (list "grep" "-Fc" ", w 112, w 111, w 111, w 108, w 45, w 955, w 0 }" ssa)
+             (tmp "count") #f)
+    (expect-text (tmp "count") "1\n")
+    (build-ssa ssa (tmp "string-pool"))
+    (checked (list (tmp "string-pool")) (tmp "out") #f)
+    (expect-text (tmp "out") "(\"pool-λ\" (\"pool-λ\" (\"pool-λ\") \"pool-other\") \"tool-λ\")\n")))
+
 (define (check-stack-alloc-observers)
   (let ((ssa (emit (string-append test-dir "stack-alloc/probe.scm") "stack-alloc")))
     (let ((body (lambda (name) (function-body ssa (string-append "_npl_dfn_" name)))))
@@ -136,6 +147,7 @@
   (check-direct-calls)
   (check-prune-cyclic-literal)
   (check-prune-numeric-argument)
+  (check-string-literal-pool)
   (let ((ssa (emit "tests/fixtures/direct-lambdas/native.scm" "lambdas")))
     (match-check ssa "-E" "^function l \\$_lambda_[0-9]+_d\\(l %npl_env, l %npl_p0\\)" #t)
     (require-fixed (function-body ssa "_npl_fn_npl__M6_scheme4_base__map_2done") "call $npl_closure_direct("))

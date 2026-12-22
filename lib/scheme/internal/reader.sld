@@ -51,4 +51,5 @@
       "npl_port_reader_state_init"))
   (include "reader/state.scm")
   (include "reader/atoms.scm")
+  (include "curly.scm")
   (include "reader/datum.scm"))
