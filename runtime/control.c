@@ -16,12 +16,13 @@
 
 #define CTX npl_ctx()
 
-/* SRFI 18: the primordial thread also has an initial exception handler.
- * It reports the uncaught object and exits (the same fallback npl_raise used
- * when no handler chain exists). Installing it as a marked initial frame
- * means current-exception-handler returns a procedure on every thread, and a
- * foreign continuation's INITIAL_HANDLER frame is resolved against this
- * thread's own handler instead of running the source thread's termination. */
+static int control_error(const char *who, const char *message,
+                         NplVal irritant, NplVal *out)
+{
+    *out = npl_make_error_object_internal("error", who, message, irritant);
+    return 1;
+}
+
 static NplVal primordial_uncaught(NplVal environment, int64_t argc,
                                   NplVal *argv)
 {
@@ -33,7 +34,6 @@ static NplVal primordial_uncaught(NplVal environment, int64_t argc,
 
 void npl_control_init(void)
 {
-    /* Roots are registered by npl_thread_attach / npl_thread_init_internal. */
     CTX->current_wind = npl_nil();
     CTX->current_handler = npl_nil();
     CTX->current_parameters = npl_nil();
@@ -93,22 +93,31 @@ NplVal npl_list_to_values(NplVal list)
     return (NplVal)(uintptr_t)values | TAG_BOXED;
 }
 
-NplVal npl_expect_one(NplVal value)
+int npl_expect_one_status(NplVal value, NplVal *out)
 {
     if (npl_is_boxed(value) && npl_header(value)->tag == BOX_VALUES) {
         NplValues *values = (NplValues *)npl_header(value);
-        npl_primitive_error("value context", "expected 1 value",
-                            npl_fixnum((int64_t)values->count));
+        return control_error("value context", "expected 1 value",
+                             npl_fixnum((int64_t)values->count), out);
     }
-    return value;
+    *out = value;
+    return 0;
 }
 
-void npl_values_dispatch(NplVal consumer_value, NplVal continuation,
-                         NplVal value)
+NplVal npl_expect_one(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_expect_one_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_values_dispatch_status(NplVal consumer_value, NplVal continuation,
+                               NplVal value, NplVal *err_out)
 {
     if (npl_is_false(npl_procedure_p(consumer_value)))
-        npl_primitive_error("call-with-values", "expected a procedure",
-                            consumer_value);
+        return control_error("call-with-values", "expected a procedure",
+                             consumer_value, err_out);
 
     uint32_t count = 1;
     NplVal *values = &value;
@@ -127,6 +136,21 @@ void npl_values_dispatch(NplVal consumer_value, NplVal continuation,
     npl_tail_request_closure(consumer_value, (int64_t)argc, arguments);
     npl_cleanup_pop();
     free(arguments);
+    return 0;
+}
+
+void npl_values_dispatch(NplVal consumer_value, NplVal continuation,
+                         NplVal value)
+{
+    NplVal err = npl_nil();
+    if (npl_values_dispatch_status(consumer_value, continuation,
+                                   value, &err) != 0) {
+        if (CTX->tail_context != NULL) {
+            npl_raise(err, npl_nil(), 0);
+            return;
+        }
+        npl_raise_record(err);
+    }
 }
 
 NplWindFrame *require_wind_frame(NplVal value, const char *who)
@@ -147,9 +171,6 @@ NplVal npl_current_handler(void)
 {
     return CTX->current_handler;
 }
-
-/* Parameter objects, parameterizations and SRFI 226 thread-local cells live
- * in parameter.c; the wind/handler machinery below stays here. */
 
 #define PROMISE_DONE 0u
 #define PROMISE_DELAY 1u
@@ -174,15 +195,16 @@ static NplVal make_promise(NplVal value)
     return make_promise_state(PROMISE_DONE, value);
 }
 
-static NplVal make_delayed_promise(NplVal thunk, uint32_t state,
-                                   const char *who)
+static int make_delayed_promise_status(NplVal thunk, uint32_t state,
+                                       const char *who, NplVal *out)
 {
     if (npl_is_false(npl_procedure_p(thunk)))
-        npl_primitive_error(who, "expected a procedure", thunk);
-    return make_promise_state(state, thunk);
+        return control_error(who, "expected a procedure", thunk, out);
+    *out = make_promise_state(state, thunk);
+    return 0;
 }
 
-NplVal npl_promise_op(int64_t argc, NplVal *argv)
+int npl_promise_op_status(int64_t argc, NplVal *argv, NplVal *out)
 {
     if (argc != 2 || !npl_is_fixnum(argv[0])) {
         fprintf(stderr, "promise operation: expected two arguments\n");
@@ -190,19 +212,30 @@ NplVal npl_promise_op(int64_t argc, NplVal *argv)
     }
     switch (npl_fixnum_value(argv[0])) {
     case 0:
-        return make_promise(argv[1]);
+        *out = make_promise(argv[1]);
+        return 0;
     case 1:
-        return (npl_is_boxed(argv[1]) &&
+        *out = (npl_is_boxed(argv[1]) &&
                 npl_header(argv[1])->tag == BOX_PROMISE)
             ? npl_true() : npl_false();
+        return 0;
     case 2:
-        return make_delayed_promise(argv[1], PROMISE_DELAY, "delay");
+        return make_delayed_promise_status(argv[1], PROMISE_DELAY, "delay", out);
     case 3:
-        return make_delayed_promise(argv[1], PROMISE_CHAIN, "delay-force");
+        return make_delayed_promise_status(argv[1], PROMISE_CHAIN,
+                                           "delay-force", out);
     default:
         fprintf(stderr, "promise operation: invalid operation\n");
         exit(1);
     }
+}
+
+NplVal npl_promise_op(int64_t argc, NplVal *argv)
+{
+    NplVal out = npl_nil();
+    if (npl_promise_op_status(argc, argv, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 static void promise_force_step(NplVal context_value, NplVal value);
@@ -293,11 +326,11 @@ void npl_force(NplVal value, NplVal continuation)
     promise_force_step((NplVal)(uintptr_t)context | TAG_BOXED, value);
 }
 
-NplVal npl_handler_push(NplVal procedure)
+int npl_handler_push_status(NplVal procedure, NplVal *out)
 {
     if (npl_is_false(npl_procedure_p(procedure)))
-        npl_primitive_error("with-exception-handler",
-                            "handler is not a procedure", procedure);
+        return control_error("with-exception-handler",
+                             "handler is not a procedure", procedure, out);
     NplHandlerFrame *frame =
         (NplHandlerFrame *)npl_alloc_object(sizeof(NplHandlerFrame));
     frame->header.tag = BOX_HANDLER_FRAME;
@@ -305,13 +338,18 @@ NplVal npl_handler_push(NplVal procedure)
     frame->parent = CTX->current_handler;
     frame->procedure = procedure;
     CTX->current_handler = (NplVal)(uintptr_t)frame | TAG_BOXED;
-    return CTX->current_handler;
+    *out = CTX->current_handler;
+    return 0;
 }
 
-/* Mark a handler frame as the thread's initial uncaught handler. A captured
- * handler chain keeps its user frames but this bottom frame is resolved
- * against the invoking thread (SRFI 18). The flag lives in header.flags, so
- * no GC traversal changes are needed. */
+NplVal npl_handler_push(NplVal procedure)
+{
+    NplVal out = npl_nil();
+    if (npl_handler_push_status(procedure, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
 NplVal npl_handler_push_initial(NplVal procedure)
 {
     NplVal frame = npl_handler_push(procedure);
@@ -339,11 +377,6 @@ void npl_raise(NplVal value, NplVal continuation, int64_t continuable)
     npl_debug_capture_backtrace();
     npl_dap_on_exception("raised", value);
     if (npl_is_nil(CTX->current_handler)) {
-        /* A continuation captured on the primordial thread has an empty
- * handler chain. Invoked on a worker, its uncaught raise must reach
- * the INVOKING worker's initial handler (which terminates that
- * thread with an uncaught-exception), not exit the whole process.
- * The primordial fallback stays when no initial handler exists. */
         if (!npl_is_nil(CTX->initial_handler)) {
             CTX->current_handler = CTX->initial_handler;
         } else {
@@ -359,11 +392,6 @@ void npl_raise(NplVal value, NplVal continuation, int64_t continuable)
 
     NplVal frame_value = CTX->current_handler;
     NplHandlerFrame *frame = (NplHandlerFrame *)npl_header(frame_value);
-    /* SRFI 18: the bottom frame of a captured handler chain is the source
- * thread's initial uncaught handler. Resolve it against the invoking
- * thread's own initial handler instead of carrying the source thread's
- * termination path. User frames are kept by identity, so a later
- * npl_handler_pop still validates. */
     if ((frame->header.flags & NPL_FLAG_INITIAL_HANDLER) &&
         frame_value != CTX->initial_handler &&
         !npl_is_nil(CTX->initial_handler)) {
@@ -406,21 +434,20 @@ static NplVal raise_handler_returned(NplVal environment, int64_t argc,
     return npl_nil();
 }
 
-NplVal npl_wind_push(NplVal before, NplVal after)
+int npl_wind_push_status(NplVal before, NplVal after, NplVal *out)
 {
     if (npl_is_false(npl_procedure_p(before)))
-        npl_primitive_error("dynamic-wind", "expected a procedure", before);
+        return control_error("dynamic-wind", "expected a procedure",
+                             before, out);
     if (npl_is_false(npl_procedure_p(after)))
-        npl_primitive_error("dynamic-wind", "expected a procedure", after);
+        return control_error("dynamic-wind", "expected a procedure",
+                             after, out);
     NplWindFrame *frame = (NplWindFrame *)npl_alloc_object(sizeof(NplWindFrame));
     frame->header.tag = BOX_WIND_FRAME;
     frame->header.flags = 0;
     frame->parent = CTX->current_wind;
     frame->before = before;
     frame->after = after;
-    /* SRFI 18: record the environment in effect in this extent, so a wind
- * transfer can reinstall it for each before/after thunk. pending_extent_key
- * was published by npl_parameters_enter in the before thunk. */
     frame->handler = CTX->current_handler;
     frame->parameters = CTX->current_parameters;
     frame->prompts = CTX->current_prompts;
@@ -432,7 +459,16 @@ NplVal npl_wind_push(NplVal before, NplVal after)
     CTX->pending_extent_key = npl_nil();
     frame->id = CTX->next_wind_id++;
     CTX->current_wind = (NplVal)(uintptr_t)frame | TAG_BOXED;
-    return CTX->current_wind;
+    *out = CTX->current_wind;
+    return 0;
+}
+
+NplVal npl_wind_push(NplVal before, NplVal after)
+{
+    NplVal out = npl_nil();
+    if (npl_wind_push_status(before, after, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_wind_pop(NplVal value)
@@ -446,9 +482,6 @@ NplVal npl_wind_pop(NplVal value)
     return npl_nil();
 }
 
-/* One step of exit (R7RS 6.14, lib/scheme/process-context.sld): leave the
- * innermost dynamic-wind and return its after thunk, which then runs
- * outside that extent; #f when none is in effect. */
 NplVal npl_wind_exit_step(void)
 {
     if (npl_is_nil(CTX->current_wind)) return npl_false();
@@ -456,9 +489,3 @@ NplVal npl_wind_exit_step(void)
     CTX->current_wind = frame->parent;
     return frame->after;
 }
-
-
-/* The SRFI 18 wind transfer, wind-transition scheduling and captured
- * dynamic-context machinery live in dynamic-context.c. control.c keeps
- * the dynamic-state primitives (wind/handler push-pop, raise, parameter
- * objects and copy-on-write parameter-set!). */

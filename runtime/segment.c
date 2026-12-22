@@ -19,6 +19,13 @@
 
 #define CTX npl_ctx()
 
+static int segment_error(const char *who, const char *message,
+                         NplVal irritant, NplVal *out)
+{
+    *out = npl_make_error_object_internal("error", who, message, irritant);
+    return 1;
+}
+
 static int segment_tagged(NplVal value)
 {
     return npl_is_boxed(value) &&
@@ -52,10 +59,6 @@ NplVal npl_segment_make(NplVal closure)
                         CTX->current_prompts, npl_nil());
 }
 
-/* Runtime-created transition continuations (wind before/after, converter and
- * promise callbacks) are non-tail calls with no compiler-emitted segment.
- * Give them a frame unconditionally so a capture inside the thunk sees the
- * same semantic boundary the compiler would have emitted. */
 NplVal npl_segment_ensure(NplVal closure)
 {
     if (!npl_is_boxed(closure) || npl_header(closure)->tag != BOX_CLOSURE)
@@ -74,21 +77,48 @@ NplVal npl_segment_current(void)
     return CTX->current_segment;
 }
 
-static NplContinuationSegment *require_segment(NplVal value, const char *who)
+static int require_segment_status(NplVal value, const char *who,
+                                  NplContinuationSegment **seg_out,
+                                  NplVal *err_out)
 {
     if (!segment_tagged(value))
-        npl_primitive_error(who, "not a continuation segment", value);
-    return (NplContinuationSegment *)npl_header(value);
+        return segment_error(who, "not a continuation segment", value, err_out);
+    *seg_out = (NplContinuationSegment *)npl_header(value);
+    return 0;
+}
+
+int npl_segment_parent_status(NplVal value, NplVal *out)
+{
+    NplContinuationSegment *seg = NULL;
+    if (require_segment_status(value, "segment-parent", &seg, out) != 0)
+        return 1;
+    *out = seg->parent;
+    return 0;
 }
 
 NplVal npl_segment_parent(NplVal value)
 {
-    return require_segment(value, "segment-parent")->parent;
+    NplVal out = npl_nil();
+    if (npl_segment_parent_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_segment_closure_status(NplVal value, NplVal *out)
+{
+    NplContinuationSegment *seg = NULL;
+    if (require_segment_status(value, "segment-closure", &seg, out) != 0)
+        return 1;
+    *out = seg->closure;
+    return 0;
 }
 
 NplVal npl_segment_closure(NplVal value)
 {
-    return require_segment(value, "segment-closure")->closure;
+    NplVal out = npl_nil();
+    if (npl_segment_closure_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_segment_depth(NplVal value)
@@ -100,9 +130,6 @@ NplVal npl_segment_depth(NplVal value)
 
 /* ---- continuation marks ---- */
 
-/* Keys compare by identity. Fixnums and characters are immediate tagged
- * values, so equal printed names with distinct record/string identity stay
- * distinct; symbols are interned and compare by identity too. */
 static int mark_key_equal(NplVal left, NplVal right)
 {
     return left == right;
@@ -118,8 +145,6 @@ static int marks_contain(NplVal marks, NplVal key)
     return 0;
 }
 
-/* Replace the existing entry in place (same list length), or prepend when
- * the frame has no mark for key. The tail of the old list is shared. */
 static NplVal mark_replace(NplVal marks, NplVal key, NplVal value)
 {
     NplVal entry = npl_car(marks);
@@ -165,8 +190,6 @@ NplVal npl_segment_mark(NplVal continuation, NplVal key, NplVal value)
     return marked;
 }
 
-/* A dynamic-wind cleanup is an implementation continuation of the same
- * semantic frame as the body's destination. Preserve that frame's marks/id. */
 NplVal npl_segment_relay(NplVal closure, NplVal continuation)
 {
     if (!segment_tagged(continuation)) return npl_segment_make(closure);
@@ -180,14 +203,38 @@ NplVal npl_segment_relay(NplVal closure, NplVal continuation)
     return result;
 }
 
+int npl_segment_marks_status(NplVal value, NplVal *out)
+{
+    NplContinuationSegment *seg = NULL;
+    if (require_segment_status(value, "segment-marks", &seg, out) != 0)
+        return 1;
+    *out = seg->marks;
+    return 0;
+}
+
 NplVal npl_segment_marks(NplVal value)
 {
-    return require_segment(value, "segment-marks")->marks;
+    NplVal out = npl_nil();
+    if (npl_segment_marks_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_segment_id_status(NplVal value, NplVal *out)
+{
+    NplContinuationSegment *seg = NULL;
+    if (require_segment_status(value, "segment-id", &seg, out) != 0)
+        return 1;
+    *out = npl_fixnum((int64_t)seg->id);
+    return 0;
 }
 
 NplVal npl_segment_id(NplVal value)
 {
-    return npl_fixnum((int64_t)require_segment(value, "segment-id")->id);
+    NplVal out = npl_nil();
+    if (npl_segment_id_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 static NplVal scope_identity(NplVal environment, int64_t argc, NplVal *argv)
@@ -207,9 +254,6 @@ NplVal npl_mark_scope_current(void)
     return CTX->current_segment;
 }
 
-/* The evaluator scope token keeps both the actual segment and the effective
- * mark frame, so ending a nested scope restores the enclosing adapter state
- * even when helper calls changed CTX->current_segment meanwhile. */
 static NplVal mark_scope_token(NplVal saved, NplVal saved_marks)
 {
     return npl_cons(saved, saved_marks);
@@ -246,9 +290,6 @@ NplVal npl_mark_scope_begin(NplVal key, NplVal value)
     return token;
 }
 
-/* Non-tail evaluator mark: the body gets its own semantic frame, matching
- * the compiler's non-tail continuation segment. A fresh id makes the frame
- * distinct; the enclosing mark frame is restored on normal return. */
 NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value)
 {
     NplVal saved = CTX->current_segment;
@@ -263,15 +304,11 @@ NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value)
     return token;
 }
 
-/* Boundary token: the evaluator restores the mark scope of the enclosing
- * continuation boundary (native callback or top-level form) instead of running a
- * cleanup for every tail-mark iteration. */
 NplVal npl_mark_scope_save(void)
 {
     return npl_cons(CTX->current_segment, CTX->marks);
 }
 
-/* A non-tail evaluated call starts a fresh, initially unmarked frame. */
 NplVal npl_mark_scope_push(void)
 {
     NplVal saved = npl_mark_scope_save();
@@ -289,10 +326,19 @@ NplVal npl_mark_scope_push(void)
  * effective frame, while retaining the actual return/cleanup closure. */
 static NplVal mark_scope_call(NplVal procedure, int64_t argc, NplVal *argv)
 {
-    if (argc < 1) npl_primitive_error("eval", "missing continuation", procedure);
+    if (argc < 1) {
+        NplVal err = npl_make_error_object_internal(
+            "error", "eval", "missing continuation", procedure);
+        if (CTX->tail_context != NULL) {
+            npl_raise(err, npl_nil(), 0);
+            return npl_nil();
+        }
+        npl_raise_record(err);
+        return npl_nil();
+    }
     NplVal continuation = argv[argc - 1];
     if (segment_tagged(continuation))
-        continuation = npl_segment_closure(continuation);
+        continuation = ((NplContinuationSegment *)npl_header(continuation))->closure;
     argv[argc - 1] = npl_segment_relay(continuation, npl_mark_scope_current());
     npl_tail_request_closure(procedure, argc, argv);
     return npl_nil();
@@ -305,20 +351,16 @@ static NplVal eval_callback_return(NplVal state, int64_t argc, NplVal *argv)
     return npl_nil();
 }
 
-/* A native caller (map, a converter, etc.) has no evaluator call boundary.
- * Restore its scope when its callback returns. Tail entries from evaluated
- * code already have a destination and bypass this adapter below. */
 static NplVal eval_callback(NplVal procedure, int64_t argc, NplVal *argv)
 {
     NplVal k = argv[argc - 1];
-    NplVal closure = segment_tagged(k) ? npl_segment_closure(k) : k;
+    NplVal closure = segment_tagged(k)
+        ? ((NplContinuationSegment *)npl_header(k))->closure : k;
     if (!(npl_is_boxed(closure) && npl_header(closure)->tag == BOX_CLOSURE &&
           ((NplClosure *)npl_header(closure))->function == eval_callback_return)) {
         NplVal state = npl_cons(npl_mark_scope_save(), k);
         NplVal cleanup = npl_make_closure(eval_callback_return, state, -1);
         argv[argc - 1] = npl_segment_relay(cleanup, k);
-        /* Do not inherit an outer evaluator mark scope across a prompt
-         * boundary; eval_callback_return restores the saved scope on return. */
         if (segment_tagged(CTX->marks) &&
             ((NplContinuationSegment *)npl_header(CTX->marks))->origin_prompt !=
                 CTX->current_prompts)
@@ -377,37 +419,90 @@ NplVal npl_graft_p(NplVal value)
                : npl_false();
 }
 
-static NplContinuationGraft *require_graft(NplVal value, const char *who)
+static int require_graft_status(NplVal value, const char *who,
+                                NplContinuationGraft **graft_out,
+                                NplVal *err_out)
 {
     if (!npl_is_boxed(value) ||
         npl_header(value)->tag != BOX_CONTINUATION_GRAFT)
-        npl_primitive_error(who, "not a continuation graft", value);
-    return (NplContinuationGraft *)npl_header(value);
+        return segment_error(who, "not a continuation graft", value, err_out);
+    *graft_out = (NplContinuationGraft *)npl_header(value);
+    return 0;
+}
+
+int npl_graft_procedure_status(NplVal value, NplVal *out)
+{
+    NplContinuationGraft *g = NULL;
+    if (require_graft_status(value, "graft-procedure", &g, out) != 0) return 1;
+    *out = g->procedure;
+    return 0;
 }
 
 NplVal npl_graft_procedure(NplVal value)
 {
-    return require_graft(value, "graft-procedure")->procedure;
+    NplVal out = npl_nil();
+    if (npl_graft_procedure_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_graft_arguments_status(NplVal value, NplVal *out)
+{
+    NplContinuationGraft *g = NULL;
+    if (require_graft_status(value, "graft-arguments", &g, out) != 0) return 1;
+    *out = g->arguments;
+    return 0;
 }
 
 NplVal npl_graft_arguments(NplVal value)
 {
-    return require_graft(value, "graft-arguments")->arguments;
+    NplVal out = npl_nil();
+    if (npl_graft_arguments_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_graft_prompt_status(NplVal value, NplVal *out)
+{
+    NplContinuationGraft *g = NULL;
+    if (require_graft_status(value, "graft-prompt", &g, out) != 0) return 1;
+    *out = g->prompt;
+    return 0;
 }
 
 NplVal npl_graft_prompt(NplVal value)
 {
-    return require_graft(value, "graft-prompt")->prompt;
+    NplVal out = npl_nil();
+    if (npl_graft_prompt_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_graft_target_status(NplVal value, NplVal *out)
+{
+    NplContinuationGraft *g = NULL;
+    if (require_graft_status(value, "graft-target", &g, out) != 0) return 1;
+    *out = g->target;
+    return 0;
 }
 
 NplVal npl_graft_target(NplVal value)
 {
-    return require_graft(value, "graft-target")->target;
+    NplVal out = npl_nil();
+    if (npl_graft_target_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_graft_splice_status(NplVal value, NplVal *out)
+{
+    NplContinuationGraft *g = NULL;
+    if (require_graft_status(value, "graft-splice", &g, out) != 0) return 1;
+    *out = g->splice;
+    return 0;
 }
 
 NplVal npl_graft_splice(NplVal value)
 {
-    return require_graft(value, "graft-splice")->splice;
+    NplVal out = npl_nil();
+    if (npl_graft_splice_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_continuation_make(NplVal procedure, NplVal kind, NplVal origin,
@@ -431,11 +526,14 @@ NplVal npl_continuation_make(NplVal procedure, NplVal kind, NplVal origin,
     return (NplVal)(uintptr_t)continuation | TAG_BOXED;
 }
 
-static NplContinuation *require_continuation(NplVal value, const char *who)
+static int require_continuation_status(NplVal value, const char *who,
+                                       NplContinuation **cont_out,
+                                       NplVal *err_out)
 {
     if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_CONTINUATION)
-        npl_primitive_error(who, "not a continuation", value);
-    return (NplContinuation *)npl_header(value);
+        return segment_error(who, "not a continuation", value, err_out);
+    *cont_out = (NplContinuation *)npl_header(value);
+    return 0;
 }
 
 NplVal npl_continuation_p(NplVal value)
@@ -445,37 +543,114 @@ NplVal npl_continuation_p(NplVal value)
                : npl_false();
 }
 
+int npl_continuation_kind_status(NplVal value, NplVal *out)
+{
+    NplContinuation *c = NULL;
+    if (require_continuation_status(value, "continuation-kind", &c, out) != 0)
+        return 1;
+    *out = c->kind;
+    return 0;
+}
+
 NplVal npl_continuation_kind(NplVal value)
 {
-    return require_continuation(value, "continuation-kind")->kind;
+    NplVal out = npl_nil();
+    if (npl_continuation_kind_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_continuation_origin_status(NplVal value, NplVal *out)
+{
+    NplContinuation *c = NULL;
+    if (require_continuation_status(value, "continuation-origin", &c, out) != 0)
+        return 1;
+    *out = c->origin;
+    return 0;
 }
 
 NplVal npl_continuation_origin(NplVal value)
 {
-    return require_continuation(value, "continuation-origin")->origin;
+    NplVal out = npl_nil();
+    if (npl_continuation_origin_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_continuation_tag_status(NplVal value, NplVal *out)
+{
+    NplContinuation *c = NULL;
+    if (require_continuation_status(value, "continuation-tag", &c, out) != 0)
+        return 1;
+    *out = c->tag;
+    return 0;
 }
 
 NplVal npl_continuation_tag(NplVal value)
 {
-    return require_continuation(value, "continuation-tag")->tag;
+    NplVal out = npl_nil();
+    if (npl_continuation_tag_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_continuation_prompts_status(NplVal value, NplVal *out)
+{
+    NplContinuation *c = NULL;
+    if (require_continuation_status(value, "continuation-prompts", &c, out) != 0)
+        return 1;
+    *out = c->prompts;
+    return 0;
 }
 
 NplVal npl_continuation_prompts(NplVal value)
 {
-    return require_continuation(value, "continuation-prompts")->prompts;
+    NplVal out = npl_nil();
+    if (npl_continuation_prompts_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_continuation_graft_status(NplVal value, NplVal *out)
+{
+    NplContinuation *c = NULL;
+    if (require_continuation_status(value, "continuation-graft", &c, out) != 0)
+        return 1;
+    *out = c->graft;
+    return 0;
 }
 
 NplVal npl_continuation_graft(NplVal value)
 {
-    return require_continuation(value, "continuation-graft")->graft;
+    NplVal out = npl_nil();
+    if (npl_continuation_graft_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_continuation_segment_status(NplVal value, NplVal *out)
+{
+    NplContinuation *c = NULL;
+    if (require_continuation_status(value, "continuation-segment", &c, out) != 0)
+        return 1;
+    *out = c->segment;
+    return 0;
 }
 
 NplVal npl_continuation_segment(NplVal value)
 {
-    return require_continuation(value, "continuation-segment")->segment;
+    NplVal out = npl_nil();
+    if (npl_continuation_segment_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_continuation_splices_status(NplVal value, NplVal *out)
+{
+    NplContinuation *c = NULL;
+    if (require_continuation_status(value, "continuation-splices", &c, out) != 0)
+        return 1;
+    *out = c->prompt_splices;
+    return 0;
 }
 
 NplVal npl_continuation_splices(NplVal value)
 {
-    return require_continuation(value, "continuation-splices")->prompt_splices;
+    NplVal out = npl_nil();
+    if (npl_continuation_splices_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }

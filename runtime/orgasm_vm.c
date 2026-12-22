@@ -248,15 +248,19 @@ static void orgasm_ensure_regs(NplVal vm_pack, size_t need)
     npl_gc_unroot(&vm_pack);
 }
 
-static void orgasm_ensure_frames(NplVal vm_pack, size_t need_frames)
+static int orgasm_ensure_frames_status(NplVal vm_pack, size_t need_frames,
+                                       NplVal *err_out)
 {
     NplVector *fv = (NplVector *)npl_header(((NplVector *)npl_header(vm_pack))->data[VM_FRAMES_VEC]);
     size_t cap = (size_t)fv->length / FR_STRIDE;
-    if (cap >= need_frames) return;
+    if (cap >= need_frames) return 0;
     size_t new_cap = cap * 2u;
     while (new_cap < need_frames) new_cap *= 2u;
-    if (need_frames > ORGASM_MAX_FRAMES)
-        npl_primitive_error("orgasm", "VM call stack overflow", npl_fixnum((int64_t)need_frames));
+    if (need_frames > ORGASM_MAX_FRAMES) {
+        *err_out = npl_make_error_object_internal("error", "orgasm",
+            "VM call stack overflow", npl_fixnum((int64_t)need_frames));
+        return 1;
+    }
     if (new_cap > ORGASM_MAX_FRAMES) new_cap = ORGASM_MAX_FRAMES;
     npl_gc_root(&vm_pack);
     NplVal grown = orgasm_alloc_vector(new_cap * FR_STRIDE, npl_false());
@@ -264,6 +268,7 @@ static void orgasm_ensure_frames(NplVal vm_pack, size_t need_frames)
     orgasm_copy_vec_slots(grown, old_v, (size_t)((NplVector *)npl_header(old_v))->length);
     orgasm_vec_set(vm_pack, VM_FRAMES_VEC, grown);
     npl_gc_unroot(&vm_pack);
+    return 0;
 }
 
 static inline NplVal orgasm_frame_up(NplVal env, unsigned depth)
@@ -314,12 +319,13 @@ static inline int orgasm_is_vm_closure(NplVal proc)
     return ((NplClosure *)npl_header(proc))->function == orgasm_cps_entry;
 }
 
-static void orgasm_check_arity(NplVal chunk_val, int64_t user_argc)
+static int orgasm_check_arity_status(NplVal chunk_val, int64_t user_argc,
+                                     NplVal *err_out)
 {
     NplVector *cv = (NplVector *)npl_header(chunk_val);
     int64_t fixed = npl_fixnum_value(cv->data[3]);
     int rest = !npl_is_false(cv->data[4]);
-    if (rest ? (user_argc >= fixed) : (user_argc == fixed)) return;
+    if (rest ? (user_argc >= fixed) : (user_argc == fixed)) return 0;
     const char *name = "procedure";
     if (npl_is_boxed(cv->data[2]) && npl_header(cv->data[2])->tag == BOX_STRING)
         name = (const char *)((NplString *)npl_header(cv->data[2]))->data;
@@ -328,7 +334,9 @@ static void orgasm_check_arity(NplVal chunk_val, int64_t user_argc)
              rest ? "wrong number of arguments (expected at least %lld, got %lld)"
                   : "wrong number of arguments (expected %lld, got %lld)",
              (long long)fixed, (long long)user_argc);
-    npl_primitive_error(name, msg, npl_fixnum(user_argc));
+    *err_out = npl_make_error_object_internal("error", name, msg,
+                                              npl_fixnum(user_argc));
+    return 1;
 }
 
 static void orgasm_bind_args_from_regs(NplVal vm_pack, size_t dst_bp,
@@ -394,10 +402,14 @@ static void orgasm_bind_init_args(NplVal vm_pack, NplVal chunk_val,
     }
 }
 
-NplVal npl_orgasm_make_closure(NplVal chunk, NplVal env, NplVal unbound)
+int npl_orgasm_make_closure_status(NplVal chunk, NplVal env, NplVal unbound,
+                                   NplVal *out)
 {
-    if (!npl_is_boxed(chunk) || npl_header(chunk)->tag != BOX_VECTOR)
-        npl_primitive_error("orgasm-make-closure", "expected chunk vector", chunk);
+    if (!npl_is_boxed(chunk) || npl_header(chunk)->tag != BOX_VECTOR) {
+        *out = npl_make_error_object_internal("error", "orgasm-make-closure",
+                                              "expected chunk vector", chunk);
+        return 1;
+    }
     NplVector *cv = (NplVector *)npl_header(chunk);
     int64_t fixed = npl_fixnum_value(cv->data[3]);
     int rest = !npl_is_false(cv->data[4]);
@@ -426,7 +438,16 @@ NplVal npl_orgasm_make_closure(NplVal chunk, NplVal env, NplVal unbound)
     npl_gc_unroot(&unbound);
     npl_gc_unroot(&env);
     npl_gc_unroot(&chunk);
-    return cl;
+    *out = cl;
+    return 0;
+}
+
+NplVal npl_orgasm_make_closure(NplVal chunk, NplVal env, NplVal unbound)
+{
+    NplVal out = npl_false();
+    if (npl_orgasm_make_closure_status(chunk, env, unbound, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 static NplVal orgasm_make_vm_pack(NplVal init_chunk, NplVal init_env,
@@ -469,12 +490,17 @@ static NplVal orgasm_make_vm_pack(NplVal init_chunk, NplVal init_env,
     return vm_pack;
 }
 
-static void orgasm_tail_to_external(NplVal proc, NplVal cont,
-                                    NplVal *arg_src, unsigned argc)
+static int orgasm_tail_to_external_status(NplVal proc, NplVal cont,
+                                          NplVal *arg_src, unsigned argc,
+                                          NplVal *err_out)
 {
     NplVal tmp[65];
     NplVal *argv = (argc < 64u) ? tmp : (NplVal *)malloc(((size_t)argc + 1u) * sizeof(NplVal));
-    if (!argv) npl_primitive_error("orgasm-vm", "out of memory", npl_false());
+    if (!argv) {
+        *err_out = npl_make_error_object_internal("error", "orgasm-vm",
+                                                  "out of memory", npl_false());
+        return 1;
+    }
     for (unsigned i = 0; i < argc; i++) argv[i] = arg_src[i];
     argv[argc] = cont;
     if (argv != tmp) npl_cleanup_push(free, argv);
@@ -483,11 +509,12 @@ static void orgasm_tail_to_external(NplVal proc, NplVal cont,
         npl_cleanup_pop();
         free(argv);
     }
+    return 0;
 }
 
-static void orgasm_unbound_error(NplVal cell)
+static NplVal orgasm_make_unbound_error(NplVal cell)
 {
-    NplVal name = npl_cdr(cell);
+    NplVal name = npl_pair_ptr(cell)->cdr;
     char buf[256];
     int len;
     if (npl_is_boxed(name) && npl_header(name)->tag == BOX_STRING) {
@@ -508,15 +535,21 @@ static void orgasm_unbound_error(NplVal cell)
     };
     NplVal obj = npl_make_record(4, fields);
     npl_gc_unroot(&msg);
-    npl_raise_record(obj);
+    return obj;
 }
 
-static inline void orgasm_check_num2(const char *who, NplVal vb, NplVal vc)
+static inline int orgasm_check_num2_status(const char *who, NplVal vb, NplVal vc,
+                                           NplVal *err_out)
 {
-    if (npl_is_false(npl_number_p(vb)))
-        npl_primitive_error(who, "expected a number", vb);
-    if (npl_is_false(npl_number_p(vc)))
-        npl_primitive_error(who, "expected a number", vc);
+    if (npl_is_false(npl_number_p(vb))) {
+        *err_out = npl_make_error_object_internal("error", who, "expected a number", vb);
+        return 1;
+    }
+    if (npl_is_false(npl_number_p(vc))) {
+        *err_out = npl_make_error_object_internal("error", who, "expected a number", vc);
+        return 1;
+    }
+    return 0;
 }
 
 static int orgasm_is_int_val(NplVal v)
@@ -529,12 +562,17 @@ static int orgasm_is_int_val(NplVal v)
     return 0;
 }
 
-static NplVal orgasm_int_div(const char *who, int is_rem, NplVal vb, NplVal vc)
+static int orgasm_int_div_status(const char *who, int is_rem, NplVal vb,
+                                 NplVal vc, NplVal *out)
 {
-    if (!orgasm_is_int_val(vb))
-        npl_primitive_error(who, "expected an integer", vb);
-    if (!orgasm_is_int_val(vc))
-        npl_primitive_error(who, "expected an integer", vc);
+    if (!orgasm_is_int_val(vb)) {
+        *out = npl_make_error_object_internal("error", who, "expected an integer", vb);
+        return 1;
+    }
+    if (!orgasm_is_int_val(vc)) {
+        *out = npl_make_error_object_internal("error", who, "expected an integer", vc);
+        return 1;
+    }
     int inexact = npl_is_inexact(vb) || npl_is_inexact(vc);
     npl_gc_root(&vb);
     npl_gc_root(&vc);
@@ -542,27 +580,60 @@ static NplVal orgasm_int_div(const char *who, int is_rem, NplVal vb, NplVal vc)
     npl_gc_root(&eb);
     NplVal ec = npl_is_inexact(vc) ? npl_real_exact(vc) : vc;
     npl_gc_root(&ec);
-    if (npl_number_compare(ec, npl_fixnum(0)) == 0) {
+    NplVal cmp_val = npl_false();
+    if (npl_number_compare_status(ec, npl_fixnum(0), &cmp_val) != 0) {
         npl_gc_unroot(&ec);
         npl_gc_unroot(&eb);
         npl_gc_unroot(&vc);
         npl_gc_unroot(&vb);
-        npl_primitive_error(who, "division by zero", vb);
+        *out = cmp_val;
+        return 1;
     }
-    NplVal r = is_rem ? npl_number_remainder(eb, ec) : npl_number_quotient(eb, ec);
+    if (npl_fixnum_value(cmp_val) == 0) {
+        NplVal err_irr = vb;
+        npl_gc_unroot(&ec);
+        npl_gc_unroot(&eb);
+        npl_gc_unroot(&vc);
+        npl_gc_unroot(&vb);
+        *out = npl_make_error_object_internal("error", who, "division by zero", err_irr);
+        return 1;
+    }
+    NplVal r = npl_false();
+    int st = is_rem ? npl_number_remainder_status(eb, ec, &r)
+                    : npl_number_quotient_status(eb, ec, &r);
+    if (st != 0) {
+        npl_gc_unroot(&ec);
+        npl_gc_unroot(&eb);
+        npl_gc_unroot(&vc);
+        npl_gc_unroot(&vb);
+        *out = r;
+        return 1;
+    }
     if (inexact) {
         npl_gc_root(&r);
-        r = npl_exact_to_inexact(r);
+        NplVal ir = npl_false();
+        st = npl_exact_to_inexact_status(r, &ir);
         npl_gc_unroot(&r);
+        if (st != 0) {
+            npl_gc_unroot(&ec);
+            npl_gc_unroot(&eb);
+            npl_gc_unroot(&vc);
+            npl_gc_unroot(&vb);
+            *out = ir;
+            return 1;
+        }
+        r = ir;
     }
     npl_gc_unroot(&ec);
     npl_gc_unroot(&eb);
     npl_gc_unroot(&vc);
     npl_gc_unroot(&vb);
-    return r;
+    *out = r;
+    return 0;
 }
 
-static int orgasm_num_eq(NplVal vb, NplVal vc)
+static int orgasm_num_eq_status(NplVal vb, NplVal vc, int *eq_out,
+                                NplVal *err_out)
 {
     if (npl_is_complex(vb) || npl_is_complex(vc)) {
         npl_gc_root(&vb);
@@ -571,12 +642,37 @@ static int orgasm_num_eq(NplVal vb, NplVal vc)
         NplVal i1 = npl_is_complex(vb) ? npl_complex_imag(vb) : npl_fixnum(0);
         NplVal r2 = npl_is_complex(vc) ? npl_complex_real(vc) : vc;
         NplVal i2 = npl_is_complex(vc) ? npl_complex_imag(vc) : npl_fixnum(0);
-        int eq = (npl_number_compare(r1, r2) == 0 && npl_number_compare(i1, i2) == 0);
+        NplVal c1 = npl_false(), c2 = npl_false();
+        if (npl_number_compare_status(r1, r2, &c1) != 0) {
+            npl_gc_unroot(&vc);
+            npl_gc_unroot(&vb);
+            *err_out = c1;
+            return 1;
+        }
+        if (npl_fixnum_value(c1) != 0) {
+            npl_gc_unroot(&vc);
+            npl_gc_unroot(&vb);
+            *eq_out = 0;
+            return 0;
+        }
+        if (npl_number_compare_status(i1, i2, &c2) != 0) {
+            npl_gc_unroot(&vc);
+            npl_gc_unroot(&vb);
+            *err_out = c2;
+            return 1;
+        }
         npl_gc_unroot(&vc);
         npl_gc_unroot(&vb);
-        return eq;
+        *eq_out = (npl_fixnum_value(c2) == 0);
+        return 0;
     }
-    return npl_number_compare(vb, vc) == 0;
+    NplVal c = npl_false();
+    if (npl_number_compare_status(vb, vc, &c) != 0) {
+        *err_out = c;
+        return 1;
+    }
+    *eq_out = (npl_fixnum_value(c) == 0);
+    return 0;
 }
 
 static int orgasm_typep(NplVal v, unsigned kind)
@@ -676,6 +772,17 @@ static NplVal orgasm_loop(NplVal vm_pack)
     uint32_t ins = 0;
     unsigned op = 0, a = 0, b = 0, c = 0, bx = 0;
     int call_has_marks = 0;
+    NplVal vm_err = npl_false();
+
+#define VM_RAISE_ERR(err_v) do { \
+    vm_err = (err_v); \
+    goto L_vm_raise; \
+} while (0)
+#define VM_RAISE_PRIM(who_s, msg_s, irr_v) do { \
+    SYNC_IP(); \
+    vm_err = npl_make_error_object_internal("error", (who_s), (msg_s), (irr_v)); \
+    goto L_vm_raise; \
+} while (0)
 
     RELOAD_FRAME();
 
@@ -750,7 +857,7 @@ static NplVal orgasm_loop(NplVal vm_pack)
             NplVal val = npl_pair_ptr(cell)->car;
             if (val == unbound) {
                 SYNC_IP();
-                orgasm_unbound_error(cell);
+                VM_RAISE_ERR(orgasm_make_unbound_error(cell));
             }
             SET_REG(a, val);
             NEXT_OP();
@@ -760,7 +867,7 @@ static NplVal orgasm_loop(NplVal vm_pack)
             NplPair *p = npl_pair_ptr(cell);
             if (p->car == unbound) {
                 SYNC_IP();
-                orgasm_unbound_error(cell);
+                VM_RAISE_ERR(orgasm_make_unbound_error(cell));
             }
             p->car = regs[a];
             npl_gc_pair_write_barrier(p, regs[a]);
@@ -800,9 +907,8 @@ static NplVal orgasm_loop(NplVal vm_pack)
         CASE_OP(OP_CHAR_EQ): {
             NplVal x = regs[b], y = regs[c];
             if (!npl_is_char(x) || !npl_is_char(y)) {
-                SYNC_IP();
-                npl_primitive_error("char=?", "expected character",
-                                    !npl_is_char(x) ? x : y);
+                VM_RAISE_PRIM("char=?", "expected character",
+                              !npl_is_char(x) ? x : y);
             }
             regs[a] = (x == y) ? npl_true() : npl_false();
             NEXT_OP();
@@ -824,8 +930,9 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 }
             }
             SYNC_IP();
-            orgasm_check_num2("+", vb, vc);
-            NplVal res = npl_number_add(vb, vc);
+            if (orgasm_check_num2_status("+", vb, vc, &vm_err) != 0) goto L_vm_raise;
+            NplVal res = npl_false();
+            if (npl_number_add_status(vb, vc, &res) != 0) VM_RAISE_ERR(res);
             RELOAD_FRAME();
             SET_REG(a, res);
             NEXT_OP();
@@ -840,8 +947,9 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 }
             }
             SYNC_IP();
-            orgasm_check_num2("-", vb, vc);
-            NplVal res = npl_number_sub(vb, vc);
+            if (orgasm_check_num2_status("-", vb, vc, &vm_err) != 0) goto L_vm_raise;
+            NplVal res = npl_false();
+            if (npl_number_sub_status(vb, vc, &res) != 0) VM_RAISE_ERR(res);
             RELOAD_FRAME();
             SET_REG(a, res);
             NEXT_OP();
@@ -857,8 +965,9 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 }
             }
             SYNC_IP();
-            orgasm_check_num2("*", vb, vc);
-            NplVal res = npl_number_mul(vb, vc);
+            if (orgasm_check_num2_status("*", vb, vc, &vm_err) != 0) goto L_vm_raise;
+            NplVal res = npl_false();
+            if (npl_number_mul_status(vb, vc, &res) != 0) VM_RAISE_ERR(res);
             RELOAD_FRAME();
             SET_REG(a, res);
             NEXT_OP();
@@ -870,8 +979,10 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NEXT_OP();
             }
             SYNC_IP();
-            orgasm_check_num2("<", vb, vc);
-            int cmp = npl_number_compare(vb, vc);
+            if (orgasm_check_num2_status("<", vb, vc, &vm_err) != 0) goto L_vm_raise;
+            NplVal cmp_v = npl_false();
+            if (npl_number_compare_status(vb, vc, &cmp_v) != 0) VM_RAISE_ERR(cmp_v);
+            int64_t cmp = npl_fixnum_value(cmp_v);
             RELOAD_FRAME();
             regs[a] = (cmp < 0) ? npl_true() : npl_false();
             NEXT_OP();
@@ -883,8 +994,10 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NEXT_OP();
             }
             SYNC_IP();
-            orgasm_check_num2("<=", vb, vc);
-            int cmp = npl_number_compare(vb, vc);
+            if (orgasm_check_num2_status("<=", vb, vc, &vm_err) != 0) goto L_vm_raise;
+            NplVal cmp_v = npl_false();
+            if (npl_number_compare_status(vb, vc, &cmp_v) != 0) VM_RAISE_ERR(cmp_v);
+            int64_t cmp = npl_fixnum_value(cmp_v);
             RELOAD_FRAME();
             regs[a] = (cmp <= 0) ? npl_true() : npl_false();
             NEXT_OP();
@@ -896,8 +1009,10 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NEXT_OP();
             }
             SYNC_IP();
-            orgasm_check_num2(">", vb, vc);
-            int cmp = npl_number_compare(vb, vc);
+            if (orgasm_check_num2_status(">", vb, vc, &vm_err) != 0) goto L_vm_raise;
+            NplVal cmp_v = npl_false();
+            if (npl_number_compare_status(vb, vc, &cmp_v) != 0) VM_RAISE_ERR(cmp_v);
+            int64_t cmp = npl_fixnum_value(cmp_v);
             RELOAD_FRAME();
             regs[a] = (cmp == 1) ? npl_true() : npl_false();
             NEXT_OP();
@@ -909,8 +1024,10 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NEXT_OP();
             }
             SYNC_IP();
-            orgasm_check_num2(">=", vb, vc);
-            int cmp = npl_number_compare(vb, vc);
+            if (orgasm_check_num2_status(">=", vb, vc, &vm_err) != 0) goto L_vm_raise;
+            NplVal cmp_v = npl_false();
+            if (npl_number_compare_status(vb, vc, &cmp_v) != 0) VM_RAISE_ERR(cmp_v);
+            int64_t cmp = npl_fixnum_value(cmp_v);
             RELOAD_FRAME();
             regs[a] = (cmp == 0 || cmp == 1) ? npl_true() : npl_false();
             NEXT_OP();
@@ -922,8 +1039,9 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NEXT_OP();
             }
             SYNC_IP();
-            orgasm_check_num2("=", vb, vc);
-            int eq = orgasm_num_eq(vb, vc);
+            if (orgasm_check_num2_status("=", vb, vc, &vm_err) != 0) goto L_vm_raise;
+            int eq = 0;
+            if (orgasm_num_eq_status(vb, vc, &eq, &vm_err) != 0) goto L_vm_raise;
             RELOAD_FRAME();
             regs[a] = eq ? npl_true() : npl_false();
             NEXT_OP();
@@ -942,7 +1060,8 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NEXT_OP();
             }
             SYNC_IP();
-            NplVal r = npl_car(vb);
+            NplVal r = npl_false();
+            if (npl_car_status(vb, &r) != 0) VM_RAISE_ERR(r);
             RELOAD_FRAME();
             SET_REG(a, r);
             NEXT_OP();
@@ -954,7 +1073,8 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NEXT_OP();
             }
             SYNC_IP();
-            NplVal r = npl_cdr(vb);
+            NplVal r = npl_false();
+            if (npl_cdr_status(vb, &r) != 0) VM_RAISE_ERR(r);
             RELOAD_FRAME();
             SET_REG(a, r);
             NEXT_OP();
@@ -976,15 +1096,19 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 }
             }
             SYNC_IP();
-            NplVal r = npl_vector_ref(vb, vc);
+            NplVal r = npl_false();
+            if (npl_vector_ref_status(vb, vc, &r) != 0) VM_RAISE_ERR(r);
             RELOAD_FRAME();
             SET_REG(a, r);
             NEXT_OP();
         }
-        CASE_OP(OP_VEC_SET):
+        CASE_OP(OP_VEC_SET): {
             SYNC_IP();
-            (void)npl_vector_set(regs[a], regs[b], regs[c]);
+            NplVal r = npl_false();
+            if (npl_vector_set_status(regs[a], regs[b], regs[c], &r) != 0)
+                VM_RAISE_ERR(r);
             NEXT_OP();
+        }
         CASE_OP(OP_VEC_LEN): {
             NplVal vb = regs[b];
             if (npl_is_boxed(vb) && npl_header(vb)->tag == BOX_VECTOR) {
@@ -992,7 +1116,9 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NEXT_OP();
             }
             SYNC_IP();
-            regs[a] = npl_vector_length(vb);
+            NplVal r = npl_false();
+            if (npl_vector_length_status(vb, &r) != 0) VM_RAISE_ERR(r);
+            regs[a] = r;
             NEXT_OP();
         }
         CASE_OP(OP_CALL_NOMARK):
@@ -1047,14 +1173,21 @@ static NplVal orgasm_loop(NplVal vm_pack)
                     NEXT_OP();
                 }
                 SYNC_IP();
-                orgasm_check_arity(callee_chunk, (int64_t)c);
+                if (orgasm_check_arity_status(callee_chunk, (int64_t)c, &vm_err) != 0)
+                    goto L_vm_raise;
                 npl_gc_root(&callee_chunk);
                 npl_gc_root(&callee_env);
                 NplVal saved_mark = has_marks ? npl_mark_scope_push() : npl_false();
                 npl_gc_root(&saved_mark);
                 if (depth + 1u > (size_t)((NplVector *)npl_header(
-                        ((NplVector *)npl_header(vm_pack))->data[VM_FRAMES_VEC]))->length / FR_STRIDE)
-                    orgasm_ensure_frames(vm_pack, depth + 1u);
+                        ((NplVector *)npl_header(vm_pack))->data[VM_FRAMES_VEC]))->length / FR_STRIDE) {
+                    if (orgasm_ensure_frames_status(vm_pack, depth + 1u, &vm_err) != 0) {
+                        npl_gc_unroot(&saved_mark);
+                        npl_gc_unroot(&callee_env);
+                        npl_gc_unroot(&callee_chunk);
+                        goto L_vm_raise;
+                    }
+                }
                 if (next_bp + callee_max + 8u > (size_t)((NplVector *)npl_header(
                         ((NplVector *)npl_header(vm_pack))->data[VM_REG_VEC]))->length)
                     orgasm_ensure_regs(vm_pack, next_bp + callee_max + 8u);
@@ -1092,11 +1225,12 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NplVal *arg_src = ((NplVector *)npl_header(cur_rv))->data + bp + b + 1u;
                 orgasm_cleanup_guard(&guard);
                 npl_cleanup_pop();
-                orgasm_tail_to_external(proc, k_resume, arg_src, c);
+                int ext_err = orgasm_tail_to_external_status(proc, k_resume, arg_src, c, &vm_err);
                 npl_gc_unroot(&k_resume);
                 npl_gc_unroot(&saved_mark);
                 npl_gc_unroot(&proc);
                 npl_gc_unroot(&vm_pack);
+                if (ext_err != 0) npl_raise(vm_err, npl_nil(), 0);
                 return npl_nil();
             }
             NEXT_OP();
@@ -1133,7 +1267,8 @@ static NplVal orgasm_loop(NplVal vm_pack)
                     NEXT_OP();
                 }
                 SYNC_IP();
-                orgasm_check_arity(callee_chunk, (int64_t)c);
+                if (orgasm_check_arity_status(callee_chunk, (int64_t)c, &vm_err) != 0)
+                    goto L_vm_raise;
                 npl_gc_root(&callee_chunk);
                 npl_gc_root(&callee_env);
                 if (bp + callee_max + (size_t)c + 8u > (size_t)rvec->length)
@@ -1165,17 +1300,19 @@ static NplVal orgasm_loop(NplVal vm_pack)
                     NplVal *arg_src = ((NplVector *)npl_header(cur_rv))->data + bp + b + 1u;
                     orgasm_cleanup_guard(&guard);
                     npl_cleanup_pop();
-                    orgasm_tail_to_external(proc, cont, arg_src, c);
+                    int ext_err = orgasm_tail_to_external_status(proc, cont, arg_src, c, &vm_err);
                     npl_gc_unroot(&saved_mark);
                     npl_gc_unroot(&cont);
                     npl_gc_unroot(&proc);
                     npl_gc_unroot(&vm_pack);
+                    if (ext_err != 0) npl_raise(vm_err, npl_nil(), 0);
                     return npl_nil();
                 }
                 orgasm_cleanup_guard(&guard);
                 npl_cleanup_pop();
-                orgasm_tail_to_external(proc, cont, regs + b + 1u, c);
+                int ext_err = orgasm_tail_to_external_status(proc, cont, regs + b + 1u, c, &vm_err);
                 npl_gc_unroot(&vm_pack);
+                if (ext_err != 0) npl_raise(vm_err, npl_nil(), 0);
                 return npl_nil();
             } else {
                 SYNC_IP();
@@ -1198,18 +1335,21 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NplVal *arg_src = ((NplVector *)npl_header(cur_rv))->data + bp + b + 1u;
                 orgasm_cleanup_guard(&guard);
                 npl_cleanup_pop();
-                orgasm_tail_to_external(proc, k_resume, arg_src, c);
+                int ext_err = orgasm_tail_to_external_status(proc, k_resume, arg_src, c, &vm_err);
                 npl_gc_unroot(&k_resume);
                 npl_gc_unroot(&proc);
                 npl_gc_unroot(&vm_pack);
+                if (ext_err != 0) npl_raise(vm_err, npl_nil(), 0);
                 return npl_nil();
             }
             NEXT_OP();
         }
         CASE_OP(OP_CLOSURE): {
             SYNC_IP();
-            NplVal cl = npl_orgasm_make_closure(
-                consts[bx], fvec->data[fbase + FR_ENV], unbound);
+            NplVal cl = npl_false();
+            if (npl_orgasm_make_closure_status(
+                    consts[bx], fvec->data[fbase + FR_ENV], unbound, &cl) != 0)
+                VM_RAISE_ERR(cl);
             RELOAD_FRAME();
             SET_REG(a, cl);
             NEXT_OP();
@@ -1242,13 +1382,18 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 }
             }
             SYNC_IP();
-            regs[a] = npl_bytevector_ref(vb, vc);
+            NplVal r = npl_false();
+            if (npl_bytevector_ref_status(vb, vc, &r) != 0) VM_RAISE_ERR(r);
+            regs[a] = r;
             NEXT_OP();
         }
-        CASE_OP(OP_BV_SET):
+        CASE_OP(OP_BV_SET): {
             SYNC_IP();
-            (void)npl_bytevector_set(regs[a], regs[b], regs[c]);
+            NplVal r = npl_false();
+            if (npl_bytevector_set_status(regs[a], regs[b], regs[c], &r) != 0)
+                VM_RAISE_ERR(r);
             NEXT_OP();
+        }
         CASE_OP(OP_BV_LEN): {
             NplVal vb = regs[b];
             if (npl_is_boxed(vb) && npl_header(vb)->tag == BOX_BYTEVECTOR) {
@@ -1256,50 +1401,58 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 NEXT_OP();
             }
             SYNC_IP();
-            regs[a] = npl_bytevector_length(vb);
+            NplVal r = npl_false();
+            if (npl_bytevector_length_status(vb, &r) != 0) VM_RAISE_ERR(r);
+            regs[a] = r;
             NEXT_OP();
         }
-        CASE_OP(OP_STR_REF):
+        CASE_OP(OP_STR_REF): {
             SYNC_IP();
-            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
-                npl_primitive_error("string-ref", "expected a string", regs[b]);
-            regs[a] = npl_string_char_ref(regs[b], regs[c]);
+            NplVal r = npl_false();
+            if (npl_string_char_ref_status(regs[b], regs[c], &r) != 0)
+                VM_RAISE_ERR(r);
+            regs[a] = r;
             NEXT_OP();
-        CASE_OP(OP_STR_LEN):
+        }
+        CASE_OP(OP_STR_LEN): {
             SYNC_IP();
-            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
-                npl_primitive_error("string-length", "expected a string", regs[b]);
-            regs[a] = npl_fixnum(npl_string_length(regs[b]));
+            NplVal r = npl_false();
+            if (npl_string_length_status(regs[b], &r) != 0) VM_RAISE_ERR(r);
+            regs[a] = r;
             NEXT_OP();
+        }
         CASE_OP(OP_CHAR_INT): {
             NplVal v = regs[b];
             if (!npl_is_char(v)) {
-                SYNC_IP();
-                npl_primitive_error("char->integer", "expected a character", v);
+                VM_RAISE_PRIM("char->integer", "expected a character", v);
             }
             regs[a] = npl_fixnum((int64_t)npl_char_value(v));
             NEXT_OP();
         }
-        CASE_OP(OP_STR_EQ):
+        CASE_OP(OP_STR_EQ): {
             SYNC_IP();
-            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
-                npl_primitive_error("string=?", "expected a string", regs[b]);
-            if (!npl_is_boxed(regs[c]) || npl_header(regs[c])->tag != BOX_STRING)
-                npl_primitive_error("string=?", "expected a string", regs[c]);
-            regs[a] = npl_string_equal(regs[b], regs[c]) ? npl_true() : npl_false();
+            NplVal r = npl_false();
+            if (npl_string_equal_status(regs[b], regs[c], &r) != 0)
+                VM_RAISE_ERR(r);
+            regs[a] = r;
             NEXT_OP();
+        }
         CASE_OP(OP_TYPEP):
             if (c == 8u && !npl_is_fixnum(regs[b])) SYNC_IP();
             regs[a] = orgasm_typep(regs[b], c) ? npl_true() : npl_false();
             NEXT_OP();
-        CASE_OP(OP_SET_CAR):
+        CASE_OP(OP_SET_CAR): {
             SYNC_IP();
-            npl_set_car(regs[a], regs[b]);
+            NplVal r = npl_false();
+            if (npl_set_car_status(regs[a], regs[b], &r) != 0) VM_RAISE_ERR(r);
             NEXT_OP();
-        CASE_OP(OP_SET_CDR):
+        }
+        CASE_OP(OP_SET_CDR): {
             SYNC_IP();
-            npl_set_cdr(regs[a], regs[b]);
+            NplVal r = npl_false();
+            if (npl_set_cdr_status(regs[a], regs[b], &r) != 0) VM_RAISE_ERR(r);
             NEXT_OP();
+        }
         CASE_OP(OP_QUOTIENT): {
             NplVal vb = regs[b], vc = regs[c];
             if (npl_is_fixnum(vb) && npl_is_fixnum(vc)) {
@@ -1310,7 +1463,9 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 }
             }
             SYNC_IP();
-            NplVal r = orgasm_int_div("quotient", 0, vb, vc);
+            NplVal r = npl_false();
+            if (orgasm_int_div_status("quotient", 0, vb, vc, &r) != 0)
+                VM_RAISE_ERR(r);
             RELOAD_FRAME();
             SET_REG(a, r);
             NEXT_OP();
@@ -1325,27 +1480,27 @@ static NplVal orgasm_loop(NplVal vm_pack)
                 }
             }
             SYNC_IP();
-            NplVal r = orgasm_int_div("remainder", 1, vb, vc);
+            NplVal r = npl_false();
+            if (orgasm_int_div_status("remainder", 1, vb, vc, &r) != 0)
+                VM_RAISE_ERR(r);
             RELOAD_FRAME();
             SET_REG(a, r);
             NEXT_OP();
         }
         CASE_OP(OP_STR_APPEND2): {
             SYNC_IP();
-            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
-                npl_primitive_error("string-append", "expected a string", regs[b]);
-            if (!npl_is_boxed(regs[c]) || npl_header(regs[c])->tag != BOX_STRING)
-                npl_primitive_error("string-append", "expected a string", regs[c]);
-            NplVal r = npl_string_append(regs[b], regs[c]);
+            NplVal r = npl_false();
+            if (npl_string_append_status(regs[b], regs[c], &r) != 0)
+                VM_RAISE_ERR(r);
             RELOAD_FRAME();
             SET_REG(a, r);
             NEXT_OP();
         }
         CASE_OP(OP_SUBSTRING): {
             SYNC_IP();
-            if (!npl_is_boxed(regs[b]) || npl_header(regs[b])->tag != BOX_STRING)
-                npl_primitive_error("substring", "expected a string", regs[b]);
-            NplVal r = npl_substring(regs[b], regs[b + 1u], regs[b + 2u]);
+            NplVal r = npl_false();
+            if (npl_substring_status(regs[b], regs[b + 1u], regs[b + 2u], &r) != 0)
+                VM_RAISE_ERR(r);
             RELOAD_FRAME();
             SET_REG(a, r);
             NEXT_OP();
@@ -1353,35 +1508,39 @@ static NplVal orgasm_loop(NplVal vm_pack)
         CASE_OP(OP_INT_CHAR): {
             NplVal v = regs[b];
             if (!npl_is_fixnum(v)) {
-                SYNC_IP();
-                npl_primitive_error("integer->char", "expected an exact integer", v);
+                VM_RAISE_PRIM("integer->char", "expected an exact integer", v);
             }
             int64_t cp = npl_fixnum_value(v);
             if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
-                SYNC_IP();
-                npl_primitive_error("integer->char", "expected a Unicode scalar value", v);
+                VM_RAISE_PRIM("integer->char", "expected a Unicode scalar value", v);
             }
             regs[a] = npl_char((uint32_t)cp);
             NEXT_OP();
         }
         CASE_OP(OP_REC_REF): {
             SYNC_IP();
-            NplVal r = npl_record_ref(regs[b], regs[b + 1u], regs[b + 2u]);
+            NplVal r = npl_false();
+            if (npl_record_ref_status(regs[b], regs[b + 1u], regs[b + 2u], &r) != 0)
+                VM_RAISE_ERR(r);
             RELOAD_FRAME();
             SET_REG(a, r);
             NEXT_OP();
         }
-        CASE_OP(OP_REC_SET):
+        CASE_OP(OP_REC_SET): {
             SYNC_IP();
-            (void)npl_record_set(regs[a], regs[a + 1u], regs[a + 2u], regs[a + 3u]);
+            NplVal r = npl_false();
+            if (npl_record_set_status(regs[a], regs[a + 1u], regs[a + 2u],
+                                      regs[a + 3u], &r) != 0)
+                VM_RAISE_ERR(r);
             NEXT_OP();
+        }
         CASE_OP(OP_PROFILE): {
             static const unsigned arities[] = {1, 6, 1, 2, 2, 4};
             SYNC_IP();
             unsigned frame_size = (unsigned)npl_fixnum_value(chunk_v->data[5]);
             if (c >= sizeof arities / sizeof arities[0] ||
                 b + arities[c] > frame_size || a >= frame_size)
-                npl_primitive_error("orgasm-vm", "invalid coverage probe", npl_fixnum(c));
+                VM_RAISE_PRIM("orgasm-vm", "invalid coverage probe", npl_fixnum(c));
             /* Probes must not suspend the VM or install a continuation mark frame. */
             NplVal result = orgasm_profile_probe(c, regs + b);
             RELOAD_FRAME();
@@ -1403,8 +1562,8 @@ static NplVal orgasm_loop(NplVal vm_pack)
             /* a = dst (or 255 = discard), b = base_reg where [b]=key, [b+1]=val, [b+2]=body_chunk */
             SYNC_IP();
             if (depth + 1u > ORGASM_MAX_FRAMES)
-                npl_primitive_error("with-continuation-mark", "VM call stack overflow",
-                                    npl_fixnum((int64_t)(depth + 1u)));
+                VM_RAISE_PRIM("with-continuation-mark", "VM call stack overflow",
+                              npl_fixnum((int64_t)(depth + 1u)));
             NplVal key = regs[b];
             NplVal val = regs[b + 1u];
             NplVal body_chunk = orgasm_resolve_chunk(regs[b + 2u]);
@@ -1419,8 +1578,14 @@ static NplVal orgasm_loop(NplVal vm_pack)
             size_t cur_max = (size_t)npl_fixnum_value(chunk_v->data[5]);
             size_t next_bp = bp + cur_max;
             size_t body_max = (size_t)npl_fixnum_value(((NplVector *)npl_header(body_chunk))->data[5]);
-            if (depth + 1u > (size_t)fvec->length / FR_STRIDE)
-                orgasm_ensure_frames(vm_pack, depth + 1u);
+            if (depth + 1u > (size_t)fvec->length / FR_STRIDE) {
+                if (orgasm_ensure_frames_status(vm_pack, depth + 1u, &vm_err) != 0) {
+                    npl_gc_unroot(&saved_mark);
+                    npl_gc_unroot(&cur_env);
+                    npl_gc_unroot(&body_chunk);
+                    goto L_vm_raise;
+                }
+            }
             if (next_bp + body_max + 8u > (size_t)((NplVector *)npl_header(
                     ((NplVector *)npl_header(vm_pack))->data[VM_REG_VEC]))->length)
                 orgasm_ensure_regs(vm_pack, next_bp + body_max + 8u);
@@ -1442,11 +1607,18 @@ static NplVal orgasm_loop(NplVal vm_pack)
         }
 #if !ORGASM_THREADED
         default:
-            SYNC_IP();
-            npl_primitive_error("orgasm-vm", "unknown opcode", npl_fixnum((int64_t)op));
+            VM_RAISE_PRIM("orgasm-vm", "unknown opcode", npl_fixnum((int64_t)op));
         }
     }
 #endif
+L_vm_raise:
+    orgasm_cleanup_guard(&guard);
+    npl_cleanup_pop();
+    npl_gc_unroot(&vm_pack);
+    npl_raise(vm_err, npl_nil(), 0);
+    return npl_nil();
+#undef VM_RAISE_ERR
+#undef VM_RAISE_PRIM
 }
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
@@ -1503,13 +1675,20 @@ static NplVal orgasm_resume_entry(NplVal snap_pack, int64_t argc, NplVal *argv)
     }
     NplVal ret = npl_false();
     if (dst_reg != ORGASM_DISCARD_REG) {
-        if (argc != 1)
-            npl_primitive_error("value context", "expected 1 value", npl_fixnum(argc));
+        if (argc != 1) {
+            NplVal err = npl_make_error_object_internal(
+                "error", "value context", "expected 1 value", npl_fixnum(argc));
+            npl_raise(err, npl_nil(), 0);
+            return npl_nil();
+        }
         ret = argv[0];
         if (npl_is_boxed(ret) && npl_header(ret)->tag == BOX_VALUES) {
             NplValues *values = (NplValues *)npl_header(ret);
-            npl_primitive_error("value context", "expected 1 value",
-                                npl_fixnum((int64_t)values->count));
+            NplVal err = npl_make_error_object_internal(
+                "error", "value context", "expected 1 value",
+                npl_fixnum((int64_t)values->count));
+            npl_raise(err, npl_nil(), 0);
+            return npl_nil();
         }
     }
     uint64_t cur_epoch = npl_cont_capture_epoch();
@@ -1542,7 +1721,13 @@ static NplVal orgasm_cps_entry(NplVal closure_env, int64_t argc, NplVal *argv)
     NplVal env = pack->data[1];
     NplVal unbound = pack->data[2];
     NplVal cont = argv[argc - 1];
-    orgasm_check_arity(chunk, argc - 1);
+    {
+        NplVal arity_err = npl_false();
+        if (orgasm_check_arity_status(chunk, argc - 1, &arity_err) != 0) {
+            npl_raise(arity_err, npl_nil(), 0);
+            return npl_nil();
+        }
+    }
     npl_gc_root(&chunk);
     npl_gc_root(&env);
     npl_gc_root(&unbound);

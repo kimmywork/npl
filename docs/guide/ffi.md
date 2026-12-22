@@ -113,7 +113,10 @@ checkout, `runtime/npl.h`):
   raises an R7RS error object that `guard` and `with-exception-handler`
   catch, with message `"who: message"` and irritants `(irritant)`. Do not
   `exit` or `abort` for argument errors. `npl_primitive_file_error` raises a
-  `file-error?` object the same way.
+  `file-error?` object the same way. Runtime internals and reentrant C callers
+  instead use the non-`longjmp` `*_status` primitives (`0` on success, `1`
+  with an error record in `*out`) documented in
+  [Native ABI and ownership](../reference/native-abi.md#error-propagation-and-status-code-primitives).
 - **Garbage collection.** The collector is non-moving and scans the C stack
   conservatively, so `NplVal` locals and arguments stay valid across
   allocation (`npl_cons`, `npl_string`, ...). Two cases need care:

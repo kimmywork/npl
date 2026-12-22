@@ -16,12 +16,7 @@ typedef struct {
     uint32_t small[3];
 } NplIntegerView;
 
-/* Argument errors raise catchable error objects (runtime/error.c). */
-static void numeric_error(const char *who, const char *message,
-                          NplVal irritant)
-{
-    npl_primitive_error(who, message, irritant);
-}
+/* Argument errors build catchable error objects without longjmping. */
 
 /* Trimmed limbs whose magnitude fits a fixnum: store it in *value. */
 static int small_integer(int32_t sign, const uint32_t *limbs, uint32_t count,
@@ -83,15 +78,15 @@ NplVal npl_box_integer_limbs_internal(int32_t sign, const uint32_t *limbs,
     return finish_integer(number, sign, count);
 }
 
-static void integer_view(NplIntegerView *view, NplVal value,
-                         const char *who)
+static int integer_view_status(NplIntegerView *view, NplVal value,
+                               const char *who, NplVal *err_out)
 {
     memset(view, 0, sizeof(*view));
     if (npl_is_fixnum(value)) {
         int64_t integer = npl_fixnum_value(value);
         uint64_t magnitude = integer < 0
             ? (uint64_t)(-(integer + 1)) + 1 : (uint64_t)integer;
-        if (magnitude == 0) return;
+        if (magnitude == 0) return 0;
         view->sign = integer < 0 ? -1 : 1;
         view->small[0] = (uint32_t)(magnitude % NPL_BIG_BASE);
         magnitude /= NPL_BIG_BASE;
@@ -106,16 +101,19 @@ static void integer_view(NplIntegerView *view, NplVal value,
             view->count++;
         }
         view->limbs = view->small;
-        return;
+        return 0;
     }
     if (npl_is_boxed(value) && npl_header(value)->tag == BOX_BIGNUM) {
         NplBigint *number = (NplBigint *)npl_header(value);
         view->sign = number->sign;
         view->count = number->count;
         view->limbs = number->limbs;
-        return;
+        return 0;
     }
-    numeric_error(who, "expected an exact integer", value);
+    *err_out = npl_make_error_object_internal("error", who,
+                                              "expected an exact integer",
+                                              value);
+    return 1;
 }
 
 static int integer_magnitude_compare(const NplIntegerView *left,
@@ -191,29 +189,64 @@ static int is_rational_box(NplVal value)
     return npl_is_boxed(value) && npl_header(value)->tag == BOX_RATIONAL;
 }
 
+int npl_rational_numerator_status(NplVal value, NplVal *out)
+{
+    if (is_rational_box(value)) {
+        *out = ((NplRational *)npl_header(value))->numerator;
+        return 0;
+    }
+    NplIntegerView view;
+    if (integer_view_status(&view, value, "numerator", out) != 0)
+        return 1;
+    *out = value;
+    return 0;
+}
+
 NplVal npl_rational_numerator(NplVal value)
 {
-    if (is_rational_box(value)) return ((NplRational *)npl_header(value))->numerator;
+    NplVal out = npl_nil();
+    if (npl_rational_numerator_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_rational_denominator_status(NplVal value, NplVal *out)
+{
+    if (is_rational_box(value)) {
+        *out = ((NplRational *)npl_header(value))->denominator;
+        return 0;
+    }
     NplIntegerView view;
-    integer_view(&view, value, "numerator");
-    return value;
+    if (integer_view_status(&view, value, "denominator", out) != 0)
+        return 1;
+    *out = npl_fixnum(1);
+    return 0;
 }
 
 NplVal npl_rational_denominator(NplVal value)
 {
-    if (is_rational_box(value)) return ((NplRational *)npl_header(value))->denominator;
-    NplIntegerView view;
-    integer_view(&view, value, "denominator");
-    return npl_fixnum(1);
+    NplVal out = npl_nil();
+    if (npl_rational_denominator_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-NplVal npl_rational_make(NplVal numerator, NplVal denominator)
+int npl_rational_make_status(NplVal numerator, NplVal denominator, NplVal *out)
 {
     NplIntegerView n, d;
-    integer_view(&n, numerator, "rational");
-    integer_view(&d, denominator, "rational");
-    if (d.sign == 0) numeric_error("rational", "zero denominator", numerator);
-    if (n.sign == 0) return npl_fixnum(0);
+    if (integer_view_status(&n, numerator, "rational", out) != 0)
+        return 1;
+    if (integer_view_status(&d, denominator, "rational", out) != 0)
+        return 1;
+    if (d.sign == 0) {
+        *out = npl_make_error_object_internal("error", "rational",
+                                              "zero denominator", numerator);
+        return 1;
+    }
+    if (n.sign == 0) {
+        *out = npl_fixnum(0);
+        return 0;
+    }
     npl_gc_root(&numerator);
     npl_gc_root(&denominator);
     NplVal common = npl_number_gcd(numerator, denominator);
@@ -236,17 +269,29 @@ NplVal npl_rational_make(NplVal numerator, NplVal denominator)
     npl_gc_unroot(&common);
     npl_gc_unroot(&denominator);
     npl_gc_unroot(&numerator);
-    return result;
+    *out = result;
+    return 0;
+}
+
+NplVal npl_rational_make(NplVal numerator, NplVal denominator)
+{
+    NplVal out = npl_nil();
+    if (npl_rational_make_status(numerator, denominator, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* Components are integers, so recursive numeric operations stay on the
  * integer path. Root every component and intermediate across allocations. */
-static NplVal rational_arithmetic(NplVal left, NplVal right, char operation)
+static int rational_arithmetic_status(NplVal left, NplVal right, char operation,
+                                      NplVal *out)
 {
-    NplVal values[6] = {npl_rational_numerator(left),
-                       npl_rational_denominator(left),
-                       npl_rational_numerator(right),
-                       npl_rational_denominator(right), npl_nil(), npl_nil()};
+    NplVal values[6] = {npl_nil(), npl_nil(), npl_nil(), npl_nil(),
+                        npl_nil(), npl_nil()};
+    if (npl_rational_numerator_status(left, &values[0]) != 0) { *out = values[0]; return 1; }
+    if (npl_rational_denominator_status(left, &values[1]) != 0) { *out = values[1]; return 1; }
+    if (npl_rational_numerator_status(right, &values[2]) != 0) { *out = values[2]; return 1; }
+    if (npl_rational_denominator_status(right, &values[3]) != 0) { *out = values[3]; return 1; }
     for (unsigned i = 0; i < 6; i++) npl_gc_root(&values[i]);
     if (operation == '+' || operation == '-') {
         values[4] = npl_number_mul(values[0], values[3]);
@@ -258,23 +303,39 @@ static NplVal rational_arithmetic(NplVal left, NplVal right, char operation)
         values[4] = npl_number_mul(values[0], values[2]);
         values[5] = npl_number_mul(values[1], values[3]);
     } else {
-        if (values[2] == npl_fixnum(0))
-            numeric_error("/", "division by zero", left);
+        if (values[2] == npl_fixnum(0)) {
+            for (unsigned i = 6; i != 0; i--) npl_gc_unroot(&values[i - 1]);
+            *out = npl_make_error_object_internal("error", "/",
+                                                  "division by zero", left);
+            return 1;
+        }
         values[4] = npl_number_mul(values[0], values[3]);
         values[5] = npl_number_mul(values[1], values[2]);
     }
-    NplVal result = npl_rational_make(values[4], values[5]);
+    int status = npl_rational_make_status(values[4], values[5], out);
     for (unsigned i = 6; i != 0; i--) npl_gc_unroot(&values[i - 1]);
-    return result;
+    return status;
+}
+
+int npl_number_div_status(NplVal left, NplVal right, NplVal *out)
+{
+    if (npl_is_complex(left) || npl_is_complex(right)) {
+        *out = npl_complex_arithmetic(left, right, '/');
+        return 0;
+    }
+    if (npl_is_inexact(left) || npl_is_inexact(right)) {
+        *out = npl_inexact_arithmetic(left, right, '/');
+        return 0;
+    }
+    return rational_arithmetic_status(left, right, '/', out);
 }
 
 NplVal npl_number_div(NplVal left, NplVal right)
 {
-    if (npl_is_complex(left) || npl_is_complex(right))
-        return npl_complex_arithmetic(left, right, '/');
-    if (npl_is_inexact(left) || npl_is_inexact(right))
-        return npl_inexact_arithmetic(left, right, '/');
-    return rational_arithmetic(left, right, '/');
+    NplVal out = npl_nil();
+    if (npl_number_div_status(left, right, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_number_p(NplVal value)
@@ -298,54 +359,78 @@ NplVal npl_number_zero_p(NplVal value)
 /* Fixnums are tested first: the common case must not pay for the complex,
  * inexact, and rational tests. An overflowing fixnum result falls through to
  * the bignum path. */
-NplVal npl_number_add(NplVal left, NplVal right)
+int npl_number_add_status(NplVal left, NplVal right, NplVal *out)
 {
     if (npl_is_fixnum(left) && npl_is_fixnum(right)) {
         int64_t sum = npl_fixnum_value(left) + npl_fixnum_value(right);
-        if (sum >= -(INT64_C(1) << 61) && sum < (INT64_C(1) << 61))
-            return npl_fixnum(sum);
+        if (sum >= -(INT64_C(1) << 61) && sum < (INT64_C(1) << 61)) {
+            *out = npl_fixnum(sum);
+            return 0;
+        }
     }
-    if (npl_is_complex(left) || npl_is_complex(right))
-        return npl_complex_arithmetic(left, right, '+');
-    if (npl_is_inexact(left) || npl_is_inexact(right))
-        return npl_inexact_arithmetic(left, right, '+');
+    if (npl_is_complex(left) || npl_is_complex(right)) {
+        *out = npl_complex_arithmetic(left, right, '+');
+        return 0;
+    }
+    if (npl_is_inexact(left) || npl_is_inexact(right)) {
+        *out = npl_inexact_arithmetic(left, right, '+');
+        return 0;
+    }
     if (is_rational_box(left) || is_rational_box(right))
-        return rational_arithmetic(left, right, '+');
+        return rational_arithmetic_status(left, right, '+', out);
     volatile NplVal operands[2] = { left, right };
     (void)operands;
     NplIntegerView a;
     NplIntegerView b;
-    integer_view(&a, left, "+");
-    integer_view(&b, right, "+");
-    if (a.sign == 0) return right;
-    if (b.sign == 0) return left;
-    if (a.sign == b.sign) return integer_add_magnitudes(a.sign, &a, &b, 0);
+    if (integer_view_status(&a, left, "+", out) != 0) return 1;
+    if (integer_view_status(&b, right, "+", out) != 0) return 1;
+    if (a.sign == 0) { *out = right; return 0; }
+    if (b.sign == 0) { *out = left; return 0; }
+    if (a.sign == b.sign) {
+        *out = integer_add_magnitudes(a.sign, &a, &b, 0);
+        return 0;
+    }
     int order = integer_magnitude_compare(&a, &b);
-    if (order == 0) return npl_fixnum(0);
-    if (order > 0) return integer_add_magnitudes(a.sign, &a, &b, 1);
-    return integer_add_magnitudes(b.sign, &b, &a, 1);
+    if (order == 0) { *out = npl_fixnum(0); return 0; }
+    if (order > 0) { *out = integer_add_magnitudes(a.sign, &a, &b, 1); return 0; }
+    *out = integer_add_magnitudes(b.sign, &b, &a, 1);
+    return 0;
 }
 
-NplVal npl_number_sub(NplVal left, NplVal right)
+NplVal npl_number_add(NplVal left, NplVal right)
+{
+    NplVal out = npl_nil();
+    if (npl_number_add_status(left, right, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_number_sub_status(NplVal left, NplVal right, NplVal *out)
 {
     if (npl_is_fixnum(left) && npl_is_fixnum(right)) {
         int64_t difference = npl_fixnum_value(left) - npl_fixnum_value(right);
-        if (difference >= -(INT64_C(1) << 61) && difference < (INT64_C(1) << 61))
-            return npl_fixnum(difference);
+        if (difference >= -(INT64_C(1) << 61) && difference < (INT64_C(1) << 61)) {
+            *out = npl_fixnum(difference);
+            return 0;
+        }
     }
-    if (npl_is_complex(left) || npl_is_complex(right))
-        return npl_complex_arithmetic(left, right, '-');
-    if (npl_is_inexact(left) || npl_is_inexact(right))
-        return npl_inexact_arithmetic(left, right, '-');
+    if (npl_is_complex(left) || npl_is_complex(right)) {
+        *out = npl_complex_arithmetic(left, right, '-');
+        return 0;
+    }
+    if (npl_is_inexact(left) || npl_is_inexact(right)) {
+        *out = npl_inexact_arithmetic(left, right, '-');
+        return 0;
+    }
     if (is_rational_box(left) || is_rational_box(right))
-        return rational_arithmetic(left, right, '-');
+        return rational_arithmetic_status(left, right, '-', out);
     volatile NplVal operands[2] = { left, right };
     (void)operands;
     NplIntegerView a;
     NplIntegerView b;
-    integer_view(&a, left, "-");
-    integer_view(&b, right, "-");
-    if (b.sign == 0) return left;
+    if (integer_view_status(&a, left, "-", out) != 0) return 1;
+    if (integer_view_status(&b, right, "-", out) != 0) return 1;
+    if (b.sign == 0) { *out = left; return 0; }
     b.sign = -b.sign;
     if (a.sign == 0) {
         uint32_t *limbs = (uint32_t *)malloc(
@@ -355,50 +440,64 @@ NplVal npl_number_sub(NplVal left, NplVal right)
         NplVal result =
             npl_box_integer_limbs_internal(b.sign, limbs, b.count);
         free(limbs);
-        return result;
+        *out = result;
+        return 0;
     }
-    if (a.sign == b.sign) return integer_add_magnitudes(a.sign, &a, &b, 0);
+    if (a.sign == b.sign) {
+        *out = integer_add_magnitudes(a.sign, &a, &b, 0);
+        return 0;
+    }
     int order = integer_magnitude_compare(&a, &b);
-    if (order == 0) return npl_fixnum(0);
-    if (order > 0) return integer_add_magnitudes(a.sign, &a, &b, 1);
-    return integer_add_magnitudes(b.sign, &b, &a, 1);
+    if (order == 0) { *out = npl_fixnum(0); return 0; }
+    if (order > 0) { *out = integer_add_magnitudes(a.sign, &a, &b, 1); return 0; }
+    *out = integer_add_magnitudes(b.sign, &b, &a, 1);
+    return 0;
 }
 
-NplVal npl_number_mul(NplVal left, NplVal right)
+NplVal npl_number_sub(NplVal left, NplVal right)
 {
-    if (npl_is_complex(left) || npl_is_complex(right))
-        return npl_complex_arithmetic(left, right, '*');
-    if (npl_is_inexact(left) || npl_is_inexact(right))
-        return npl_inexact_arithmetic(left, right, '*');
+    NplVal out = npl_nil();
+    if (npl_number_sub_status(left, right, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_number_mul_status(NplVal left, NplVal right, NplVal *out)
+{
+    if (npl_is_complex(left) || npl_is_complex(right)) {
+        *out = npl_complex_arithmetic(left, right, '*');
+        return 0;
+    }
+    if (npl_is_inexact(left) || npl_is_inexact(right)) {
+        *out = npl_inexact_arithmetic(left, right, '*');
+        return 0;
+    }
     if (is_rational_box(left) || is_rational_box(right))
-        return rational_arithmetic(left, right, '*');
+        return rational_arithmetic_status(left, right, '*', out);
     if (npl_is_fixnum(left) && npl_is_fixnum(right)) {
         int64_t x = npl_fixnum_value(left), y = npl_fixnum_value(right);
         uint64_t ax = (uint64_t)(x < 0 ? -x : x);
         uint64_t ay = (uint64_t)(y < 0 ? -y : y);
         uint64_t limit = (x < 0) != (y < 0)
             ? NPL_FIXNUM_MAGNITUDE : NPL_FIXNUM_MAGNITUDE - 1;
-        if (ay == 0 || ax <= limit / ay) return npl_fixnum(x * y);
+        if (ay == 0 || ax <= limit / ay) {
+            *out = npl_fixnum(x * y);
+            return 0;
+        }
     }
     volatile NplVal operands[2] = { left, right };
     (void)operands;
     NplIntegerView a;
     NplIntegerView b;
-    integer_view(&a, left, "*");
-    integer_view(&b, right, "*");
-    if (a.sign == 0 || b.sign == 0) return npl_fixnum(0);
-    /* (* x) folds from 1 (lib/scheme/integer.scm multiply-integers). */
-    if (a.sign > 0 && a.count == 1 && a.limbs[0] == 1) return right;
-    if (b.sign > 0 && b.count == 1 && b.limbs[0] == 1) return left;
-    /* Rows over the shorter operand: a small multiplier is one pass. Row i
-     * leaves limb i + inner count zero until its carry, and every partial
-     * product with carry fits below BASE squared, so the carry is one limb. */
+    if (integer_view_status(&a, left, "*", out) != 0) return 1;
+    if (integer_view_status(&b, right, "*", out) != 0) return 1;
+    if (a.sign == 0 || b.sign == 0) { *out = npl_fixnum(0); return 0; }
+    if (a.sign > 0 && a.count == 1 && a.limbs[0] == 1) { *out = right; return 0; }
+    if (b.sign > 0 && b.count == 1 && b.limbs[0] == 1) { *out = left; return 0; }
     const NplIntegerView *outer = a.count <= b.count ? &a : &b;
     const NplIntegerView *inner = a.count <= b.count ? &b : &a;
     uint64_t count = (uint64_t)a.count + b.count;
     NplBigint *number = alloc_integer(count);
-    /* Locals: the result may alias the views as far as the C compiler
-     * knows, which would reload them on every store. */
     uint32_t *limbs = number->limbs;
     const uint32_t *outer_limbs = outer->limbs;
     const uint32_t *inner_limbs = inner->limbs;
@@ -415,43 +514,83 @@ NplVal npl_number_mul(NplVal left, NplVal right)
         }
         row[inner_count] = (uint32_t)carry;
     }
-    return finish_integer(number, a.sign == b.sign ? 1 : -1,
-                          (uint32_t)count);
+    *out = finish_integer(number, a.sign == b.sign ? 1 : -1, (uint32_t)count);
+    return 0;
+}
+
+NplVal npl_number_mul(NplVal left, NplVal right)
+{
+    NplVal out = npl_nil();
+    if (npl_number_mul_status(left, right, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_number_compare_status(NplVal left, NplVal right, NplVal *out)
+{
+    if (npl_is_fixnum(left) && npl_is_fixnum(right)) {
+        int64_t x = npl_fixnum_value(left), y = npl_fixnum_value(right);
+        *out = npl_fixnum(x < y ? -1 : (x > y ? 1 : 0));
+        return 0;
+    }
+    if (npl_is_complex(left) || npl_is_complex(right)) {
+        *out = npl_make_error_object_internal(
+            "error", "number comparison", "complex number is unordered",
+            npl_is_complex(left) ? left : right);
+        return 1;
+    }
+    if (npl_is_inexact(left) || npl_is_inexact(right)) {
+        *out = npl_fixnum(npl_inexact_compare(left, right));
+        return 0;
+    }
+    if (is_rational_box(left) || is_rational_box(right)) {
+        npl_gc_root(&left);
+        npl_gc_root(&right);
+        NplVal ln = npl_nil(), ld = npl_nil(), rn = npl_nil(), rd = npl_nil();
+        if (npl_rational_numerator_status(left, &ln) != 0) {
+            npl_gc_unroot(&right); npl_gc_unroot(&left); *out = ln; return 1;
+        }
+        if (npl_rational_denominator_status(right, &rd) != 0) {
+            npl_gc_unroot(&right); npl_gc_unroot(&left); *out = rd; return 1;
+        }
+        if (npl_rational_numerator_status(right, &rn) != 0) {
+            npl_gc_unroot(&right); npl_gc_unroot(&left); *out = rn; return 1;
+        }
+        if (npl_rational_denominator_status(left, &ld) != 0) {
+            npl_gc_unroot(&right); npl_gc_unroot(&left); *out = ld; return 1;
+        }
+        NplVal a = npl_number_mul(ln, rd);
+        npl_gc_root(&a);
+        NplVal b = npl_number_mul(rn, ld);
+        int status = npl_number_compare_status(a, b, out);
+        npl_gc_unroot(&a);
+        npl_gc_unroot(&right);
+        npl_gc_unroot(&left);
+        return status;
+    }
+    NplIntegerView a;
+    NplIntegerView b;
+    if (integer_view_status(&a, left, "number comparison", out) != 0) return 1;
+    if (integer_view_status(&b, right, "number comparison", out) != 0) return 1;
+    if (a.sign != b.sign) {
+        *out = npl_fixnum(a.sign < b.sign ? -1 : 1);
+        return 0;
+    }
+    if (a.sign == 0) {
+        *out = npl_fixnum(0);
+        return 0;
+    }
+    int order = integer_magnitude_compare(&a, &b);
+    *out = npl_fixnum(a.sign < 0 ? -order : order);
+    return 0;
 }
 
 int32_t npl_number_compare(NplVal left, NplVal right)
 {
-    if (npl_is_fixnum(left) && npl_is_fixnum(right)) {
-        int64_t x = npl_fixnum_value(left), y = npl_fixnum_value(right);
-        return x < y ? -1 : (x > y ? 1 : 0);
-    }
-    if (npl_is_complex(left) || npl_is_complex(right))
-        numeric_error("number comparison", "complex number is unordered",
-                      npl_is_complex(left) ? left : right);
-    if (npl_is_inexact(left) || npl_is_inexact(right))
-        return npl_inexact_compare(left, right);
-    if (is_rational_box(left) || is_rational_box(right)) {
-        npl_gc_root(&left);
-        npl_gc_root(&right);
-        NplVal a = npl_number_mul(npl_rational_numerator(left),
-                                  npl_rational_denominator(right));
-        npl_gc_root(&a);
-        NplVal b = npl_number_mul(npl_rational_numerator(right),
-                                  npl_rational_denominator(left));
-        int32_t result = npl_number_compare(a, b);
-        npl_gc_unroot(&a);
-        npl_gc_unroot(&right);
-        npl_gc_unroot(&left);
-        return result;
-    }
-    NplIntegerView a;
-    NplIntegerView b;
-    integer_view(&a, left, "number comparison");
-    integer_view(&b, right, "number comparison");
-    if (a.sign != b.sign) return a.sign < b.sign ? -1 : 1;
-    if (a.sign == 0) return 0;
-    int order = integer_magnitude_compare(&a, &b);
-    return a.sign < 0 ? -order : order;
+    NplVal out = npl_nil();
+    if (npl_number_compare_status(left, right, &out) != 0)
+        npl_raise_record(out);
+    return (int32_t)npl_fixnum_value(out);
 }
 
 NplVal npl_eqv(NplVal left, NplVal right)
@@ -486,22 +625,31 @@ static uint32_t limbs_divide_small(uint32_t *limbs, uint32_t *count,
     return (uint32_t)remainder;
 }
 
-static NplVal integer_divide(NplVal left, NplVal right, int want_remainder)
+static int integer_divide_status(NplVal left, NplVal right, int want_remainder,
+                                 NplVal *out)
 {
     const char *who = want_remainder ? "remainder" : "quotient";
     NplIntegerView a, b;
-    integer_view(&a, left, who);
-    integer_view(&b, right, who);
-    if (b.sign == 0) numeric_error(who, "division by zero", left);
-    if (a.sign == 0) return npl_fixnum(0);
+    if (integer_view_status(&a, left, who, out) != 0) return 1;
+    if (integer_view_status(&b, right, who, out) != 0) return 1;
+    if (b.sign == 0) {
+        *out = npl_make_error_object_internal("error", who, "division by zero",
+                                              left);
+        return 1;
+    }
+    if (a.sign == 0) { *out = npl_fixnum(0); return 0; }
     if (npl_is_fixnum(left) && npl_is_fixnum(right)) {
         int64_t x = npl_fixnum_value(left), y = npl_fixnum_value(right);
-        if (want_remainder) return npl_fixnum(x % y);
-        if (x != -(INT64_C(1) << 61) || y != -1)
-            return npl_fixnum(x / y);
+        if (want_remainder) { *out = npl_fixnum(x % y); return 0; }
+        if (x != -(INT64_C(1) << 61) || y != -1) {
+            *out = npl_fixnum(x / y);
+            return 0;
+        }
     }
-    if (integer_magnitude_compare(&a, &b) < 0)
-        return want_remainder ? left : npl_fixnum(0);
+    if (integer_magnitude_compare(&a, &b) < 0) {
+        *out = want_remainder ? left : npl_fixnum(0);
+        return 0;
+    }
     if (b.count == 1) {
         uint32_t count = a.count;
         uint32_t *quotient = malloc((size_t)count * sizeof(uint32_t));
@@ -514,7 +662,8 @@ static NplVal integer_divide(NplVal left, NplVal right, int want_remainder)
             : npl_box_integer_limbs_internal(a.sign == b.sign ? 1 : -1,
                                              quotient, count);
         free(quotient);
-        return result;
+        *out = result;
+        return 0;
     }
     /* Long division (Knuth, TAOCP vol. 2, 4.3.1, Algorithm D) in base 10^9.
      * Both operands are scaled by d = BASE / (top divisor limb + 1) so the
@@ -593,24 +742,41 @@ static NplVal integer_divide(NplVal left, NplVal right, int want_remainder)
     free(q);
     free(v);
     free(u);
-    return result;
+    *out = result;
+    return 0;
+}
+
+int npl_number_quotient_status(NplVal left, NplVal right, NplVal *out)
+{
+    return integer_divide_status(left, right, 0, out);
 }
 
 NplVal npl_number_quotient(NplVal left, NplVal right)
 {
-    return integer_divide(left, right, 0);
+    NplVal out = npl_nil();
+    if (npl_number_quotient_status(left, right, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_number_remainder_status(NplVal left, NplVal right, NplVal *out)
+{
+    return integer_divide_status(left, right, 1, out);
 }
 
 NplVal npl_number_remainder(NplVal left, NplVal right)
 {
-    return integer_divide(left, right, 1);
+    NplVal out = npl_nil();
+    if (npl_number_remainder_status(left, right, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-NplVal npl_number_gcd(NplVal left, NplVal right)
+int npl_number_gcd_status(NplVal left, NplVal right, NplVal *out)
 {
     NplIntegerView a, b;
-    integer_view(&a, left, "gcd");
-    integer_view(&b, right, "gcd");
+    if (integer_view_status(&a, left, "gcd", out) != 0) return 1;
+    if (integer_view_status(&b, right, "gcd", out) != 0) return 1;
     npl_gc_root(&left);
     npl_gc_root(&right);
     if (a.sign < 0) left = npl_number_sub(npl_fixnum(0), left);
@@ -622,7 +788,16 @@ NplVal npl_number_gcd(NplVal left, NplVal right)
     }
     npl_gc_unroot(&right);
     npl_gc_unroot(&left);
-    return left;
+    *out = left;
+    return 0;
+}
+
+NplVal npl_number_gcd(NplVal left, NplVal right)
+{
+    NplVal out = npl_nil();
+    if (npl_number_gcd_status(left, right, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* Digits of an integer in radix 2..36. Base 10 prints each base-10^9 limb
@@ -634,12 +809,13 @@ NplVal npl_number_gcd(NplVal left, NplVal right)
  * the cleanup stack frees these C scratch buffers at the unwind landing. */
 static void free_scratch_buffer(void *argument) { free(argument); }
 
-static NplVal integer_to_string_radix(NplVal value, int radix)
+static int integer_to_string_radix_status(NplVal value, int radix, NplVal *out)
 {
     static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
     NplIntegerView view;
-    integer_view(&view, value, "number->string");
-    if (view.sign == 0) return npl_string("0", 1);
+    if (integer_view_status(&view, value, "number->string", out) != 0)
+        return 1;
+    if (view.sign == 0) { *out = npl_string("0", 1); return 0; }
     size_t capacity = (size_t)view.count * 32 + 2;
     char *buffer = malloc(capacity);
     if (!buffer) npl_runtime_oom_internal();
@@ -690,21 +866,36 @@ static NplVal integer_to_string_radix(NplVal value, int radix)
     NplVal result = npl_string(buffer, (uint32_t)length);
     free(buffer);
     npl_cleanup_pop();
-    return result;
+    *out = result;
+    return 0;
 }
 
-NplVal npl_number_to_string_radix(NplVal value, NplVal radix)
+int npl_number_to_string_radix_status(NplVal value, NplVal radix, NplVal *out)
 {
     if (!npl_is_fixnum(radix) || npl_fixnum_value(radix) < 2 ||
-        npl_fixnum_value(radix) > 36) return npl_false();
+        npl_fixnum_value(radix) > 36) {
+        *out = npl_false();
+        return 0;
+    }
     int base = (int)npl_fixnum_value(radix);
     if (is_rational_box(value)) {
         npl_gc_root(&value);
-        NplVal numerator = npl_number_to_string_radix(
-            npl_rational_numerator(value), radix);
+        NplVal numerator = npl_nil();
+        if (npl_number_to_string_radix_status(npl_rational_numerator(value),
+                                              radix, &numerator) != 0) {
+            npl_gc_unroot(&value);
+            *out = numerator;
+            return 1;
+        }
         npl_gc_root(&numerator);
-        NplVal denominator = npl_number_to_string_radix(
-            npl_rational_denominator(value), radix);
+        NplVal denominator = npl_nil();
+        if (npl_number_to_string_radix_status(npl_rational_denominator(value),
+                                              radix, &denominator) != 0) {
+            npl_gc_unroot(&numerator);
+            npl_gc_unroot(&value);
+            *out = denominator;
+            return 1;
+        }
         const NplString *n = (const NplString *)npl_header(numerator);
         const NplString *d = (const NplString *)npl_header(denominator);
         uint64_t length = (uint64_t)n->length + 1 + d->length;
@@ -718,9 +909,18 @@ NplVal npl_number_to_string_radix(NplVal value, NplVal radix)
         free(buffer);
         npl_gc_unroot(&numerator);
         npl_gc_unroot(&value);
-        return result;
+        *out = result;
+        return 0;
     }
-    return integer_to_string_radix(value, base);
+    return integer_to_string_radix_status(value, base, out);
+}
+
+NplVal npl_number_to_string_radix(NplVal value, NplVal radix)
+{
+    NplVal out = npl_nil();
+    if (npl_number_to_string_radix_status(value, radix, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_number_to_string(NplVal value)

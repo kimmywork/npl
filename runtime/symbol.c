@@ -298,11 +298,23 @@ NplVal npl_intern_static_symbol(NplVal symbol)
     return intern_table_static(&g_symbol_table, symbol);
 }
 
+int npl_string_to_symbol_status(NplVal string, NplVal *out)
+{
+    if (!npl_is_boxed(string) || npl_header(string)->tag != BOX_STRING) {
+        *out = npl_make_error_object_internal("error", "string->symbol",
+                                              "expected a string", string);
+        return 1;
+    }
+    *out = intern_table_characters(&g_symbol_table, BOX_SYMBOL, string);
+    return 0;
+}
+
 NplVal npl_string_to_symbol(NplVal string)
 {
-    if (!npl_is_boxed(string) || npl_header(string)->tag != BOX_STRING)
-        npl_primitive_error("string->symbol", "expected a string", string);
-    return intern_table_characters(&g_symbol_table, BOX_SYMBOL, string);
+    NplVal out = npl_nil();
+    if (npl_string_to_symbol_status(string, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 void npl_symbol_mark_minor_roots(void)
@@ -326,11 +338,23 @@ NplVal npl_keyword(const char *bytes, uint32_t length)
                               bytes, length);
 }
 
+int npl_string_to_keyword_status(NplVal string, NplVal *out)
+{
+    if (!npl_is_boxed(string) || npl_header(string)->tag != BOX_STRING) {
+        *out = npl_make_error_object_internal("error", "string->keyword",
+                                              "expected a string", string);
+        return 1;
+    }
+    *out = intern_table_characters(&g_keyword_table, BOX_KEYWORD, string);
+    return 0;
+}
+
 NplVal npl_string_to_keyword(NplVal string)
 {
-    if (!npl_is_boxed(string) || npl_header(string)->tag != BOX_STRING)
-        npl_primitive_error("string->keyword", "expected a string", string);
-    return intern_table_characters(&g_keyword_table, BOX_KEYWORD, string);
+    NplVal out = npl_nil();
+    if (npl_string_to_keyword_status(string, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_intern_static_keyword(NplVal keyword)

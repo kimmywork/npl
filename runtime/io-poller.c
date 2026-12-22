@@ -913,14 +913,49 @@ void npl_io_poller_wake_vthread(struct NplVirtualThread *vt)
 /* A fixnum is 62 bits, so an unchecked cast to int turns 2^32 into 0: that
  * reads as "expire immediately" for a timeout and as "register nothing" for
  * an events mask, and a waiter with no deadline then blocks forever. */
-static int require_io_int(NplVal value, const char *who, const char *what)
+static int require_io_int_status(NplVal value, const char *who,
+                                 const char *what, int *val_out,
+                                 NplVal *err_out)
 {
-    if (!npl_is_fixnum(value))
-        npl_primitive_error(who, what, value);
+    if (!npl_is_fixnum(value)) {
+        *err_out = npl_make_error_object_internal("error", who, what, value);
+        return 1;
+    }
     int64_t raw = npl_fixnum_value(value);
-    if (raw < INT_MIN || raw > INT_MAX)
-        npl_primitive_error(who, "integer out of range", value);
-    return (int)raw;
+    if (raw < INT_MIN || raw > INT_MAX) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "integer out of range", value);
+        return 1;
+    }
+    *val_out = (int)raw;
+    return 0;
+}
+
+int npl_io_require_events_status(NplVal value, const char *who,
+                                 int *events_out, NplVal *err_out)
+{
+    int events = 0;
+    if (require_io_int_status(value, who, "expected fixnum events",
+                              &events, err_out) != 0)
+        return 1;
+    if (events == 0 || (events & ~(NPL_IO_READ | NPL_IO_WRITE)) != 0) {
+        *err_out = npl_make_error_object_internal(
+            "error", who, "expected IO-READ and/or IO-WRITE", value);
+        return 1;
+    }
+    *events_out = events;
+    return 0;
+}
+
+int npl_io_require_timeout_status(NplVal value, const char *who,
+                                  int *timeout_out, NplVal *err_out)
+{
+    if (npl_is_false(value)) {
+        *timeout_out = -1;
+        return 0;
+    }
+    return require_io_int_status(value, who, "expected fixnum or #f timeout",
+                                 timeout_out, err_out);
 }
 
 /* Exported so a caller that reaches the poller through a socket handle
@@ -928,26 +963,40 @@ static int require_io_int(NplVal value, const char *who, const char *what)
  * casting a 62-bit fixnum to int and parking on an empty events mask. */
 int npl_io_require_events(NplVal value, const char *who)
 {
-    int events = require_io_int(value, who, "expected fixnum events");
-    if (events == 0 || (events & ~(NPL_IO_READ | NPL_IO_WRITE)) != 0)
-        npl_primitive_error(who, "expected IO-READ and/or IO-WRITE", value);
+    int events = 0;
+    NplVal err = npl_false();
+    if (npl_io_require_events_status(value, who, &events, &err) != 0)
+        npl_raise_record(err);
     return events;
 }
 
 int npl_io_require_timeout(NplVal value, const char *who)
 {
-    if (npl_is_false(value)) return -1;
-    return require_io_int(value, who, "expected fixnum or #f timeout");
+    int timeout = 0;
+    NplVal err = npl_false();
+    if (npl_io_require_timeout_status(value, who, &timeout, &err) != 0)
+        npl_raise_record(err);
+    return timeout;
 }
 
-NplVal npl_io_arm_wait(NplVal fd_val, NplVal events_val, NplVal timeout_ms_val)
+int npl_io_arm_wait_status(NplVal fd_val, NplVal events_val,
+                           NplVal timeout_ms_val, NplVal *out)
 {
-    if (!npl_is_fixnum(fd_val))
-        npl_primitive_error("io-arm-wait", "expected fixnum fd", fd_val);
-    int events = npl_io_require_events(events_val, "io-arm-wait");
-    int timeout_ms = npl_io_require_timeout(timeout_ms_val, "io-arm-wait");
+    if (!npl_is_fixnum(fd_val)) {
+        *out = npl_make_error_object_internal("error", "io-arm-wait",
+                                              "expected fixnum fd", fd_val);
+        return 1;
+    }
+    int events = 0, timeout_ms = 0;
+    if (npl_io_require_events_status(events_val, "io-arm-wait", &events, out) != 0)
+        return 1;
+    if (npl_io_require_timeout_status(timeout_ms_val, "io-arm-wait", &timeout_ms, out) != 0)
+        return 1;
     NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
-    if (!vt) return npl_unspecified();
+    if (!vt) {
+        *out = npl_unspecified();
+        return 0;
+    }
     /* Written under the scheduler lock because
      * npl_vthread_registry_cancel_armed_io_locked reads these fields under
      * it, from another thread, to find a thread that armed a wait on a
@@ -960,17 +1009,42 @@ NplVal npl_io_arm_wait(NplVal fd_val, NplVal events_val, NplVal timeout_ms_val)
     vt->io_wait_cancelled = 0;
     npl_vthread_registry_arm_io_locked(vt);
     npl_vthread_sched_unlock();
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_io_arm_wait(NplVal fd_val, NplVal events_val, NplVal timeout_ms_val)
+{
+    NplVal out = npl_false();
+    if (npl_io_arm_wait_status(fd_val, events_val, timeout_ms_val, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_io_wait_native_prim_status(NplVal fd_val, NplVal events_val,
+                                   NplVal timeout_ms_val, NplVal *out)
+{
+    if (!npl_is_fixnum(fd_val)) {
+        *out = npl_make_error_object_internal("error", "io-wait-native",
+                                              "expected fixnum fd", fd_val);
+        return 1;
+    }
+    int events = 0, timeout_ms = 0;
+    if (npl_io_require_events_status(events_val, "io-wait-native", &events, out) != 0)
+        return 1;
+    if (npl_io_require_timeout_status(timeout_ms_val, "io-wait-native", &timeout_ms, out) != 0)
+        return 1;
+    int res = npl_io_poller_wait_native(
+        (npl_io_fd_t)npl_fixnum_value(fd_val), events, timeout_ms);
+    *out = npl_fixnum(res);
+    return 0;
 }
 
 NplVal npl_io_wait_native_prim(NplVal fd_val, NplVal events_val,
                                NplVal timeout_ms_val)
 {
-    if (!npl_is_fixnum(fd_val))
-        npl_primitive_error("io-wait-native", "expected fixnum fd", fd_val);
-    int events = npl_io_require_events(events_val, "io-wait-native");
-    int timeout_ms = npl_io_require_timeout(timeout_ms_val, "io-wait-native");
-    int res = npl_io_poller_wait_native(
-        (npl_io_fd_t)npl_fixnum_value(fd_val), events, timeout_ms);
-    return npl_fixnum(res);
+    NplVal out = npl_false();
+    if (npl_io_wait_native_prim_status(fd_val, events_val, timeout_ms_val, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }

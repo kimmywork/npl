@@ -15,21 +15,45 @@ NplVal npl_jiffies_per_second(void)
     return npl_fixnum(NPL_JIFFIES_PER_SECOND);
 }
 
-NplVal npl_current_jiffy(void)
+int npl_current_jiffy_status(NplVal *out)
 {
     struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
-        npl_primitive_error("current-jiffy", "clock unavailable", npl_nil());
-    return npl_fixnum((int64_t)now.tv_sec * NPL_JIFFIES_PER_SECOND +
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+        *out = npl_make_error_object_internal("error", "current-jiffy",
+                                              "clock unavailable", npl_nil());
+        return 1;
+    }
+    *out = npl_fixnum((int64_t)now.tv_sec * NPL_JIFFIES_PER_SECOND +
                       now.tv_nsec / 1000);
+    return 0;
+}
+
+NplVal npl_current_jiffy(void)
+{
+    NplVal out = npl_nil();
+    if (npl_current_jiffy_status(&out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* TAI is approximated by POSIX time (UTC without leap seconds), as R7RS
  * permits; the result is an inexact number of seconds. */
-NplVal npl_current_second(void)
+int npl_current_second_status(NplVal *out)
 {
     struct timespec now;
-    if (clock_gettime(CLOCK_REALTIME, &now) != 0)
-        npl_primitive_error("current-second", "clock unavailable", npl_nil());
-    return npl_float((double)now.tv_sec + (double)now.tv_nsec / 1e9);
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0) {
+        *out = npl_make_error_object_internal("error", "current-second",
+                                              "clock unavailable", npl_nil());
+        return 1;
+    }
+    *out = npl_float((double)now.tv_sec + (double)now.tv_nsec / 1e9);
+    return 0;
+}
+
+NplVal npl_current_second(void)
+{
+    NplVal out = npl_nil();
+    if (npl_current_second_status(&out) != 0)
+        npl_raise_record(out);
+    return out;
 }

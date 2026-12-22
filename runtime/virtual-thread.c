@@ -54,11 +54,17 @@ static int tagged(NplVal value, uint32_t tag)
     return npl_is_boxed(value) && npl_header(value)->tag == tag;
 }
 
-static NplVirtualThread *require_vthread(NplVal value, const char *who)
+static int require_vthread_status(NplVal value, const char *who,
+                                  NplVirtualThread **vt_out, NplVal *err_out)
 {
-    if (!tagged(value, BOX_VIRTUAL_THREAD))
-        npl_primitive_error(who, "not a virtual thread", value);
-    return (NplVirtualThread *)npl_header(value);
+    if (!tagged(value, BOX_VIRTUAL_THREAD)) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "not a virtual thread",
+                                                  value);
+        return 1;
+    }
+    *vt_out = (NplVirtualThread *)npl_header(value);
+    return 0;
 }
 
 static pthread_t *g_carrier_handles;
@@ -160,11 +166,14 @@ NplVal npl_vthread_uncaught(NplVal environment, int64_t argc, NplVal *argv)
 
 /* ---- public C API ---- */
 
-NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
+int npl_vthread_make_status(NplVal thunk, NplVal name, NplVal parameters,
+                            NplVal *out)
 {
-    if (!tagged(thunk, BOX_CLOSURE))
-        npl_primitive_error("make-virtual-thread", "expected a procedure",
-                            thunk);
+    if (!tagged(thunk, BOX_CLOSURE)) {
+        *out = npl_make_error_object_internal("error", "make-virtual-thread",
+                                              "expected a procedure", thunk);
+        return 1;
+    }
     /* Root incoming values and the new record across both allocations: a C
      * caller outside npl_trampoline may sit above runtime_init_once's stack
      * marker while another thread is collecting. */
@@ -251,7 +260,16 @@ NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
 
     /* Registration happens at start, not creation: an unstarted virtual
      * thread that the caller discards must not stay a permanent strong root. */
-    return value;
+    *out = value;
+    return 0;
+}
+
+NplVal npl_vthread_make(NplVal thunk, NplVal name, NplVal parameters)
+{
+    NplVal out = npl_unspecified();
+    if (npl_vthread_make_status(thunk, name, parameters, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_vthread_p(NplVal value)
@@ -259,9 +277,20 @@ NplVal npl_vthread_p(NplVal value)
     return tagged(value, BOX_VIRTUAL_THREAD) ? npl_true() : npl_false();
 }
 
+int npl_vthread_name_status(NplVal value, NplVal *out)
+{
+    NplVirtualThread *vt = NULL;
+    if (require_vthread_status(value, "virtual-thread-name", &vt, out) != 0)
+        return 1;
+    *out = vt->name;
+    return 0;
+}
+
 NplVal npl_vthread_name(NplVal value)
 {
-    return require_vthread(value, "virtual-thread-name")->name;
+    NplVal out = npl_unspecified();
+    if (npl_vthread_name_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_vthread_current(void)
@@ -283,25 +312,80 @@ NplVal npl_vthread_root(void)
     return vt ? vt->root : npl_false();
 }
 
+int npl_vthread_end_exception_status(NplVal value, NplVal *out)
+{
+    NplVirtualThread *vt = NULL;
+    if (require_vthread_status(value, "virtual-thread-join!", &vt, out) != 0)
+        return 1;
+    *out = vt->end_exception;
+    return 0;
+}
+
 NplVal npl_vthread_end_exception(NplVal value)
 {
-    return require_vthread(value, "virtual-thread-join!")->end_exception;
+    NplVal out = npl_unspecified();
+    if (npl_vthread_end_exception_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_vthread_park_count_status(NplVal value, int *count_out, NplVal *err_out)
+{
+    NplVirtualThread *vt = NULL;
+    if (require_vthread_status(value, "virtual-thread-park-count", &vt,
+                               err_out) != 0)
+        return 1;
+    *count_out = vt->park_count;
+    return 0;
 }
 
 int npl_vthread_park_count(NplVal value)
 {
-    return require_vthread(value, "virtual-thread-park-count")->park_count;
+    int count = 0;
+    NplVal err = npl_unspecified();
+    if (npl_vthread_park_count_status(value, &count, &err) != 0)
+        npl_raise_record(err);
+    return count;
+}
+
+int npl_vthread_resume_count_status(NplVal value, int *count_out,
+                                    NplVal *err_out)
+{
+    NplVirtualThread *vt = NULL;
+    if (require_vthread_status(value, "virtual-thread-resume-count", &vt,
+                               err_out) != 0)
+        return 1;
+    *count_out = vt->resume_count;
+    return 0;
 }
 
 int npl_vthread_resume_count(NplVal value)
 {
-    return require_vthread(value, "virtual-thread-resume-count")->resume_count;
+    int count = 0;
+    NplVal err = npl_unspecified();
+    if (npl_vthread_resume_count_status(value, &count, &err) != 0)
+        npl_raise_record(err);
+    return count;
+}
+
+int npl_vthread_migration_count_status(NplVal value, int *count_out,
+                                       NplVal *err_out)
+{
+    NplVirtualThread *vt = NULL;
+    if (require_vthread_status(value, "virtual-thread-migration-count", &vt,
+                               err_out) != 0)
+        return 1;
+    *count_out = vt->migration_count;
+    return 0;
 }
 
 int npl_vthread_migration_count(NplVal value)
 {
-    return require_vthread(value,
-                           "virtual-thread-migration-count")->migration_count;
+    int count = 0;
+    NplVal err = npl_unspecified();
+    if (npl_vthread_migration_count_status(value, &count, &err) != 0)
+        npl_raise_record(err);
+    return count;
 }
 
 /* Capture the raw CPS continuation. The emitted control-transfer form does
@@ -388,28 +472,49 @@ static void park_blocked(NplVirtualThread *vt)
         npl_io_poller_register_vthread(io_fd, io_events, io_timeout, vt);
 }
 
-void npl_vthread_park(NplVal continuation)
+int npl_vthread_park_status(NplVal continuation, NplVal *out)
 {
     continuation = raw_continuation(continuation);
     NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
-    if (!vt || npl_vthread_state(vt) != NPL_VTHREAD_RUNNING)
-        npl_primitive_error("virtual-thread-yield!",
-                            "no active virtual thread", npl_nil());
-    if (!npl_is_nil(vt->continuation))
-        npl_primitive_error("virtual-thread-yield!",
-                            "scheduler continuation already suspended",
-                            npl_nil());
-    if (!tagged(continuation, BOX_CLOSURE))
-        npl_primitive_error("virtual-thread-yield!",
-                            "invalid scheduler continuation", continuation);
+    if (!vt || npl_vthread_state(vt) != NPL_VTHREAD_RUNNING) {
+        *out = npl_make_error_object_internal("error", "virtual-thread-yield!",
+                                              "no active virtual thread",
+                                              npl_nil());
+        return 1;
+    }
+    if (!npl_is_nil(vt->continuation)) {
+        *out = npl_make_error_object_internal(
+            "error", "virtual-thread-yield!",
+            "scheduler continuation already suspended", npl_nil());
+        return 1;
+    }
+    if (!tagged(continuation, BOX_CLOSURE)) {
+        *out = npl_make_error_object_internal("error", "virtual-thread-yield!",
+                                              "invalid scheduler continuation",
+                                              continuation);
+        return 1;
+    }
+
+    int blocked = vt->wait_join_target || vt->sleep_armed || vt->io_wait_armed;
+    int count = 0;
+    if (!blocked) {
+        count = npl_vthread_sched_queue_count();
+        if (count <= 0) {
+            *out = npl_make_error_object_internal(
+                "error", "virtual-thread-yield!",
+                "scheduler queues are not initialized", npl_nil());
+            return 1;
+        }
+    }
 
     npl_vthread_set_field(vt, &vt->continuation, continuation);
     npl_vthread_set_field(vt, &vt->resume_value, npl_unspecified());
     npl_vthread_save_state(vt);
 
-    if (vt->wait_join_target || vt->sleep_armed || vt->io_wait_armed) {
+    if (blocked) {
         park_blocked(vt);
-        return;
+        *out = npl_unspecified();
+        return 0;
     }
 
     /* Plain yield. This is the hot path, so it takes no scheduler lock: the
@@ -417,43 +522,64 @@ void npl_vthread_park(NplVal continuation)
      * own lock plus (when some carrier is parked) a wake. */
     npl_vthread_set_state(vt, NPL_VTHREAD_SUSPENDED);
     vt->park_count++;
-    int count = npl_vthread_sched_queue_count();
-    if (count <= 0)
-        npl_primitive_error("virtual-thread-yield!",
-                            "scheduler queues are not initialized", npl_nil());
     int target = vt->carrier_index;
     if (npl_vthread_sched_force_migrate())
         target = (vt->carrier_index + 1) % count;
     npl_vthread_sched_push_local(target, vt);
     CTX->logical_thread = NULL;
     /* Deliberately no npl_tail_request: the trampoline breaks. */
+    *out = npl_unspecified();
+    return 0;
+}
+
+void npl_vthread_park(NplVal continuation)
+{
+    NplVal err = npl_unspecified();
+    if (npl_vthread_park_status(continuation, &err) != 0) {
+        if (CTX->tail_context != NULL) {
+            npl_raise(err, continuation, 0);
+            return;
+        }
+        npl_raise_record(err);
+    }
 }
 
 /* final increment: park a virtual thread until a synchronous blocking
  * operation completes on a helper pthread. `work` is a 0-argument thunk;
  * `continuation` is the raw CPS continuation of the virtual thread. Outside a
  * virtual thread the work runs synchronously (no substrate involved). */
-void npl_vthread_await(NplVal work, NplVal continuation)
+int npl_vthread_await_status(NplVal work, NplVal continuation, NplVal *out)
 {
     NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
     if (!vt) {
         npl_tail_request_closure(work, 1, &continuation);
-        return;
+        *out = npl_unspecified();
+        return 0;
     }
-    if (npl_vthread_state(vt) != NPL_VTHREAD_RUNNING)
-        npl_primitive_error("virtual-thread-block!",
-                            "no active virtual thread", npl_nil());
-    if (!npl_is_nil(vt->continuation))
-        npl_primitive_error("virtual-thread-block!",
-                            "scheduler continuation already suspended",
-                            npl_nil());
-    if (!tagged(work, BOX_CLOSURE))
-        npl_primitive_error("virtual-thread-block!", "expected a procedure",
-                            work);
+    if (npl_vthread_state(vt) != NPL_VTHREAD_RUNNING) {
+        *out = npl_make_error_object_internal("error", "virtual-thread-block!",
+                                              "no active virtual thread",
+                                              npl_nil());
+        return 1;
+    }
+    if (!npl_is_nil(vt->continuation)) {
+        *out = npl_make_error_object_internal(
+            "error", "virtual-thread-block!",
+            "scheduler continuation already suspended", npl_nil());
+        return 1;
+    }
+    if (!tagged(work, BOX_CLOSURE)) {
+        *out = npl_make_error_object_internal("error", "virtual-thread-block!",
+                                              "expected a procedure", work);
+        return 1;
+    }
     continuation = raw_continuation(continuation);
-    if (!tagged(continuation, BOX_CLOSURE))
-        npl_primitive_error("virtual-thread-block!",
-                            "invalid scheduler continuation", continuation);
+    if (!tagged(continuation, BOX_CLOSURE)) {
+        *out = npl_make_error_object_internal("error", "virtual-thread-block!",
+                                              "invalid scheduler continuation",
+                                              continuation);
+        return 1;
+    }
 
     npl_vthread_set_field(vt, &vt->continuation, continuation);
     npl_vthread_set_field(vt, &vt->work, work);
@@ -466,6 +592,20 @@ void npl_vthread_await(NplVal work, NplVal continuation)
     npl_vthread_helper_submit(vt);
     CTX->logical_thread = NULL;
     /* Deliberately no npl_tail_request: the carrier loop regains control. */
+    *out = npl_unspecified();
+    return 0;
+}
+
+void npl_vthread_await(NplVal work, NplVal continuation)
+{
+    NplVal err = npl_unspecified();
+    if (npl_vthread_await_status(work, continuation, &err) != 0) {
+        if (CTX->tail_context != NULL) {
+            npl_raise(err, continuation, 0);
+            return;
+        }
+        npl_raise_record(err);
+    }
 }
 
 /* ---- scheduler lifetime ---- */
@@ -490,9 +630,11 @@ static void start_carriers(void)
     npl_vthread_helper_start();
 }
 
-NplVal npl_vthread_start(NplVal value)
+int npl_vthread_start_status(NplVal value, NplVal *out)
 {
-    NplVirtualThread *vt = require_vthread(value, "virtual-thread-start!");
+    NplVirtualThread *vt = NULL;
+    if (require_vthread_status(value, "virtual-thread-start!", &vt, out) != 0)
+        return 1;
     int already = 0;
     /* Claim the NEW state under the lock: a concurrent second start must not
      * enqueue the same record twice (self-loop / double resume). */
@@ -512,12 +654,23 @@ NplVal npl_vthread_start(NplVal value)
             npl_vthread_sched_wake_one_locked();
     }
     npl_vthread_sched_unlock();
-    if (already)
-        npl_primitive_error("virtual-thread-start!",
-                            "virtual thread already started", value);
+    if (already) {
+        *out = npl_make_error_object_internal("error", "virtual-thread-start!",
+                                              "virtual thread already started",
+                                              value);
+        return 1;
+    }
     /* A started virtual thread must run without requiring a join first. */
     if (!g_defer_start) npl_virtual_thread_run();
-    return value;
+    *out = value;
+    return 0;
+}
+
+NplVal npl_vthread_start(NplVal value)
+{
+    NplVal out = npl_unspecified();
+    if (npl_vthread_start_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 /* Carriers normally start with the first virtual-thread-start!. The C
@@ -537,13 +690,12 @@ void npl_virtual_thread_run(void)
     pthread_once(&g_carrier_once, start_carriers);
 }
 
-NplVal npl_vthread_join(NplVal value)
+int npl_vthread_join_status(NplVal value, NplVal *out)
 {
-    NplVirtualThread *vt = require_vthread(value, "virtual-thread-join!");
+    NplVirtualThread *vt = NULL;
+    if (require_vthread_status(value, "virtual-thread-join!", &vt, out) != 0)
+        return 1;
     npl_virtual_thread_run();
-    /* The caller is a native thread or a helper worker (virtual callers go
-     * through virtual-thread-block! in the library). Publish a safe snapshot
-     * so a collection never waits on this wait. */
     /* The caller is a native thread or a helper worker (virtual callers go
      * through virtual-thread-block! in the library). The scheduler publishes a
      * safe snapshot for the whole wait, so a collection never waits on it. */
@@ -552,49 +704,98 @@ NplVal npl_vthread_join(NplVal value)
     npl_vthread_sched_join_blocking(vt, &result, &exc);
     /* Mirror native thread-join!: re-raise the target's uncaught exception
      * instead of silently returning an unspecified end result. */
-    if (!npl_is_false(exc)) npl_raise_record(exc);
-    return result;
+    if (!npl_is_false(exc)) {
+        *out = exc;
+        return 1;
+    }
+    *out = result;
+    return 0;
 }
 
-NplVal npl_vthread_try_join(NplVal value, NplVal sentinel)
+NplVal npl_vthread_join(NplVal value)
 {
-    NplVirtualThread *vt = require_vthread(value, "virtual-thread-join!");
+    NplVal out = npl_unspecified();
+    if (npl_vthread_join_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_vthread_try_join_status(NplVal value, NplVal sentinel, NplVal *out)
+{
+    NplVirtualThread *vt = NULL;
+    if (require_vthread_status(value, "virtual-thread-join!", &vt, out) != 0)
+        return 1;
     npl_virtual_thread_run();
     npl_vthread_sched_lock();
     if (npl_vthread_state(vt) != NPL_VTHREAD_TERMINATED) {
         npl_vthread_sched_unlock();
-        return sentinel;
+        *out = sentinel;
+        return 0;
     }
     NplVal result = vt->end_result;
     NplVal exc = vt->end_exception;
     npl_vthread_sched_unlock();
-    if (!npl_is_false(exc)) npl_raise_record(exc);
-    return result;
+    if (!npl_is_false(exc)) {
+        *out = exc;
+        return 1;
+    }
+    *out = result;
+    return 0;
+}
+
+NplVal npl_vthread_try_join(NplVal value, NplVal sentinel)
+{
+    NplVal out = npl_unspecified();
+    if (npl_vthread_try_join_status(value, sentinel, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_vthread_arm_join_status(NplVal target_val, NplVal *out)
+{
+    NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
+    NplVirtualThread *target = NULL;
+    if (require_vthread_status(target_val, "virtual-thread-join!", &target,
+                               out) != 0)
+        return 1;
+    if (vt) vt->wait_join_target = target;
+    *out = npl_unspecified();
+    return 0;
 }
 
 NplVal npl_vthread_arm_join(NplVal target_val)
 {
-    NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
-    NplVirtualThread *target = require_vthread(target_val, "virtual-thread-join!");
-    if (vt) vt->wait_join_target = target;
-    return npl_unspecified();
+    NplVal out = npl_unspecified();
+    if (npl_vthread_arm_join_status(target_val, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-NplVal npl_vthread_arm_sleep(NplVal timeout)
+int npl_vthread_arm_sleep_status(NplVal timeout, NplVal *out)
 {
     struct timespec deadline;
     int has_deadline = 0;
-    (void)npl_thread_timeout(timeout, &deadline, &has_deadline,
-                             "virtual-thread-sleep!");
-    if (!has_deadline)
-        npl_primitive_error("virtual-thread-sleep!",
-                            "timeout cannot be #f", timeout);
+    if (npl_thread_timeout_status(timeout, &deadline, &has_deadline,
+                                  "virtual-thread-sleep!", out) != 0)
+        return 1;
+    if (!has_deadline) {
+        *out = npl_make_error_object_internal("error", "virtual-thread-sleep!",
+                                              "timeout cannot be #f", timeout);
+        return 1;
+    }
     NplVirtualThread *vt = (NplVirtualThread *)CTX->logical_thread;
     if (vt) {
         vt->sleep_deadline = deadline;
         vt->sleep_armed = 1;
     }
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_vthread_arm_sleep(NplVal timeout)
+{
+    NplVal out = npl_unspecified();
+    if (npl_vthread_arm_sleep_status(timeout, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 /* Cancel a virtual thread that armed an I/O wait on `fd` but has not parked
@@ -718,6 +919,7 @@ static void *carrier_entry(void *argument)
          * landing pad unwinds that C stack; the root finisher has already
          * published the virtual thread's result. */
         jmp_buf mount_jump;
+        int saved_cleanup = npl_cleanup_depth();
         int saved_root_count = npl_gc_root_count_internal();
         int saved_handle_count = npl_handle_count_internal();
         uintptr_t saved_stack_bottom = npl_gc_stack_bottom_internal();
@@ -742,6 +944,7 @@ static void *carrier_entry(void *argument)
             }
         } else {
             npl_shared_release_all();
+            npl_cleanup_release_to(saved_cleanup);
             npl_trampoline_release_abandoned();
             CTX->sync_frame = saved_sync_frame;
             npl_gc_restore_root_count_internal(saved_root_count);

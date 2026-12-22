@@ -27,16 +27,21 @@ static NplVal missing_pair(void)
     return npl_cons(npl_false(), npl_false());
 }
 
-static int64_t spec_count(NplVal spec, const char *who)
+static int spec_count_status(NplVal spec, const char *who, int64_t *count_out,
+                             NplVal *err_out)
 {
     int64_t count = 0;
     while (!npl_is_nil(spec)) {
-        if (!npl_is_pair(spec))
-            npl_primitive_error(who, "malformed parameter specification", spec);
+        if (!npl_is_pair(spec)) {
+            *err_out = npl_make_error_object_internal(
+                "error", who, "malformed parameter specification", spec);
+            return 1;
+        }
         count++;
         spec = npl_cdr(spec);
     }
-    return count;
+    *count_out = count;
+    return 0;
 }
 
 static int keyword_name_equal(NplVal left, NplVal right)
@@ -85,19 +90,26 @@ static int other_key_seen(NplVal keys, NplVal key)
     return 0;
 }
 
-static void note_other_key(NplVal *keys, NplVal key, const char *who)
+static int note_other_key_status(NplVal *keys, NplVal key, const char *who,
+                                 NplVal *err_out)
 {
-    if (other_key_seen(*keys, key))
-        npl_primitive_error(who, "duplicate keyword argument", key);
+    if (other_key_seen(*keys, key)) {
+        *err_out = npl_make_error_object_internal(
+            "error", who, "duplicate keyword argument", key);
+        return 1;
+    }
     *keys = npl_cons(key, *keys);
+    return 0;
 }
 
-NplVal npl_keyword_parse(NplVal spec, NplVal args)
+int npl_keyword_parse_status(NplVal spec, NplVal args, NplVal *out)
 {
     const char *who = "keyword-arguments";
     int allow_other_keys = spec_allows_other_keys(spec);
     if (allow_other_keys) spec = npl_cdr(spec);
-    int64_t count = spec_count(spec, who);
+    int64_t count = 0;
+    if (spec_count_status(spec, who, &count, out) != 0)
+        return 1;
     NplVal full_spec = spec;
     NplVal *initial = (NplVal *)calloc((size_t)count, sizeof(NplVal));
     if (count && !initial) npl_runtime_oom_internal();
@@ -111,12 +123,13 @@ NplVal npl_keyword_parse(NplVal spec, NplVal args)
     npl_gc_root(&result);
     npl_gc_root(&other_keys);
 
+    int status = 0;
     for (int64_t i = 0; i < count; i++)
         npl_vector_set(result, npl_fixnum(i), missing_pair());
 
     int64_t index = 0;
     int named_done = 0;
-    while (!npl_is_nil(spec)) {
+    while (!npl_is_nil(spec) && status == 0) {
         NplVal entry = npl_car(spec);
         int64_t kind = npl_fixnum_value(npl_car(entry));
         if (kind == 0 || kind == 1) {
@@ -131,22 +144,34 @@ NplVal npl_keyword_parse(NplVal spec, NplVal args)
                 named_done = 1;
                 while (!npl_is_nil(args) && keyword_value_p(npl_car(args))) {
                     NplVal key = npl_car(args);
-                    if (npl_is_nil(npl_cdr(args)))
-                        npl_primitive_error(who,
-                            "keyword argument has no value", key);
+                    if (npl_is_nil(npl_cdr(args))) {
+                        *out = npl_make_error_object_internal(
+                            "error", who, "keyword argument has no value", key);
+                        status = 1;
+                        break;
+                    }
                     NplVal value = npl_car(npl_cdr(args));
                     int64_t slot = named_slot(full_spec, key);
                     if (slot < 0) {
-                        if (!allow_other_keys)
-                            npl_primitive_error(who,
-                                "unknown keyword argument", key);
-                        note_other_key(&other_keys, key, who);
+                        if (!allow_other_keys) {
+                            *out = npl_make_error_object_internal(
+                                "error", who, "unknown keyword argument", key);
+                            status = 1;
+                            break;
+                        }
+                        if (note_other_key_status(&other_keys, key, who, out) != 0) {
+                            status = 1;
+                            break;
+                        }
                     } else {
                         NplVal present = npl_car(npl_vector_ref(
                             result, npl_fixnum(slot)));
-                        if (!npl_is_false(present))
-                            npl_primitive_error(who,
-                                "duplicate keyword argument", key);
+                        if (!npl_is_false(present)) {
+                            *out = npl_make_error_object_internal(
+                                "error", who, "duplicate keyword argument", key);
+                            status = 1;
+                            break;
+                        }
                         npl_vector_set(result, npl_fixnum(slot),
                                        npl_cons(npl_true(), value));
                     }
@@ -158,8 +183,10 @@ NplVal npl_keyword_parse(NplVal spec, NplVal args)
                            npl_cons(npl_true(), args));
             args = npl_nil();
         } else {
-            npl_primitive_error(who, "unknown parameter kind",
-                                npl_fixnum(kind));
+            *out = npl_make_error_object_internal(
+                "error", who, "unknown parameter kind", npl_fixnum(kind));
+            status = 1;
+            break;
         }
         index++;
         spec = npl_cdr(spec);
@@ -167,34 +194,61 @@ NplVal npl_keyword_parse(NplVal spec, NplVal args)
 
     /* #:allow-other-keys without any #:key parameters still accepts and
      * ignores trailing keyword pairs. */
-    if (allow_other_keys) {
+    if (status == 0 && allow_other_keys) {
         while (!npl_is_nil(args) && keyword_value_p(npl_car(args))) {
             NplVal key = npl_car(args);
-            if (npl_is_nil(npl_cdr(args)))
-                npl_primitive_error(who, "keyword argument has no value",
-                                    key);
-            note_other_key(&other_keys, key, who);
+            if (npl_is_nil(npl_cdr(args))) {
+                *out = npl_make_error_object_internal(
+                    "error", who, "keyword argument has no value", key);
+                status = 1;
+                break;
+            }
+            if (note_other_key_status(&other_keys, key, who, out) != 0) {
+                status = 1;
+                break;
+            }
             args = npl_cdr(npl_cdr(args));
         }
     }
 
-    if (!npl_is_nil(args))
-        npl_primitive_error(who, "too many arguments", args);
+    if (status == 0 && !npl_is_nil(args)) {
+        *out = npl_make_error_object_internal(
+            "error", who, "too many arguments", args);
+        status = 1;
+    }
 
     npl_gc_unroot(&other_keys);
     npl_gc_unroot(&result);
     npl_gc_unroot(&args);
     npl_gc_unroot(&spec);
-    return result;
+    if (status == 0) *out = result;
+    return status;
+}
+
+NplVal npl_keyword_parse(NplVal spec, NplVal args)
+{
+    NplVal out = npl_nil();
+    if (npl_keyword_parse_status(spec, args, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* Generated lambda* code reports a missing parameter without depending on
  * the caller's (possibly renamed or shadowed) error binding. */
-NplVal npl_keyword_missing(NplVal key, NplVal named)
+int npl_keyword_missing_status(NplVal key, NplVal named, NplVal *out)
 {
     const char *message = named == npl_false()
         ? "missing required argument"
         : "missing required keyword argument";
-    npl_primitive_error("keyword-arguments", message, key);
-    return npl_nil();
+    *out = npl_make_error_object_internal("error", "keyword-arguments",
+                                          message, key);
+    return 1;
+}
+
+NplVal npl_keyword_missing(NplVal key, NplVal named)
+{
+    NplVal out = npl_nil();
+    if (npl_keyword_missing_status(key, named, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }

@@ -131,41 +131,71 @@ static NplVal hash_fixnum(uint64_t hash)
 
 /* (npl_hash_value kind value): 0 eq?, 1 eqv?, 2 equal?, 3 string; a
  * non-negative fixnum (SRFI 125 hash, string-hash, hash-by-identity). */
-NplVal npl_hash_value(NplVal kind, NplVal value)
+int npl_hash_value_status(NplVal kind, NplVal value, NplVal *out)
 {
     int budget = EQUAL_HASH_BUDGET;
     switch (npl_is_fixnum(kind) ? npl_fixnum_value(kind) : -1) {
-    case NPL_HASH_EQ: return hash_fixnum(mix(value));
-    case NPL_HASH_EQV: return hash_fixnum(eqv_hash(value));
-    case NPL_HASH_EQUAL: return hash_fixnum(equal_hash(value, &budget));
+    case NPL_HASH_EQ:
+        *out = hash_fixnum(mix(value));
+        return 0;
+    case NPL_HASH_EQV:
+        *out = hash_fixnum(eqv_hash(value));
+        return 0;
+    case NPL_HASH_EQUAL:
+        *out = hash_fixnum(equal_hash(value, &budget));
+        return 0;
     case NPL_HASH_STRING:
-        if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING)
-            npl_primitive_error("string-hash", "expected a string", value);
-        return hash_fixnum(string_hash(value));
+        if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING) {
+            *out = npl_make_error_object_internal("error", "string-hash",
+                                                  "expected a string", value);
+            return 1;
+        }
+        *out = hash_fixnum(string_hash(value));
+        return 0;
     default:
-        npl_primitive_error("hash", "unknown hash kind", kind);
-        return npl_false();
+        *out = npl_make_error_object_internal("error", "hash",
+                                              "unknown hash kind", kind);
+        return 1;
     }
+}
+
+NplVal npl_hash_value(NplVal kind, NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_hash_value_status(kind, value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 /* ---- tables ---- */
 
 #define EMPTY_SLOT npl_false()
 #define DELETED_SLOT npl_true()
 
-static NplHashTable *require_table(NplVal value, const char *who)
+static int require_table_status(NplVal value, const char *who,
+                                NplHashTable **table_out, NplVal *err_out)
 {
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_HASHTABLE)
-        npl_primitive_error(who, "expected a hash table", value);
-    return (NplHashTable *)npl_header(value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_HASHTABLE) {
+        *err_out = npl_make_error_object_internal(
+            "error", who, "expected a hash table", value);
+        return 1;
+    }
+    *table_out = (NplHashTable *)npl_header(value);
+    return 0;
 }
 
-static NplHashTable *require_mutable(NplVal value, const char *who)
+static int require_mutable_status(NplVal value, const char *who,
+                                  NplHashTable **table_out, NplVal *err_out)
 {
-    NplHashTable *table = require_table(value, who);
-    if (npl_header_is_immutable(&table->header))
-        npl_primitive_error(who, "cannot mutate an immutable hash table",
-                            value);
-    return table;
+    NplHashTable *table = NULL;
+    if (require_table_status(value, who, &table, err_out) != 0)
+        return 1;
+    if (npl_header_is_immutable(&table->header)) {
+        *err_out = npl_make_error_object_internal(
+            "error", who, "cannot mutate an immutable hash table", value);
+        return 1;
+    }
+    *table_out = table;
+    return 0;
 }
 
 static NplVal *slots(NplHashTable *table)
@@ -198,20 +228,35 @@ static uint64_t user_hash(NplVal result)
     return npl_is_fixnum(result) ? mix((uint64_t)result) : eqv_hash(result);
 }
 
-static uint64_t key_hash(NplHashTable *table, NplVal key, const char *who)
+static int key_hash_status(NplHashTable *table, NplVal key, const char *who,
+                           uint64_t *hash_out, NplVal *err_out)
 {
     int budget = EQUAL_HASH_BUDGET;
     switch (table->kind) {
-    case NPL_HASH_EQ: return mix(key);
-    case NPL_HASH_EQV: return eqv_hash(key);
+    case NPL_HASH_EQ:
+        *hash_out = mix(key);
+        return 0;
+    case NPL_HASH_EQV:
+        *hash_out = eqv_hash(key);
+        return 0;
     case NPL_HASH_STRING:
-        if (!is_string(key))
-            npl_primitive_error(who, "expected a string key", key);
-        return string_hash(key);
-    case NPL_HASH_EQUAL: return equal_hash(key, &budget);
+        if (!is_string(key)) {
+            *err_out = npl_make_error_object_internal(
+                "error", who, "expected a string key", key);
+            return 1;
+        }
+        *hash_out = string_hash(key);
+        return 0;
+    case NPL_HASH_EQUAL:
+        *hash_out = equal_hash(key, &budget);
+        return 0;
     default:
-        if (npl_is_false(table->hash)) return equal_hash(key, &budget);
-        return user_hash(npl_apply_sync(table->hash, 1, &key));
+        if (npl_is_false(table->hash)) {
+            *hash_out = equal_hash(key, &budget);
+            return 0;
+        }
+        *hash_out = user_hash(npl_apply_sync(table->hash, 1, &key));
+        return 0;
     }
 }
 
@@ -271,28 +316,44 @@ static int equal_bounded(NplVal a, NplVal b, int *budget)
 /* Keys with equal hashes; an equivalence is reflexive, so eq? keys match.
  * Only general tables, and equal tables on data too deep or cyclic for
  * the bounded walk, call back into NPL. */
-static int same_key(NplHashTable *table, NplVal stored, NplVal key)
+static int same_key_status(NplHashTable *table, NplVal stored, NplVal key,
+                           int *same_out, NplVal *err_out)
 {
-    if (stored == key) return 1;
+    if (stored == key) {
+        *same_out = 1;
+        return 0;
+    }
     switch (table->kind) {
-    case NPL_HASH_EQ: return 0;
-    case NPL_HASH_EQV: return npl_eqv(stored, key) == npl_true();
+    case NPL_HASH_EQ:
+        *same_out = 0;
+        return 0;
+    case NPL_HASH_EQV:
+        *same_out = npl_eqv(stored, key) == npl_true();
+        return 0;
     case NPL_HASH_STRING:
-        return npl_string_same_chars_internal(
+        *same_out = npl_string_same_chars_internal(
             (const NplString *)npl_header(stored),
             (const NplString *)npl_header(key));
+        return 0;
     case NPL_HASH_EQUAL: {
         int budget = EQUAL_COMPARE_BUDGET;
         int same = equal_bounded(stored, key, &budget);
-        if (same >= 0) return same;
-        if (npl_is_false(table->equivalence))
-            npl_primitive_error("hash-table", "key too deep to compare", key);
+        if (same >= 0) {
+            *same_out = same;
+            return 0;
+        }
+        if (npl_is_false(table->equivalence)) {
+            *err_out = npl_make_error_object_internal(
+                "error", "hash-table", "key too deep to compare", key);
+            return 1;
+        }
     }
         /* fall through: the library's equal? handles cycles */
     default: {
         NplVal arguments[2] = { stored, key };
-        return npl_apply_sync(table->equivalence, 2, arguments) !=
-               npl_false();
+        *same_out = npl_apply_sync(table->equivalence, 2, arguments) !=
+                    npl_false();
+        return 0;
     }
     }
 }
@@ -303,8 +364,8 @@ static int same_key(NplHashTable *table, NplVal stored, NplVal key)
  * mutates the table restarts the probe on the new entries. */
 static void ensure_fresh_epoch(NplHashTable *table);
 
-static int64_t find_slot(NplHashTable *table, NplVal key, uint64_t hash,
-                         int64_t *insert)
+static int find_slot_status(NplHashTable *table, NplVal key, uint64_t hash,
+                            int64_t *insert, int64_t *slot_out, NplVal *err_out)
 {
     ensure_fresh_epoch(table);
     NplVal stored_hash = hash_fixnum(hash);
@@ -319,19 +380,28 @@ static int64_t find_slot(NplHashTable *table, NplVal key, uint64_t hash,
             NplVal *slot = slots(table) + (size_t)index * 3;
             if (slot[0] == EMPTY_SLOT) {
                 if (insert) *insert = first_deleted >= 0 ? first_deleted : index;
-                return -1;
+                *slot_out = -1;
+                return 0;
             }
             if (slot[0] == DELETED_SLOT) {
                 if (first_deleted < 0) first_deleted = index;
             } else if (slot[0] == stored_hash) {
                 NplVal stored = slot[1];
-                int same = same_key(table, stored, key);
+                int same = 0;
+                if (same_key_status(table, stored, key, &same, err_out) != 0)
+                    return 1;
                 if (table->entries != entries) { restarted = 1; break; }
-                if (same) return index;
+                if (same) {
+                    *slot_out = index;
+                    return 0;
+                }
             }
             index = (index + 1) & mask;
         }
-        if (!restarted) return -1;
+        if (!restarted) {
+            *slot_out = -1;
+            return 0;
+        }
     }
 }
 
@@ -414,15 +484,21 @@ static uint32_t capacity_for(uint64_t count)
 /* ---- operations ---- */
 
 /* (npl_make_hash_table kind equivalence hash capacity) */
-NplVal npl_make_hash_table(NplVal kind, NplVal equivalence, NplVal hash,
-                           NplVal capacity)
+int npl_make_hash_table_status(NplVal kind, NplVal equivalence, NplVal hash,
+                               NplVal capacity, NplVal *out)
 {
     if (!npl_is_fixnum(kind) || npl_fixnum_value(kind) < NPL_HASH_EQ ||
-        npl_fixnum_value(kind) > NPL_HASH_GENERAL)
-        npl_primitive_error("make-hash-table", "unknown table kind", kind);
+        npl_fixnum_value(kind) > NPL_HASH_GENERAL) {
+        *out = npl_make_error_object_internal("error", "make-hash-table",
+                                              "unknown table kind", kind);
+        return 1;
+    }
     if (!npl_is_fixnum(capacity) || npl_fixnum_value(capacity) < 0 ||
-        npl_fixnum_value(capacity) > (INT64_C(1) << 28))
-        npl_primitive_error("make-hash-table", "invalid capacity", capacity);
+        npl_fixnum_value(capacity) > (INT64_C(1) << 28)) {
+        *out = npl_make_error_object_internal("error", "make-hash-table",
+                                              "invalid capacity", capacity);
+        return 1;
+    }
     NplVal entries =
         new_entries(capacity_for((uint64_t)npl_fixnum_value(capacity)));
     npl_gc_root(&entries);
@@ -440,7 +516,17 @@ NplVal npl_make_hash_table(NplVal kind, NplVal equivalence, NplVal hash,
     table->entries = entries;
     table->equivalence = equivalence;
     table->hash = hash;
-    return (NplVal)(uintptr_t)table | TAG_BOXED;
+    *out = (NplVal)(uintptr_t)table | TAG_BOXED;
+    return 0;
+}
+
+NplVal npl_make_hash_table(NplVal kind, NplVal equivalence, NplVal hash,
+                           NplVal capacity)
+{
+    NplVal out = npl_nil();
+    if (npl_make_hash_table_status(kind, equivalence, hash, capacity, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_hash_table_p(NplVal value)
@@ -450,35 +536,61 @@ NplVal npl_hash_table_p(NplVal value)
 }
 
 /* The value for key, or missing when key has no association. */
-NplVal npl_hash_table_ref(NplVal value, NplVal key, NplVal missing)
+int npl_hash_table_ref_status(NplVal value, NplVal key, NplVal missing,
+                              NplVal *out)
 {
-    NplHashTable *table = require_table(value, "hash-table-ref");
-    int64_t slot = find_slot(table, key,
-                             key_hash(table, key, "hash-table-ref"), NULL);
-    return slot < 0 ? missing : slots(table)[(size_t)slot * 3 + 2];
+    NplHashTable *table = NULL;
+    if (require_table_status(value, "hash-table-ref", &table, out) != 0)
+        return 1;
+    uint64_t hash = 0;
+    if (key_hash_status(table, key, "hash-table-ref", &hash, out) != 0)
+        return 1;
+    int64_t slot = -1;
+    if (find_slot_status(table, key, hash, NULL, &slot, out) != 0)
+        return 1;
+    *out = slot < 0 ? missing : slots(table)[(size_t)slot * 3 + 2];
+    return 0;
 }
 
-NplVal npl_hash_table_set(NplVal value, NplVal key, NplVal element)
+NplVal npl_hash_table_ref(NplVal value, NplVal key, NplVal missing)
 {
-    NplHashTable *table = require_mutable(value, "hash-table-set!");
-    uint64_t hash = key_hash(table, key, "hash-table-set!");
+    NplVal out = npl_nil();
+    if (npl_hash_table_ref_status(value, key, missing, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_hash_table_set_status(NplVal value, NplVal key, NplVal element,
+                              NplVal *out)
+{
+    NplHashTable *table = NULL;
+    if (require_mutable_status(value, "hash-table-set!", &table, out) != 0)
+        return 1;
+    uint64_t hash = 0;
+    if (key_hash_status(table, key, "hash-table-set!", &hash, out) != 0)
+        return 1;
     int64_t insert = -1;
-    int64_t slot = find_slot(table, key, hash, &insert);
+    int64_t slot = -1;
+    if (find_slot_status(table, key, hash, &insert, &slot, out) != 0)
+        return 1;
     if (slot >= 0) {
         NplVal *entry = slots(table) + (size_t)slot * 3;
         entry[2] = element;
         npl_gc_write_barrier(npl_header(table->entries), element);
-        return npl_unspecified();
+        *out = npl_unspecified();
+        return 0;
     }
     if ((uint64_t)(table->used + 1) * 2 > table->capacity) {
         resize(table, capacity_for((uint64_t)table->count + 1));
         insert = -1;
-        slot = find_slot(table, key, hash, &insert);
+        if (find_slot_status(table, key, hash, &insert, &slot, out) != 0)
+            return 1;
         if (slot >= 0) {
             NplVal *existing = slots(table) + (size_t)slot * 3;
             existing[2] = element;
             npl_gc_write_barrier(npl_header(table->entries), element);
-            return npl_unspecified();
+            *out = npl_unspecified();
+            return 0;
         }
     }
     NplVal *entry = slots(table) + (size_t)insert * 3;
@@ -490,7 +602,16 @@ NplVal npl_hash_table_set(NplVal value, NplVal key, NplVal element)
     npl_gc_write_barrier(holder, key);
     npl_gc_write_barrier(holder, element);
     table->count++;
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_hash_table_set(NplVal value, NplVal key, NplVal element)
+{
+    NplVal out = npl_nil();
+    if (npl_hash_table_set_status(value, key, element, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 static void delete_slot(NplHashTable *table, int64_t slot)
@@ -503,33 +624,80 @@ static void delete_slot(NplHashTable *table, int64_t slot)
 }
 
 /* 1 when key had an association, else 0. */
+int npl_hash_table_delete_status(NplVal value, NplVal key, NplVal *out)
+{
+    NplHashTable *table = NULL;
+    if (require_mutable_status(value, "hash-table-delete!", &table, out) != 0)
+        return 1;
+    uint64_t hash = 0;
+    if (key_hash_status(table, key, "hash-table-delete!", &hash, out) != 0)
+        return 1;
+    int64_t slot = -1;
+    if (find_slot_status(table, key, hash, NULL, &slot, out) != 0)
+        return 1;
+    if (slot < 0) {
+        *out = npl_fixnum(0);
+        return 0;
+    }
+    delete_slot(table, slot);
+    *out = npl_fixnum(1);
+    return 0;
+}
+
 NplVal npl_hash_table_delete(NplVal value, NplVal key)
 {
-    NplHashTable *table = require_mutable(value, "hash-table-delete!");
-    int64_t slot = find_slot(table, key,
-                             key_hash(table, key, "hash-table-delete!"), NULL);
-    if (slot < 0) return npl_fixnum(0);
-    delete_slot(table, slot);
-    return npl_fixnum(1);
+    NplVal out = npl_nil();
+    if (npl_hash_table_delete_status(value, key, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_hash_table_contains_p_status(NplVal value, NplVal key, NplVal *out)
+{
+    NplHashTable *table = NULL;
+    if (require_table_status(value, "hash-table-contains?", &table, out) != 0)
+        return 1;
+    uint64_t hash = 0;
+    if (key_hash_status(table, key, "hash-table-contains?", &hash, out) != 0)
+        return 1;
+    int64_t slot = -1;
+    if (find_slot_status(table, key, hash, NULL, &slot, out) != 0)
+        return 1;
+    *out = slot >= 0 ? npl_true() : npl_false();
+    return 0;
 }
 
 NplVal npl_hash_table_contains_p(NplVal value, NplVal key)
 {
-    NplHashTable *table = require_table(value, "hash-table-contains?");
-    return find_slot(table, key,
-                     key_hash(table, key, "hash-table-contains?"), NULL) >= 0
-        ? npl_true() : npl_false();
+    NplVal out = npl_nil();
+    if (npl_hash_table_contains_p_status(value, key, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_hash_table_size_status(NplVal value, NplVal *out)
+{
+    NplHashTable *table = NULL;
+    if (require_table_status(value, "hash-table-size", &table, out) != 0)
+        return 1;
+    *out = npl_fixnum(table->count);
+    return 0;
 }
 
 NplVal npl_hash_table_size(NplVal value)
 {
-    return npl_fixnum(require_table(value, "hash-table-size")->count);
+    NplVal out = npl_nil();
+    if (npl_hash_table_size_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* Keys (field 1) or values (field 2) of the live slots, in slot order. */
-static NplVal collect(NplVal value, int field, const char *who)
+static int collect_status(NplVal value, int field, const char *who, NplVal *out)
 {
-    NplHashTable *table = require_table(value, who);
+    NplHashTable *table = NULL;
+    if (require_table_status(value, who, &table, out) != 0)
+        return 1;
     NplVal result = npl_nil();
     npl_gc_root(&value);
     npl_gc_root(&result);
@@ -540,24 +708,43 @@ static NplVal collect(NplVal value, int field, const char *who)
     }
     npl_gc_unroot(&result);
     npl_gc_unroot(&value);
-    return result;
+    *out = result;
+    return 0;
+}
+
+int npl_hash_table_keys_status(NplVal value, NplVal *out)
+{
+    return collect_status(value, 1, "hash-table-keys", out);
 }
 
 NplVal npl_hash_table_keys(NplVal value)
 {
-    return collect(value, 1, "hash-table-keys");
+    NplVal out = npl_nil();
+    if (npl_hash_table_keys_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_hash_table_values_status(NplVal value, NplVal *out)
+{
+    return collect_status(value, 2, "hash-table-values", out);
 }
 
 NplVal npl_hash_table_values(NplVal value)
 {
-    return collect(value, 2, "hash-table-values");
+    NplVal out = npl_nil();
+    if (npl_hash_table_values_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* #(key value key value ...) in slot order: a snapshot for the library's
  * walking procedures. */
-NplVal npl_hash_table_items(NplVal value)
+int npl_hash_table_items_status(NplVal value, NplVal *out)
 {
-    NplHashTable *table = require_table(value, "hash-table-entries");
+    NplHashTable *table = NULL;
+    if (require_table_status(value, "hash-table-entries", &table, out) != 0)
+        return 1;
     npl_gc_root(&value);
     size_t length = (size_t)table->count * 2;
     NplVector *items = (NplVector *)npl_alloc_object(
@@ -574,12 +761,23 @@ NplVal npl_hash_table_items(NplVal value)
         items->data[next++] = entry[1];
         items->data[next++] = entry[2];
     }
-    return (NplVal)(uintptr_t)items | TAG_BOXED;
+    *out = (NplVal)(uintptr_t)items | TAG_BOXED;
+    return 0;
 }
 
-NplVal npl_hash_table_clear(NplVal value)
+NplVal npl_hash_table_items(NplVal value)
 {
-    NplHashTable *table = require_mutable(value, "hash-table-clear!");
+    NplVal out = npl_nil();
+    if (npl_hash_table_items_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_hash_table_clear_status(NplVal value, NplVal *out)
+{
+    NplHashTable *table = NULL;
+    if (require_mutable_status(value, "hash-table-clear!", &table, out) != 0)
+        return 1;
     npl_gc_root(&value);
     NplVal entries = new_entries(8);
     npl_gc_unroot(&value);
@@ -589,13 +787,24 @@ NplVal npl_hash_table_clear(NplVal value)
     table->count = 0;
     table->used = 0;
     table->cursor = 0;
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_hash_table_clear(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_hash_table_clear_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* A copy with the same kind and procedures; immutable unless mutable_p. */
-NplVal npl_hash_table_copy(NplVal value, NplVal mutable_p)
+int npl_hash_table_copy_status(NplVal value, NplVal mutable_p, NplVal *out)
 {
-    NplHashTable *source = require_table(value, "hash-table-copy");
+    NplHashTable *source = NULL;
+    if (require_table_status(value, "hash-table-copy", &source, out) != 0)
+        return 1;
     npl_gc_root(&value);
     NplVal entries = new_entries(source->capacity);
     npl_gc_root(&entries);
@@ -608,16 +817,30 @@ NplVal npl_hash_table_copy(NplVal value, NplVal mutable_p)
     *table = *source;
     table->header.flags = npl_is_false(mutable_p) ? NPL_FLAG_LITERAL : 0;
     table->entries = entries;
-    return (NplVal)(uintptr_t)table | TAG_BOXED;
+    *out = (NplVal)(uintptr_t)table | TAG_BOXED;
+    return 0;
+}
+
+NplVal npl_hash_table_copy(NplVal value, NplVal mutable_p)
+{
+    NplVal out = npl_nil();
+    if (npl_hash_table_copy_status(value, mutable_p, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* (key . value) of an association, which is removed. The scan resumes
  * where the previous pop stopped, so emptying a table is linear. */
-NplVal npl_hash_table_pop(NplVal value)
+int npl_hash_table_pop_status(NplVal value, NplVal *out)
 {
-    NplHashTable *table = require_mutable(value, "hash-table-pop!");
-    if (table->count == 0)
-        npl_primitive_error("hash-table-pop!", "empty hash table", value);
+    NplHashTable *table = NULL;
+    if (require_mutable_status(value, "hash-table-pop!", &table, out) != 0)
+        return 1;
+    if (table->count == 0) {
+        *out = npl_make_error_object_internal("error", "hash-table-pop!",
+                                              "empty hash table", value);
+        return 1;
+    }
     uint32_t index = table->cursor & (table->capacity - 1);
     for (;; index = (index + 1) & (table->capacity - 1)) {
         NplVal *entry = slots(table) + (size_t)index * 3;
@@ -628,25 +851,52 @@ NplVal npl_hash_table_pop(NplVal value)
     NplVal element = entry[2];
     delete_slot(table, index);
     table->cursor = index + 1;
-    return npl_cons(key, element);
+    *out = npl_cons(key, element);
+    return 0;
+}
+
+NplVal npl_hash_table_pop(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_hash_table_pop_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* (npl_hash_table_info table which): 0 kind, 1 equivalence procedure, 2 hash
  * procedure, 3 mutable?. */
+int npl_hash_table_info_status(NplVal value, NplVal which, NplVal *out)
+{
+    NplHashTable *table = NULL;
+    if (require_table_status(value, "hash-table-info", &table, out) != 0)
+        return 1;
+    switch (npl_is_fixnum(which) ? npl_fixnum_value(which) : -1) {
+    case 0:
+        *out = npl_fixnum(table->kind);
+        return 0;
+    case 1:
+        *out = table->equivalence;
+        return 0;
+    case 2:
+        *out = table->hash;
+        return 0;
+    case 3:
+        *out = npl_header_is_immutable(&table->header) ? npl_false()
+                                                       : npl_true();
+        return 0;
+    default:
+        *out = npl_make_error_object_internal("error", "hash-table-info",
+                                              "unknown field", which);
+        return 1;
+    }
+}
+
 NplVal npl_hash_table_info(NplVal value, NplVal which)
 {
-    NplHashTable *table = require_table(value, "hash-table-info");
-    switch (npl_is_fixnum(which) ? npl_fixnum_value(which) : -1) {
-    case 0: return npl_fixnum(table->kind);
-    case 1: return table->equivalence;
-    case 2: return table->hash;
-    case 3:
-        return npl_header_is_immutable(&table->header) ? npl_false()
-                                                       : npl_true();
-    default:
-        npl_primitive_error("hash-table-info", "unknown field", which);
-        return npl_false();
-    }
+    NplVal out = npl_nil();
+    if (npl_hash_table_info_status(value, which, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 static int symbol_has_ascii_prefix(NplVal value, const char *prefix)

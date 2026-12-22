@@ -121,6 +121,9 @@ NplVal npl_same_procedure_p(NplVal a, NplVal b);
 /* Value-position call of any procedure; argc excludes the continuation
  * (trampoline.c). */
 NplVal npl_apply_sync(NplVal procedure, int64_t argc, NplVal *argv);
+int npl_apply_status(NplVal procedure, int64_t argc, NplVal *argv, NplVal *out);
+int npl_call_sync_status(NplGenericFunction function, NplVal environment, int64_t argc, NplVal *argv, NplVal *out);
+int npl_apply_sync_status(NplVal procedure, int64_t argc, NplVal *argv, NplVal *out);
 NplVal npl_vector_length(NplVal vector);
 NplVal npl_vector_ref(NplVal vector, NplVal index);
 NplVal npl_vector_set(NplVal vector, NplVal index, NplVal value);
@@ -589,6 +592,90 @@ int npl_vector_ref_status(NplVal value, NplVal index, NplVal *out);
 int npl_vector_set_status(NplVal value, NplVal index, NplVal element,
                           NplVal *out);
 int npl_record_ref_status(NplVal value, NplVal type, NplVal index, NplVal *out);
+int npl_record_set_status(NplVal value, NplVal type, NplVal index, NplVal field,
+                          NplVal *out);
+int npl_record_length_status(NplVal value, NplVal *out);
+int npl_record_update_status(int64_t argc, NplVal *argv, NplVal *out);
+int npl_list_to_vector_status(NplVal list, NplVal *out);
+int npl_char_to_integer_status(NplVal value, NplVal *out);
+int npl_integer_to_char_status(NplVal value, NplVal *out);
+int npl_append_status(NplVal left, NplVal right, NplVal *out);
+int npl_rest_arguments_status(int64_t argc, NplVal *argv, int64_t fixed,
+                              int64_t trailing, NplVal *out);
+int npl_set_car_status(NplVal pair, NplVal val, NplVal *out);
+int npl_set_cdr_status(NplVal pair, NplVal val, NplVal *out);
+int npl_require_bytes_status_internal(NplVal v, const char *who,
+                                      const NplString **out_str,
+                                      NplVal *err_out);
+int npl_string_append_status(NplVal a, NplVal b, NplVal *out);
+int npl_string_append_n_status(int64_t argc, NplVal *argv, NplVal *out);
+int npl_string_length_status(NplVal s, NplVal *out);
+int npl_string_ref_status(NplVal s, NplVal i, NplVal *out);
+int npl_make_string_status(NplVal count, NplVal fill, NplVal *out);
+int npl_string_fill_range_status(NplVal value, NplVal character, NplVal start,
+                                 NplVal end, NplVal *out);
+int npl_string_set_status(NplVal value, NplVal index, NplVal character,
+                          NplVal *out);
+int npl_string_char_ref_status(NplVal s, NplVal i, NplVal *out);
+int npl_string_equal_status(NplVal a, NplVal b, NplVal *out);
+int npl_symbol_to_string_status(NplVal s, NplVal *out);
+int npl_keyword_to_string_status(NplVal keyword, NplVal *out);
+int npl_substring_status(NplVal s, NplVal i, NplVal j, NplVal *out);
+int npl_int_to_string_char_status(NplVal code, NplVal *out);
+int npl_string_to_utf8_status(NplVal value, NplVal start, NplVal end,
+                              NplVal *out);
+int npl_utf8_to_string_status(NplVal value, NplVal start, NplVal end,
+                              NplVal *out);
+int npl_string_to_symbol_status(NplVal string, NplVal *out);
+int npl_string_to_keyword_status(NplVal string, NplVal *out);
+int npl_make_bytevector_status(int64_t argc, NplVal *argv, NplVal *out);
+int npl_bytevector_length_status(NplVal value, NplVal *out);
+int npl_bytevector_ref_status(NplVal value, NplVal index, NplVal *out);
+int npl_bytevector_set_status(NplVal value, NplVal index, NplVal element,
+                              NplVal *out);
+int npl_char_property_status(NplVal character, NplVal kind, NplVal *out);
+int npl_char_digit_value_status(NplVal character, NplVal *out);
+int npl_char_case_status(NplVal character, NplVal kind, NplVal *out);
+int npl_char_full_case_status(NplVal character, NplVal kind, NplVal *out);
+int npl_string_full_case_status(NplVal string, NplVal kind, NplVal *out);
+int npl_keyword_parse_status(NplVal spec, NplVal args, NplVal *out);
+int npl_keyword_missing_status(NplVal key, NplVal named, NplVal *out);
+int npl_complex_make_status(NplVal real, NplVal imag, NplVal *out);
+int npl_current_jiffy_status(NplVal *out);
+int npl_current_second_status(NplVal *out);
+int npl_inexact_bits_status(NplVal value, NplVal *out);
+int npl_integer_from_string_status(NplVal value, NplVal *out);
+int npl_exact_to_inexact_status(NplVal value, NplVal *out);
+int npl_inexact_to_exact_status(NplVal value, NplVal *out);
+int npl_rational_numerator_status(NplVal value, NplVal *out);
+int npl_rational_denominator_status(NplVal value, NplVal *out);
+int npl_rational_make_status(NplVal numerator, NplVal denominator, NplVal *out);
+int npl_number_add_status(NplVal left, NplVal right, NplVal *out);
+int npl_number_sub_status(NplVal left, NplVal right, NplVal *out);
+int npl_number_mul_status(NplVal left, NplVal right, NplVal *out);
+int npl_number_div_status(NplVal left, NplVal right, NplVal *out);
+int npl_number_compare_status(NplVal left, NplVal right, NplVal *out);
+int npl_number_quotient_status(NplVal left, NplVal right, NplVal *out);
+int npl_number_remainder_status(NplVal left, NplVal right, NplVal *out);
+int npl_number_gcd_status(NplVal left, NplVal right, NplVal *out);
+int npl_number_to_string_radix_status(NplVal value, NplVal radix, NplVal *out);
+int npl_hash_value_status(NplVal kind, NplVal value, NplVal *out);
+int npl_make_hash_table_status(NplVal kind, NplVal equivalence, NplVal hash,
+                               NplVal capacity, NplVal *out);
+int npl_hash_table_ref_status(NplVal value, NplVal key, NplVal missing,
+                              NplVal *out);
+int npl_hash_table_set_status(NplVal value, NplVal key, NplVal element,
+                              NplVal *out);
+int npl_hash_table_delete_status(NplVal value, NplVal key, NplVal *out);
+int npl_hash_table_contains_p_status(NplVal value, NplVal key, NplVal *out);
+int npl_hash_table_size_status(NplVal value, NplVal *out);
+int npl_hash_table_keys_status(NplVal value, NplVal *out);
+int npl_hash_table_values_status(NplVal value, NplVal *out);
+int npl_hash_table_items_status(NplVal value, NplVal *out);
+int npl_hash_table_clear_status(NplVal value, NplVal *out);
+int npl_hash_table_copy_status(NplVal value, NplVal mutable_p, NplVal *out);
+int npl_hash_table_pop_status(NplVal value, NplVal *out);
+int npl_hash_table_info_status(NplVal value, NplVal which, NplVal *out);
 /* SRFI 230 (atomic.c). Orders are 0=relaxed, 1=acquire, 2=release,
  * 3=acquire-release, 4=sequentially-consistent; the NPL wrapper validates
  * and maps the public symbols. Nevertheless every entry validates its order
@@ -741,5 +828,243 @@ void npl_io_init(void);
 uint64_t npl_cont_capture_epoch(void);
 void npl_bump_cont_capture_epoch(void);
 NplVal npl_orgasm_bump_prim_epoch(void);
+NplVal npl_orgasm_make_closure(NplVal chunk, NplVal env, NplVal unbound);
+int npl_orgasm_make_closure_status(NplVal chunk, NplVal env, NplVal unbound, NplVal *out);
+
+
+
+/* I/O poller & process/filesystem status primitives (io-poller.c, io.c). */
+int npl_io_require_events_status(NplVal value, const char *who,
+                                 int *events_out, NplVal *err_out);
+int npl_io_require_timeout_status(NplVal value, const char *who,
+                                  int *timeout_out, NplVal *err_out);
+int npl_io_arm_wait_status(NplVal fd_val, NplVal events_val,
+                           NplVal timeout_val, NplVal *out);
+int npl_io_wait_native_prim_status(NplVal fd_val, NplVal events_val,
+                                   NplVal timeout_val, NplVal *out);
+int npl_process_set_deadline_prim_status(NplVal seconds, NplVal *out);
+int npl_process_run_status(NplVal arguments, NplVal output, NplVal *out);
+int npl_process_run_full_status(NplVal arguments, NplVal input, NplVal output,
+                                NplVal error, NplVal *out);
+int npl_process_run_measured_status(NplVal arguments, NplVal input, NplVal output,
+                                    NplVal error, NplVal cwd, NplVal *out);
+int npl_get_environment_variable_status(NplVal name_value, NplVal *out);
+int npl_set_environment_variable_status(NplVal name_value, NplVal value_value,
+                                        NplVal *out);
+int npl_delete_environment_variable_status(NplVal name_value, NplVal *out);
+int npl_file_exists_status(NplVal path_value, NplVal *out);
+int npl_delete_file_status(NplVal path_value, NplVal *out);
+int npl_delete_directory_status(NplVal path_value, NplVal *out);
+int npl_ensure_directory_status(NplVal path_value, NplVal *out);
+int npl_atomic_rename_file_status(NplVal src_value, NplVal dst_value, NplVal *out);
+
+/* Port & custom port status primitives (port.c, port_custom.c). */
+int npl_try_open_file_status(NplVal path, NplVal kind, NplVal *out);
+int npl_port_reader_state_set_status(NplVal value, NplVal state, NplVal *out);
+int npl_port_reader_state_init_status(NplVal value, NplVal fresh, NplVal *out);
+int npl_port_from_fd_status(int fd, int input, int output, int textual,
+                            NplVal *out);
+int npl_port_parameter_status(NplVal kind, NplVal *out);
+int npl_open_input_bytevector_status(NplVal value, NplVal *out);
+int npl_get_output_bytevector_status(NplVal value, NplVal *out);
+int npl_open_input_string_status(NplVal value, NplVal *out);
+int npl_get_output_string_status(NplVal value, NplVal *out);
+int npl_close_input_port_status(NplVal port, NplVal *out);
+int npl_close_output_port_status(NplVal port, NplVal *out);
+int npl_close_port_status(NplVal value, NplVal *out);
+int npl_flush_output_port_status(NplVal value, NplVal *out);
+int npl_read_char_status(NplVal value, NplVal *out);
+int npl_peek_char_status(NplVal value, NplVal *out);
+int npl_write_char_status(NplVal character, NplVal value, NplVal *out);
+int npl_read_byte_status(NplVal value, NplVal *out);
+int npl_peek_byte_status(NplVal value, NplVal *out);
+int npl_write_byte_status(NplVal byte, NplVal value, NplVal *out);
+int npl_read_bytevector_status(int64_t argc, NplVal *argv, NplVal *out);
+int npl_read_bytevector_into_status(int64_t argc, NplVal *argv, NplVal *out);
+int npl_write_bytevector_status(int64_t argc, NplVal *argv, NplVal *out);
+int npl_make_custom_port_status(NplVal mode_val, NplVal callbacks, NplVal *out);
+int npl_port_has_position_p_status(NplVal value, NplVal *out);
+int npl_port_position_status(NplVal value, NplVal *out);
+int npl_port_has_set_position_p_status(NplVal value, NplVal *out);
+int npl_set_port_position_status(NplVal value, NplVal pos_val, NplVal *out);
+
+/* FFI & explicit C memory status primitives (ffi.c, ffi-memory.c). */
+int npl_pointer_address_status(NplVal value, const char *who,
+                               void **address_out, NplVal *err_out);
+int npl_pointer_null_p_status(NplVal value, NplVal *out);
+int npl_pointer_to_integer_status(NplVal value, NplVal *out);
+int npl_ffi_to_int64_status(NplVal value, int64_t minimum, int64_t maximum,
+                            const char *ctype, const char *who,
+                            int64_t *val_out, NplVal *err_out);
+int npl_ffi_to_uint64_status(NplVal value, uint64_t maximum,
+                             const char *ctype, const char *who,
+                             uint64_t *val_out, NplVal *err_out);
+int npl_ffi_to_double_status(NplVal value, const char *who,
+                             double *val_out, NplVal *err_out);
+int npl_ffi_to_pointer_status(NplVal value, const char *who,
+                              void **val_out, NplVal *err_out);
+int npl_ffi_check_string_status(NplVal value, const char *who, NplVal *err_out);
+int npl_ffi_struct_pointer_status(NplVal value, const char *expected,
+                                  const char *who, void **val_out,
+                                  NplVal *err_out);
+int npl_ffi_load_library_status(NplVal path_value, NplVal *out);
+int npl_ffi_procedure_status(NplVal symbol_value, NplVal count_value,
+                             NplVal *out);
+int npl_ffi_alloc_status(NplVal size_value, NplVal alignment_value, NplVal *out);
+int npl_ffi_foreign_free_status(NplVal value, NplVal *out);
+int npl_ffi_foreign_size_status(NplVal value, NplVal *out);
+int npl_ffi_foreign_copy_status(NplVal value, NplVal size_value,
+                                NplVal alignment_value, NplVal *out);
+int npl_ffi_pointer_add_status(NplVal value, NplVal offset_value, NplVal *out);
+int npl_ffi_pointer_offset_status(NplVal value, NplVal *out);
+int npl_ffi_type_size_status(NplVal code_value, NplVal *out);
+int npl_ffi_pointer_ref_status(NplVal value, NplVal code_value,
+                               NplVal offset_value, NplVal *out);
+int npl_ffi_pointer_set_status(NplVal value, NplVal code_value,
+                               NplVal offset_value, NplVal item, NplVal *out);
+
+
+/* Control flow, prompt, segment, fiber, parameter, atomic & thread status primitives. */
+int npl_expect_one_status(NplVal value, NplVal *out);
+int npl_values_dispatch_status(NplVal consumer_value, NplVal continuation,
+                               NplVal produced, NplVal *out);
+int npl_promise_op_status(int64_t argc, NplVal *argv, NplVal *out);
+int npl_handler_push_status(NplVal procedure, NplVal *out);
+int npl_wind_push_status(NplVal before, NplVal after, NplVal *out);
+int npl_fiber_call_cc_status(NplVal proc, NplVal *out);
+int npl_segment_parent_status(NplVal value, NplVal *out);
+int npl_segment_closure_status(NplVal value, NplVal *out);
+int npl_segment_marks_status(NplVal value, NplVal *out);
+int npl_segment_id_status(NplVal value, NplVal *out);
+int npl_graft_procedure_status(NplVal value, NplVal *out);
+int npl_graft_arguments_status(NplVal value, NplVal *out);
+int npl_graft_prompt_status(NplVal value, NplVal *out);
+int npl_graft_target_status(NplVal value, NplVal *out);
+int npl_graft_splice_status(NplVal value, NplVal *out);
+int npl_continuation_kind_status(NplVal value, NplVal *out);
+int npl_continuation_origin_status(NplVal value, NplVal *out);
+int npl_continuation_tag_status(NplVal value, NplVal *out);
+int npl_continuation_prompts_status(NplVal value, NplVal *out);
+int npl_continuation_graft_status(NplVal value, NplVal *out);
+int npl_continuation_segment_status(NplVal value, NplVal *out);
+int npl_continuation_splices_status(NplVal value, NplVal *out);
+int npl_prompt_tag_status(NplVal value, NplVal *out);
+int npl_prompt_handler_status(NplVal value, NplVal *out);
+int npl_prompt_escape_status(NplVal value, NplVal *out);
+int npl_prompt_set_escape_status(NplVal value, NplVal escape, NplVal *out);
+int npl_prompt_return_status(NplVal value, NplVal *out);
+int npl_prompt_set_return_status(NplVal value, NplVal return_value, NplVal *out);
+int npl_prompt_push_status(NplVal value, NplVal *out);
+int npl_prompt_pop_status(NplVal value, NplVal *out);
+int npl_prompt_leave_status(NplVal value, NplVal *out);
+int npl_prompt_install_splice_status(NplVal origin, NplVal tail, NplVal *out);
+int npl_prompt_origin_status(NplVal value, NplVal *out);
+int npl_prompt_inside_p_status(NplVal prompt, NplVal segment, NplVal splices,
+                               NplVal *out);
+int npl_prompt_set_barrier_status(NplVal value, NplVal flag, NplVal *out);
+int npl_prompt_barrier_p_status(NplVal value, NplVal *out);
+int npl_prompt_root_p_status(NplVal value, NplVal *out);
+int npl_prompt_install_override_status(NplVal prompt, NplVal target,
+                                       NplVal *out);
+int npl_prompt_take_return_status(NplVal prompt, NplVal *out);
+int npl_prompt_root_kind_status(NplVal value, NplVal *out);
+int npl_prompt_root_abort_status(NplVal prompt, NplVal handler, NplVal *out);
+int npl_prompt_root_finish_status(NplVal prompt, NplVal values, NplVal *out);
+int npl_parameter_cell_value_status(NplVal cell, NplVal *out);
+int npl_parameter_cell_set_status(NplVal cell, NplVal value, NplVal *out);
+int npl_parameterization_enter_status(NplVal value, NplVal *out);
+int npl_parameterization_leave_status(NplVal value, NplVal *out);
+int npl_make_parameter_kind_status(NplVal kind_value, NplVal converter,
+                                   NplVal value, NplVal *out);
+int npl_make_parameter_status(NplVal converter, NplVal value, NplVal *out);
+int npl_parameter_ref_status(NplVal parameter_value, NplVal *out);
+int npl_parameter_set_status(NplVal parameter_value, NplVal value, NplVal *out);
+int npl_parameter_converter_status(NplVal parameter_value, NplVal *out);
+int npl_thread_local_ref_status(NplVal value, NplVal *out);
+int npl_thread_local_set_status(NplVal value, NplVal object, NplVal *out);
+int npl_atomic_flag_test_and_set_status(NplVal value, NplVal order,
+                                        NplVal *out);
+int npl_atomic_flag_clear_status(NplVal value, NplVal order, NplVal *out);
+int npl_atomic_box_ref_status(NplVal value, NplVal order, NplVal *out);
+int npl_atomic_box_set_status(NplVal value, NplVal object, NplVal order,
+                              NplVal *out);
+int npl_atomic_box_swap_status(NplVal value, NplVal object, NplVal order,
+                               NplVal *out);
+int npl_atomic_box_compare_and_swap_status(NplVal value, NplVal expected,
+                                           NplVal desired, NplVal order,
+                                           NplVal *out);
+int npl_atomic_fxbox_make_status(NplVal value, NplVal *out);
+int npl_atomic_fxbox_ref_status(NplVal value, NplVal order, NplVal *out);
+int npl_atomic_fxbox_set_status(NplVal value, NplVal object, NplVal order,
+                                NplVal *out);
+int npl_atomic_fxbox_swap_status(NplVal value, NplVal object, NplVal order,
+                                 NplVal *out);
+int npl_atomic_fxbox_compare_and_swap_status(NplVal value, NplVal expected,
+                                             NplVal desired, NplVal order,
+                                             NplVal *out);
+int npl_atomic_fxbox_add_fetch_status(NplVal value, NplVal object,
+                                      NplVal order, NplVal *out);
+int npl_atomic_fxbox_sub_fetch_status(NplVal value, NplVal object,
+                                      NplVal order, NplVal *out);
+int npl_atomic_fxbox_and_fetch_status(NplVal value, NplVal object,
+                                      NplVal order, NplVal *out);
+int npl_atomic_fxbox_ior_fetch_status(NplVal value, NplVal object,
+                                      NplVal order, NplVal *out);
+int npl_atomic_fxbox_xor_fetch_status(NplVal value, NplVal object,
+                                      NplVal order, NplVal *out);
+int npl_atomic_pair_ref_status(NplVal value, NplVal order, NplVal *out);
+int npl_atomic_pair_set_status(NplVal value, NplVal first, NplVal second,
+                               NplVal order, NplVal *out);
+int npl_atomic_pair_swap_status(NplVal value, NplVal first, NplVal second,
+                                NplVal order, NplVal *out);
+int npl_atomic_pair_compare_and_swap_status(NplVal value, NplVal expected_first,
+                                            NplVal expected_second,
+                                            NplVal desired_first,
+                                            NplVal desired_second,
+                                            NplVal order, NplVal *out);
+int npl_atomic_fence_status(NplVal order, NplVal *out);
+int npl_thread_name_status(NplVal value, NplVal *out);
+int npl_thread_specific_status(NplVal value, NplVal *out);
+int npl_thread_specific_set_status(NplVal value, NplVal object, NplVal *out);
+int npl_mutex_name_status(NplVal value, NplVal *out);
+int npl_mutex_specific_status(NplVal value, NplVal *out);
+int npl_mutex_specific_set_status(NplVal value, NplVal object, NplVal *out);
+int npl_condvar_name_status(NplVal value, NplVal *out);
+int npl_condvar_specific_status(NplVal value, NplVal *out);
+int npl_condvar_specific_set_status(NplVal value, NplVal object, NplVal *out);
+int npl_mutex_state_status(NplVal value, NplVal *out);
+int npl_current_time_status(NplVal *out);
+int npl_time_seconds_status(NplVal value, NplVal *out);
+int npl_seconds_time_status(NplVal value, NplVal *out);
+int npl_uncaught_exception_reason_status(NplVal value, NplVal *out);
+int npl_thread_make_prim_status(NplVal thunk, NplVal name, NplVal *out);
+int npl_thread_start_status(NplVal value, NplVal *out);
+int npl_thread_join_status(NplVal value, NplVal timeout, NplVal timeout_val,
+                           NplVal supplied, NplVal *out);
+int npl_thread_sleep_status(NplVal timeout, NplVal *out);
+int npl_thread_terminate_status(NplVal value, NplVal *out);
+int npl_thread_wake_status(NplVal value, NplVal *out);
+int npl_mutex_lock_status(NplVal value, NplVal timeout, NplVal thread_value,
+                          NplVal supplied, NplVal *out);
+int npl_mutex_unlock_status(NplVal value, NplVal condvar_value, NplVal timeout,
+                            NplVal supplied, NplVal *out);
+int npl_condvar_signal_status(NplVal value, NplVal *out);
+int npl_condvar_broadcast_status(NplVal value, NplVal *out);
+int npl_vthread_make_status(NplVal thunk, NplVal name, NplVal parameters,
+                            NplVal *out);
+int npl_vthread_name_status(NplVal value, NplVal *out);
+int npl_vthread_end_exception_status(NplVal value, NplVal *out);
+int npl_vthread_park_count_status(NplVal value, int *count_out, NplVal *err_out);
+int npl_vthread_resume_count_status(NplVal value, int *count_out,
+                                    NplVal *err_out);
+int npl_vthread_migration_count_status(NplVal value, int *count_out,
+                                       NplVal *err_out);
+int npl_vthread_park_status(NplVal continuation, NplVal *out);
+int npl_vthread_await_status(NplVal work, NplVal continuation, NplVal *out);
+int npl_vthread_start_status(NplVal value, NplVal *out);
+int npl_vthread_join_status(NplVal value, NplVal *out);
+int npl_vthread_try_join_status(NplVal value, NplVal sentinel, NplVal *out);
+int npl_vthread_arm_join_status(NplVal target_val, NplVal *out);
+int npl_vthread_arm_sleep_status(NplVal timeout, NplVal *out);
 
 #endif /* NPL_RUNTIME_H */

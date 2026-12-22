@@ -23,6 +23,13 @@
 
 #define CTX npl_ctx()
 
+static int param_error(const char *who, const char *message,
+                       NplVal irritant, NplVal *out)
+{
+    *out = npl_make_error_object_internal("error", who, message, irritant);
+    return 1;
+}
+
 static NplVal boxed(void *header)
 {
     return (NplVal)(uintptr_t)header | TAG_BOXED;
@@ -38,19 +45,37 @@ NplVal npl_parameter_cell_new(NplVal value)
     return boxed(cell);
 }
 
-NplVal npl_parameter_cell_value(NplVal cell)
+int npl_parameter_cell_value_status(NplVal cell, NplVal *out)
 {
     if (!npl_is_boxed(cell) || npl_header(cell)->tag != BOX_PARAMETER_CELL)
-        npl_primitive_error("parameter", "invalid parameter cell", cell);
-    return npl_parameter_value_load(&((NplParameterCell *)npl_header(cell))->value);
+        return param_error("parameter", "invalid parameter cell", cell, out);
+    *out = npl_parameter_value_load(&((NplParameterCell *)npl_header(cell))->value);
+    return 0;
+}
+
+NplVal npl_parameter_cell_value(NplVal cell)
+{
+    NplVal out = npl_nil();
+    if (npl_parameter_cell_value_status(cell, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_parameter_cell_set_status(NplVal cell, NplVal value, NplVal *out)
+{
+    if (!npl_is_boxed(cell) || npl_header(cell)->tag != BOX_PARAMETER_CELL)
+        return param_error("parameter", "invalid parameter cell", cell, out);
+    NplParameterCell *record = (NplParameterCell *)npl_header(cell);
+    npl_parameter_value_store(record, &record->value, value);
+    *out = npl_unspecified();
+    return 0;
 }
 
 void npl_parameter_cell_set(NplVal cell, NplVal value)
 {
-    if (!npl_is_boxed(cell) || npl_header(cell)->tag != BOX_PARAMETER_CELL)
-        npl_primitive_error("parameter", "invalid parameter cell", cell);
-    NplParameterCell *record = (NplParameterCell *)npl_header(cell);
-    npl_parameter_value_store(record, &record->value, value);
+    NplVal out = npl_nil();
+    if (npl_parameter_cell_set_status(cell, value, &out) != 0)
+        npl_raise_record(out);
 }
 
 NplVal npl_parameter_cells_push(NplVal cells, NplVal parameter, NplVal cell)
@@ -97,7 +122,6 @@ NplVal npl_parameterization_root(void)
     return npl_parameterization_make(npl_nil(), npl_nil(), npl_nil(), 1);
 }
 
-/* Captures retain the mapping owner, including cells first created later. */
 static NplVal parameter_mapping(NplVal value)
 {
     NplParameterization *record = (NplParameterization *)npl_header(value);
@@ -133,18 +157,18 @@ NplVal npl_parameterization_current(void)
 
 NplVal npl_parameterization_inherit(void)
 {
-    /* Ordinary cells are shared at creation, including the initial mapping.
- * Thread-local cells are cloned separately by the thread constructor. */
     return npl_parameterization_current();
 }
 
-static NplParameterization *require_parameterization(NplVal value,
-                                                     const char *who)
+static int require_parameterization_status(NplVal value, const char *who,
+                                           NplParameterization **out_p,
+                                           NplVal *err_out)
 {
     if (!npl_is_boxed(value) ||
         npl_header(value)->tag != BOX_PARAMETERIZATION)
-        npl_primitive_error(who, "not a parameterization", value);
-    return (NplParameterization *)npl_header(value);
+        return param_error(who, "not a parameterization", value, err_out);
+    *out_p = (NplParameterization *)npl_header(value);
+    return 0;
 }
 
 NplVal npl_parameterization_p(NplVal value)
@@ -155,8 +179,6 @@ NplVal npl_parameterization_p(NplVal value)
                : npl_false();
 }
 
-/* Preserve the ordinary mapping by reference; capture thread/legacy state
- * separately without freezing the mapping's current association-list head. */
 NplVal npl_parameterization_capture(void)
 {
     NplVal current = npl_parameterization_current();
@@ -176,21 +198,20 @@ NplVal npl_parameterization_capture(void)
     return snapshot;
 }
 
-/* Install a parameterization and return the previous one. The caller
- * restores the returned object on exit (call-with-parameterization). */
-NplVal npl_parameterization_enter(NplVal value)
+int npl_parameterization_enter_status(NplVal value, NplVal *out)
 {
-    NplParameterization *parameterization =
-        require_parameterization(value, "call-with-parameterization");
+    NplParameterization *parameterization = NULL;
+    if (require_parameterization_status(value, "call-with-parameterization",
+                                        &parameterization, out) != 0)
+        return 1;
     NplVal old = npl_parameterization_current();
     npl_gc_root(&old);
     npl_gc_root(&value);
     NplVal old_bindings = CTX->current_parameters;
     npl_gc_root(&old_bindings);
-    NplVal old_thread_cells = npl_parameterization_restore_thread_cells(parameterization, 1);
+    NplVal old_thread_cells =
+        npl_parameterization_restore_thread_cells(parameterization, 1);
     npl_gc_root(&old_thread_cells);
-    /* This private token restores the actual caller state, not the legacy
- * chain stored in a mapping shared with the creator of this thread. */
     NplVal saved = npl_parameterization_make(
         old_bindings, npl_nil(), old, 0);
     NplParameterization *record = (NplParameterization *)npl_header(saved);
@@ -204,13 +225,24 @@ NplVal npl_parameterization_enter(NplVal value)
     npl_gc_unroot(&old_bindings);
     npl_gc_unroot(&value);
     npl_gc_unroot(&old);
-    return saved;
+    *out = saved;
+    return 0;
 }
 
-NplVal npl_parameterization_leave(NplVal value)
+NplVal npl_parameterization_enter(NplVal value)
 {
-    NplParameterization *parameterization =
-        require_parameterization(value, "call-with-parameterization");
+    NplVal out = npl_nil();
+    if (npl_parameterization_enter_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_parameterization_leave_status(NplVal value, NplVal *out)
+{
+    NplParameterization *parameterization = NULL;
+    if (require_parameterization_status(value, "call-with-parameterization",
+                                        &parameterization, out) != 0)
+        return 1;
     if (parameterization->owner == npl_binding_owner()) {
         for (NplVal rest = parameterization->thread_cells;
              !npl_is_nil(rest); rest = npl_cdr(rest)) {
@@ -223,31 +255,51 @@ NplVal npl_parameterization_leave(NplVal value)
     CTX->current_parameterization = parameterization->previous;
     CTX->parameter_cells =
         npl_parameterization_cells(parameterization->previous);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_parameterization_leave(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_parameterization_leave_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* ---- parameter objects ---- */
 
-NplParameter *require_parameter(NplVal value, const char *who)
+static int require_parameter_status(NplVal value, const char *who,
+                                    NplParameter **param_out, NplVal *err_out)
 {
     if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_PARAMETER)
-        npl_primitive_error(who, "not a parameter", value);
-    return (NplParameter *)npl_header(value);
+        return param_error(who, "not a parameter", value, err_out);
+    *param_out = (NplParameter *)npl_header(value);
+    return 0;
 }
 
-NplVal npl_make_parameter_kind(NplVal kind_value, NplVal converter,
-                               NplVal value)
+NplParameter *require_parameter(NplVal value, const char *who)
+{
+    NplParameter *param = NULL;
+    NplVal err = npl_nil();
+    if (require_parameter_status(value, who, &param, &err) != 0)
+        npl_raise_record(err);
+    return param;
+}
+
+int npl_make_parameter_kind_status(NplVal kind_value, NplVal converter,
+                                   NplVal value, NplVal *out)
 {
     if (!npl_is_fixnum(kind_value))
-        npl_primitive_error("make-parameter", "invalid parameter kind",
-                            kind_value);
+        return param_error("make-parameter", "invalid parameter kind",
+                           kind_value, out);
     int64_t kind = npl_fixnum_value(kind_value);
     if (kind < NPL_PARAMETER_LEGACY || kind > NPL_PARAMETER_THREAD)
-        npl_primitive_error("make-parameter", "invalid parameter kind",
-                            kind_value);
+        return param_error("make-parameter", "invalid parameter kind",
+                           kind_value, out);
     if (!npl_is_nil(converter) && npl_is_false(npl_procedure_p(converter)))
-        npl_primitive_error("make-parameter", "expected a procedure",
-                            converter);
+        return param_error("make-parameter", "expected a procedure",
+                           converter, out);
     NplParameter *parameter =
         (NplParameter *)npl_alloc_object(sizeof(NplParameter));
     parameter->header.tag = BOX_PARAMETER;
@@ -256,19 +308,33 @@ NplVal npl_make_parameter_kind(NplVal kind_value, NplVal converter,
     parameter->value = value;
     parameter->kind = (uint32_t)kind;
     parameter->reserved = 0;
-    return boxed(parameter);
+    *out = boxed(parameter);
+    return 0;
+}
+
+NplVal npl_make_parameter_kind(NplVal kind_value, NplVal converter,
+                               NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_make_parameter_kind_status(kind_value, converter, value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_make_parameter_status(NplVal converter, NplVal value, NplVal *out)
+{
+    return npl_make_parameter_kind_status(
+        npl_fixnum(NPL_PARAMETER_LEGACY), converter, value, out);
 }
 
 NplVal npl_make_parameter(NplVal converter, NplVal value)
 {
-    return npl_make_parameter_kind(
-        npl_fixnum(NPL_PARAMETER_LEGACY), converter, value);
+    NplVal out = npl_nil();
+    if (npl_make_parameter_status(converter, value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-/* Resolve (or lazily create) the cell of an ordinary parameter in the
- * current parameterization. Publication uses a compare-and-swap on the
- * parameterization's cell list; allocation happens outside any lock, and a
- * losing inserter retries against the winner's list. */
 static NplVal ordinary_parameter_cell(NplVal parameter_value, NplVal initial,
                                       int create)
 {
@@ -307,7 +373,6 @@ static NplVal ordinary_parameter_cell(NplVal parameter_value, NplVal initial,
             CTX->parameter_cells = fresh;
             return cell;
         }
-        /* `expected` now holds the list published by the winner; retry. */
     }
 }
 
@@ -336,14 +401,10 @@ NplVal npl_thread_cell_ref(NplVal key, NplVal initial)
     if (!npl_is_nil(cell)) return cell;
     cell = npl_parameter_cell_new(initial);
     npl_gc_root(&cell);
-    /* (key active . default): a parameterize changes only the active cell.
- * Snapshots taken before the first lookup still denote the default. */
     NplVal entry = npl_cons(key, npl_cons(cell, cell));
     npl_gc_root(&entry);
     NplVal fresh = npl_cons(entry, CTX->thread_local_cells);
     npl_gc_root(&fresh);
-    /* The thread-local cell list is itself a GC root field of the context,
- * so assigning the new head publishes the cell. */
     CTX->thread_local_cells = fresh;
     npl_gc_unroot(&fresh);
     npl_gc_unroot(&entry);
@@ -372,9 +433,6 @@ NplVal npl_thread_cell_install(NplVal key, NplVal cell)
     return cell;
 }
 
-/* Thread-parameter entries currently in this logical thread's cell table.
- * Thread-local (srfi 226 thread-local) entries are not part of a
- * parameterization. */
 static NplVal parameter_thread_cell_entries(NplVal cells)
 {
     NplVal result = npl_nil();
@@ -393,9 +451,6 @@ static NplVal parameter_thread_cell_entries(NplVal cells)
     return result;
 }
 
-/* Only a capture (not a parameterize extent) represents a complete mapping.
- * Later first reads share the logical thread's default cell. Preserve a
- * caller override for leave, but never roll back writes to the default. */
 NplVal npl_parameterization_restore_thread_cells(NplParameterization *snapshot,
                                                   int save)
 {
@@ -427,9 +482,6 @@ static int thread_key_inheritable(NplVal key)
     return 0;
 }
 
-/* Clone the inheritable part of a logical thread's cell table for a new
- * thread. Non-inheritable locals are absent, so the child's first access
- * installs their initial value. */
 NplVal npl_thread_cells_snapshot(NplVal cells)
 {
     NplVal result = npl_nil();
@@ -455,17 +507,20 @@ NplVal npl_thread_cells_snapshot(NplVal cells)
 
 /* ---- parameter access ---- */
 
-NplVal npl_parameter_ref(NplVal parameter_value)
+int npl_parameter_ref_status(NplVal parameter_value, NplVal *out)
 {
-    NplParameter *parameter = require_parameter(parameter_value, "parameter");
+    NplParameter *parameter = NULL;
+    if (require_parameter_status(parameter_value, "parameter",
+                                 &parameter, out) != 0)
+        return 1;
     if (parameter->kind == NPL_PARAMETER_ORDINARY) {
         NplVal cell = ordinary_parameter_cell(parameter_value,
                                               parameter->value, 1);
-        return npl_parameter_cell_value(cell);
+        return npl_parameter_cell_value_status(cell, out);
     }
     if (parameter->kind == NPL_PARAMETER_THREAD) {
         NplVal cell = npl_thread_cell_ref(parameter_value, parameter->value);
-        return npl_parameter_cell_value(cell);
+        return npl_parameter_cell_value_status(cell, out);
     }
     for (NplVal binding_value = CTX->current_parameters;
          !npl_is_nil(binding_value);) {
@@ -477,17 +532,21 @@ NplVal npl_parameter_ref(NplVal parameter_value)
         NplParameterBinding *binding =
             (NplParameterBinding *)npl_header(binding_value);
         if (binding->parameter == parameter_value)
-            return npl_parameter_cell_value(binding->cell);
+            return npl_parameter_cell_value_status(binding->cell, out);
         binding_value = binding->parent;
     }
-    return parameter->value;
+    *out = parameter->value;
+    return 0;
 }
 
-/* parameter copy-on-write. A binding created by this thread's
- * parameterize (owner == this logical thread) is mutated in place,
- * preserving continuation-reentry behaviour. A binding owned by another
- * thread is shadowed with a fresh thread-owned copy instead of being
- * written, and the shared default is never mutated. */
+NplVal npl_parameter_ref(NplVal parameter_value)
+{
+    NplVal out = npl_nil();
+    if (npl_parameter_ref_status(parameter_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
 static NplVal new_parameter_binding(NplVal parameter, NplVal value)
 {
     NplVal previous_head = CTX->current_parameters;
@@ -504,16 +563,11 @@ static NplVal new_parameter_binding(NplVal parameter, NplVal value)
     NplVal boxed_binding = boxed(binding);
     CTX->current_parameters = boxed_binding;
     npl_gc_unroot(&cell);
-    /* A set! at the top level of an installed parameterization must extend
- * that snapshot's legacy chain, not just the thread chain. The update is
- * a CAS so two continuations installing the same snapshot cannot publish
- * inconsistent heads. */
     NplVal snapshot = CTX->current_parameterization;
     if (npl_is_boxed(snapshot) &&
         npl_header(snapshot)->tag == BOX_PARAMETERIZATION) {
         NplParameterization *parameterization =
             (NplParameterization *)npl_header(snapshot);
-        /* Foreign legacy shadows belong only to this installation. */
         if (parameterization->owner != npl_binding_owner())
             return boxed_binding;
         NplVal expected = (NplVal)__atomic_load_n(&parameterization->bindings,
@@ -530,49 +584,76 @@ static NplVal new_parameter_binding(NplVal parameter, NplVal value)
     return boxed_binding;
 }
 
-NplVal npl_parameter_set(NplVal parameter_value, NplVal value)
+int npl_parameter_set_status(NplVal parameter_value, NplVal value, NplVal *out)
 {
-    NplParameter *parameter = require_parameter(parameter_value, "parameter");
+    NplParameter *parameter = NULL;
+    if (require_parameter_status(parameter_value, "parameter",
+                                 &parameter, out) != 0)
+        return 1;
     if (parameter->kind == NPL_PARAMETER_ORDINARY) {
         NplVal cell = ordinary_parameter_cell(parameter_value,
                                               parameter->value, 1);
-        npl_parameter_cell_set(cell, value);
-        return npl_nil();
+        if (npl_parameter_cell_set_status(cell, value, out) != 0) return 1;
+        *out = npl_nil();
+        return 0;
     }
     if (parameter->kind == NPL_PARAMETER_THREAD) {
         NplVal cell = npl_thread_cell_ref(parameter_value, parameter->value);
-        npl_parameter_cell_set(cell, value);
-        return npl_nil();
+        if (npl_parameter_cell_set_status(cell, value, out) != 0) return 1;
+        *out = npl_nil();
+        return 0;
     }
     for (NplVal binding_value = CTX->current_parameters;
          !npl_is_nil(binding_value);) {
         if (!npl_is_boxed(binding_value) ||
             npl_header(binding_value)->tag != BOX_PARAMETER_BINDING)
-            npl_primitive_error("parameter", "invalid binding chain",
-                                binding_value);
+            return param_error("parameter", "invalid binding chain",
+                               binding_value, out);
         NplParameterBinding *binding =
             (NplParameterBinding *)npl_header(binding_value);
         if (binding->parameter == parameter_value) {
             if (binding->owner == npl_binding_owner()) {
-                npl_parameter_cell_set(binding->cell, value);
-                return npl_nil();
+                if (npl_parameter_cell_set_status(binding->cell, value, out) != 0)
+                    return 1;
+                *out = npl_nil();
+                return 0;
             }
-            /* Shared node: copy on write instead of mutating it. */
             (void)new_parameter_binding(parameter_value, value);
-            return npl_nil();
+            *out = npl_nil();
+            return 0;
         }
         binding_value = binding->parent;
     }
-    /* No active binding: shadow the shared default with a thread-owned one. */
     (void)new_parameter_binding(parameter_value, value);
-    return npl_nil();
+    *out = npl_nil();
+    return 0;
+}
+
+NplVal npl_parameter_set(NplVal parameter_value, NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_parameter_set_status(parameter_value, value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_parameter_converter_status(NplVal parameter_value, NplVal *out)
+{
+    NplParameter *parameter = NULL;
+    if (require_parameter_status(parameter_value, "parameterize",
+                                 &parameter, out) != 0)
+        return 1;
+    NplVal converter = parameter->converter;
+    *out = npl_is_nil(converter) ? npl_false() : converter;
+    return 0;
 }
 
 NplVal npl_parameter_converter(NplVal parameter_value)
 {
-    NplVal converter =
-        require_parameter(parameter_value, "parameterize")->converter;
-    return npl_is_nil(converter) ? npl_false() : converter;
+    NplVal out = npl_nil();
+    if (npl_parameter_converter_status(parameter_value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_parameter_p(NplVal value)
@@ -603,23 +684,40 @@ NplVal npl_thread_local_p(NplVal value)
                : npl_false();
 }
 
-NplVal npl_thread_local_ref(NplVal value)
+int npl_thread_local_ref_status(NplVal value, NplVal *out)
 {
     if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_THREAD_LOCAL)
-        npl_primitive_error("tlref", "not a thread local", value);
+        return param_error("tlref", "not a thread local", value, out);
     NplThreadLocal *local = (NplThreadLocal *)npl_header(value);
     NplVal cell = npl_thread_cell_ref(value, local->value);
-    return npl_parameter_cell_value(cell);
+    return npl_parameter_cell_value_status(cell, out);
+}
+
+NplVal npl_thread_local_ref(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_thread_local_ref_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_thread_local_set_status(NplVal value, NplVal object, NplVal *out)
+{
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_THREAD_LOCAL)
+        return param_error("tlset!", "not a thread local", value, out);
+    NplThreadLocal *local = (NplThreadLocal *)npl_header(value);
+    NplVal cell = npl_thread_cell_ref(value, local->value);
+    if (npl_parameter_cell_set_status(cell, object, out) != 0) return 1;
+    *out = npl_unspecified();
+    return 0;
 }
 
 NplVal npl_thread_local_set(NplVal value, NplVal object)
 {
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_THREAD_LOCAL)
-        npl_primitive_error("tlset!", "not a thread local", value);
-    NplThreadLocal *local = (NplThreadLocal *)npl_header(value);
-    NplVal cell = npl_thread_cell_ref(value, local->value);
-    npl_parameter_cell_set(cell, object);
-    return npl_unspecified();
+    NplVal out = npl_nil();
+    if (npl_thread_local_set_status(value, object, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* ---- procedure dispatch and converter callbacks ---- */
@@ -634,22 +732,38 @@ static NplVal parameter_converted(NplVal environment, int64_t argc,
     }
     NplParameterContext *context =
         (NplParameterContext *)npl_header(environment);
-    if (context->update) (void)npl_parameter_set(context->parameter, argv[0]);
+    if (context->update) {
+        NplVal out = npl_nil();
+        if (npl_parameter_set_status(context->parameter, argv[0], &out) != 0) {
+            if (CTX->tail_context != NULL) {
+                npl_raise(out, npl_nil(), 0);
+                return npl_nil();
+            }
+            npl_raise_record(out);
+            return npl_nil();
+        }
+    }
     NplVal result = context->update ? npl_unspecified() : argv[0];
     npl_tail_request_closure(context->continuation, 1, &result);
     return npl_nil();
 }
 
-static void parameter_convert(NplVal parameter_value, NplVal value,
-                              NplVal continuation, uint32_t update)
+static int parameter_convert_status(NplVal parameter_value, NplVal value,
+                                    NplVal continuation, uint32_t update,
+                                    NplVal *err_out)
 {
-    NplParameter *parameter =
-        require_parameter(parameter_value, "parameter");
+    NplParameter *parameter = NULL;
+    if (require_parameter_status(parameter_value, "parameter",
+                                 &parameter, err_out) != 0)
+        return 1;
     if (npl_is_nil(parameter->converter)) {
-        if (update) (void)npl_parameter_set(parameter_value, value);
+        if (update) {
+            if (npl_parameter_set_status(parameter_value, value, err_out) != 0)
+                return 1;
+        }
         NplVal result = update ? npl_unspecified() : value;
         npl_tail_request_closure(continuation, 1, &result);
-        return;
+        return 0;
     }
     NplParameterContext *context =
         (NplParameterContext *)npl_alloc_object(sizeof(NplParameterContext));
@@ -663,20 +777,42 @@ static void parameter_convert(NplVal parameter_value, NplVal value,
         parameter_converted, boxed(context), 1));
     NplVal arguments[2] = { value, callback };
     npl_tail_request_closure(parameter->converter, 2, arguments);
+    return 0;
 }
 
 void npl_parameter_dispatch(NplVal parameter, int64_t argc, NplVal *argv)
 {
+    NplVal out = npl_nil();
     if (argc == 1) {
-        NplVal result = npl_parameter_ref(parameter);
-        npl_tail_request_closure(argv[0], 1, &result);
+        if (npl_parameter_ref_status(parameter, &out) != 0) {
+            if (CTX->tail_context != NULL) {
+                npl_raise(out, npl_nil(), 0);
+                return;
+            }
+            npl_raise_record(out);
+            return;
+        }
+        npl_tail_request_closure(argv[0], 1, &out);
         return;
     }
     if (argc == 2) {
-        parameter_convert(parameter, argv[0], argv[1], 1);
+        if (parameter_convert_status(parameter, argv[0], argv[1], 1,
+                                     &out) != 0) {
+            if (CTX->tail_context != NULL) {
+                npl_raise(out, npl_nil(), 0);
+                return;
+            }
+            npl_raise_record(out);
+            return;
+        }
         return;
     }
     /* argc counts the trailing continuation. */
-    npl_primitive_error("parameter", "expected zero or one argument",
-                        npl_fixnum(argc - 1));
+    (void)param_error("parameter", "expected zero or one argument",
+                      npl_fixnum(argc - 1), &out);
+    if (CTX->tail_context != NULL) {
+        npl_raise(out, npl_nil(), 0);
+        return;
+    }
+    npl_raise_record(out);
 }

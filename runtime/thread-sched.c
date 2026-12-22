@@ -22,10 +22,13 @@
 pthread_mutex_t npl_sched_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t npl_sched_cond = PTHREAD_COND_INITIALIZER;
 
-/* A plain pthread_mutex_lock waiter cannot park for a world stop, so the
- * collector would wait forever for a thread blocked behind a safepoint poll
- * inside the lock holder. Trylock + poll keeps every waiter at a poll site
- * (the same pattern as runtime/shared-lock.c). */
+static int sched_error(const char *who, const char *message,
+                       NplVal irritant, NplVal *out)
+{
+    *out = npl_make_error_object_internal("error", who, message, irritant);
+    return 1;
+}
+
 void npl_sched_lock_enter(void)
 {
     while (pthread_mutex_trylock(&npl_sched_lock) != 0) {
@@ -50,18 +53,18 @@ NplVal npl_boxed_thread(void *header) { return boxed(header); }
 
 /* ---- monotonic time ---- */
 
-static double monotonic_seconds(void)
+static int monotonic_seconds_status(double *secs_out, NplVal *err_out)
 {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
-        npl_primitive_error("current-time", "clock unavailable", npl_nil());
-    return (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+        return sched_error("current-time", "clock unavailable",
+                           npl_nil(), err_out);
+    *secs_out = (double)now.tv_sec + (double)now.tv_nsec / 1e9;
+    return 0;
 }
 
 static void deadline_from(double seconds, struct timespec *deadline)
 {
-    /* Clamp, but do not turn a representable far-future absolute time into
- * an already-expired deadline (seconds > 1e9 used to become 0). */
     if (!(seconds >= 0)) seconds = 0;
     if (seconds > 1e9) seconds = 1e9;
     deadline->tv_sec = (time_t)seconds;
@@ -73,9 +76,6 @@ static void deadline_from(double seconds, struct timespec *deadline)
     }
 }
 
-/* Relative deadlines must be based on the same clock as the elapsed-time
- * check in wait_loop (CLOCK_MONOTONIC). Normalize negative/NaN values to
- * "now" instead of producing a timespec with a negative tv_nsec. */
 static void relative_deadline(double seconds, struct timespec *deadline)
 {
     struct timespec now;
@@ -96,38 +96,57 @@ static void relative_deadline(double seconds, struct timespec *deadline)
 }
 
 /* Decode an SRFI 18 timeout: #f = no deadline, BOX_TIME = absolute, a real
- * number = relative seconds. Returns 1 on success, 0 on a bad type. */
-int npl_thread_timeout(NplVal timeout, struct timespec *deadline,
-                       int *has_deadline, const char *who)
+ * number = relative seconds. Returns 0 on success, 1 on error (with *err_out). */
+int npl_thread_timeout_status(NplVal timeout, struct timespec *deadline,
+                              int *has_deadline, const char *who,
+                              NplVal *err_out)
 {
     if (npl_is_false(timeout)) {
         *has_deadline = 0;
-        return 1;
+        return 0;
     }
     *has_deadline = 1;
-    /* Absolute time objects are not real numbers; check them first. */
     if (npl_is_boxed(timeout) && npl_header(timeout)->tag == BOX_TIME) {
         deadline_from(((NplTime *)npl_header(timeout))->seconds, deadline);
-        return 1;
+        return 0;
     }
-    /* SRFI 18 accepts any real number: fixnum, flonum, exact rational or
- * bignum. npl_real_double converts all of them; complex numbers are not
- * valid timeouts. */
     if (npl_number_p(timeout) == npl_true() && !npl_is_complex(timeout)) {
         relative_deadline(npl_real_double(timeout), deadline);
-        return 1;
+        return 0;
     }
-    npl_primitive_error(who, "expected a timeout (time, real, or #f)",
-                        timeout);
-    return 0;
+    return sched_error(who, "expected a timeout (time, real, or #f)",
+                       timeout, err_out);
+}
+
+int npl_thread_timeout(NplVal timeout, struct timespec *deadline,
+                       int *has_deadline, const char *who)
+{
+    NplVal err = npl_nil();
+    if (npl_thread_timeout_status(timeout, deadline, has_deadline,
+                                  who, &err) != 0) {
+        npl_raise_record(err);
+        return 0;
+    }
+    return 1;
+}
+
+int npl_thread_real_status(NplVal value, const char *who,
+                           double *val_out, NplVal *err_out)
+{
+    if (npl_number_p(value) == npl_true() && !npl_is_complex(value)) {
+        *val_out = npl_real_double(value);
+        return 0;
+    }
+    return sched_error(who, "expected a real number", value, err_out);
 }
 
 double npl_thread_real(NplVal value, const char *who)
 {
-    if (npl_number_p(value) == npl_true() && !npl_is_complex(value))
-        return npl_real_double(value);
-    npl_primitive_error(who, "expected a real number", value);
-    return 0;
+    double res = 0.0;
+    NplVal err = npl_nil();
+    if (npl_thread_real_status(value, who, &res, &err) != 0)
+        npl_raise_record(err);
+    return res;
 }
 
 /* ---- object constructors ---- */
@@ -156,10 +175,6 @@ NplVal npl_thread_make(NplVal thunk, NplVal name, NplVal parameters)
     thread->state = NPL_THREAD_NEW;
     thread->started = 0;
     thread->cancel_requested = 0;
-    /* npl_alloc_object does not zero the payload, so every flag a waiter
-     * reads has to be initialized here: an uninitialized interrupt_pending
-     * reads as "already interrupted" and makes the first I/O wait of a fresh
-     * thread return NPL_IO_RES_INTERRUPTED. */
     thread->interrupt_pending = 0;
     thread->wake = 0;
     thread->wait_kind = NPL_WAIT_NONE;
@@ -219,10 +234,12 @@ static int tagged(NplVal value, uint32_t tag)
     return npl_is_boxed(value) && npl_header(value)->tag == tag;
 }
 
-static void require(NplVal value, uint32_t tag, const char *who)
+static int require_status(NplVal value, uint32_t tag, const char *who,
+                          NplVal *err_out)
 {
     if (!tagged(value, tag))
-        npl_primitive_error(who, "wrong type of argument", value);
+        return sched_error(who, "wrong type of argument", value, err_out);
+    return 0;
 }
 
 NplVal npl_thread_p(NplVal value)
@@ -242,86 +259,182 @@ NplVal npl_time_p(NplVal value)
     return tagged(value, BOX_TIME) ? npl_true() : npl_false();
 }
 
+int npl_thread_name_status(NplVal value, NplVal *out)
+{
+    if (require_status(value, BOX_THREAD, "thread-name", out) != 0) return 1;
+    *out = ((NplThread *)npl_header(value))->name;
+    return 0;
+}
 NplVal npl_thread_name(NplVal value)
 {
-    require(value, BOX_THREAD, "thread-name");
-    return ((NplThread *)npl_header(value))->name;
+    NplVal out = npl_nil();
+    if (npl_thread_name_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_thread_specific_status(NplVal value, NplVal *out)
+{
+    if (require_status(value, BOX_THREAD, "thread-specific", out) != 0) return 1;
+    *out = ((NplThread *)npl_header(value))->specific;
+    return 0;
 }
 NplVal npl_thread_specific(NplVal value)
 {
-    require(value, BOX_THREAD, "thread-specific");
-    return ((NplThread *)npl_header(value))->specific;
+    NplVal out = npl_nil();
+    if (npl_thread_specific_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
-NplVal npl_thread_specific_set(NplVal value, NplVal object)
+
+int npl_thread_specific_set_status(NplVal value, NplVal object, NplVal *out)
 {
-    require(value, BOX_THREAD, "thread-specific-set!");
+    if (require_status(value, BOX_THREAD, "thread-specific-set!", out) != 0)
+        return 1;
     NplThread *thread = (NplThread *)npl_header(value);
     thread->specific = object;
     npl_gc_write_barrier(thread, object);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+NplVal npl_thread_specific_set(NplVal value, NplVal object)
+{
+    NplVal out = npl_nil();
+    if (npl_thread_specific_set_status(value, object, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_mutex_name_status(NplVal value, NplVal *out)
+{
+    if (require_status(value, BOX_MUTEX, "mutex-name", out) != 0) return 1;
+    *out = ((NplMutex *)npl_header(value))->name;
+    return 0;
 }
 NplVal npl_mutex_name(NplVal value)
 {
-    require(value, BOX_MUTEX, "mutex-name");
-    return ((NplMutex *)npl_header(value))->name;
+    NplVal out = npl_nil();
+    if (npl_mutex_name_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_mutex_specific_status(NplVal value, NplVal *out)
+{
+    if (require_status(value, BOX_MUTEX, "mutex-specific", out) != 0) return 1;
+    *out = ((NplMutex *)npl_header(value))->specific;
+    return 0;
 }
 NplVal npl_mutex_specific(NplVal value)
 {
-    require(value, BOX_MUTEX, "mutex-specific");
-    return ((NplMutex *)npl_header(value))->specific;
+    NplVal out = npl_nil();
+    if (npl_mutex_specific_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
-NplVal npl_mutex_specific_set(NplVal value, NplVal object)
+
+int npl_mutex_specific_set_status(NplVal value, NplVal object, NplVal *out)
 {
-    require(value, BOX_MUTEX, "mutex-specific-set!");
+    if (require_status(value, BOX_MUTEX, "mutex-specific-set!", out) != 0)
+        return 1;
     NplMutex *mutex = (NplMutex *)npl_header(value);
     mutex->specific = object;
     npl_gc_write_barrier(mutex, object);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+NplVal npl_mutex_specific_set(NplVal value, NplVal object)
+{
+    NplVal out = npl_nil();
+    if (npl_mutex_specific_set_status(value, object, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_condvar_name_status(NplVal value, NplVal *out)
+{
+    if (require_status(value, BOX_CONDVAR, "condition-variable-name", out) != 0)
+        return 1;
+    *out = ((NplCondvar *)npl_header(value))->name;
+    return 0;
 }
 NplVal npl_condvar_name(NplVal value)
 {
-    require(value, BOX_CONDVAR, "condition-variable-name");
-    return ((NplCondvar *)npl_header(value))->name;
+    NplVal out = npl_nil();
+    if (npl_condvar_name_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_condvar_specific_status(NplVal value, NplVal *out)
+{
+    if (require_status(value, BOX_CONDVAR, "condition-variable-specific",
+                       out) != 0)
+        return 1;
+    *out = ((NplCondvar *)npl_header(value))->specific;
+    return 0;
 }
 NplVal npl_condvar_specific(NplVal value)
 {
-    require(value, BOX_CONDVAR, "condition-variable-specific");
-    return ((NplCondvar *)npl_header(value))->specific;
+    NplVal out = npl_nil();
+    if (npl_condvar_specific_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
-NplVal npl_condvar_specific_set(NplVal value, NplVal object)
+
+int npl_condvar_specific_set_status(NplVal value, NplVal object, NplVal *out)
 {
-    require(value, BOX_CONDVAR, "condition-variable-specific-set!");
+    if (require_status(value, BOX_CONDVAR, "condition-variable-specific-set!",
+                       out) != 0)
+        return 1;
     NplCondvar *cv = (NplCondvar *)npl_header(value);
     cv->specific = object;
     npl_gc_write_barrier(cv, object);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+NplVal npl_condvar_specific_set(NplVal value, NplVal object)
+{
+    NplVal out = npl_nil();
+    if (npl_condvar_specific_set_status(value, object, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-NplVal npl_mutex_state(NplVal value)
+int npl_mutex_state_status(NplVal value, NplVal *out)
 {
-    require(value, BOX_MUTEX, "mutex-state");
+    if (require_status(value, BOX_MUTEX, "mutex-state", out) != 0) return 1;
     NplMutex *mutex = (NplMutex *)npl_header(value);
-    /* Snapshot state and owner under the scheduler lock; all writers hold it.
- * The symbol allocations happen after the lock is released. */
     npl_sched_lock_enter();
     int state = mutex->state;
     NplVal owner = mutex->owner;
     npl_sched_lock_leave();
     switch (state) {
-    case NPL_MUTEX_LOCKED_OWNED: return owner;
-    case NPL_MUTEX_LOCKED_NOT_OWNED: return npl_symbol("not-owned", 9);
-    case NPL_MUTEX_UNLOCKED_ABANDONED: return npl_symbol("abandoned", 9);
-    default: return npl_symbol("not-abandoned", 13);
+    case NPL_MUTEX_LOCKED_OWNED: *out = owner; return 0;
+    case NPL_MUTEX_LOCKED_NOT_OWNED: *out = npl_symbol("not-owned", 9); return 0;
+    case NPL_MUTEX_UNLOCKED_ABANDONED: *out = npl_symbol("abandoned", 9); return 0;
+    default: *out = npl_symbol("not-abandoned", 13); return 0;
     }
+}
+
+NplVal npl_mutex_state(NplVal value)
+{
+    NplVal out = npl_nil();
+    if (npl_mutex_state_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 /* ---- time ---- */
 
-NplVal npl_current_time(void) { return npl_thread_time(monotonic_seconds()); }
+int npl_current_time_status(NplVal *out)
+{
+    double secs = 0.0;
+    if (monotonic_seconds_status(&secs, out) != 0) return 1;
+    *out = npl_thread_time(secs);
+    return 0;
+}
 
-/* SRFI 18 current-exception-handler. The runtime stores handler frames, so
- * return the procedure of the innermost one; with no frame the primordial
- * thread's handler is unspecified. */
+NplVal npl_current_time(void)
+{
+    NplVal out = npl_nil();
+    if (npl_current_time_status(&out) != 0) npl_raise_record(out);
+    return out;
+}
+
 NplVal npl_current_exception_handler(void)
 {
     NplVal chain = npl_current_handler();
@@ -330,15 +443,34 @@ NplVal npl_current_exception_handler(void)
     return ((NplHandlerFrame *)npl_header(chain))->procedure;
 }
 
+int npl_time_seconds_status(NplVal value, NplVal *out)
+{
+    if (require_status(value, BOX_TIME, "time->seconds", out) != 0) return 1;
+    *out = npl_float(((NplTime *)npl_header(value))->seconds);
+    return 0;
+}
+
 NplVal npl_time_seconds(NplVal value)
 {
-    require(value, BOX_TIME, "time->seconds");
-    return npl_float(((NplTime *)npl_header(value))->seconds);
+    NplVal out = npl_nil();
+    if (npl_time_seconds_status(value, &out) != 0) npl_raise_record(out);
+    return out;
+}
+
+int npl_seconds_time_status(NplVal value, NplVal *out)
+{
+    double secs = 0.0;
+    if (npl_thread_real_status(value, "seconds->time", &secs, out) != 0)
+        return 1;
+    *out = npl_thread_time(secs);
+    return 0;
 }
 
 NplVal npl_seconds_time(NplVal value)
 {
-    return npl_thread_time(npl_thread_real(value, "seconds->time"));
+    NplVal out = npl_nil();
+    if (npl_seconds_time_status(value, &out) != 0) npl_raise_record(out);
+    return out;
 }
 
 /* ---- exception objects ---- */
@@ -366,21 +498,30 @@ NplVal npl_uncaught_exception_p(NplVal v)
 {
     return exception_p(v, NPL_EXC_UNCAUGHT);
 }
-NplVal npl_uncaught_exception_reason(NplVal v)
+
+int npl_uncaught_exception_reason_status(NplVal v, NplVal *out)
 {
-    require(v, BOX_THREAD_EXCEPTION, "uncaught-exception-reason");
+    if (require_status(v, BOX_THREAD_EXCEPTION,
+                       "uncaught-exception-reason", out) != 0)
+        return 1;
     NplThreadException *exc = (NplThreadException *)npl_header(v);
     if (exc->kind != NPL_EXC_UNCAUGHT)
-        npl_primitive_error("uncaught-exception-reason",
-                            "not an uncaught exception", v);
-    return exc->reason;
+        return sched_error("uncaught-exception-reason",
+                           "not an uncaught exception", v, out);
+    *out = exc->reason;
+    return 0;
+}
+
+NplVal npl_uncaught_exception_reason(NplVal v)
+{
+    NplVal out = npl_nil();
+    if (npl_uncaught_exception_reason_status(v, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* ---- current thread ---- */
 
-/* The primordial thread gets a thread object on first current-thread. Each
- * created thread publishes its own object in its context. Both are rooted
- * through the per-thread context, so a live thread object is always a root. */
 NplVal npl_thread_current_object(void)
 {
     NplThreadContext *context = npl_ctx();
@@ -401,10 +542,6 @@ void npl_sched_wake_all(void)
     pthread_cond_broadcast(&npl_sched_cond);
 }
 
-/* On any termination the thread abandons the mutexes it owns: they become
- * unlocked/abandoned, and threads waiting to lock them are woken. Verify the
- * CURRENT owner first: a foreign unlock may have left a stale entry in this
- * thread's list while another thread now owns the mutex. */
 void npl_sched_abandon_mutexes(NplThread *thread)
 {
     NplVal self = boxed(thread);
@@ -423,11 +560,9 @@ void npl_sched_abandon_mutexes(NplThread *thread)
     thread->owned_mutexes = npl_nil();
 }
 
-/* Publish the terminated state and wake everyone waiting on this thread. */
 void npl_sched_finish(NplThread *thread, int terminated)
 {
     (void)terminated;
-    /* Extent pruning reads this after exclusion, without the scheduler lock. */
     __atomic_store_n(&thread->state, NPL_THREAD_TERMINATED, __ATOMIC_RELEASE);
     thread->wait_kind = NPL_WAIT_NONE;
     thread->wait_target = NULL;
@@ -440,31 +575,21 @@ void npl_thread_finish_current(NplVal end_exception)
 {
     NplThreadContext *context = npl_ctx();
     NplVal object = context->current_thread_object;
-    if (!tagged(object, BOX_THREAD)) return;   /* primordial: latch only */
+    if (!tagged(object, BOX_THREAD)) return;
     NplThread *thread = (NplThread *)npl_header(object);
     if (!thread->has_native || thread->state == NPL_THREAD_TERMINATED) return;
-    /* A blocking wait can reach here without a generated poll; consume the
- * pending sweep too (idempotent). */
     npl_cancel_consumed();
-    /* Publish the exception BEFORE excluding this thread from the mutator
- * count: npl_gc_exclude() stops the collector from scanning this stack,
- * so a young exception object must already be reachable from the heap. */
     if (!npl_is_false(end_exception)) {
         thread->end_exception = end_exception;
         npl_gc_write_barrier(thread, end_exception);
     }
     npl_gc_exclude();
     npl_sched_lock_enter();
-    /* An uncaught raise or cancellation can happen while this thread is
- * waiting on a mutex / condition variable; retire its waiter entry before
- * the state is published as terminated. */
     npl_sched_remove_waiter(thread, thread->wait_kind,
                             thread->wait_target);
     npl_sched_abandon_mutexes(thread);
     npl_sched_finish(thread, 1);
     npl_sched_lock_leave();
-    /* Only the thread whose thread_entry called setjmp owns this jmp_buf;
- * longjmp unwinds to its own unified termination path. */
     longjmp(thread->terminate_jump, 1);
 }
 

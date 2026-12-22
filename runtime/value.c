@@ -53,13 +53,17 @@ NplVal npl_make_record(int64_t argc, NplVal *argv)
     return record;
 }
 
-static NplVector *require_record(NplVal value, NplVal type, const char *who)
+static int require_record_status(NplVal value, NplVal type, const char *who,
+                                 NplVector **rec_out, NplVal *err_out)
 {
     if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_RECORD ||
         ((NplVector *)npl_header(value))->data[0] != type) {
-        npl_primitive_error(who, "wrong record type", value);
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "wrong record type", value);
+        return 1;
     }
-    return (NplVector *)npl_header(value);
+    *rec_out = (NplVector *)npl_header(value);
+    return 0;
 }
 
 NplVal npl_record_p(NplVal value, NplVal type)
@@ -72,16 +76,23 @@ NplVal npl_record_p(NplVal value, NplVal type)
 /* Field indexes are 1-based (slot 0 is the type).  The expansion normally
  * supplies a constant, but internal primitives and malformed emitted code can
  * reach these with an arbitrary index, so validate it here too. */
-static int64_t record_field_index(NplVector *record, NplVal index,
-                                  const char *who)
+static int record_field_index_status(NplVector *record, NplVal index,
+                                     const char *who, int64_t *field_out,
+                                     NplVal *err_out)
 {
-    int64_t field;
-    if (!npl_is_fixnum(index))
-        npl_primitive_error(who, "expected an exact integer index", index);
-    field = npl_fixnum_value(index);
-    if (field < 1 || (uint64_t)field >= (uint64_t)record->length)
-        npl_primitive_error(who, "record index out of bounds", index);
-    return field;
+    if (!npl_is_fixnum(index)) {
+        *err_out = npl_make_error_object_internal(
+            "error", who, "expected an exact integer index", index);
+        return 1;
+    }
+    int64_t field = npl_fixnum_value(index);
+    if (field < 1 || (uint64_t)field >= (uint64_t)record->length) {
+        *err_out = npl_make_error_object_internal(
+            "error", who, "record index out of bounds", index);
+        return 1;
+    }
+    *field_out = field;
+    return 0;
 }
 
 int npl_record_ref_status(NplVal value, NplVal type, NplVal index, NplVal *out)
@@ -118,12 +129,27 @@ NplVal npl_record_ref(NplVal value, NplVal type, NplVal index)
     return out;
 }
 
+int npl_record_set_status(NplVal value, NplVal type, NplVal index, NplVal field,
+                          NplVal *out)
+{
+    NplVector *record = NULL;
+    int64_t slot = 0;
+    if (require_record_status(value, type, "record modifier", &record, out) != 0)
+        return 1;
+    if (record_field_index_status(record, index, "record modifier", &slot, out) != 0)
+        return 1;
+    record->data[slot] = field;
+    npl_gc_write_barrier(record, field);
+    *out = npl_unspecified();
+    return 0;
+}
+
 NplVal npl_record_set(NplVal value, NplVal type, NplVal index, NplVal field)
 {
-    NplVector *record = require_record(value, type, "record modifier");
-    record->data[record_field_index(record, index, "record modifier")] = field;
-    npl_gc_write_barrier(record, field);
-    return npl_unspecified();
+    NplVal out = npl_nil();
+    if (npl_record_set_status(value, type, index, field, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* A record type made by define-record-type (.agents/archive/design/design-data.md section 2)
@@ -159,44 +185,78 @@ NplVal npl_record_instance_type(NplVal value)
 }
 
 /* Slots including the type in slot 0. */
+int npl_record_length_status(NplVal value, NplVal *out)
+{
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_RECORD) {
+        *out = npl_make_error_object_internal("error", "record-length",
+                                              "expected a record", value);
+        return 1;
+    }
+    *out = npl_fixnum(((NplVector *)npl_header(value))->length);
+    return 0;
+}
+
 NplVal npl_record_length(NplVal value)
 {
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_RECORD)
-        npl_primitive_error("record-length", "expected a record", value);
-    return npl_fixnum(((NplVector *)npl_header(value))->length);
+    NplVal out = npl_nil();
+    if (npl_record_length_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* (record-update type instance (field ...) value ...): a copy of instance
  * with the named fields replaced. */
-NplVal npl_record_update(int64_t argc, NplVal *argv)
+int npl_record_update_status(int64_t argc, NplVal *argv, NplVal *out)
 {
-    if (argc < 3)
-        npl_primitive_error("record-update", "wrong number of arguments",
-                            npl_fixnum(argc));
+    if (argc < 3) {
+        *out = npl_make_error_object_internal("error", "record-update",
+                                              "wrong number of arguments",
+                                              npl_fixnum(argc));
+        return 1;
+    }
     NplVal type = argv[0];
-    NplVector *record = require_record(argv[1], type, "record-update");
-    if (!npl_record_type_p_internal(type))
-        npl_primitive_error("record-update", "expected a record type", type);
+    NplVector *record = NULL;
+    if (require_record_status(argv[1], type, "record-update", &record, out) != 0)
+        return 1;
+    if (!npl_record_type_p_internal(type)) {
+        *out = npl_make_error_object_internal("error", "record-update",
+                                              "expected a record type", type);
+        return 1;
+    }
     NplVal copy = npl_make_record((int64_t)record->length, record->data);
     NplVector *target = (NplVector *)npl_header(copy);
     NplVal names = argv[2];
     for (int64_t i = 3; i < argc; i++, names = npl_pair_ptr(names)->cdr) {
-        if (!npl_is_pair(names))
-            npl_primitive_error("record-update", "expected a field list",
-                                names);
+        if (!npl_is_pair(names)) {
+            *out = npl_make_error_object_internal("error", "record-update",
+                                                  "expected a field list",
+                                                  names);
+            return 1;
+        }
         NplVal name = npl_pair_ptr(names)->car;
         uint32_t slot = 1;
         NplVal fields = ((NplVector *)npl_header(type))->data[2];
         for (; npl_is_pair(fields);
              slot++, fields = npl_pair_ptr(fields)->cdr)
             if (npl_pair_ptr(fields)->car == name) break;
-        if (!npl_is_pair(fields) ||
-            slot >= target->length)
-            npl_primitive_error("record-update", "unknown field", name);
+        if (!npl_is_pair(fields) || slot >= target->length) {
+            *out = npl_make_error_object_internal("error", "record-update",
+                                                  "unknown field", name);
+            return 1;
+        }
         target->data[slot] = argv[i];
         npl_gc_write_barrier(target, argv[i]);
     }
-    return copy;
+    *out = copy;
+    return 0;
+}
+
+NplVal npl_record_update(int64_t argc, NplVal *argv)
+{
+    NplVal out = npl_nil();
+    if (npl_record_update_status(argc, argv, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_make_vector(int64_t argc, NplVal *argv)
@@ -312,13 +372,16 @@ NplVal npl_vector_p(NplVal value)
         ? npl_true() : npl_false();
 }
 
-NplVal npl_list_to_vector(NplVal list)
+int npl_list_to_vector_status(NplVal list, NplVal *out)
 {
     int64_t length = 0;
-    for (NplVal rest = list; !npl_is_nil(rest); rest = npl_cdr(rest)) {
-        if (!npl_is_pair(rest))
-            npl_primitive_error("list->vector", "expected a proper list",
-                                list);
+    for (NplVal rest = list; !npl_is_nil(rest); rest = npl_pair_ptr(rest)->cdr) {
+        if (!npl_is_pair(rest)) {
+            *out = npl_make_error_object_internal("error", "list->vector",
+                                                  "expected a proper list",
+                                                  list);
+            return 1;
+        }
         if ((uint64_t)length == UINT32_MAX) {
             fprintf(stderr, "list->vector: vector is too long\n");
             exit(1);
@@ -335,11 +398,20 @@ NplVal npl_list_to_vector(NplVal list)
     vector->capacity = (uint32_t)length;
     NplVal rest = list;
     for (int64_t i = 0; i < length; i++) {
-        vector->data[i] = npl_car(rest);
-        rest = npl_cdr(rest);
+        vector->data[i] = npl_pair_ptr(rest)->car;
+        rest = npl_pair_ptr(rest)->cdr;
     }
     npl_gc_unroot(&list);
-    return (NplVal)(uintptr_t)vector | TAG_BOXED;
+    *out = (NplVal)(uintptr_t)vector | TAG_BOXED;
+    return 0;
+}
+
+NplVal npl_list_to_vector(NplVal list)
+{
+    NplVal out = npl_nil();
+    if (npl_list_to_vector_status(list, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_char_p(NplVal value)
@@ -347,31 +419,63 @@ NplVal npl_char_p(NplVal value)
     return npl_is_char(value) ? npl_true() : npl_false();
 }
 
+int npl_char_to_integer_status(NplVal value, NplVal *out)
+{
+    if (!npl_is_char(value)) {
+        *out = npl_make_error_object_internal("error", "char->integer",
+                                              "expected a character", value);
+        return 1;
+    }
+    *out = npl_fixnum(npl_char_value(value));
+    return 0;
+}
+
 NplVal npl_char_to_integer(NplVal value)
 {
-    if (!npl_is_char(value))
-        npl_primitive_error("char->integer", "expected a character", value);
-    return npl_fixnum(npl_char_value(value));
+    NplVal out = npl_nil();
+    if (npl_char_to_integer_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_integer_to_char_status(NplVal value, NplVal *out)
+{
+    if (!npl_is_fixnum(value)) {
+        *out = npl_make_error_object_internal("error", "integer->char",
+                                              "expected an exact integer",
+                                              value);
+        return 1;
+    }
+    int64_t code = npl_fixnum_value(value);
+    if (code < 0 || code > 0x10FFFF ||
+        !npl_string_scalar_value_internal((uint32_t)code)) {
+        *out = npl_make_error_object_internal(
+            "error", "integer->char", "expected a Unicode scalar value", value);
+        return 1;
+    }
+    *out = npl_char((uint32_t)code);
+    return 0;
 }
 
 NplVal npl_integer_to_char(NplVal value)
 {
-    if (!npl_is_fixnum(value))
-        npl_primitive_error("integer->char", "expected an exact integer",
-                            value);
-    int64_t code = npl_fixnum_value(value);
-    if (code < 0 || code > 0x10FFFF ||
-        !npl_string_scalar_value_internal((uint32_t)code))
-        npl_primitive_error("integer->char", "expected a Unicode scalar value",
-                            value);
-    return npl_char((uint32_t)code);
+    NplVal out = npl_nil();
+    if (npl_integer_to_char_status(value, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-NplVal npl_append(NplVal left, NplVal right)
+int npl_append_status(NplVal left, NplVal right, NplVal *out)
 {
-    if (npl_is_nil(left)) return right;
-    if (!npl_is_pair(left))
-        npl_primitive_error("append", "expected a list", left);
+    if (npl_is_nil(left)) {
+        *out = right;
+        return 0;
+    }
+    if (!npl_is_pair(left)) {
+        *out = npl_make_error_object_internal("error", "append",
+                                              "expected a list", left);
+        return 1;
+    }
 
     NplVal head = npl_nil();
     NplVal tail = npl_nil();
@@ -381,16 +485,24 @@ NplVal npl_append(NplVal left, NplVal right)
     npl_gc_root(&rest);
     npl_gc_root(&right);
     while (!npl_is_nil(rest)) {
-        if (!npl_is_pair(rest))
-            npl_primitive_error("append", "expected a proper list", left);
-        NplVal item = npl_cons(npl_car(rest), npl_nil());
+        if (!npl_is_pair(rest)) {
+            npl_gc_unroot(&right);
+            npl_gc_unroot(&rest);
+            npl_gc_unroot(&tail);
+            npl_gc_unroot(&head);
+            *out = npl_make_error_object_internal("error", "append",
+                                                  "expected a proper list",
+                                                  left);
+            return 1;
+        }
+        NplVal item = npl_cons(npl_pair_ptr(rest)->car, npl_nil());
         if (npl_is_nil(head)) head = item;
         else {
             npl_pair_ptr(tail)->cdr = item;
             npl_gc_pair_write_barrier(npl_pair_ptr(tail), item);
         }
         tail = item;
-        rest = npl_cdr(rest);
+        rest = npl_pair_ptr(rest)->cdr;
     }
     npl_pair_ptr(tail)->cdr = right;
     npl_gc_pair_write_barrier(npl_pair_ptr(tail), right);
@@ -398,11 +510,20 @@ NplVal npl_append(NplVal left, NplVal right)
     npl_gc_unroot(&rest);
     npl_gc_unroot(&tail);
     npl_gc_unroot(&head);
-    return head;
+    *out = head;
+    return 0;
 }
 
-NplVal npl_rest_arguments(int64_t argc, NplVal *argv, int64_t fixed,
-                          int64_t trailing)
+NplVal npl_append(NplVal left, NplVal right)
+{
+    NplVal out = npl_nil();
+    if (npl_append_status(left, right, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_rest_arguments_status(int64_t argc, NplVal *argv, int64_t fixed,
+                              int64_t trailing, NplVal *out)
 {
     if (argc < 0 || fixed < 0 || trailing < 0 || fixed + trailing > argc) {
         char msg[128];
@@ -410,14 +531,26 @@ NplVal npl_rest_arguments(int64_t argc, NplVal *argv, int64_t fixed,
         snprintf(msg, sizeof(msg),
                  "wrong number of arguments (expected at least %lld, got %lld)",
                  (long long)fixed, (long long)got);
-        npl_primitive_error("procedure", msg, npl_fixnum(argc));
+        *out = npl_make_error_object_internal("error", "procedure", msg,
+                                              npl_fixnum(argc));
+        return 1;
     }
     NplVal rest = npl_nil();
     npl_gc_root(&rest);
     for (int64_t i = argc - trailing; i > fixed; i--)
         rest = npl_cons(argv[i - 1], rest);
     npl_gc_unroot(&rest);
-    return rest;
+    *out = rest;
+    return 0;
+}
+
+NplVal npl_rest_arguments(int64_t argc, NplVal *argv, int64_t fixed,
+                          int64_t trailing)
+{
+    NplVal out = npl_nil();
+    if (npl_rest_arguments_status(argc, argv, fixed, trailing, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 NplVal npl_make_closure(NplGenericFunction function, NplVal environment,
@@ -623,26 +756,58 @@ NplVal npl_freeze_literal(NplVal value)
     return value;
 }
 
-void npl_set_car(NplVal pair, NplVal val) {
-    if (!npl_is_pair(pair))
-        npl_primitive_error("set-car!", "expected a pair", pair);
+int npl_set_car_status(NplVal pair, NplVal val, NplVal *out)
+{
+    if (!npl_is_pair(pair)) {
+        *out = npl_make_error_object_internal("error", "set-car!",
+                                              "expected a pair", pair);
+        return 1;
+    }
     NplPair *p = npl_pair_ptr(pair);
-    if (npl_bibop_pair_is_literal(p))
-        npl_primitive_error("set-car!", "cannot mutate a literal", pair);
+    if (npl_bibop_pair_is_literal(p)) {
+        *out = npl_make_error_object_internal("error", "set-car!",
+                                              "cannot mutate a literal", pair);
+        return 1;
+    }
     (void)npl_ctx();
     p->car = val;
     npl_gc_pair_write_barrier(p, val);
+    *out = npl_unspecified();
+    return 0;
 }
 
-void npl_set_cdr(NplVal pair, NplVal val) {
-    if (!npl_is_pair(pair))
-        npl_primitive_error("set-cdr!", "expected a pair", pair);
+void npl_set_car(NplVal pair, NplVal val)
+{
+    NplVal out = npl_nil();
+    if (npl_set_car_status(pair, val, &out) != 0)
+        npl_raise_record(out);
+}
+
+int npl_set_cdr_status(NplVal pair, NplVal val, NplVal *out)
+{
+    if (!npl_is_pair(pair)) {
+        *out = npl_make_error_object_internal("error", "set-cdr!",
+                                              "expected a pair", pair);
+        return 1;
+    }
     NplPair *p = npl_pair_ptr(pair);
-    if (npl_bibop_pair_is_literal(p))
-        npl_primitive_error("set-cdr!", "cannot mutate a literal", pair);
+    if (npl_bibop_pair_is_literal(p)) {
+        *out = npl_make_error_object_internal("error", "set-cdr!",
+                                              "cannot mutate a literal", pair);
+        return 1;
+    }
     (void)npl_ctx();
     p->cdr = val;
     npl_gc_pair_write_barrier(p, val);
+    *out = npl_unspecified();
+    return 0;
+}
+
+void npl_set_cdr(NplVal pair, NplVal val)
+{
+    NplVal out = npl_nil();
+    if (npl_set_cdr_status(pair, val, &out) != 0)
+        npl_raise_record(out);
 }
 
 /* ---- String & symbol builtins (increment-2) ---- */
@@ -660,19 +825,16 @@ static uint32_t *string_chars(const NplString *string, uint32_t *count)
     return chars;
 }
 
-NplVal npl_string_append(NplVal a, NplVal b)
-{
-    NplVal parts[2] = { a, b };
-    return npl_string_append_n(2, parts);
-}
-
-/* R7RS string-append over any number of strings, including none. */
-NplVal npl_string_append_n(int64_t argc, NplVal *argv)
+int npl_string_append_n_status(int64_t argc, NplVal *argv, NplVal *out)
 {
     size_t total = 0;
-    for (int64_t i = 0; i < argc; i++)
-        total += npl_string_char_count_internal(
-            npl_require_bytes_internal(argv[i], "string-append"));
+    for (int64_t i = 0; i < argc; i++) {
+        const NplString *part = NULL;
+        if (npl_require_bytes_status_internal(argv[i], "string-append",
+                                              &part, out) != 0)
+            return 1;
+        total += npl_string_char_count_internal(part);
+    }
     if (total > UINT32_MAX) npl_runtime_oom_internal();
     uint32_t *chars = (uint32_t *)malloc((total + 1) * sizeof(uint32_t));
     if (!chars) npl_runtime_oom_internal();
@@ -683,118 +845,257 @@ NplVal npl_string_append_n(int64_t argc, NplVal *argv)
         for (uint32_t k = 0; k < n; k++)
             chars[offset++] = npl_string_char_at_internal(part, k);
     }
-    NplVal out = npl_string_from_chars_internal(chars, (uint32_t)total,
-                                                BOX_STRING);
+    NplVal result = npl_string_from_chars_internal(chars, (uint32_t)total,
+                                                   BOX_STRING);
     free(chars);
+    *out = result;
+    return 0;
+}
+
+int npl_string_append_status(NplVal a, NplVal b, NplVal *out)
+{
+    NplVal parts[2] = { a, b };
+    return npl_string_append_n_status(2, parts, out);
+}
+
+NplVal npl_string_append(NplVal a, NplVal b)
+{
+    NplVal out = npl_nil();
+    if (npl_string_append_status(a, b, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+/* R7RS string-append over any number of strings, including none. */
+NplVal npl_string_append_n(int64_t argc, NplVal *argv)
+{
+    NplVal out = npl_nil();
+    if (npl_string_append_n_status(argc, argv, &out) != 0)
+        npl_raise_record(out);
     return out;
 }
 
 /* Character count; the compiler's string-length (seed byte uses are on
  * ASCII text, where characters and bytes agree). */
+int npl_string_length_status(NplVal s, NplVal *out)
+{
+    const NplString *string = NULL;
+    if (npl_require_bytes_status_internal(s, "string-length", &string, out) != 0)
+        return 1;
+    *out = npl_fixnum((int64_t)npl_string_char_count_internal(string));
+    return 0;
+}
+
 int64_t npl_string_length(NplVal s)
 {
-    return (int64_t)npl_string_char_count_internal(
-        npl_require_bytes_internal(s, "string-length"));
+    NplVal out = npl_nil();
+    if (npl_string_length_status(s, &out) != 0)
+        npl_raise_record(out);
+    return npl_fixnum_value(out);
 }
 
 /* Compiler-internal string-byte-ref: the character code at index i as a
  * fixnum (the compiler only indexes ASCII source text). */
+int npl_string_ref_status(NplVal s, NplVal i, NplVal *out)
+{
+    const NplString *string = NULL;
+    if (npl_require_bytes_status_internal(s, "string-ref", &string, out) != 0)
+        return 1;
+    if (!npl_is_fixnum(i) || npl_fixnum_value(i) < 0 ||
+        npl_fixnum_value(i) >= (int64_t)npl_string_char_count_internal(string)) {
+        *out = npl_make_error_object_internal("error", "string-ref",
+                                              "index out of range", i);
+        return 1;
+    }
+    *out = npl_fixnum(npl_string_char_at_internal(
+        string, (uint32_t)npl_fixnum_value(i)));
+    return 0;
+}
+
 NplVal npl_string_ref(NplVal s, NplVal i)
 {
-    const NplString *string = npl_require_bytes_internal(s, "string-ref");
-    if (!npl_is_fixnum(i) || npl_fixnum_value(i) < 0 ||
-        npl_fixnum_value(i) >= (int64_t)npl_string_char_count_internal(string))
-        npl_primitive_error("string-ref", "index out of range", i);
-    return npl_fixnum(npl_string_char_at_internal(
-        string, (uint32_t)npl_fixnum_value(i)));
+    NplVal out = npl_nil();
+    if (npl_string_ref_status(s, i, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
-static NplString *mutable_string(NplVal value, const char *who)
+static int mutable_string_status(NplVal value, const char *who,
+                                 NplString **str_out, NplVal *err_out)
 {
-    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING)
-        npl_primitive_error(who, "expected a string", value);
+    if (!npl_is_boxed(value) || npl_header(value)->tag != BOX_STRING) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "expected a string", value);
+        return 1;
+    }
     NplString *string = (NplString *)npl_header(value);
-    if (npl_header_is_immutable(&string->header))
-        npl_primitive_error(who, "cannot mutate a literal", value);
-    return string;
+    if (npl_header_is_immutable(&string->header)) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "cannot mutate a literal",
+                                                  value);
+        return 1;
+    }
+    *str_out = string;
+    return 0;
 }
 
-static uint32_t string_character(NplVal character, const char *who)
+static int string_character_status(NplVal character, const char *who,
+                                   uint32_t *code_out, NplVal *err_out)
 {
-    if (!npl_is_char(character))
-        npl_primitive_error(who, "expected a character", character);
-    return npl_char_value(character);
+    if (!npl_is_char(character)) {
+        *err_out = npl_make_error_object_internal("error", who,
+                                                  "expected a character",
+                                                  character);
+        return 1;
+    }
+    *code_out = npl_char_value(character);
+    return 0;
 }
 
 /* make-string k [char]: a fresh mutable string; the default fill is a space. */
-NplVal npl_make_string(NplVal count, NplVal fill)
+int npl_make_string_status(NplVal count, NplVal fill, NplVal *out)
 {
     if (!npl_is_fixnum(count) || npl_fixnum_value(count) < 0 ||
-        npl_fixnum_value(count) > (int64_t)UINT32_MAX)
-        npl_primitive_error("make-string", "expected a non-negative count",
-                            count);
-    uint32_t code = string_character(fill, "make-string");
+        npl_fixnum_value(count) > (int64_t)UINT32_MAX) {
+        *out = npl_make_error_object_internal("error", "make-string",
+                                              "expected a non-negative count",
+                                              count);
+        return 1;
+    }
+    uint32_t code = 0;
+    if (string_character_status(fill, "make-string", &code, out) != 0)
+        return 1;
     uint32_t length = (uint32_t)npl_fixnum_value(count);
     if (code <= 0xFF) {
-        NplVal out = npl_box_bytes_internal(NULL, length, BOX_STRING);
-        memset(((NplString *)npl_header(out))->data, (int)code, length);
-        return out;
+        NplVal result = npl_box_bytes_internal(NULL, length, BOX_STRING);
+        memset(((NplString *)npl_header(result))->data, (int)code, length);
+        *out = result;
+        return 0;
     }
     uint32_t *chars = (uint32_t *)malloc(((size_t)length + 1) *
                                          sizeof(uint32_t));
     if (!chars) npl_runtime_oom_internal();
     for (uint32_t i = 0; i < length; i++) chars[i] = code;
-    NplVal out = npl_string_from_chars_internal(chars, length, BOX_STRING);
+    NplVal result = npl_string_from_chars_internal(chars, length, BOX_STRING);
     free(chars);
+    *out = result;
+    return 0;
+}
+
+NplVal npl_make_string(NplVal count, NplVal fill)
+{
+    NplVal out = npl_nil();
+    if (npl_make_string_status(count, fill, &out) != 0)
+        npl_raise_record(out);
     return out;
 }
 
 /* Fill [start, end) of a mutable string; string-set! is the one-index case. */
-NplVal npl_string_fill_range(NplVal value, NplVal character, NplVal start,
-                             NplVal end)
+int npl_string_fill_range_status(NplVal value, NplVal character, NplVal start,
+                                 NplVal end, NplVal *out)
 {
-    NplString *string = mutable_string(value, "string-fill!");
-    uint32_t code = string_character(character, "string-fill!");
+    NplString *string = NULL;
+    uint32_t code = 0;
+    if (mutable_string_status(value, "string-fill!", &string, out) != 0)
+        return 1;
+    if (string_character_status(character, "string-fill!", &code, out) != 0)
+        return 1;
     uint32_t length = npl_string_char_count_internal(string);
     if (!npl_is_fixnum(start) || !npl_is_fixnum(end) ||
         npl_fixnum_value(start) < 0 ||
         npl_fixnum_value(start) > npl_fixnum_value(end) ||
-        npl_fixnum_value(end) > (int64_t)length)
-        npl_primitive_error("string-fill!", "index out of range",
-                            npl_cons(start, npl_cons(end, npl_nil())));
+        npl_fixnum_value(end) > (int64_t)length) {
+        *out = npl_make_error_object_internal(
+            "error", "string-fill!", "index out of range",
+            npl_cons(start, npl_cons(end, npl_nil())));
+        return 1;
+    }
     for (int64_t i = npl_fixnum_value(start); i < npl_fixnum_value(end); i++)
         npl_string_store_internal(string, (uint32_t)i, code);
-    return npl_unspecified();
+    *out = npl_unspecified();
+    return 0;
+}
+
+NplVal npl_string_fill_range(NplVal value, NplVal character, NplVal start,
+                             NplVal end)
+{
+    NplVal out = npl_nil();
+    if (npl_string_fill_range_status(value, character, start, end, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_string_set_status(NplVal value, NplVal index, NplVal character,
+                          NplVal *out)
+{
+    NplString *string = NULL;
+    uint32_t code = 0;
+    if (mutable_string_status(value, "string-set!", &string, out) != 0)
+        return 1;
+    if (string_character_status(character, "string-set!", &code, out) != 0)
+        return 1;
+    if (!npl_is_fixnum(index) || npl_fixnum_value(index) < 0 ||
+        npl_fixnum_value(index) >=
+            (int64_t)npl_string_char_count_internal(string)) {
+        *out = npl_make_error_object_internal("error", "string-set!",
+                                              "index out of range", index);
+        return 1;
+    }
+    npl_string_store_internal(string, (uint32_t)npl_fixnum_value(index), code);
+    *out = npl_unspecified();
+    return 0;
 }
 
 NplVal npl_string_set(NplVal value, NplVal index, NplVal character)
 {
-    NplString *string = mutable_string(value, "string-set!");
-    uint32_t code = string_character(character, "string-set!");
-    if (!npl_is_fixnum(index) || npl_fixnum_value(index) < 0 ||
-        npl_fixnum_value(index) >=
-            (int64_t)npl_string_char_count_internal(string))
-        npl_primitive_error("string-set!", "index out of range", index);
-    npl_string_store_internal(string, (uint32_t)npl_fixnum_value(index), code);
-    return npl_unspecified();
+    NplVal out = npl_nil();
+    if (npl_string_set_status(value, index, character, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* R7RS string-ref: the character at index k. */
+int npl_string_char_ref_status(NplVal s, NplVal i, NplVal *out)
+{
+    const NplString *string = NULL;
+    if (npl_require_bytes_status_internal(s, "string-ref", &string, out) != 0)
+        return 1;
+    if (!npl_is_fixnum(i) || npl_fixnum_value(i) < 0 ||
+        npl_fixnum_value(i) >= (int64_t)npl_string_char_count_internal(string)) {
+        *out = npl_make_error_object_internal("error", "string-ref",
+                                              "index out of range", i);
+        return 1;
+    }
+    *out = npl_char(npl_string_char_at_internal(
+        string, (uint32_t)npl_fixnum_value(i)));
+    return 0;
+}
+
 NplVal npl_string_char_ref(NplVal s, NplVal i)
 {
-    const NplString *string = npl_require_bytes_internal(s, "string-ref");
-    if (!npl_is_fixnum(i) || npl_fixnum_value(i) < 0 ||
-        npl_fixnum_value(i) >= (int64_t)npl_string_char_count_internal(string))
-        npl_primitive_error("string-ref", "index out of range", i);
-    return npl_char(npl_string_char_at_internal(
-        string, (uint32_t)npl_fixnum_value(i)));
+    NplVal out = npl_nil();
+    if (npl_string_char_ref_status(s, i, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_string_equal_status(NplVal a, NplVal b, NplVal *out)
+{
+    const NplString *sa = NULL, *sb = NULL;
+    if (npl_require_bytes_status_internal(a, "string=?", &sa, out) != 0)
+        return 1;
+    if (npl_require_bytes_status_internal(b, "string=?", &sb, out) != 0)
+        return 1;
+    *out = npl_string_same_chars_internal(sa, sb) ? npl_true() : npl_false();
+    return 0;
 }
 
 int npl_string_equal(NplVal a, NplVal b)
 {
-    return npl_string_same_chars_internal(
-        npl_require_bytes_internal(a, "string=?"),
-        npl_require_bytes_internal(b, "string=?"));
+    NplVal out = npl_nil();
+    if (npl_string_equal_status(a, b, &out) != 0)
+        npl_raise_record(out);
+    return out == npl_true();
 }
 
 /* Copy characters into a box with a different header tag (symbol<->string). */
@@ -807,9 +1108,21 @@ static NplVal retag_box(NplVal v, uint32_t new_tag)
     return out;
 }
 
-NplVal npl_symbol_to_string(NplVal s) {
-    npl_require_bytes_internal(s, "symbol->string");
-    return retag_box(s, BOX_STRING);
+int npl_symbol_to_string_status(NplVal s, NplVal *out)
+{
+    const NplString *str = NULL;
+    if (npl_require_bytes_status_internal(s, "symbol->string", &str, out) != 0)
+        return 1;
+    *out = retag_box(s, BOX_STRING);
+    return 0;
+}
+
+NplVal npl_symbol_to_string(NplVal s)
+{
+    NplVal out = npl_nil();
+    if (npl_symbol_to_string_status(s, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* Closures (including continuations) and parameter objects are procedures;
@@ -835,43 +1148,81 @@ NplVal npl_keyword_predicate(NplVal value)
         ? npl_true() : npl_false();
 }
 
-NplVal npl_keyword_to_string(NplVal keyword)
+int npl_keyword_to_string_status(NplVal keyword, NplVal *out)
 {
-    if (!npl_is_boxed(keyword) || npl_header(keyword)->tag != BOX_KEYWORD)
-        npl_primitive_error("keyword->string", "expected a keyword", keyword);
-    return retag_box(keyword, BOX_STRING);
+    if (!npl_is_boxed(keyword) || npl_header(keyword)->tag != BOX_KEYWORD) {
+        *out = npl_make_error_object_internal("error", "keyword->string",
+                                              "expected a keyword", keyword);
+        return 1;
+    }
+    *out = retag_box(keyword, BOX_STRING);
+    return 0;
 }
 
-NplVal npl_substring(NplVal s, NplVal i, NplVal j)
+NplVal npl_keyword_to_string(NplVal keyword)
 {
-    const NplString *string = npl_require_bytes_internal(s, "substring");
+    NplVal out = npl_nil();
+    if (npl_keyword_to_string_status(keyword, &out) != 0)
+        npl_raise_record(out);
+    return out;
+}
+
+int npl_substring_status(NplVal s, NplVal i, NplVal j, NplVal *out)
+{
+    const NplString *string = NULL;
+    if (npl_require_bytes_status_internal(s, "substring", &string, out) != 0)
+        return 1;
     int64_t a = npl_fixnum_value(i);
     int64_t b = npl_fixnum_value(j);
     if (!npl_is_fixnum(i) || !npl_is_fixnum(j) || a < 0 || b < a ||
-        b > (int64_t)npl_string_char_count_internal(string))
-        npl_primitive_error("substring", "index out of range",
-                            npl_cons(i, npl_cons(j, npl_nil())));
+        b > (int64_t)npl_string_char_count_internal(string)) {
+        *out = npl_make_error_object_internal(
+            "error", "substring", "index out of range",
+            npl_cons(i, npl_cons(j, npl_nil())));
+        return 1;
+    }
     uint32_t length = (uint32_t)(b - a);
     uint32_t *chars = (uint32_t *)malloc(((size_t)length + 1) *
                                          sizeof(uint32_t));
     if (!chars) npl_runtime_oom_internal();
     for (uint32_t k = 0; k < length; k++)
         chars[k] = npl_string_char_at_internal(string, (uint32_t)a + k);
-    NplVal out = npl_string_from_chars_internal(chars, length,
-                                                string->header.tag);
+    NplVal result = npl_string_from_chars_internal(chars, length,
+                                                   string->header.tag);
     free(chars);
+    *out = result;
+    return 0;
+}
+
+NplVal npl_substring(NplVal s, NplVal i, NplVal j)
+{
+    NplVal out = npl_nil();
+    if (npl_substring_status(s, i, j, &out) != 0)
+        npl_raise_record(out);
     return out;
 }
 
 /* Compiler-internal int->string: a one-character string of code point v. */
-NplVal npl_int_to_string_char(NplVal code)
+int npl_int_to_string_char_status(NplVal code, NplVal *out)
 {
     int64_t v = npl_fixnum_value(code);
     if (!npl_is_fixnum(code) || v < 0 || v > 0x10FFFF ||
-        (v >= 0xD800 && v <= 0xDFFF))
-        npl_primitive_error("int->string", "expected a scalar value", code);
+        (v >= 0xD800 && v <= 0xDFFF)) {
+        *out = npl_make_error_object_internal("error", "int->string",
+                                              "expected a scalar value", code);
+        return 1;
+    }
     uint32_t one = (uint32_t)v;
-    return npl_string_from_chars_internal(&one, 1, BOX_STRING);
+    *out = npl_string_from_chars_internal(&one, 1, BOX_STRING);
+    return 0;
+}
+
+NplVal npl_int_to_string_char(NplVal code)
+{
+    NplVal out = npl_nil();
+    if (npl_int_to_string_char_status(code, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* ---- Helper: fixnum to string ---- */

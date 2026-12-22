@@ -48,19 +48,26 @@ static const uint32_t *full_lookup(const uint32_t (*map)[5], size_t count,
     return NULL;
 }
 
-static uint32_t char_argument(NplVal value, const char *who)
+static int check_char_argument(NplVal value, const char *who, uint32_t *code,
+                               NplVal *out)
 {
-    if (!npl_is_char(value))
-        npl_primitive_error(who, "expected a character", value);
-    return npl_char_value(value);
+    if (!npl_is_char(value)) {
+        *out = npl_make_error_object_internal("error", who,
+                                              "expected a character", value);
+        return 1;
+    }
+    *code = npl_char_value(value);
+    return 0;
 }
 
 /* (npl_char_property character kind): kind 0 alphabetic, 1 numeric
  * (Numeric_Type=Decimal), 2 whitespace, 3 uppercase, 4 lowercase, 5 cased,
  * 6 case-ignorable (the last two for the Final_Sigma rule). */
-NplVal npl_char_property(NplVal character, NplVal kind)
+int npl_char_property_status(NplVal character, NplVal kind, NplVal *out)
 {
-    uint32_t code = char_argument(character, "char property");
+    uint32_t code;
+    if (check_char_argument(character, "char property", &code, out) != 0)
+        return 1;
     uint32_t ignored;
     int result;
     switch (npl_is_fixnum(kind) ? npl_fixnum_value(kind) : -1) {
@@ -80,26 +87,49 @@ NplVal npl_char_property(NplVal character, NplVal kind)
     case 6: result = in_ranges(npl_case_ignorable_ranges,
                                COUNT(npl_case_ignorable_ranges), code); break;
     default:
-        npl_primitive_error("char property", "invalid property", kind);
-        return npl_nil();
+        *out = npl_make_error_object_internal("error", "char property",
+                                              "invalid property", kind);
+        return 1;
     }
-    return result ? npl_true() : npl_false();
+    *out = result ? npl_true() : npl_false();
+    return 0;
+}
+
+NplVal npl_char_property(NplVal character, NplVal kind)
+{
+    NplVal out = npl_nil();
+    if (npl_char_property_status(character, kind, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* digit-value: the decimal digit value, or #f. */
+int npl_char_digit_value_status(NplVal character, NplVal *out)
+{
+    uint32_t code;
+    if (check_char_argument(character, "digit-value", &code, out) != 0)
+        return 1;
+    uint32_t digit;
+    *out = map_lookup(npl_decimal_digits, COUNT(npl_decimal_digits), code,
+                      &digit) ? npl_fixnum(digit) : npl_false();
+    return 0;
+}
+
 NplVal npl_char_digit_value(NplVal character)
 {
-    uint32_t code = char_argument(character, "digit-value");
-    uint32_t digit;
-    return map_lookup(npl_decimal_digits, COUNT(npl_decimal_digits), code,
-                      &digit) ? npl_fixnum(digit) : npl_false();
+    NplVal out = npl_nil();
+    if (npl_char_digit_value_status(character, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* (npl_char_case character kind): simple mapping; kind 0 upcase,
  * 1 downcase, 2 foldcase. Unmapped characters map to themselves. */
-NplVal npl_char_case(NplVal character, NplVal kind)
+int npl_char_case_status(NplVal character, NplVal kind, NplVal *out)
 {
-    uint32_t code = char_argument(character, "char case");
+    uint32_t code;
+    if (check_char_argument(character, "char case", &code, out) != 0)
+        return 1;
     uint32_t target = code;
     switch (npl_is_fixnum(kind) ? npl_fixnum_value(kind) : -1) {
     case 0: map_lookup(npl_simple_upper, COUNT(npl_simple_upper), code,
@@ -109,16 +139,29 @@ NplVal npl_char_case(NplVal character, NplVal kind)
     case 2: map_lookup(npl_simple_fold, COUNT(npl_simple_fold), code,
                        &target); break;
     default:
-        npl_primitive_error("char case", "invalid mapping", kind);
+        *out = npl_make_error_object_internal("error", "char case",
+                                              "invalid mapping", kind);
+        return 1;
     }
-    return npl_char(target);
+    *out = npl_char(target);
+    return 0;
+}
+
+NplVal npl_char_case(NplVal character, NplVal kind)
+{
+    NplVal out = npl_nil();
+    if (npl_char_case_status(character, kind, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* (npl_char_full_case character kind): the full mapping (kind as above) as
  * a list of characters, for string-upcase/downcase/foldcase. */
-NplVal npl_char_full_case(NplVal character, NplVal kind)
+int npl_char_full_case_status(NplVal character, NplVal kind, NplVal *out)
 {
-    uint32_t code = char_argument(character, "string case");
+    uint32_t code;
+    if (check_char_argument(character, "string case", &code, out) != 0)
+        return 1;
     const uint32_t *row = NULL;
     switch (npl_is_fixnum(kind) ? npl_fixnum_value(kind) : -1) {
     case 0: row = full_lookup(npl_full_upper, COUNT(npl_full_upper), code);
@@ -128,23 +171,44 @@ NplVal npl_char_full_case(NplVal character, NplVal kind)
     case 2: row = full_lookup(npl_full_fold, COUNT(npl_full_fold), code);
             break;
     default:
-        npl_primitive_error("string case", "invalid mapping", kind);
+        *out = npl_make_error_object_internal("error", "string case",
+                                              "invalid mapping", kind);
+        return 1;
     }
-    if (!row)
-        return npl_cons(npl_char_case(character, kind), npl_nil());
+    if (!row) {
+        NplVal mapped = npl_nil();
+        if (npl_char_case_status(character, kind, &mapped) != 0) {
+            *out = mapped;
+            return 1;
+        }
+        *out = npl_cons(mapped, npl_nil());
+        return 0;
+    }
     NplVal result = npl_nil();
     for (uint32_t i = row[1]; i > 0; i--)
         result = npl_cons(npl_char(row[1 + i]), result);
-    return result;
+    *out = result;
+    return 0;
+}
+
+NplVal npl_char_full_case(NplVal character, NplVal kind)
+{
+    NplVal out = npl_nil();
+    if (npl_char_full_case_status(character, kind, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* (npl_string_full_case string kind): every character's full mapping, in
  * order (string-upcase, string-foldcase; string-downcase adds Final_Sigma
  * in lib/scheme/char.sld). */
-NplVal npl_string_full_case(NplVal string, NplVal kind)
+int npl_string_full_case_status(NplVal string, NplVal kind, NplVal *out)
 {
-    if (!npl_is_boxed(string) || npl_header(string)->tag != BOX_STRING)
-        npl_primitive_error("string case", "expected a string", string);
+    if (!npl_is_boxed(string) || npl_header(string)->tag != BOX_STRING) {
+        *out = npl_make_error_object_internal("error", "string case",
+                                              "expected a string", string);
+        return 1;
+    }
     const uint32_t (*table)[5];
     size_t table_count;
     const uint32_t (*simple)[2];
@@ -160,8 +224,9 @@ NplVal npl_string_full_case(NplVal string, NplVal kind)
             simple = npl_simple_fold; simple_count = COUNT(npl_simple_fold);
             break;
     default:
-        npl_primitive_error("string case", "invalid mapping", kind);
-        return npl_nil();
+        *out = npl_make_error_object_internal("error", "string case",
+                                              "invalid mapping", kind);
+        return 1;
     }
     const NplString *text = (const NplString *)npl_header(string);
     uint32_t count = npl_string_char_count_internal(text);
@@ -180,9 +245,17 @@ NplVal npl_string_full_case(NplVal string, NplVal kind)
             chars[used++] = target;
         }
     }
-    NplVal result = npl_string_from_chars_internal(chars, used, BOX_STRING);
+    *out = npl_string_from_chars_internal(chars, used, BOX_STRING);
     free(chars);
-    return result;
+    return 0;
+}
+
+NplVal npl_string_full_case(NplVal string, NplVal kind)
+{
+    NplVal out = npl_nil();
+    if (npl_string_full_case_status(string, kind, &out) != 0)
+        npl_raise_record(out);
+    return out;
 }
 
 /* #!fold-case (R7RS 2.1): an identifier read under the directive is
