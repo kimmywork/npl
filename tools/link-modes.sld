@@ -183,9 +183,10 @@
                                   (file-size external-static)))))
             #f)
 
-        ; A dynamic delivery is a bin/ + lib/npl tree; it must still run
-        ; after the whole prefix moves.
-        (let* ((delivery (make-temporary-directory))
+        ; A dynamic delivery can be linked under a prefix containing a comma
+        ; and must still run after the whole prefix moves.
+        (let* ((staging (make-temporary-directory))
+               (delivery (path-join staging "prefix,with-comma"))
                (moved (string-append delivery "-moved"))
                (program (path-join delivery "bin/program")))
           (set! ok (expect ok "dynamic delivery layout"
@@ -217,7 +218,7 @@
                            (= (run-status
                                 (list (path-join moved "bin/program")))
                               0)))
-          (run-status (list "rm" "-rf" moved)))
+          (remove-tree staging))
 
         (remove-tree directory)
         ok)))

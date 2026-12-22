@@ -77,11 +77,9 @@
         (if (null? init)
             (data-line (string-append dpfx slot " = { l 2 }"))
             (if (str-atom? init)
-                (begin
-                  (declare-string-box init 129)
-                  (data-line (string-append dpfx slot " = { l $s_"
-                                            (number->string (cell-get DATAN))
-                                            "+5 }")))
+                (let ((label (string-literal-label (cdr init))))
+                  (data-line (string-append dpfx slot " = { l "
+                                            (label-constant label) " }")))
                 (if (sym-atom? init)
                     (let ((lab (intern-sym (cdr init))))
                       (record-sym-patch! slot 0 lab)
@@ -100,15 +98,6 @@
                         (func-line (string-append "storel " v ", " slot)))
                       (cell-set! CURBUF "F")
                       0))))))))
-
-; declares just the box at the *current* DATAN id, matching fresh-string-op
-(define (declare-string-box init k)
-  (let ((txt (cdr init)))
-    (cell-set! DATAN (+ 1 (cell-get DATAN)))
-    (let ((lab (string-append "$s_" (number->string (cell-get DATAN)))))
-      (data-line (static-text-box lab 1 129 txt)))))
-
-
 
 (define (emit-function-header nm)
   (func-line
@@ -703,6 +692,7 @@
   (mir-print-module (compile-to-mir path) port))
 
 (define (emit-program path)
+  (reset-string-literals!)
   (let ((lowered (mir-module-to-core (compile-to-mir path))))
       (direct-calls-analyze! lowered)
       (let ((forms (control-program (reachable-forms lowered))))

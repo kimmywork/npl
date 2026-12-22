@@ -75,9 +75,21 @@ Use a fixture when the same program has to behave the same way under `npli` and 
 Fixtures outside the gate (`core-bindings`, `smoke`, `integer-io`,
 `port-wrappers`) are still runnable directly with the same command.
 
+## CI tiers
+
+| Trigger | Verification |
+| --- | --- |
+| PR to `master` | `Linux gate` remains the stable aggregate check. Documentation-only PRs skip the SDK build; other PRs run ordinary suites selected by changed paths. Bootstrap-sensitive changes retain the fixed-point check. Coverage-related, core infrastructure, and unknown changes run profiler contracts, but PRs do not collect whole-repository coverage. |
+| Push to `master` | Full ordinary Linux suites, formal witnesses, and strict bootstrap fixed point; successful runs can publish the verified seed. No automatic whole-repository instrumentation or sanitizers on each push. |
+| Nightly, Monday through Saturday at 08:41 UTC | Runtime tests, precise-root and concurrent error regressions, ASan and TSan. |
+| Sunday at 08:41 UTC | Full verification, sanitizers, profiler contracts and whole-repository execution coverage. |
+| Manual dispatch | Full verification with sanitizers. The `coverage` toggle defaults to on; turning it off omits repository instrumentation and its profiler contract job. |
+
+Fixture and unit shards use deterministic cost estimates from CI logs. These estimates affect test placement, not selection, and a single unsharded run retains the original order.
+
 ## Execution coverage
 
-CI builds an instrumented SDK alongside the ordinary pinned SDK. This measures execution of the compiler, evaluator/REPL, CLI, imported libraries, and CI tools as well as programs they compile or interpret. Fixed-point, separate-module, and canonical SSA comparisons still inspect uninstrumented outputs. The instrumented producer itself can emit ordinary code.
+On the weekly coverage run and an instrumented manual dispatch, CI builds an instrumented SDK alongside the ordinary pinned SDK. This measures execution of the compiler, evaluator/REPL, CLI, imported libraries, and CI tools as well as programs they compile or interpret. Fixed-point, separate-module, and canonical SSA comparisons still inspect uninstrumented outputs. The instrumented producer itself can emit ordinary code.
 
 The aggregator refuses missing or empty shards and incompatible profiles. It inventories tracked Scheme sources and reports **mapped but not hit** separately from **not mapped**. The second can indicate an unsupported instrumentation path or an unmapped file, not dead code. Anonymous input has no file location; runtime-only reader directives can force uninstrumented interpretation. Pure C sanitizer binaries, structural lint, and independent external oracles do not count as Scheme execution coverage.
 

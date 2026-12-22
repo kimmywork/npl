@@ -91,3 +91,38 @@ macOS arm64，用当前构建的 virtual_thread_test、NPL_STATS=1 和 64 KiB nu
 3. **减少重复编译。** 比较 web-data 和 web property/unit 的断言，保留原生与 REPL 共同输入的差分检查，API 变体并入已编译的库级套件。保留 r5rs、control、hash-tables 里的独有 oracle 与边界。Contracts 与 stage1 盘点重复 SSA 生成，把独立需求留在现有入口，共享产物时仍将产物和断言放同一作业。删除测试前比较断言、后端与 probe 差集。 [Expect runner](../lib/npl/test/expect.sld#L126) · [Compiler contracts](../.github/workflows/ci.yml#L502)
 4. **缩短 coverage 收尾。** 聚合仅依赖产出 shard 的 jobs，由 Linux gate 分别汇合 sanitizer、lint 和覆盖结果。按源码内容缓存静态 site map，测每进程 JSON 与计数原子操作的成本。保留阈值、分片合并、短路、hygiene 和 native/interpreted parity 的 profiler contracts。 [Workflow](../.github/workflows/ci.yml#L792) · [Inventory](../tools/ci/coverage-inventory.sh#L33)
 5. **保留短 runtime 检查。** Sanitizers 约 78 秒且并行。增加短小的 macOS arm64、多 carrier、16 KiB page 和强制 GC 验证组合，长随机压力进定时任务。无需为 npl-pkg-demo 保留 CI 专用支持，文档示例随目录更换。 [Sanitizers](../.github/workflows/ci.yml#L738) · [示例文档](guide/native-packages.md#L21)
+
+## 后续 PR：在 #82 合并版本上复查
+
+| 范围 | 本轮结论 |
+| --- | --- |
+| [#78](https://github.com/kimmywork/npl/pull/78) | 缓存清理参数校验、默认 cache home、独占临时文件原语、现有路径必须是目录、并行 smoke 的绝对 build 路径在当前基线已处理。构建编排仍有两个实现；本轮先修复 compiler bundle 的 worker 在失败时收齐再返回，不声称完成 CLI/bundle worker pool 合并或产物原子发表。 |
+| [#79](https://github.com/kimmywork/npl/pull/79) | 缺失 profile map、绝对 `--source-dir`、报告 ignore root、profiled load 的脚本身份与错误转换已经有对应处理。本轮拆分全仓插桩和普通 SDK 构建，并按历史耗时重排 fixture，补上两个 unit 权重。覆盖率阈值不变。 |
+| [#82 / #74](https://github.com/kimmywork/npl/pull/82#discussion_r4997736259) | 底层 status 入口不应在非法关键字描述上退出进程。新增 malformed / improper / cyclic 输入检查和回归，加固解析向量、完整参数描述和错误记录槽的 GC roots。文本和二进制 custom port 中，关闭后的短写不再调用回调。 |
+| [#83](https://github.com/kimmywork/npl/pull/83) | 链接器现在接收独立的 rpath 参数，保留目录名中的逗号，并覆盖含逗号的动态交付目录。相对 package metadata 路径的锚点没有改动。 |
+| [#84](https://github.com/kimmywork/npl/pull/84) | 本轮落实 CI 分流、测试分片和部分运行时检查。没有修改调度默认值；取消延迟、真实 I/O 的分布以及更广的精确扫描仍需要单独量测。 |
+| [#86](https://github.com/kimmywork/npl/pull/86)、[#87](https://github.com/kimmywork/npl/pull/87)、[#88](https://github.com/kimmywork/npl/pull/88)、[#89](https://github.com/kimmywork/npl/pull/89) | 保留 VitePress 首页布局和一行安装方式，并把 custom port 的公开行为同时写入指南与 API 注释。 |
+
+[#81](https://github.com/kimmywork/npl/issues/81) 仍未定位。新增的并发回归覆盖 8 个虚拟线程，每个执行 256 次可捕获的 bytevector 参数异常，并核对 irritant 身份及跨 yield 的 payload；CI 在 4 carriers 下跑 native 与 interpreter，初始 nursery 设为 4 KiB，后续仍可自适应。Linux 未重现报告的 Apple Silicon 崩溃，不能替代对应平台的 dSYM 符号化和复测。[#76](https://github.com/kimmywork/npl/issues/76) 的独立编译单元及宿主 FFI 精确扫描也不在本轮完成范围。
+
+本地 GCC ASan 加 4 KiB 初始 nursery 时，启用 fake stack 的一次运行在保守栈扫描处失败；按现有 CI 设定关闭 `detect_stack_use_after_return` 后，同一 status harness 通过。这个观测不等于复现 #81，也没有扩展现有 sanitizer 的支持范围。
+
+[#59](https://github.com/kimmywork/npl/issues/59) 缺少可定位到具体 case 的失败样本；分片和检查分层不等于修好 flaky test。[#63](https://github.com/kimmywork/npl/issues/63) 应用库和 [#80](https://github.com/kimmywork/npl/issues/80) formatter 不随本轮关闭。[#85](https://github.com/kimmywork/npl/issues/85) 新增同一 QBE 编译单元内的不可变字符串池；[回归样例](../tests/compiler-checks/p28/string-literal-pool.scm) 的同一宽字符串从 4 份 SSA 定义合为 1 份，可变副本仍然独立。跨模块和链接期去重仍未实现，也不据此推断原应用的链接时间改善。
+
+Reader 后续把 SRFI 105 的花括号重排移到编译 frontend 与流式 reader 共用的 Scheme 实现，覆盖默认花括号内的递归邻接、带点列表、注释和循环 datum label。[Reader reference](reference/reader.md) 说明内置指令、运行时 readtable 和编译边界；[DAP 接入](reference/debug-adapter.md)、[QBE 路径](reference/architecture.md) 和[预编译与裁剪](guide/toolchain/toolchain.md) 仅描述本仓库可验证的实现。异步 I/O、工具链与 native packages 的公开说明已分别在架构、网络与工具链指南中。LLVM、Wasm 与 GUI 的设计未作为现行功能发布。
+
+### CI 分片回算
+
+按 [旧运行](https://github.com/kimmywork/npl/actions/runs/50653942737) 中 75 个 fixture 的起止日志回算，旧分片约为 569 / 307 秒，新分片约为 430 / 446 秒。不含排队、SDK 构建和 setup，不能当作新 CI 的实测耗时，也不代表 fixture 总 CPU 工作量降低。实际节省主要来自普通 PR 和每次推送不再构建、执行插桩 SDK，分片则缩短同批 fixture 的最长等待。
+
+### Linux 调度与 GC 对照
+
+在 2 vCPU 的 Linux x86-64 沙箱，以 `d237c5d` 和本轮源码的 GCC RelWithDebInfo 构建，各运行 5 次 `virtual_thread_test`。设置 `NPL_STATS=1`、`NPL_GC_NURSERY_BYTES=65536`，每组交错运行两版。下表均为中位数；停顿两列先取每个进程内的最大值再取中位数。
+
+| Carriers | 进程耗时，基线 / 本轮（ms） | STW，基线 / 本轮（µs） | STW 停车等待，基线 / 本轮（µs） |
+| ---: | ---: | ---: | ---: |
+| 1 | 25 / 29 | 1108 / 1144 | 1062 / 1090 |
+| 4 | 20 / 30 | 1136 / 1111 | 1062 / 1066 |
+| 8 | 29 / 22 | 1395 / 1109 | 1280 / 1065 |
+
+8 carriers 超过可用 CPU 数；1 carrier 的本轮样本也出现一次 73 ms STW 离群值，而同次最大停车等待约 1.1 ms。扫描字节数在重复间波动较大，不能据此调整默认值。该负载没有取消请求；另跑的 5 次 `thread_lifecycle_test` 每次有一次原生线程取消，计数器报告的最大延迟均为 1 µs，这不是虚拟线程 I/O 取消分布。

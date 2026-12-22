@@ -6,22 +6,29 @@ on:
     paths-ignore:
       - '.agents/design/**/*.md'
   pull_request:
-    paths-ignore:
-      - '.agents/design/**/*.md'
+    branches: [master]
+  schedule:
+    - cron: '41 8 * * 1-6'
+    - cron: '41 8 * * 0'
   workflow_dispatch:
+    inputs:
+      coverage:
+        description: Run instrumented repository coverage in addition to the full verification suite
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
   build-toolchain:
     name: Build toolchain (nplc & npli)
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 30
     env:
       CC: clang
       NPL_TEST_LC_ALL: C.UTF-8
@@ -29,6 +36,9 @@ jobs:
       ast_lint: ${{ steps.classify.outputs.ast_lint }}
       libraries: ${{ steps.classify.outputs.libraries }}
       coverage: ${{ steps.classify.outputs.coverage }}
+      coverage_contract: ${{ steps.classify.outputs.coverage_contract }}
+      formal: ${{ steps.preflight.outputs.formal }}
+      sanitizers: ${{ steps.preflight.outputs.nightly }}
       runtime: ${{ steps.classify.outputs.runtime }}
       toolchain: ${{ steps.classify.outputs.toolchain }}
       fixed_point: ${{ steps.classify.outputs.fixed_point }}
@@ -43,13 +53,43 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Install build dependencies
+      - name: Select CI tier and detect documentation-only PRs
+        id: preflight
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          COLLECT_COVERAGE: ${{ (github.event_name == 'schedule' && github.event.schedule == '41 8 * * 0') || (github.event_name == 'workflow_dispatch' && inputs.coverage) }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build clang
+          set -euo pipefail
+          docs_only=false
+          formal=false
+          nightly=false
+          case "$EVENT" in
+            schedule) nightly=true; formal="$COLLECT_COVERAGE" ;;
+            workflow_dispatch) nightly=true; formal=true ;;
+            push) formal=true ;;
+            pull_request)
+              if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+                git fetch --no-tags --depth=1 origin "$BASE"
+              fi
+              git diff --name-only --no-renames -z "$BASE" HEAD > "$RUNNER_TEMP/ci-paths"
+              docs_only=true
+              while IFS= read -r -d '' path; do
+                case "$path" in
+                  docs/*|README.md|.agents/design/*.md) ;;
+                  *) docs_only=false ;;
+                esac
+                case "$path" in
+                  formal/*|tools/formal/*|.github/workflows/ci.yml) formal=true ;;
+                esac
+              done < "$RUNNER_TEMP/ci-paths"
+              ;;
+          esac
+          printf 'docs_only=%s\nformal=%s\nnightly=%s\ncoverage=%s\n' \
+            "$docs_only" "$formal" "$nightly" "$COLLECT_COVERAGE" >> "$GITHUB_OUTPUT"
 
       - name: Prepare verified bootstrap seed
+        if: steps.preflight.outputs.docs_only != 'true'
         env:
           NPL_SEED_PUBLICATION_WAIT: "30"
           BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
@@ -62,24 +102,54 @@ jobs:
           fi
           tools/prepare_bootstrap.sh "$BASE"
 
-      - name: Build nplc, npli, CI tools, and runtime harnesses
+      - name: Build the native change classifier
+        if: steps.preflight.outputs.docs_only != 'true'
         run: |
           cmake -S . -B build -G Ninja
-          ninja -C build nplc npli npl ci_tools gc_stress numeric_stress \
-            thread_test safepoint_test thread_object_test thread_lifecycle_test \
-            shared_lock_test blocking_io_test virtual_thread_test parameter_test \
-            parameter_integrity_test atomic_test io_poller_test diag_test hardening_test pbt_runtime_test handle_pin_test qbe_precise_gc_roots_test
+          ninja -C build tools/ci-changes
 
       - name: Classify changed files with native ci-changes
         id: classify
         shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          DOCS_ONLY: ${{ steps.preflight.outputs.docs_only }}
+          COLLECT_COVERAGE: ${{ steps.preflight.outputs.coverage }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            ./build/tools/ci-changes --base "${{ github.event.pull_request.base.sha }}" | tee -a "$GITHUB_OUTPUT"
-          else
-            ./build/tools/ci-changes --all | tee -a "$GITHUB_OUTPUT"
+          if [[ "$DOCS_ONLY" == true ]]; then
+            printf 'upload=false\ncoverage=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          if [[ "$EVENT" == pull_request ]]; then
+            ./build/tools/ci-changes --base "$BASE" > "$RUNNER_TEMP/ci-suites"
+          elif [[ "$EVENT" == schedule && "$COLLECT_COVERAGE" != true ]]; then
+            printf '%s\n' tests/runtime/gc_stress.c |
+              ./build/tools/ci-changes > "$RUNNER_TEMP/ci-suites"
+          else
+            ./build/tools/ci-changes --all > "$RUNNER_TEMP/ci-suites"
+          fi
+          grep -v '^coverage_contract=' "$RUNNER_TEMP/ci-suites" >> "$GITHUB_OUTPUT"
+          if [[ "$COLLECT_COVERAGE" == true || "$EVENT" == pull_request ]]; then
+            grep '^coverage_contract=' "$RUNNER_TEMP/ci-suites" >> "$GITHUB_OUTPUT"
+          else
+            echo 'coverage_contract=false' >> "$GITHUB_OUTPUT"
+          fi
+          echo "coverage=$COLLECT_COVERAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Build nplc, npli and CI tools
+        if: steps.classify.outputs.upload == 'true'
+        run: ninja -C build nplc npli npl ci_tools
+
+      - name: Build runtime harnesses
+        if: steps.classify.outputs.runtime == 'true'
+        run: |
+          ninja -C build gc_stress numeric_stress thread_test safepoint_test \
+            thread_object_test thread_lifecycle_test shared_lock_test blocking_io_test \
+            virtual_thread_test parameter_test parameter_integrity_test atomic_test \
+            io_poller_test diag_test hardening_test pbt_runtime_test handle_pin_test \
+            qbe_precise_gc_roots_test status_primitives_test
 
       - name: Compile library checker and regression tests
         if: steps.classify.outputs.libraries == 'true' || steps.classify.outputs.coverage == 'true'
@@ -167,7 +237,7 @@ jobs:
     if: >-
       !cancelled() && needs.build-toolchain.result == 'success' &&
       (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
-      (needs.build-toolchain.outputs.compiler == 'true' || needs.build-toolchain.outputs.coverage == 'true')
+      needs.build-toolchain.outputs.formal == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -265,7 +335,8 @@ jobs:
     needs: [build-toolchain, coverage-sdk]
     if: >-
       !cancelled() && needs.build-toolchain.result == 'success' &&
-      needs.build-toolchain.outputs.coverage == 'true'
+      (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
+      needs.build-toolchain.outputs.coverage_contract == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -343,6 +414,19 @@ jobs:
 
       - name: Run C runtime thread, GC, and numeric oracle suites
         run: ./build/tools/run-tests --suite runtime
+
+      - name: Verify primitive status and precise GC boundaries
+        env:
+          NPL_GC_VERIFY: '10'
+          NPL_GC_NURSERY_BYTES: '4096'
+          NPL_VTHREAD_CARRIERS: '4'
+        run: |
+          ./build/runtime/status_primitives_test
+          ./build/runtime/qbe_precise_gc_roots_test
+          ./build/runtime/handle_pin_test
+          ./build/bin/nplc tests/runtime/concurrent-bytevector-errors.scm -o "$RUNNER_TEMP/bytevector-errors"
+          timeout 120 "$RUNNER_TEMP/bytevector-errors"
+          timeout 120 ./build/bin/npli tests/runtime/concurrent-bytevector-errors.scm
 
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''
@@ -458,7 +542,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [language-1, language-2, language-3, runtime, contracts, stage1]
+        shard: ${{ fromJSON(needs.build-toolchain.outputs.fixed_point == 'true' && '["language-1","language-2","language-3","runtime","contracts","stage1"]' || '["language-1","language-2","language-3","runtime","contracts"]') }}
     env:
       CC: clang
       NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
@@ -740,7 +824,7 @@ jobs:
   sanitizers:
     name: Runtime sanitizers (ASan & TSan)
     needs: [build-toolchain]
-    if: needs.build-toolchain.outputs.runtime == 'true'
+    if: needs.build-toolchain.outputs.sanitizers == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -765,7 +849,7 @@ jobs:
         run: |
           cmake -S . -B build-asan -G Ninja -DNPL_ENABLE_ASAN=ON
           ninja -C build-asan atomic_test safepoint_test io_poller_test \
-            virtual_thread_test diag_test shared_lock_test hardening_test pbt_runtime_test gc_stress
+            virtual_thread_test diag_test shared_lock_test hardening_test pbt_runtime_test gc_stress status_primitives_test
           ./build-asan/runtime/atomic_test
           ./build-asan/runtime/safepoint_test
           ./build-asan/runtime/io_poller_test
@@ -775,12 +859,13 @@ jobs:
           ./build-asan/runtime/hardening_test
           ./build-asan/runtime/pbt_runtime_test
           ./build-asan/runtime/gc_stress
+          ./build-asan/runtime/status_primitives_test
 
       - name: Build and run TSan runtime suite
         run: |
           cmake -S . -B build-tsan -G Ninja -DNPL_ENABLE_TSAN=ON
           ninja -C build-tsan atomic_test safepoint_test io_poller_test \
-            virtual_thread_test diag_test shared_lock_test hardening_test pbt_runtime_test gc_stress
+            virtual_thread_test diag_test shared_lock_test hardening_test pbt_runtime_test gc_stress status_primitives_test
           ./build-tsan/runtime/atomic_test
           ./build-tsan/runtime/safepoint_test
           ./build-tsan/runtime/io_poller_test
@@ -790,11 +875,12 @@ jobs:
           ./build-tsan/runtime/hardening_test
           ./build-tsan/runtime/pbt_runtime_test
           ./build-tsan/runtime/gc_stress
+          ./build-tsan/runtime/status_primitives_test
 
   repository-coverage:
     name: Repository execution coverage
     needs: [build-toolchain, coverage-sdk, coverage-build, coverage-contract, formal, libraries,
-            runtime, sanitizers, toolchain, repl, compiler, fixtures, unit-property, fixed-point, ast-grep-lint]
+            runtime, toolchain, repl, compiler, fixtures, unit-property, fixed-point]
     if: >-
       !cancelled() && needs.build-toolchain.outputs.coverage == 'true' &&
       needs.coverage-sdk.result == 'success'
@@ -874,38 +960,54 @@ jobs:
           RES_COVERAGE_BUILD: ${{ needs.coverage-build.result }}
           RES_COVERAGE_CONTRACT: ${{ needs.coverage-contract.result }}
           RES_REPOSITORY_COVERAGE: ${{ needs.repository-coverage.result }}
-          WANT_REPOSITORY_COVERAGE: ${{ needs.build-toolchain.outputs.coverage }}
+          WANT_FORMAL: ${{ needs.build-toolchain.outputs.formal }}
+          WANT_LIBRARIES: ${{ needs.build-toolchain.outputs.libraries }}
+          WANT_RUNTIME: ${{ needs.build-toolchain.outputs.runtime }}
+          WANT_SANITIZERS: ${{ needs.build-toolchain.outputs.sanitizers }}
+          WANT_TOOLCHAIN: ${{ needs.build-toolchain.outputs.toolchain }}
+          WANT_REPL: ${{ needs.build-toolchain.outputs.repl }}
+          WANT_COMPILER: ${{ needs.build-toolchain.outputs.compiler }}
+          WANT_FIXTURES: ${{ needs.build-toolchain.outputs.fixtures }}
+          WANT_UNIT_PROPERTY: ${{ needs.build-toolchain.outputs.unit_property }}
+          WANT_AST_LINT: ${{ needs.build-toolchain.outputs.ast_lint }}
+          WANT_COVERAGE: ${{ needs.build-toolchain.outputs.coverage }}
+          WANT_COVERAGE_CONTRACT: ${{ needs.build-toolchain.outputs.coverage_contract }}
+          WANT_FIXED_POINT: ${{ needs.build-toolchain.outputs.fixed_point }}
         run: |
           failed=0
           for pair in \
-            "build-toolchain:$RES_BUILD" \
-            "formal:$RES_FORMAL" \
-            "libraries:$RES_LIBRARIES" \
-            "runtime:$RES_RUNTIME" \
-            "sanitizers:$RES_SANITIZERS" \
-            "toolchain:$RES_TOOLCHAIN" \
-            "fixed-point:$RES_FIXED_POINT" \
-            "repl:$RES_REPL" \
-            "compiler:$RES_COMPILER" \
-            "fixtures:$RES_FIXTURES" \
-            "unit-property:$RES_UNIT_PROPERTY" \
-            "coverage-sdk:$RES_COVERAGE_SDK" \
-            "coverage-build:$RES_COVERAGE_BUILD" \
-            "coverage-contract:$RES_COVERAGE_CONTRACT" \
-            "repository-coverage:$RES_REPOSITORY_COVERAGE" \
-            "ast-grep-lint:$RES_AST_LINT"; do
+            "build-toolchain:$RES_BUILD:true" \
+            "formal:$RES_FORMAL:$WANT_FORMAL" \
+            "libraries:$RES_LIBRARIES:$WANT_LIBRARIES" \
+            "runtime:$RES_RUNTIME:$WANT_RUNTIME" \
+            "sanitizers:$RES_SANITIZERS:$WANT_SANITIZERS" \
+            "toolchain:$RES_TOOLCHAIN:$WANT_TOOLCHAIN" \
+            "fixed-point:$RES_FIXED_POINT:$WANT_FIXED_POINT" \
+            "repl:$RES_REPL:$WANT_REPL" \
+            "compiler:$RES_COMPILER:$WANT_COMPILER" \
+            "fixtures:$RES_FIXTURES:$WANT_FIXTURES" \
+            "unit-property:$RES_UNIT_PROPERTY:$WANT_UNIT_PROPERTY" \
+            "coverage-sdk:$RES_COVERAGE_SDK:$WANT_COVERAGE" \
+            "coverage-build:$RES_COVERAGE_BUILD:$WANT_COVERAGE" \
+            "coverage-contract:$RES_COVERAGE_CONTRACT:$WANT_COVERAGE_CONTRACT" \
+            "repository-coverage:$RES_REPOSITORY_COVERAGE:$WANT_COVERAGE" \
+            "ast-grep-lint:$RES_AST_LINT:$WANT_AST_LINT"; do
             name=${pair%%:*}
-            result=${pair#*:}
+            status=${pair#*:}
+            result=${status%%:*}
+            selected=${status#*:}
             printf '%-18s %s\n' "$name" "$result"
             case "$result" in
-              success|skipped) ;;
+              success) ;;
+              skipped)
+                if [[ "$selected" == true ]]; then
+                  echo "$name was selected but did not run" >&2
+                  failed=1
+                fi
+                ;;
               *) failed=1 ;;
             esac
           done
-          if [[ "$WANT_REPOSITORY_COVERAGE" == true && "$RES_REPOSITORY_COVERAGE" != success ]]; then
-            echo 'Repository execution coverage was required but did not complete successfully' >&2
-            failed=1
-          fi
           exit "$failed"
 
   release-bootstrap:

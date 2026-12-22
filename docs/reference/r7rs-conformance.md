@@ -51,7 +51,7 @@ Procedural `syntax-case`, `match`, optional and keyword arguments, and curly inf
 
 - `#:name` is a keyword by default. `#!colon-keyword` (alias `#!srfi-88`) turns a trailing-colon token into a keyword, so use `|name:|` when you need a symbol under that directive.
 - `define*` and `lambda*` skip keyword arguments when assigning positional arguments (Guile-compatible behavior, not strict SRFI 89 ordering).
-- Curly infix does not infer operator precedence. Mixed operators delegate to `$nfx$`, and neoteric adjacency forms are enabled with `#!curly-infix`.
+- Curly infix does not infer operator precedence. Mixed operators delegate to `$nfx$`. Neoteric adjacency works inside braces by default; `#!curly-infix` also enables it outside braces.
 
 See [Implemented SRFIs](srfis.md) for additional libraries and their scope. If a change affects a recorded compatibility boundary, update this report and the associated regression when landing the change.
 
@@ -60,7 +60,9 @@ See [Implemented SRFIs](srfis.md) for additional libraries and their scope. If a
 Both readers accept R7RS `#!fold-case` / `#!no-fold-case` (identifiers and
 character names fold), plus NPL's `#!curly-infix`, `#!colon-keyword`, and
 the `#!srfi-88` alias. Parenthesized `#!(name args...)` forms are
-accepted, including `#!(curly-infix neoteric)`. Directives adjust reader
+accepted, including `#!(curly-infix neoteric)`. Both readers also accept
+`#!no-colon-keyword`, `#!no-curly-infix`, and `#!(curly-infix no-neoteric)`.
+See the [reader reference](reader.md) for all built-ins and runtime extension APIs. Directives adjust reader
 options; they do not select a language. Unknown directives are errors. Directives may be
 consecutive and apply from their position onward; compiler adjacencies are
 captured per token, so a mid-file directive does not rewrite earlier data.
@@ -88,8 +90,7 @@ vectors, strings, bytevectors, and lists; applications may supply their own
 opt-in: after `#!colon-keyword` (with `#!srfi-88` retained as an alias), a
 token ending in `:` (except `:`) is a keyword object, not a symbol, and
 R7RS code that uses such an identifier as a symbol must spell it with bars,
-`|foo:|`. The former `#!no-srfi-88` spelling is gone; use a fresh
-source/port for the default. This keeps existing R7RS identifiers such as
+`|foo:|`. Use `#!no-colon-keyword` to restore the default. This keeps existing R7RS identifiers such as
 import prefixes (`b:`) working by default while supporting SRFI 88 source
 when requested. `write` emits `#:name` for ordinary names and `#:|...|`
 for names containing delimiters or whitespace, and for the empty name; both

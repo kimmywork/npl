@@ -65,6 +65,12 @@
 ; datum comments (#;datum), and skip-returning #!... directives.
 ; Stops before any non-comment character (or raises error-msg if a directive
 ; produces a datum when no datum is allowed).
+(define (skip-commented-datum! ctx)
+  (let ((labels (ctx-labels ctx)) (has-placeholder? (ctx-has-placeholder? ctx)))
+    (read-datum-required ctx)
+    (ctx-labels-set! ctx labels)
+    (ctx-has-placeholder-set! ctx has-placeholder?)))
+
 (define (skip-intertoken-comments ctx value-directive-error-msg)
   (let ((port (ctx-port ctx)))
     (let loop ()
@@ -80,7 +86,7 @@
                (loop))
               ((and (char? nx) (char=? nx #\;) (not (ctx-hash-macro ctx #\;)))
                (read-char port)
-               (read-datum-required ctx)
+               (skip-commented-datum! ctx)
                (loop))
               ((and (char? nx) (char=? nx #\!) (not (ctx-hash-macro ctx #\!)))
                (read-char port)
@@ -117,61 +123,23 @@
                      (walk elem)))))))))
     (walk root)))
 
-; Cycle-safe structural equality for curly-infix operators.
-(define (curly-op-equal? a b)
-  (if (eqv? a b)
-      #t
-      (let ((seen '()))
-        (define (seen-pair? x y)
-          (let loop ((xs seen))
-            (cond
-              ((null? xs) #f)
-              ((and (eq? (caar xs) x) (eq? (cdar xs) y)) #t)
-              (else (loop (cdr xs))))))
-        (define (eq-rec x y)
-          (cond
-            ((eqv? x y) #t)
-            ((and (string? x) (string? y)) (string=? x y))
-            ((and (bytevector? x) (bytevector? y)) (equal? x y))
-            ((and (pair? x) (pair? y))
-             (if (seen-pair? x y)
-                 #t
-                 (begin
-                   (set! seen (cons (cons x y) seen))
-                   (and (eq-rec (car x) (car y))
-                        (eq-rec (cdr x) (cdr y))))))
-            ((and (vector? x) (vector? y))
-             (let ((n (vector-length x)))
-               (and (= n (vector-length y))
-                    (if (seen-pair? x y)
-                        #t
-                        (begin
-                          (set! seen (cons (cons x y) seen))
-                          (let loop ((i 0))
-                            (or (= i n)
-                                (and (eq-rec (vector-ref x i) (vector-ref y i))
-                                     (loop (+ i 1))))))))))
-            (else #f)))
-        (eq-rec a b))))
+(define (neoteric-context? ctx)
+  (or (ctx-curly? ctx)
+      (and (not (ctx-in-directive? ctx))
+           (reader-state-neoteric? (ctx-state ctx)))))
 
-(define (transform-curly-list items had-dot?)
-  (if (or had-dot? (not (list? items)))
-      (cons '$nfx$ items)
-      (let ((n (length items)))
-        (cond
-          ((= n 0) '())
-          ((= n 1) (car items))
-          ((= n 2) items)
-          ((and (>= n 3) (odd? n))
-           (let ((op (cadr items)))
-             (let loop ((rest (cdr (cdr (cdr items))))
-                        (args (list (car (cdr (cdr items))) (car items))))
-               (cond
-                 ((null? rest) (cons op (reverse args)))
-                 ((curly-op-equal? op (car rest))
-                  (loop (cdr (cdr rest)) (cons (cadr rest) args)))
-                 (else (cons '$nfx$ items))))))
-          (else (cons '$nfx$ items))))))
+(define (read-curly-items ctx)
+  (let ((outer (ctx-curly? ctx)))
+    (ctx-curly-set! ctx #t)
+    (let ((items (read-list-tail* ctx #\} #t)))
+      (ctx-curly-set! ctx outer)
+      items)))
+
+(define (transform-curly-list items dot)
+  (cond
+    ((eq? dot 'leading) items)
+    ((and dot (not (curly-proper? items pair?))) (cons '$nfx$ items))
+    (else (curly-map-list items '$nfx$))))
 
 ; SRFI 47 array literal builder from nested proper list.
 (define (build-array-literal items rank)
@@ -238,7 +206,7 @@
                        (unless (and (char? end) (char=? end close-ch))
                          (raise-read-error "expected closing delimiter after dotted tail"))
                        (read-char port)
-                       (ctx-last-dotted-set! ctx #t)
+                       (ctx-last-dotted-set! ctx (if (null? acc) 'leading #t))
                        (let rev-onto ((xs acc) (res tail))
                          (if (null? xs) res (rev-onto (cdr xs) (cons (car xs) res)))))))
                  ; Dot-led symbol (e.g. .foo or .foo(1) in neoteric mode)
@@ -257,7 +225,7 @@
 
 (define (read-vector-items ctx)
   (let ((items (read-list-tail ctx #\))))
-    (unless (list? items)
+    (when (ctx-last-dotted ctx)
       (raise-read-error "improper vector literal"))
     (list->vector items)))
 
@@ -267,7 +235,7 @@
       (unless (and (char? ch) (char=? ch #\())
         (raise-read-error "expected '(' after #u8")))
     (let ((items (read-list-tail ctx #\))))
-      (unless (list? items)
+      (when (ctx-last-dotted ctx)
         (raise-read-error "improper bytevector literal"))
       (let* ((n (length items))
              (bv (make-bytevector n 0)))
@@ -290,7 +258,7 @@
        (raise-read-error "unexpected EOF after #!"))
       ((char=? ch #\()
        (read-char port)
-       (let* ((sub-ctx (%make-read-ctx port (ctx-state ctx) #f '() #f #t #f (ctx-buf ctx)))
+       (let* ((sub-ctx (%make-read-ctx port (ctx-state ctx) #f '() #f #t #f #f (ctx-buf ctx)))
               (form (read-list-tail sub-ctx #\))))
          (ctx-buf-set! ctx (ctx-buf sub-ctx))
          (unless (and (pair? form) (list? form) (symbol? (car form)))
@@ -382,10 +350,8 @@
                (skip-block-comment port)
                *reader-skip-sentinel*)
               ((char=? ch #\;)
-               (let ((ignored (read-datum-required ctx)))
-                 (when (eof-object? ignored)
-                   (raise-read-error "unexpected EOF after #;"))
-                 *reader-skip-sentinel*))
+               (skip-commented-datum! ctx)
+               *reader-skip-sentinel*)
               ((char=? ch #\!)
                (read-directive-form ctx))
               ((char=? ch #\()
@@ -433,7 +399,7 @@
 (define (maybe-read-neoteric ctx datum)
   (let ((port (ctx-port ctx)))
     (let loop ((cur datum))
-      (if (not (reader-state-neoteric? (ctx-state ctx)))
+      (if (not (neoteric-context? ctx))
           cur
           (let ((ch (peek-char port)))
             (cond
@@ -443,15 +409,15 @@
                  (loop (cons cur args))))
               ((and (char? ch) (char=? ch #\[))
                (read-char port)
-               (let ((args (read-list-tail ctx #\])))
+               (let ((args (read-list-tail* ctx #\] #t)))
                  (loop (cons '$bracket-apply$ (cons cur args)))))
               ((and (char? ch) (char=? ch #\{))
                (read-char port)
-               (let* ((items (read-list-tail ctx #\}))
-                      (had-dot? (ctx-last-dotted? ctx)))
-                 (if (and (null? items) (not had-dot?))
+               (let* ((items (read-curly-items ctx))
+                      (dot (ctx-last-dotted ctx)))
+                 (if (and (null? items) (not dot))
                      (loop (list cur))
-                     (loop (list cur (transform-curly-list items had-dot?))))))
+                     (loop (list cur (transform-curly-list items dot))))))
               (else cur)))))))
 
 (define (read-datum-or-skip ctx)
@@ -473,15 +439,14 @@
                         (cond
                           ((char=? ch #\()
                            (read-char port)
-                           (read-list-tail ctx #\)))
+                           (read-list-tail* ctx #\) (neoteric-context? ctx)))
                           ((char=? ch #\[)
                            (read-char port)
                            (read-list-tail ctx #\]))
                           ((char=? ch #\{)
                            (read-char port)
-                           (let* ((items (read-list-tail ctx #\}))
-                                  (had-dot? (ctx-last-dotted? ctx)))
-                             (transform-curly-list items had-dot?)))
+                           (let ((items (read-curly-items ctx)))
+                             (transform-curly-list items (ctx-last-dotted ctx))))
                           ((or (char=? ch #\)) (char=? ch #\]) (char=? ch #\}))
                            (read-char port)
                            (raise-read-error (string-append "unexpected " (string ch))))
@@ -533,6 +498,7 @@
                                      (port-reader-state-ro port)
                                      rt
                                      '()
+                                     #f
                                      #f
                                      #f
                                      #f

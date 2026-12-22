@@ -185,6 +185,15 @@ size_t npl_custom_port_read_bytes_internal(NplPort *port, uint8_t *output,
     return got;
 }
 
+static int check_write_retry_status(NplPort *port, const char *who,
+                                    NplVal *err_out)
+{
+    if ((port->mode & NPL_PORT_CLOSED) == 0) return 0;
+    *err_out = npl_make_error_object_internal(
+        "file", who, "port closed during write", (NplVal)(uintptr_t)port | TAG_BOXED);
+    return 1;
+}
+
 int npl_custom_port_write_bytes_status_internal(NplPort *port,
                                                 const uint8_t *bytes,
                                                 size_t count, const char *who,
@@ -222,6 +231,8 @@ int npl_custom_port_write_bytes_status_internal(NplPort *port,
             uint32_t rem = nchars - offset;
             int64_t wrote = npl_fixnum_value(res);
             offset += (wrote > (int64_t)rem) ? rem : (uint32_t)wrote;
+            if (offset < nchars && check_write_retry_status(port, who, err_out))
+                return 1;
         }
         return 0;
     }
@@ -250,6 +261,8 @@ int npl_custom_port_write_bytes_status_internal(NplPort *port,
         size_t rem = count - offset;
         int64_t wrote = npl_fixnum_value(res);
         offset += ((size_t)wrote > rem) ? rem : (size_t)wrote;
+        if (offset < count && check_write_retry_status(port, who, err_out))
+            return 1;
     }
     return 0;
 }

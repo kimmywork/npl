@@ -22,7 +22,7 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1080 names; regenerate with tools/gen_frontend_exports.py
+    ; 1079 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
@@ -125,6 +125,7 @@
     paren-state
     check-parens-block
     count-newlines
+    paren-matching-close
     paren-code-text
     lexer-error-or-exit
     paren-close-error
@@ -132,12 +133,15 @@
     paren-open-error
     bad-char-position
     do-bad-char
+    curly-proper?
+    curly-map-list
     DATUM-LABELS
     ACTIVE-DATUM-LABELS
     peek-kind
     peek-payload
     peek-tight
     peek-neoteric
+    neoteric-source?
     advance!
     skip-datum-comments!
     close-kind
@@ -159,15 +163,10 @@
     array-zero-shape
     array-flat
     array-datum
-    curly-length
-    curly-pair-seen?
-    curly-equal-tracked
-    curly-equal?
-    curly-operands
-    curly-map
-    append-onto
+    curly-source-pair?
     curly-items
-    parse-curly-datum
+    parse-curly-items
+    map-curly-source
     parse-source-identifier
     check-bytevector-items
     parse-quote-plain
@@ -1112,6 +1111,7 @@
   (include "frontend/state.scm")
   (include "frontend/datum-types.scm")
   (include "frontend/lexer.scm")
+  (include "curly.scm")
   (include "frontend/datum.scm")
   (include "frontend/derived.scm")
   (include "frontend/derived-match.scm")

@@ -25,7 +25,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 static int failures = 0;
 
@@ -62,6 +65,34 @@ static void assert_balanced(int saved_roots, int saved_cleanup,
                 label, npl_ctx()->shared_depth);
         failures++;
     }
+}
+
+static void test_keyword_parse_status(void)
+{
+    int roots = npl_gc_root_count_internal();
+    int cleanup = npl_cleanup_depth();
+    NplVal out = npl_unspecified();
+    NplVal malformed = npl_cons(npl_fixnum(10), npl_nil());
+    check(npl_keyword_parse_status(malformed, npl_nil(), &out) == 1 &&
+              is_error_record(out), "keyword parser rejects malformed entries");
+
+    NplVal entry = npl_cons(npl_fixnum(0), npl_false());
+    NplVal spec = npl_cons(entry, npl_nil());
+    npl_gc_root(&spec);
+    NplVal args = npl_cons(npl_fixnum(42), npl_nil());
+    npl_gc_root(&args);
+    check(npl_keyword_parse_status(spec, args, &out) == 0 &&
+              npl_cdr(npl_vector_ref(out, npl_fixnum(0))) == npl_fixnum(42),
+          "keyword parser returns a present positional slot");
+    npl_set_cdr(args, npl_true());
+    check(npl_keyword_parse_status(spec, args, &out) == 1 &&
+              is_error_record(out), "keyword parser rejects improper arguments");
+    npl_set_cdr(args, args);
+    check(npl_keyword_parse_status(spec, args, &out) == 1 &&
+              is_error_record(out), "keyword parser rejects cyclic arguments");
+    npl_gc_unroot(&args);
+    npl_gc_unroot(&spec);
+    assert_balanced(roots, cleanup, "keyword parser");
 }
 
 /* ---- 1. Data, numeric, string, bytevector, unicode, hashtable ---- */
@@ -218,7 +249,7 @@ static void test_port_and_custom_callback_status(void)
     NplVal cb_args[6] = { npl_false(), npl_false(), npl_false(), npl_false(), npl_false(), npl_false() };
     NplVal cbs = npl_make_vector(6, cb_args);
     npl_gc_root(&cbs);
-    npl_vector_set(cbs, npl_fixnum(0), cb); /* read! */
+    npl_vector_set(cbs, npl_fixnum(1), cb); /* read! */
     npl_vector_set(cbs, npl_fixnum(2), cb); /* get-position */
     NplVal custom = npl_unspecified();
     /* mode 1 = textual input (see port_custom.c: 1=in-text) */
@@ -305,7 +336,12 @@ static NplVal spin_worker_thunk(NplVal env, int64_t argc, NplVal *argv)
     (void)argv;
     for (;;) {
         npl_safepoint_poll();
-        usleep(1000);
+#ifdef _WIN32
+        Sleep(1);
+#else
+        const struct timespec pause = {0, 1000000};
+        nanosleep(&pause, NULL);
+#endif
     }
     return npl_unspecified();
 }
@@ -385,7 +421,6 @@ static void test_control_and_thread_status(void)
           "make-thread ok");
     npl_gc_root(&thr);
     check(npl_thread_start_status(thr, &out) == 0, "thread-start! ok");
-    usleep(5000);
     check(npl_thread_terminate_status(thr, &out) == 0, "thread-terminate! ok");
     check(npl_thread_join_status(thr, npl_false(), npl_false(), npl_fixnum(0),
                                  &out) == 1 &&
@@ -415,6 +450,7 @@ int main(void)
     npl_control_init();
     npl_io_init();
     test_data_status_primitives();
+    test_keyword_parse_status();
     test_port_and_custom_callback_status();
     test_ffi_status_and_reentrancy();
     test_control_and_thread_status();

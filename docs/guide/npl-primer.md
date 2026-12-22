@@ -422,11 +422,12 @@ is two separate data.
 
 `f(x)`, `f[x]`, and `f{x}` are the neoteric application, bracket-apply,
 and curly-argument forms. `'f(1)` reads as the datum `(f 1)`, and
-`f(. rest)` is the improper call `(f . rest)`. Dotted curly lists stay
-improper and are mixed: `{a + b . c}` reads as `($nfx$ a + b . c)`.
-The evaluator's streaming reader accepts `#!no-curly-infix` to turn
-neoteric adjacency off again; the compiler rejects that directive. In
-portable NPL source, use a fresh file or port to start from the default.
+`f(. rest)` is the improper call `(f . rest)`. An improper curly list such
+as `{a + b . c}` reads as `($nfx$ a + b . c)`. Inside braces, adjacency
+works even without a directive: `{f(x) + y}` reads as `(+ (f x) y)`.
+Both readers accept `#!no-curly-infix` to turn adjacency off outside braces.
+See the [reader reference](../reference/reader.md) for the full syntax and
+runtime extension APIs.
 
 `#!colon-keyword` enables
 trailing-colon keywords (`foo:`), and `#!srfi-88` remains a compatibility

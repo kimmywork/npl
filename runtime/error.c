@@ -31,23 +31,22 @@ NplVal npl_make_error_object_internal(const char *kind, const char *who,
     size_t message_length = strlen(message);
     char *text = (char *)malloc(who_length + message_length + 3);
     if (!text) npl_runtime_oom_internal();
+    npl_cleanup_push(free, text);
     memcpy(text, who, who_length);
     memcpy(text + who_length, ": ", 2);
     memcpy(text + who_length + 2, message, message_length + 1);
-    NplVal message_value =
-        npl_string(text, (uint32_t)(who_length + message_length + 2));
+    NplVal fields[4] = {npl_false(), npl_false(), npl_false(), npl_false()};
+    fields[2] = npl_string(text, (uint32_t)(who_length + message_length + 2));
+    npl_cleanup_pop();
     free(text);
-    npl_gc_root(&message_value);
-    NplVal irritants = npl_cons(irritant, npl_nil());
-    npl_gc_root(&irritants);
-    NplVal fields[4];
+    /* Root the actual constructor slots: the irritants pair can move during
+     * interning or record allocation, even after it has been copied here. */
+    for (size_t i = 0; i < 4; i++) npl_gc_root(&fields[i]);
+    fields[3] = npl_cons(irritant, npl_nil());
     fields[0] = npl_symbol("npl-error-object", 16);
     fields[1] = npl_symbol(kind, (uint32_t)strlen(kind));
-    fields[2] = message_value;
-    fields[3] = irritants;
     NplVal object = npl_make_record(4, fields);
-    npl_gc_unroot(&irritants);
-    npl_gc_unroot(&message_value);
+    for (size_t i = 4; i > 0; i--) npl_gc_unroot(&fields[i - 1]);
     npl_gc_unroot(&irritant);
     return object;
 }

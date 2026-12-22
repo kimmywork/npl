@@ -68,6 +68,10 @@
       (%make-custom-port (+ MODE-INPUT MODE-TEXTUAL)
                          (vector id read! get-pos set-pos close #f #f)))
 
+    ;;> \procedure{(make-custom-binary-output-port id write! get-pos set-pos close [flush])}
+    ;;> The write callback reports bytes consumed. NPL retries a positive
+    ;;> short write while the port is open. If the callback closes the port
+    ;;> with bytes remaining, the write raises a file error without a retry.
     (define make-custom-binary-output-port
       (case-lambda
         ((id write! get-pos set-pos close)
@@ -76,6 +80,10 @@
          (%make-custom-port (+ MODE-OUTPUT MODE-BINARY)
                             (vector id write! get-pos set-pos close flush write!)))))
 
+    ;;> \procedure{(make-custom-textual-output-port id write! get-pos set-pos close [flush])}
+    ;;> The write callback reports characters consumed. NPL retries a positive
+    ;;> short write while the port is open. If the callback closes the port
+    ;;> with characters remaining, the write raises a file error without a retry.
     (define make-custom-textual-output-port
       (case-lambda
         ((id write! get-pos set-pos close)
@@ -84,6 +92,9 @@
          (%make-custom-port (+ MODE-OUTPUT MODE-TEXTUAL)
                             (vector id write! get-pos set-pos close flush write!)))))
 
+    ;;> \procedure{(make-custom-binary-input/output-port id read! write! get-pos set-pos close [flush])}
+    ;;> The write callback follows the binary output constructor's contract:
+    ;;> if it closes the port on a short write, no remaining bytes are retried.
     (define make-custom-binary-input/output-port
       (case-lambda
         ((id read! write! get-pos set-pos close)

@@ -258,6 +258,7 @@
     (display "}") (newline)))
 
 (define (emit-module-ssa path nplm-out)
+  (reset-string-literals!)
   (let* ((unit (expand-module-unit path))
          (key (car unit))
          (prefix (car (cdr unit)))

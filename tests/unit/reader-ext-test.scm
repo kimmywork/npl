@@ -1,5 +1,6 @@
 ;; Unit tests for (npl reader) — Dynamically Extensible Reader (including JS-in-Scheme).
 (import (scheme base)
+        (scheme cxr)
         (scheme eval)
         (scheme read)
         (scheme char)
@@ -256,10 +257,9 @@
   '(f . x)
   (read (open-input-string "#!curly-infix f(. x)")))
 
-(test-assert "neoteric bracket leading dot rejected"
-  (guard (e ((read-error? e) #t) (else #f))
-    (read (open-input-string "#!curly-infix f[. x]"))
-    #f))
+(test-equal "neoteric bracket leading dot"
+  '($bracket-apply$ f . x)
+  (read (open-input-string "#!curly-infix f[. x]")))
 
 (test-equal "neoteric empty curly suffix"
   '(f)
@@ -271,9 +271,48 @@
     (set-macro-character! rt #\@ (lambda (p c) 'f))
     (read-with-readtable rt (open-input-string "#!curly-infix @(1)"))))
 
-(test-equal "curly explicit dot"
-  '($nfx$ a b)
+(test-equal "curly explicit dot with proper tail"
+  '(a b)
   (read (open-input-string "{a . (b)}")))
+
+(test-equal "curly recursion is local without a directive"
+  '((+ (f x) (g y)) f (x))
+  (let* ((p (open-input-string "{f(x) + g(y)} f(x)"))
+         (inside (read p)) (outside (read p)))
+    (list inside outside (read p))))
+
+(test-equal "neoteric dotted escape and empty operand"
+  '((f ()) x (- a b c) ($nfx$ a + b . c))
+  (read (open-input-string
+          "#!curly-infix (f{()} (. x) {a - b . (- c)} {a + b . c})")))
+
+(test-equal "curly children recurse through vectors and datum comments"
+  '#((f a) (h b) (quote (g c)))
+  (read (open-input-string "{#(f(a) #;ignored(x) h(b) 'g(c))}")))
+
+(test-assert "cyclic neoteric label points at the reordered application"
+  (let ((datum (read (open-input-string "{#1=f(#1#)}"))))
+    (and (eq? (car datum) 'f) (eq? (cadr datum) datum))))
+
+(test-assert "mixed cyclic curly tail"
+  (let ((datum (read (open-input-string "#1={a + . #1#}"))))
+    (and (eq? (car datum) '$nfx$) (eq? (cdddr datum) datum))))
+
+(test-equal "commented labels do not escape the discarded datum"
+  '(+ (g y) z)
+  (read (open-input-string "{#;#1=f(x) #1=g(y) + z}")))
+
+(test-equal "directive toggles preserve adjacency inside braces"
+  '((f x) (f (x) (g y)) (f x) (f (x)) #:tag |tag:|)
+  (let* ((port (open-input-string
+                "#!CURLY-INFIX f(x) #!(curly-infix no-neoteric) (f(x) {g(y)}) #!curly-infix f(x) #!no-curly-infix (f(x)) #!colon-keyword tag: #!no-colon-keyword tag:"))
+         (on (read port))
+         (off (read port))
+         (on-again (read port))
+         (off-again (read port))
+         (keyword (read port))
+         (symbol (read port)))
+    (list on off on-again off-again keyword symbol)))
 
 (test-assert "whole-datum reader closed port rejected"
   (let ((rt (make-readtable))

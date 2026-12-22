@@ -30,6 +30,10 @@ Use [`npl doc`](./doc) to generate HTML for a package's exported libraries. The 
 
 By default, `npl build` reuses compiled module artifacts. Use `npl --no-precompile build TOOL` to compare with a whole-program build. Use `npl cache clean --build` for build caches or `npl cache clean --orgasm` for the evaluator's compiled bytecode cache, rather than deleting the installed SDK.
 
+Precompilation and procedure pruning are separate. Precompilation reuses library artifacts across builds. Native compilation defaults to `nplc --prune`, which omits unreachable procedures; compare with `nplc --no-prune` when investigating size or symbol differences. Compare builds with the same dependencies and options rather than attributing all changes to one pass.
+
+Native code generation pools equal immutable string literals within each emitted program or module. This is not linker-wide deduplication, and it does not share mutable strings created at runtime. Use `string-copy` before mutating a literal, and do not depend on the object identity of separate literal occurrences.
+
 ## Work on a single program
 
 ```sh

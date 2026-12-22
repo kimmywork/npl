@@ -175,7 +175,7 @@
     (reader-skip)))
 
 (define-record-type <read-ctx>
-  (%make-read-ctx port state rt labels has-placeholder? in-directive? last-dotted? buf)
+  (%make-read-ctx port state rt labels has-placeholder? in-directive? curly? last-dotted buf)
   read-ctx?
   (port ctx-port)
   (state ctx-state ctx-state-set!)
@@ -183,5 +183,6 @@
   (labels ctx-labels ctx-labels-set!)
   (has-placeholder? ctx-has-placeholder? ctx-has-placeholder-set!)
   (in-directive? ctx-in-directive?)
-  (last-dotted? ctx-last-dotted? ctx-last-dotted-set!)
+  (curly? ctx-curly? ctx-curly-set!)
+  (last-dotted ctx-last-dotted ctx-last-dotted-set!)
   (buf ctx-buf ctx-buf-set!))

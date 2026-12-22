@@ -6,6 +6,10 @@
 (define DATAN (cell 0))
 (define DATA-BUF (cell ()))
 (define FUNC-BUF (cell ()))
+(define STRING-LITERALS (cell #f))
+
+(define (reset-string-literals!)
+  (cell-set! STRING-LITERALS (npl_make_hash_table 3 #f #f 0)))
 ; Top-level function symbols and arities, and global slots: string hash
 ; tables from name, filled once per compilation; a later registration of a
 ; name wins, as the association lists they replace did.

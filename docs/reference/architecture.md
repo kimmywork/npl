@@ -9,6 +9,8 @@ NPL uses one frontend contract but two execution backends. Identify the boundary
 | Read and expand | Shared frontend resolves imports, binding identities, and hygienic expansion. | The streaming reader handles port datums; evaluator compilation shares core expansion and library resolution. |
 | Lower | Compiler control conversion and MIR represent the normalized program. | The evaluator compiles expanded forms to ORGASM bytecode chunks. |
 | Execute | Backend emits QBE SSA; QBE and the host linker produce machine code linked with the runtime. | The ORGASM VM runs bytecode using the same runtime value model. |
+
+QBE is the native code backend, not a portable interchange format for NPL's runtime objects. Use `nplc --emit=mir` to inspect Scheme lowering, `nplc --emit=ssa` to inspect the QBE input, and the [Native ABI reference](native-abi.md) for C layouts and GC ownership at that boundary. The evaluator's bytecode is a separate execution path; a native codegen change should be checked against evaluator behavior where applicable.
 | Load dependencies | Whole-program compilation or separately compiled `.nplm` interfaces and `.o` objects. | A session resolves source libraries and may cache eligible bytecode chunks. |
 
 Start in `src/compiler/main.scm`, `src/repl/main.scm`, or `apps/npl/main.scm` for entry points; see [Shared reader and frontend](frontend-convergence.md) for what is reused. Compiler implementation libraries live under `lib/npl/compiler/` (`control`, `mir`, `backend`, `driver`).

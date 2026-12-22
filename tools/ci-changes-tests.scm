@@ -27,7 +27,7 @@
   (test-equal "all-ci-suites enables ast_lint" #t (flag-of all "ast_lint"))
   (test-equal "all-ci-suites enables upload" #t (flag-of all "upload"))
   (test-equal "all-ci-suites enables libraries" #t (flag-of all "libraries"))
-  (test-equal "all-ci-suites enables coverage" #t (flag-of all "coverage"))
+  (test-equal "all-ci-suites enables coverage contracts" #t (flag-of all "coverage_contract"))
   (test-equal "all-ci-suites enables runtime" #t (flag-of all "runtime"))
   (test-equal "all-ci-suites enables toolchain" #t (flag-of all "toolchain"))
   (test-equal "all-ci-suites enables fixed_point" #t (flag-of all "fixed_point"))
@@ -39,7 +39,7 @@
 (let ((docs (classify-changed-paths '("docs/testing.md" "README.md"))))
   (test-equal "docs-only skips ast_lint" #f (flag-of docs "ast_lint"))
   (test-equal "docs-only skips upload" #f (flag-of docs "upload"))
-  (test-equal "docs-only skips coverage" #f (flag-of docs "coverage"))
+  (test-equal "docs-only skips coverage contracts" #f (flag-of docs "coverage_contract"))
   (test-equal "docs-only skips fixtures" #f (flag-of docs "fixtures")))
 
 (let ((lint (classify-changed-paths '("tools/ast-grep/rules/c/foo.yml"))))
@@ -51,7 +51,7 @@
   (test-equal "runtime enables ast_lint" #t (flag-of rt "ast_lint"))
   (test-equal "runtime enables upload" #t (flag-of rt "upload"))
   (test-equal "runtime skips libraries" #f (flag-of rt "libraries"))
-  (test-equal "runtime enables coverage independently" #t (flag-of rt "coverage"))
+  (test-equal "ordinary runtime changes skip profiler contracts" #f (flag-of rt "coverage_contract"))
   (test-equal "runtime enables runtime" #t (flag-of rt "runtime"))
   (test-equal "runtime enables compiler" #t (flag-of rt "compiler"))
   (test-equal "runtime enables fixtures" #t (flag-of rt "fixtures"))
@@ -85,9 +85,13 @@
   (test-equal "core-bindings enables fixtures" #t (flag-of core "fixtures")))
 
 (let ((coverage (classify-changed-paths '("tests/coverage/flow.scm" "tools/ci/library-coverage.sh"))))
-  (test-equal "coverage fixtures enable coverage" #t (flag-of coverage "coverage"))
+  (test-equal "coverage fixtures enable contracts" #t (flag-of coverage "coverage_contract"))
   (test-equal "coverage fixtures upload toolchain" #t (flag-of coverage "upload"))
   (test-equal "coverage fixtures skip metadata" #f (flag-of coverage "libraries")))
+
+(let ((rt-tests (classify-changed-paths '("tests/runtime/status_primitives_test.c"))))
+  (test-equal "runtime harness edits run the runtime suite" #t (flag-of rt-tests "runtime"))
+  (test-equal "runtime harness edits skip unrelated compiler suite" #f (flag-of rt-tests "compiler")))
 
 (let ((moved (classify-changed-paths '("runtime/old.c" "docs/moved.md"))))
   (test-equal "moved out of runtime still runs runtime" #t (flag-of moved "runtime"))
