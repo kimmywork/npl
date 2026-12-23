@@ -136,8 +136,14 @@ static void mark_remembered_context(NplThreadContext *context, void *data)
     }
 }
 
+static void mark_global_root(NplVal *slot)
+{
+    npl_gc_mark_child_internal(*slot);
+}
+
 void npl_gc_mark_roots_internal(void)
 {
+    npl_gc_visit_global_roots_internal(mark_global_root);
     npl_thread_foreach(mark_thread_roots, NULL);
     npl_gc_mark_handles_and_pins_internal();
     npl_control_mark_roots();
@@ -425,15 +431,16 @@ static void end_young_generation(int clear_flags)
  * much larger one copies work forward for nothing. The bounds and the factor
  * of two of hysteresis keep it from oscillating between cycles.
  *
- * NPL_GC_NURSERY_BYTES still sets the starting point and pins the value when
- * it is set to 0. */
+ * NPL_GC_NURSERY_BYTES sets the starting point; NPL_GC_NURSERY_FIXED=1
+ * disables adaptation for deterministic stress runs. A zero nursery always
+ * disables minor collection. */
 #define NPL_NURSERY_MIN_BYTES (256u * 1024u)
 #define NPL_NURSERY_MAX_BYTES (64u * 1024u * 1024u)
 
 static void adapt_nursery(size_t survivors)
 {
     size_t current = __atomic_load_n(&g_nursery_bytes, __ATOMIC_RELAXED);
-    if (current == 0) return;   /* minor collections disabled */
+    if (current == 0 || g_nursery_fixed) return;
     size_t target = survivors > SIZE_MAX / 4 ? SIZE_MAX : survivors * 4;
     size_t floor = __atomic_load_n(&g_nursery_floor, __ATOMIC_RELAXED);
     if (target < floor) target = floor;
@@ -465,6 +472,7 @@ static void forward_thread_roots(NplThreadContext *context, void *data)
 
 void npl_gc_forward_all_slots_internal(void)
 {
+    npl_gc_visit_global_roots_internal(npl_bibop_forward_slot);
     npl_thread_foreach(forward_thread_roots, NULL);
     npl_gc_forward_handles_internal();
     for (size_t i = 0; i < g_orphan_count; i++) {

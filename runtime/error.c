@@ -109,21 +109,6 @@ void npl_raise_record(NplVal object)
     raise_error_object(object);
 }
 
-/* Seed-transition stubs for bootstrap/seed.lock 2950e206 whose built-in
- * primitive-table still emits closures for read/read-result in npli.
- * All reading now runs in (scheme internal reader); remove after next seed rotation. */
-NplVal npl_read_datum(NplVal port)
-{
-    npl_primitive_error("read", "legacy C reader removed; use (scheme read)", port);
-    return npl_false();
-}
-
-NplVal npl_read_result(NplVal port)
-{
-    npl_primitive_error("read-result", "legacy C reader removed; use (scheme internal reader)", port);
-    return npl_false();
-}
-
 /* An operating-system refusal on a file: satisfies file-error?. */
 void npl_primitive_file_error(const char *who, const char *message,
                               NplVal irritant)

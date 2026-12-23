@@ -79,13 +79,15 @@ Fixtures outside the gate (`core-bindings`, `smoke`, `integer-io`,
 
 | Trigger | Verification |
 | --- | --- |
-| PR to `master` | `Linux gate` remains the stable aggregate check. Documentation-only PRs skip the SDK build; other PRs run ordinary suites selected by changed paths. Bootstrap-sensitive changes retain the fixed-point check. Coverage-related, core infrastructure, and unknown changes run profiler contracts, but PRs do not collect whole-repository coverage. |
+| PR to `master` | `Linux gate` remains the stable aggregate check. Documentation-only PRs skip the SDK build; other PRs run ordinary suites selected by changed paths. Runtime, QBE backend, runtime harness and CI-runner changes also run the small-nursery verification matrix. Bootstrap-sensitive changes retain the fixed-point check. PRs do not collect whole-repository coverage. |
 | Push to `master` | Full ordinary Linux suites, formal witnesses, and strict bootstrap fixed point. The verified seed must publish after the Linux gate and fixed-point job succeed; the master publication gate fails on a skipped or failed publish. No automatic whole-repository instrumentation or sanitizers on each push. |
 | Nightly, Monday through Saturday at 08:41 UTC | Runtime tests, precise-root and concurrent error regressions, 4 KiB nursery tests at 1, 4, and 8 carriers, ASan and TSan. Does not publish a seed. |
-| Sunday at 08:41 UTC | Full verification, sanitizers, profiler contracts and whole-repository execution coverage. |
-| Manual dispatch | Full verification with sanitizers. The `coverage` toggle defaults to on; turning it off omits repository instrumentation and its profiler contract job. |
+| Sunday at 08:41 UTC | Full verification, small-nursery verification, sanitizers, profiler contracts and whole-repository execution coverage. |
+| Manual dispatch | Full verification, small-nursery verification and sanitizers. The `coverage` toggle defaults to on; turning it off omits repository instrumentation and its profiler contract job. |
 
 Fixture and unit shards use deterministic cost estimates from CI logs. These estimates affect test placement, not selection, and a single unsharded run retains the original order.
+
+The small-nursery matrix reuses the ordinary SDK and reruns the executable suites with `NPL_GC_NURSERY_BYTES=4096` and `NPL_GC_VERIFY=10`. This makes 4 KiB the initial size and floor. The native status, root relocation and FFI handle checks also run with `NPL_GC_NURSERY_FIXED=1`, which disables growth of the nursery budget; individual allocations and concurrent thread-local buffers can still exceed that budget. Tests that explicitly select their own heap configuration retain those settings. The strict three-generation bootstrap comparison remains a separate job. `NPL_SUITE_CHILD_DEADLINE_SECONDS=900` applies only to child processes in the stress matrix; ordinary suites keep their 120-second default. The runtime shard archives its separate 1, 4 and 8 carrier measurements as `scheduler-gc-samples`.
 
 ## Execution coverage
 

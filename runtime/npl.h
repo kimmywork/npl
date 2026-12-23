@@ -475,7 +475,8 @@ void npl_store_args(int argc, char **argv);   /* called from emitted $main */
 NplVal npl_program_arguments(void);           /* list of arg strings, argv[1..] */
 NplVal npl_command_line(void);                /* R7RS: command name + arguments */
 NplVal npl_set_command_line(NplVal arguments);
-NplVal npl_read_file(NplVal path);            /* whole file as string; aborts on error */
+NplVal npl_read_file(NplVal path);            /* whole file as string; raises on error */
+int npl_read_file_status(NplVal path, NplVal *out);
 NplVal npl_process_run(NplVal arguments, NplVal output_path);
 /* Wall-clock deadline for spawned programs: exported to the child as
  * NPL_TEST_DEADLINE_SECONDS and armed by the child's runtime init. */
@@ -498,6 +499,7 @@ NplVal npl_ensure_directory(NplVal path);
 NplVal npl_atomic_rename_file(NplVal src, NplVal dst);
 NplVal npl_open_exclusive_temp_file(NplVal prefix);
 NplVal npl_make_temporary_directory(void);
+int npl_make_temporary_directory_status(NplVal *out);
 NplVal npl_delete_directory(NplVal path);
 NplVal npl_executable_path(void);
 NplVal npl_try_open_file(NplVal path, NplVal kind); /* port or #f */

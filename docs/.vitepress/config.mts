@@ -6,8 +6,6 @@ import llmstxt, { copyOrDownloadAsMarkdownButtons } from 'vitepress-plugin-llms'
 export default defineConfig({
   title: "NPL Programming Language",
   description: "Tutorials and implementation references for NPL, an R7RS-small Scheme.",
-  // This temporary review note links to repository files and local CI artifacts.
-  ignoreDeadLinks: [(_link, source) => /(?:^|[/\\])coverage-ci-review\.md$/.test(source)],
   markdown: {
     config: (md) => {
       md.use(copyOrDownloadAsMarkdownButtons);

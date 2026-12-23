@@ -6,9 +6,9 @@
  * Work items are virtual-thread records (their `work` field holds the thunk),
  * so they are already strong roots through the scheduler registry and this
  * queue needs no GC root of its own. A helper is a normal attached mutator;
- * it parks with npl_gc_block_begin/end while idle. The pool grows up to a
- * bounded cap when every helper is busy, so a queued item is never left
- * without a helper just because the existing ones are all blocked.
+ * it parks with npl_gc_block_begin/end while idle. Start on first submission
+ * and grow up to a bounded cap when every helper is busy. Workloads using
+ * only scheduler-native waits need no helper pthreads.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -26,7 +26,7 @@
 
 #define CTX npl_ctx()
 
-#define NPL_VTHREAD_HELPERS 2
+#define NPL_VTHREAD_MIN_HELPER_CAP 2
 #define NPL_VTHREAD_DEFAULT_MAX_HELPERS 64
 
 static int g_helper_max = NPL_VTHREAD_DEFAULT_MAX_HELPERS;
@@ -39,7 +39,6 @@ static pthread_cond_t g_helper_cond = PTHREAD_COND_INITIALIZER;
 static pthread_t *g_helper_handles;
 static int g_helper_count;
 static int g_helper_capacity;
-static int g_helpers_started;
 static int g_helper_shutdown;
 
 static void helper_spawn(void);
@@ -58,7 +57,7 @@ void npl_vthread_helper_configure(void)
     errno = 0;
     long cap = strtol(max_h, &end, 10);
     if (errno == 0 && end != max_h && *end == '\0' &&
-        cap >= NPL_VTHREAD_HELPERS && cap <= 1024)
+        cap >= NPL_VTHREAD_MIN_HELPER_CAP && cap <= 1024)
         g_helper_max = (int)cap;
 }
 
@@ -102,15 +101,6 @@ static void helper_spawn(void)
     g_helper_count++;
 }
 
-void npl_vthread_helper_start(void)
-{
-    pthread_mutex_lock(&g_helper_lock);
-    for (int i = 0; i < NPL_VTHREAD_HELPERS; i++)
-        helper_spawn();
-    g_helpers_started = 1;
-    pthread_mutex_unlock(&g_helper_lock);
-}
-
 void npl_vthread_helper_submit(NplVirtualThread *vt)
 {
     pthread_mutex_lock(&g_helper_lock);
@@ -132,12 +122,11 @@ void npl_vthread_helper_shutdown(void)
     g_helper_shutdown = 1;
     pthread_cond_broadcast(&g_helper_cond);
     pthread_mutex_unlock(&g_helper_lock);
-    if (!g_helpers_started) return;
+    if (g_helper_count == 0) return;
     npl_gc_exclude();
     for (int i = 0; i < g_helper_count; i++)
         (void)pthread_join(g_helper_handles[i], NULL);
     npl_gc_include();
-    g_helpers_started = 0;
     free(g_helper_handles);
     g_helper_handles = NULL;
     g_helper_count = 0;

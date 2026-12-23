@@ -43,7 +43,9 @@ int npl_<op>_status(..., NplVal *out);
   2. Free temporary C allocations (`free`) and pop any `npl_cleanup_push` frames (`npl_cleanup_pop`).
   3. Release all held locks (`npl_shared_unlock`, `npl_sched_lock_leave`, `npl_vthread_sched_unlock`).
 
-Legacy `NplVal npl_<op>(...)` entry points remain as thin compatibility wrappers over `*_status` for existing bootstrap seeds and direct C callers. `npl_primitive_error` is retained only in `runtime/error.c` (definition and legacy seed-transition stubs). Remaining `setjmp`/`longjmp` sites are restricted to GC register spilling (`coordinator.c`, `gc.c`), top-level trampoline and synchronous callback unwinding (`trampoline.c`), root prompt completion (`prompt.c`), native thread termination (`thread-entry.c`, `thread-lifecycle.c`, `thread-sched.c`), and virtual-thread carrier mount aborts (`virtual-thread.c`).
+Some `NplVal npl_<op>(...)` entry points are wrappers over `*_status` for direct C callers or for the locked bootstrap seed. Extension entry points may use `npl_primitive_error` to raise through the native boundary if they have no status contract. This is a nonlocal exit: register temporary resources for cleanup before calling it. It is not a reader API; the old C reader entry points have been removed. The runtime also uses nonlocal exits internally for synchronous callback unwinding, root prompt completion, and thread termination.
+
+`npl_read_file_status(path, &out)` and `npl_make_temporary_directory_status(&out)` use the same zero-success, nonzero-error convention. File-open/read failures and directory-creation failures return file error records, while an invalid path value produces an argument error. On successful directory creation the caller owns the directory and is responsible for removing it.
 
 ## SDK and linkage
 

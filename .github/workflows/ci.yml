@@ -42,6 +42,7 @@ jobs:
       runtime: ${{ steps.classify.outputs.runtime }}
       toolchain: ${{ steps.classify.outputs.toolchain }}
       fixed_point: ${{ steps.classify.outputs.fixed_point }}
+      gc_verify: ${{ steps.preflight.outputs.gc_verify }}
       repl: ${{ steps.classify.outputs.repl }}
       compiler: ${{ steps.classify.outputs.compiler }}
       fixtures: ${{ steps.classify.outputs.fixtures }}
@@ -64,9 +65,10 @@ jobs:
           docs_only=false
           formal=false
           nightly=false
+          gc_verify=false
           case "$EVENT" in
-            schedule) nightly=true; formal="$COLLECT_COVERAGE" ;;
-            workflow_dispatch) nightly=true; formal=true ;;
+            schedule) nightly=true; formal="$COLLECT_COVERAGE"; gc_verify="$COLLECT_COVERAGE" ;;
+            workflow_dispatch) nightly=true; formal=true; gc_verify=true ;;
             push) formal=true ;;
             pull_request)
               if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
@@ -82,11 +84,15 @@ jobs:
                 case "$path" in
                   formal/*|tools/formal/*|.github/workflows/ci.yml) formal=true ;;
                 esac
+                case "$path" in
+                  runtime/*|lib/npl/compiler/backend/*|tests/runtime/*|tools/run-tests.scm|.github/workflows/ci.yml)
+                    gc_verify=true ;;
+                esac
               done < "$RUNNER_TEMP/ci-paths"
               ;;
           esac
-          printf 'docs_only=%s\nformal=%s\nnightly=%s\ncoverage=%s\n' \
-            "$docs_only" "$formal" "$nightly" "$COLLECT_COVERAGE" >> "$GITHUB_OUTPUT"
+          printf 'docs_only=%s\nformal=%s\nnightly=%s\ncoverage=%s\ngc_verify=%s\n' \
+            "$docs_only" "$formal" "$nightly" "$COLLECT_COVERAGE" "$gc_verify" >> "$GITHUB_OUTPUT"
 
       - name: Prepare verified bootstrap seed
         if: steps.preflight.outputs.docs_only != 'true'
@@ -143,7 +149,7 @@ jobs:
         run: ninja -C build nplc npli npl ci_tools
 
       - name: Build runtime harnesses
-        if: steps.classify.outputs.runtime == 'true'
+        if: steps.classify.outputs.runtime == 'true' || steps.preflight.outputs.gc_verify == 'true'
         run: |
           ninja -C build gc_stress numeric_stress thread_test safepoint_test \
             thread_object_test thread_lifecycle_test shared_lock_test blocking_io_test \
@@ -152,7 +158,7 @@ jobs:
             qbe_precise_gc_roots_test status_primitives_test
 
       - name: Compile library checker and regression tests
-        if: steps.classify.outputs.libraries == 'true' || steps.classify.outputs.coverage == 'true'
+        if: steps.classify.outputs.libraries == 'true' || steps.classify.outputs.coverage == 'true' || steps.preflight.outputs.gc_verify == 'true'
         run: cmake --build build --target library_checks
 
       - name: Pack build tree
@@ -888,6 +894,77 @@ jobs:
           ./build-tsan/runtime/gc_stress
           ./build-tsan/runtime/status_primitives_test
 
+  gc-verify:
+    name: 4 KiB GC verification (${{ matrix.shard }})
+    needs: build-toolchain
+    if: needs.build-toolchain.outputs.gc_verify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [libraries, runtime, toolchain-repl, compiler-runtime-contracts,
+                language-1, language-2, language-3,
+                fixtures-1, fixtures-2, fixtures-3, unit-property-1, unit-property-2]
+    env:
+      NPL_GC_NURSERY_BYTES: '4096'
+      NPL_GC_VERIFY: '10'
+      NPL_NO_BUILD: '1'
+      NPL_SUITE_CHILD_DEADLINE_SECONDS: '900'
+      NPL_LIBRARY_CHECKS: build/tools/library-checks
+      NPL_CI_ACCEPTANCE_COMPILER: ${{ github.workspace }}/build/bin/nplc
+      NPL_TEST_LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-toolchain
+      - run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
+      - name: Install numeric and toolchain dependencies
+        if: matrix.shard == 'runtime' || matrix.shard == 'toolchain-repl'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends guile-3.0
+      - name: Run verification shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          runner=./build/tools/run-tests
+          case "$SHARD" in
+            libraries|runtime) "$runner" --suite "$SHARD" ;;
+            toolchain-repl) "$runner" --suite toolchain --suite repl ;;
+            compiler-runtime-contracts)
+              "$runner" --suite compiler --compiler-group runtime
+              "$runner" --suite compiler --compiler-group contracts ;;
+            language-*) "$runner" --suite compiler --compiler-group language --shard "${SHARD#language-}/3" ;;
+            fixtures-*) "$runner" --suite fixtures --shard "${SHARD#fixtures-}/3" ;;
+            unit-property-*) "$runner" --suite unit --suite property --shard "${SHARD#unit-property-}/2" ;;
+            *) exit 2 ;;
+          esac
+      - name: Verify native root boundaries at a fixed 4 KiB
+        if: matrix.shard == 'runtime'
+        env:
+          NPL_GC_NURSERY_FIXED: '1'
+        run: |
+          ./build/runtime/status_primitives_test
+          ./build/runtime/qbe_precise_gc_roots_test
+          ./build/runtime/handle_pin_test
+      - name: Sample carrier occupancy and cancellation
+        if: matrix.shard == 'runtime'
+        env:
+          NPL_NATIVE_PATH: ${{ github.workspace }}/build/lib/npl/native
+        run: |
+          python3 tools/bench_scheduler_gc.py --runs 5 --nursery 65536 \
+            --mode allocate --mode cancel --mode fifo-direct --mode fifo-helper \
+            --mode custom-direct --mode custom-helper > "$RUNNER_TEMP/scheduler-gc.json"
+      - uses: actions/upload-artifact@v4
+        if: matrix.shard == 'runtime'
+        with:
+          name: scheduler-gc-samples
+          path: ${{ runner.temp }}/scheduler-gc.json
+          if-no-files-found: error
+          retention-days: 7
+
   repository-coverage:
     name: Repository execution coverage
     needs: [build-toolchain, coverage-sdk, coverage-build, coverage-contract, formal, libraries,
@@ -944,6 +1021,7 @@ jobs:
       - fixtures
       - unit-property
       - ast-grep-lint
+      - gc-verify
       - coverage-sdk
       - coverage-build
       - coverage-contract
@@ -967,6 +1045,7 @@ jobs:
           RES_FIXTURES: ${{ needs.fixtures.result }}
           RES_UNIT_PROPERTY: ${{ needs.unit-property.result }}
           RES_AST_LINT: ${{ needs.ast-grep-lint.result }}
+          RES_GC_VERIFY: ${{ needs.gc-verify.result }}
           RES_COVERAGE_SDK: ${{ needs.coverage-sdk.result }}
           RES_COVERAGE_BUILD: ${{ needs.coverage-build.result }}
           RES_COVERAGE_CONTRACT: ${{ needs.coverage-contract.result }}
@@ -981,6 +1060,7 @@ jobs:
           WANT_FIXTURES: ${{ needs.build-toolchain.outputs.fixtures }}
           WANT_UNIT_PROPERTY: ${{ needs.build-toolchain.outputs.unit_property }}
           WANT_AST_LINT: ${{ needs.build-toolchain.outputs.ast_lint }}
+          WANT_GC_VERIFY: ${{ needs.build-toolchain.outputs.gc_verify }}
           WANT_COVERAGE: ${{ needs.build-toolchain.outputs.coverage }}
           WANT_COVERAGE_CONTRACT: ${{ needs.build-toolchain.outputs.coverage_contract }}
           WANT_FIXED_POINT: ${{ needs.build-toolchain.outputs.fixed_point }}
@@ -998,6 +1078,7 @@ jobs:
             "compiler:$RES_COMPILER:$WANT_COMPILER" \
             "fixtures:$RES_FIXTURES:$WANT_FIXTURES" \
             "unit-property:$RES_UNIT_PROPERTY:$WANT_UNIT_PROPERTY" \
+            "gc-verify:$RES_GC_VERIFY:$WANT_GC_VERIFY" \
             "coverage-sdk:$RES_COVERAGE_SDK:$WANT_COVERAGE" \
             "coverage-build:$RES_COVERAGE_BUILD:$WANT_COVERAGE" \
             "coverage-contract:$RES_COVERAGE_CONTRACT:$WANT_COVERAGE_CONTRACT" \

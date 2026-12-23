@@ -56,6 +56,42 @@ static NplVal make_started(NplGenericFunction function, NplVal *thread_out)
     return thread;
 }
 
+static NplVal wait_for_mutex(NplVal mutex, int64_t argc, NplVal *argv)
+{
+    (void)argc;
+    NplVal result = npl_mutex_lock(mutex, npl_false(), npl_false(), npl_fixnum(0));
+    npl_tail_request_closure(argv[0], 1, &result);
+    return npl_nil();
+}
+
+static void check_cancelled_waiter(NplVal mutex)
+{
+    NplVal thunk = npl_make_closure(wait_for_mutex, mutex, 1);
+    npl_gc_root(&thunk);
+    NplVal thread = npl_thread_make_prim(thunk, npl_false());
+    npl_gc_root(&thread);
+    npl_thread_start(thread);
+
+    /* Check actual publication under the scheduler lock, not elapsed time. */
+    int waiting;
+    do {
+        npl_sched_lock_enter();
+        NplVal waiters = ((NplMutex *)npl_header(mutex))->waiters;
+        waiting = npl_is_pair(waiters) && npl_car(waiters) == thread;
+        npl_sched_lock_leave();
+        if (!waiting) npl_thread_yield();
+    } while (!waiting);
+
+    npl_gc_collect();
+    npl_thread_terminate(thread);
+    npl_sched_lock_enter();
+    int empty = npl_is_nil(((NplMutex *)npl_header(mutex))->waiters);
+    npl_sched_lock_leave();
+    CHECK(empty, "cancelled mutex waiter retires its link after GC");
+    npl_gc_unroot(&thread);
+    npl_gc_unroot(&thunk);
+}
+
 int main(void)
 {
     /* Watchdog: if a wait never completes, do not hang the acceptance gate. */
@@ -101,6 +137,7 @@ int main(void)
                          npl_fixnum(0)) == npl_true(), "mutex-lock! succeeds");
     CHECK(npl_mutex_state(mutex) == npl_thread_current(),
           "mutex-state reports the owner thread");
+    check_cancelled_waiter(mutex);
     (void)npl_mutex_unlock(mutex, npl_false(), npl_false(), npl_fixnum(0));
     CHECK(npl_mutex_state(mutex) == npl_symbol("not-abandoned", 13),
           "mutex-unlock! makes the mutex unlocked/not-abandoned");

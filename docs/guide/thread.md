@@ -38,6 +38,8 @@ A virtual thread is a logical task that runs on a carrier until it parks or yiel
 
 Opening a FIFO or a file on a slow filesystem can block before the first read or write. The runtime lets a collection proceed while the native thread is in that open call, but the call still occupies its current carrier. Use a dedicated native worker for an unbounded wait, or the helper pool for bounded work. A GC-safe blocked region does not make an arbitrary OS call interruptible.
 
+When a bounded operation needs a custom port callback or a blocking file open, put the entire open/read/close sequence inside one `virtual-thread-block!` thunk, and return the data rather than the open port. This keeps the carrier available for other virtual threads. For a timer alone, use `virtual-thread-sleep!` rather than occupying a helper.
+
 | Workload | Start with | Reason |
 | --- | --- | --- |
 | A few independent CPU jobs | Fixed number of OS threads | Simple ownership and parallel execution. |
@@ -183,7 +185,7 @@ Save as `virtual-tree.scm`. A parent starts two child jobs and joins each while 
 
 The child order in the result comes from the order of the joins, not the scheduler. Try running with `NPL_VTHREAD_CARRIERS=1`. The parent cannot keep the only carrier while waiting, so the children still get to run. A worker can migrate between carriers. Thread-local data tied to Scheme tasks should follow the logical thread, not an OS thread ID.
 
-`NPL_VTHREAD_CARRIERS` sets the size of the carrier pool; `NPL_VTHREAD_MAX_HELPERS` bounds blocking-helper work. Tune against a measured workload instead of treating either variable as a concurrency limit for incoming requests. Use batching, a queue, or a request limit to bound application work.
+`NPL_VTHREAD_CARRIERS` sets the size of the carrier pool; `NPL_VTHREAD_MAX_HELPERS` bounds the number of blocking-helper threads. The pool starts on demand, so applications that use only scheduler-native waits create no helpers. Tune against a measured workload instead of treating either variable as a concurrency limit for incoming requests. Use batching, a queue, or a request limit to bound application work.
 
 ## Use the SRFI 226 adapter when you need multiple values
 

@@ -129,6 +129,7 @@ extern size_t g_young_bytes;
 extern size_t g_nursery_bytes;
 /* The configured starting size, which adaptation never goes below. */
 extern size_t g_nursery_floor;
+extern int g_nursery_fixed;
 extern int g_gc_running;
 
 /* Mapped chunks in the heap. A diagnostic: a workload that frees and

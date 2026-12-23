@@ -20,10 +20,16 @@
 
 (define ROOT (current-directory))
 ; Every program the suites spawn is bounded, so a test that loses a wakeup or
-; deadlocks fails in two minutes with a message naming it, instead of stalling
+; deadlocks fails with a message naming it, instead of stalling
 ; the job until the CI harness timeout. The runner itself is not bounded: it
 ; arms nothing at its own init and only exports this to children.
-(child-process-deadline! 120)
+(let ((override (get-environment-variable "NPL_SUITE_CHILD_DEADLINE_SECONDS")))
+  (if override
+      (let ((seconds (string->number override)))
+        (unless (and (exact-integer? seconds) (<= 1 seconds 3600))
+          (error "invalid NPL_SUITE_CHILD_DEADLINE_SECONDS" override))
+        (child-process-deadline! seconds))
+      (child-process-deadline! 120)))
 
 (configure-test-environment!)
 (define NPLC (if (get-environment-variable "NPLC")

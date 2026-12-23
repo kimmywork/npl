@@ -4,7 +4,7 @@ This follow-up covers [#75](https://github.com/kimmywork/npl/issues/75) and [#76
 
 ## Reproduce the comparison
 
-Build both revisions and run the same [driver](../tools/bench_scheduler_gc.py) and [Scheme workload](../bench/workloads/scheduler-gc.scm) from the candidate checkout. Point `--compiler` to each revision's built toolchain; keep the library search path and native linkage matched to that build. The driver sets `NPL_STATS=1`, a 64 KiB nursery, and 1, 4, then 8 carriers for each workload. It writes the individual timing samples, RSS high-water, GC/allocator/poller counters and all 32 caller-observed cancellation samples per cancellation run as JSON.
+Build both revisions and run the same `tools/bench_scheduler_gc.py` driver and `bench/workloads/scheduler-gc.scm` workload from the candidate checkout. Point `--compiler` to each revision's built toolchain; keep the library search path and native linkage matched to that build. The driver sets `NPL_STATS=1`, a 64 KiB nursery, and 1, 4, then 8 carriers for each workload. It writes the individual timing samples, RSS high-water, GC/allocator/poller counters and all 32 caller-observed cancellation samples per cancellation run as JSON.
 
 ```sh
 python3 tools/bench_scheduler_gc.py --compiler build/bin/nplc --runs 3 > candidate.json
@@ -54,9 +54,38 @@ There are two distinct changes. A FIFO open previously kept a mutator active ins
 
 The same measurement batch included a Scheme trial that filled result vectors directly instead of constructing a temporary list. Copying was slower at all three carrier settings, so the trial was reverted; only a regression for repeated/absent keys, false values, and fresh result vectors remains. No carrier defaults or cancellation algorithms were changed based on these timings.
 
+### Blocking I/O on a carrier versus a helper
+
+The `fifo-direct` and `fifo-helper` modes read one byte from the same FIFO with an independent, delayed writer. The `custom-direct` and `custom-helper` modes read one byte through a custom port callback that sleeps for 30 ms. The caller queues a second virtual thread and measures when that runnable probe executes. This is enqueue-to-run latency, not total I/O time. The probe does not wait for the worker and several carriers can race to run it.
+
+These are medians from five runs per mode on two Linux vCPUs, in microseconds:
+
+| Carriers | FIFO direct → helper | Custom port direct → helper |
+| ---: | ---: | ---: |
+| 1 | 135354 → 166 | 30227 → 141 |
+| 4 | 257 → 2000 | 190 → 190 |
+| 8 | 296 → 257 | 279 → 265 |
+
+With one carrier, a helper makes progress possible while the I/O waits. With spare carriers or CPU oversubscription there is no consistent latency win from offloading a single operation. These numbers justify isolating bounded blocking work, not increasing the default carrier count. Helpers now start only when blocking work is submitted; the native waiter regression covers cancellation and waiter-list removal after collection.
+
+Reproduce with `python3 tools/bench_scheduler_gc.py --runs 5 --mode fifo-direct --mode fifo-helper --mode custom-direct --mode custom-helper`. Use `--runtime` with `NPL_NATIVE_PATH` set to the matching native packages to compare two archives while keeping the Scheme compiler and workload fixed.
+
+### Eager versus on-demand helpers
+
+The table compares the eager and on-demand helper archives on the same host, with five runs per carrier count and the same Scheme program and 64 KiB starting nursery. The allocation workload performs one million allocations per run. Each row reports the median of the per-run values. Other verification was running on the two-vCPU host, so the timings are not a controlled throughput comparison.
+
+| Carriers | Allocation runtime (ms) | Block parks | Max STW park (ms) | Parked-stack scan (MB) | Max native cancel (µs) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 448 → 616 | 14 → 11 | 0.001 → 0.001 | 19.93 → 5.56 | 14 → 287 |
+| 4 | 747 → 575 | 22 → 21 | 12.21 → 6.38 | 47.88 → 45.14 | 3357 → 42 |
+| 8 | 726 → 854 | 65 → 62 | 6.06 → 10.27 | 88.72 → 74.38 | 4669 → 1815 |
+
+The cancellation column uses the separate 32-cancellation workload. Less parked-stack scanning is consistent with not starting idle helpers, but not proof that the same reduction holds for every scheduler mix. Wall time and maximum STW park are mixed, and the cancellation samples do not establish a stable latency win. Keep carrier count and helper cap unchanged until an isolated, larger-host run can separate oversubscription from scheduler costs.
+
 ## What is and is not precise
 
 - **Escaping closures**: The native harness checks a young nested pair moves and the closure reads its forwarded value. It checks the original root count after normal return and after an exception through a native callback.
 - **Independently compiled global**: Compile the producer library and consumer into separate objects, publish the interface through `.nplm`, link them, then collect before reading the imported slot. The test rejects a pass unless the inner address changed and its contents and root count are correct.
+- **Process-lifetime global slot table**: Compiler-emitted tables are visited and forwarded separately from per-thread roots. Their slots no longer enter the sort used to skip exact stack words. A regression initializes a table on a foreign pthread, detaches it, collects on another thread, and checks that the pair is still allocated and intact.
 - **FFI**: A scoped C handle is tested across young-pair forwarding. The Scheme → C → Scheme regression verifies normal return and a caught exception; unwind restores the saved handle count and the surviving handle-scope pointer. Equal handle counts do not imply equal scope boundaries.
 - **Conservative remainder**: Only explicitly registered exact stack words are excluded. There is no whole-frame exemption yet. Unknown C frames, register snapshots, unregistered generated values and copied continuation stacks retain conservative coverage. Whole-frame proof and an independent 4+ core/macOS measurement are still open. The skipped-byte counts are not evidence that old-generation compaction or parallel marking should be started.

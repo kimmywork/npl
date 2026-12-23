@@ -14,9 +14,7 @@
 
 /* Read NPL_VTHREAD_MAX_HELPERS. Called once, before the pool starts. */
 void npl_vthread_helper_configure(void);
-/* Spawn the initial helpers. Called once, from the carrier start path. */
-void npl_vthread_helper_start(void);
-/* Queue a virtual thread's `work` thunk for a helper. */
+/* Queue a virtual thread's `work` thunk; create helpers on demand. */
 void npl_vthread_helper_submit(NplVirtualThread *vt);
 /* Stop accepting work, wake every helper and join them. */
 void npl_vthread_helper_shutdown(void);
