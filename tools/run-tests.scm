@@ -3,6 +3,7 @@
         (scheme file)
         (scheme process-context)
         (scheme read)
+        (scheme time)
         (scheme write)
         (only (npl internal primitive) read-file)
         (only (npl util) path-join)
@@ -10,7 +11,7 @@
         (npl platform)
         (npl unix)
         (npl test expect)
-        (only (npl test util) test-compiler-command)
+        (only (npl test util) test-compiler-command with-environment)
         (tools test-environment)
         (tools compiler-acceptance)
         (tools test-shards)
@@ -113,6 +114,41 @@
 (define (test-files pattern)
   (balanced-test-shard (glob pattern) path-stem unit-test-seconds SHARD-INDEX SHARD-TOTAL))
 
+(define TEST-PHASE-TIMINGS? (equal? (get-environment-variable "NPL_SUITE_PHASE_TIMINGS") "1"))
+(define ORDINARY-TEST-COMPILE?
+  (equal? (get-environment-variable "NPL_SUITE_ORDINARY_TEST_COMPILE") "1"))
+
+(define (test-phase name phase thunk)
+  (if (not TEST-PHASE-TIMINGS?)
+      (thunk)
+      (let ((start (current-jiffy)))
+        (display `(test ,name ,phase start))
+        (newline)
+        (flush-output-port)
+        (let ((status (thunk)))
+          (display `(test ,name ,phase status ,status
+                          elapsed-ms ,(quotient (* 1000 (- (current-jiffy) start))
+                                                (jiffies-per-second))))
+          (newline)
+          (flush-output-port)
+          status))))
+
+(define (compile-scheme-test name path binary output error)
+  (define (compile)
+    (run-process* (test-compile-command path binary) #f output error))
+  (test-phase name 'compile
+    (lambda ()
+      (if ORDINARY-TEST-COMPILE?
+          (with-environment "NPL_GC_NURSERY_BYTES" #f
+            (lambda ()
+              (with-environment "NPL_GC_NURSERY_FIXED" #f
+                (lambda () (with-environment "NPL_GC_VERIFY" #f compile)))))
+          (compile)))))
+
+(define (run-scheme-test name binary output error)
+  (test-phase name 'execute
+    (lambda () (run-process* (list binary) #f output error))))
+
 (define (run-unit-tests)
   (let ((files (test-files "tests/unit/*.scm")))
     (let loop ((rest files))
@@ -124,10 +160,9 @@
                  (binary (path-join directory name))
                  (output (path-join directory "out"))
                  (error (path-join directory "err"))
-                 (compile (run-process* (test-compile-command path binary)
-                                        #f output error))
+                 (compile (compile-scheme-test name path binary output error))
                  (status (if (= compile 0)
-                             (run-process* (list binary) #f output error)
+                             (run-scheme-test name binary output error)
                              compile)))
             (if (= status 0)
                 (begin
@@ -154,10 +189,9 @@
                  (binary (path-join directory name))
                  (output (path-join directory "out"))
                  (error (path-join directory "err"))
-                 (compile (run-process* (test-compile-command path binary)
-                                        #f output error))
+                 (compile (compile-scheme-test name path binary output error))
                  (status (if (= compile 0)
-                             (run-process* (list binary) #f output error)
+                             (run-scheme-test name binary output error)
                              compile)))
             (if (= status 0)
                 (report (string-append "property " name) #t)

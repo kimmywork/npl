@@ -757,17 +757,23 @@ size_t npl_bibop_verify_barriers(int report)
 {
     size_t missed = 0;
     for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
-        if (!page->is_old) continue;
-        for (uint16_t idx = NPL_BIBOP_FIRST_SLOT; idx < page->bump_idx; idx++) {
-            if (!npl_bibop_bit_test(page->alloc_bits, idx)) continue;
-            if (npl_bibop_bit_test(page->remembered_bits, idx)) continue;
-            NplPair *p = npl_bibop_slot_ptr(page, idx);
-            if ((npl_is_ptr(p->car) && npl_gc_is_young_value_internal(p->car)) ||
-                (npl_is_ptr(p->cdr) && npl_gc_is_young_value_internal(p->cdr))) {
-                if (report && missed < 8)
-                    fprintf(stderr, "npl gc verify: old BIBOP pair holds young "
-                            "value without a barrier\n");
-                missed++;
+        if (!page->is_old || page->live_count == 0) continue;
+        /* Verify runs with mutators stopped. Allocation bits are set only
+         * for occupied payload slots and cleared when slots are freed. */
+        for (size_t w = NPL_BIBOP_FIRST_SLOT / 64u;
+             w < (page->bump_idx + 63u) / 64u; w++) {
+            uint64_t bits = page->alloc_bits[w] & ~page->remembered_bits[w];
+            while (bits) {
+                unsigned bit = (unsigned)__builtin_ctzll(bits);
+                bits &= bits - 1u;
+                NplPair *p = npl_bibop_slot_ptr(page, (uint16_t)(w * 64u + bit));
+                if ((npl_is_ptr(p->car) && npl_gc_is_young_value_internal(p->car)) ||
+                    (npl_is_ptr(p->cdr) && npl_gc_is_young_value_internal(p->cdr))) {
+                    if (report && missed < 8)
+                        fprintf(stderr, "npl gc verify: old BIBOP pair holds young "
+                                "value without a barrier\n");
+                    missed++;
+                }
             }
         }
     }
@@ -793,13 +799,18 @@ size_t npl_bibop_verify_heap(int report)
     size_t dangling = 0;
     for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
         if (page->live_count == 0) continue;
-        for (uint16_t idx = NPL_BIBOP_FIRST_SLOT; idx < page->bump_idx; idx++) {
-            if (!npl_bibop_bit_test(page->alloc_bits, idx)) continue;
-            NplPair *p = npl_bibop_slot_ptr(page, idx);
-            if (!verify_pair_child(p->car) || !verify_pair_child(p->cdr)) {
-                if (report && dangling < 8)
-                    fprintf(stderr, "npl gc verify: BIBOP pair holds freed object\n");
-                dangling++;
+        for (size_t w = NPL_BIBOP_FIRST_SLOT / 64u;
+             w < (page->bump_idx + 63u) / 64u; w++) {
+            uint64_t bits = page->alloc_bits[w];
+            while (bits) {
+                unsigned bit = (unsigned)__builtin_ctzll(bits);
+                bits &= bits - 1u;
+                NplPair *p = npl_bibop_slot_ptr(page, (uint16_t)(w * 64u + bit));
+                if (!verify_pair_child(p->car) || !verify_pair_child(p->cdr)) {
+                    if (report && dangling < 8)
+                        fprintf(stderr, "npl gc verify: BIBOP pair holds freed object\n");
+                    dangling++;
+                }
             }
         }
     }

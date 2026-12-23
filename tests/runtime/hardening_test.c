@@ -176,6 +176,23 @@ static void test_static_literal_write_barrier(void)
     npl_gc_collect();
 }
 
+/* Verify that the BIBOP bitmap walk still detects live, unremembered
+ * pairs, but ignores the same slot once the proper store remembers it. */
+static void test_pair_barrier_verifier(void)
+{
+    NplVal holder = npl_cons(npl_fixnum(1), npl_nil());
+    npl_gc_root(&holder);
+    npl_gc_collect();
+    NplVal young = npl_cons(npl_fixnum(2), npl_nil());
+    npl_gc_root(&young);
+    npl_pair_ptr(holder)->car = young; /* Intentionally bypass the barrier. */
+    CHECK(npl_gc_verify_barriers(0) == 1, "detect one missed pair barrier");
+    npl_set_car(holder, young);
+    CHECK(npl_gc_verify_barriers(0) == 0, "remembered pair passes verification");
+    npl_gc_unroot(&young);
+    npl_gc_unroot(&holder);
+}
+
 /* ---- 3. GC-excluded thread guard in symbol.c ---- */
 
 static void test_symbol_gc_excluded_guard(void)
@@ -207,6 +224,7 @@ int main(void)
     npl_runtime_init();
     test_atomic_header_flags();
     test_static_literal_write_barrier();
+    test_pair_barrier_verifier();
     test_symbol_gc_excluded_guard();
     if (g_failures) {
         fprintf(stderr, "hardening_test: %d failure(s)\n", g_failures);
