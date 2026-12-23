@@ -146,3 +146,24 @@ macOS 15.5, ten logical CPUs, 16 KiB pages. The same compiler and workload linke
 The probe columns compare direct and helper modes within `0350b52`. Each cancellation run issued 32 native thread requests. Percentiles pool the 224 caller-observed samples per carrier configuration and use nearest ranks. The candidate's loopback TCP, FIFO, custom port and allocation mix took 204 / 112 / 120 ms at 1 / 4 / 8 carriers, with maximum STW park medians of 1 / 1455 / 2219 µs. Same-frame mark lookup took about 14 ms and copy about 24 ms per 20,000 operations. Compile-and-link took 2.14 s with the older archive and 1.91 s with the newer archive, one sample each.
 
 For this workload, offloading the blocking operation freed the sole carrier. With four or eight carriers the probe completed in tens of microseconds in either mode. At eight carriers the newer allocation batch traded lower maximum STW park for higher runtime, RSS and scan volume. The exact-slot skip counter for allocation measured 0 / 89728 / 243608 bytes in the candidate. Carrier and helper defaults stay at their existing values. A controlled comparison would alternate matched builds and measure saturated helpers and virtual-thread I/O cancellation.
+
+### macOS arm64 saturated helpers and virtual-thread I/O cancellation
+
+Measured at `a730f7c` (runtime unchanged from `7164cca`) on macOS 15.5 arm64 (10 logical CPUs, 64 KiB starting nursery, `--runs 5 --helper-cap 4`, 160 samples per carrier count, nearest-rank percentiles; compile-and-link 2.11 s).
+
+| Workload | Carriers | Wall median (ms) | RSS median (KiB) | STW max median (µs) | STW park max median (µs) | Minor GC median | Latency p50 / p95 / p99 / max (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `helper-saturated` | 1 | 103.17 | 3376 | 58 | 8 | 5 | 7 / 17 / 33 / 50 |
+| `helper-saturated` | 4 | 104.93 | 3680 | 104 | 51 | 15 | 6 / 29 / 46 / 58 |
+| `helper-saturated` | 8 | 104.51 | 3824 | 102 | 59 | 17 | 11 / 52 / 83 / 109 |
+| `io-cancel` | 1 | 218.05 | 4544 | 99 | 1 | 9 | 154 / 307 / 650 / 10030 |
+| `io-cancel` | 4 | 222.81 | 5056 | 125 | 1 | 35 | 176 / 321 / 845 / 3205 |
+| `io-cancel` | 8 | 219.91 | 5328 | 156 | 1 | 36 | 166 / 317 / 4226 / 4981 |
+| `io-cancel-close` | 1 | 213.82 | 4496 | 102 | 1 | 9 | 281 / 575 / 871 / 1095 |
+| `io-cancel-close` | 4 | 216.44 | 5008 | 111 | 8 | 36 | 295 / 609 / 1431 / 1592 |
+| `io-cancel-close` | 8 | 217.03 | 5168 | 117 | 15 | 35 | 303 / 775 / 1651 / 1678 |
+| `cancel` (native) | 1 | 81.77 | 3168 | 49 | 0 | 1 | 19 / 92 / 667 / 785 |
+| `cancel` (native) | 4 | 82.52 | 3104 | 47 | 0 | 1 | 21 / 87 / 226 / 257 |
+| `cancel` (native) | 8 | 81.46 | 3248 | 37 | 0 | 1 | 20 / 45 / 115 / 146 |
+
+Even on 10 logical CPUs without oversubscription, helper saturation does not stall runnable virtual threads (p50 6–11 µs, max ≤ 109 µs). Moving from 1 to 4 or 8 carriers does not improve wall time or median latency for `helper-saturated`, `io-cancel`, or `io-cancel-close`, while per-carrier TLAB refills increase minor GC counts (~3–4× under a 64 KiB starting nursery) and RSS; default carrier count and helper cap therefore remain unchanged.
