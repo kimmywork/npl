@@ -25,7 +25,7 @@ int npl_raise_from_primitive(NplVal object)
     NplTailContext *context = CTX->tail_context;
     if (!context || npl_is_nil(npl_current_handler())) return 0;
     npl_gc_restore_root_count_internal(context->root_count);
-    npl_handle_restore_count_internal(context->handle_count);
+    npl_handle_restore_internal(context->handle_count, context->handle_scope);
     (void)npl_gc_swap_stack_bottom(context->stack_bottom);
     CTX->escape_depth = context->escape_depth;
     CTX->tail_context = context;
@@ -374,6 +374,7 @@ static NplVal run_trampoline(NplGenericFunction function, NplVal environment,
     CTX->tail_context = &context;
     context.root_count = npl_gc_root_count_internal();
     context.handle_count = npl_handle_count_internal();
+    context.handle_scope = CTX->handle_scope;
     context.stack_bottom = stack_bottom;
     context.escape_depth = CTX->escape_depth;
     context.stack_limit = NPL_STACK_LIMIT_GET();
@@ -390,7 +391,7 @@ static NplVal run_trampoline(NplGenericFunction function, NplVal environment,
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
         npl_gc_restore_root_count_internal(context.root_count);
-        npl_handle_restore_count_internal(context.handle_count);
+        npl_handle_restore_internal(context.handle_count, context.handle_scope);
         NPL_STACK_LIMIT_SET(context.stack_limit);
         CTX->current_segment = context.saved_segment;
         function = context.function;
@@ -612,6 +613,7 @@ NplVal npl_call_cc(NplVal procedure)
     int saved_cleanup = npl_cleanup_depth();
     size_t saved_roots = npl_gc_root_count_internal();
     int saved_handles = npl_handle_count_internal();
+    NplHandleScope *saved_handle_scope = CTX->handle_scope;
     NplSyncFrame *saved_sync_frame = CTX->sync_frame;
 
     NplVal result;
@@ -626,7 +628,7 @@ NplVal npl_call_cc(NplVal procedure)
         npl_cleanup_release_to(saved_cleanup);
         npl_shared_release_to(saved_shared);
         npl_gc_restore_root_count_internal(saved_roots);
-        npl_handle_restore_count_internal(saved_handles);
+        npl_handle_restore_internal(saved_handles, saved_handle_scope);
         result = frame->value;
         NPL_STACK_LIMIT_SET(frame->saved_stack_limit);
     }
@@ -713,6 +715,7 @@ static NplSyncResult call_sync_core(NplGenericFunction function,
     frame.raised = npl_nil();
     frame.saved_root_count = npl_gc_root_count_internal();
     frame.saved_handle_count = npl_handle_count_internal();
+    frame.saved_handle_scope = CTX->handle_scope;
 
     /* Allocate before the copy: the malloc'd buffer is not a GC root, but
      * these locals are on the scanned C stack. */
@@ -743,7 +746,7 @@ static NplSyncResult call_sync_core(NplGenericFunction function,
     npl_cleanup_release_to(saved_cleanup);
     npl_shared_release_to(saved_shared);
     npl_gc_restore_root_count_internal(frame.saved_root_count);
-    npl_handle_restore_count_internal(frame.saved_handle_count);
+    npl_handle_restore_internal(frame.saved_handle_count, frame.saved_handle_scope);
     NplSyncResult err = {frame.raised, 1};
     return err;
 }

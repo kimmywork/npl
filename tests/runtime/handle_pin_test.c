@@ -48,6 +48,43 @@ static void test_nested_handle_scopes(void)
     CHECK(npl_handle_count_internal() == base);
 }
 
+static volatile uintptr_t old_handle_pair;
+#define HANDLE_MASK UINT64_C(0x5a5a5a5a5a5a5a5a)
+
+static __attribute__((noinline)) NplHandle *fresh_pair_handle(void)
+{
+    NplVal inner = npl_cons(npl_fixnum(304), npl_fixnum(402));
+    old_handle_pair = (uintptr_t)inner ^ HANDLE_MASK;
+    return npl_handle_new(npl_cons(inner, npl_nil()));
+}
+
+static __attribute__((noinline)) void scrub_handle_test_stack(void)
+{
+    volatile unsigned char bytes[1024];
+    for (size_t i = 0; i < sizeof(bytes); ++i) bytes[i] = 0;
+}
+
+static void test_handle_forwarding(void)
+{
+    int before = npl_handle_count_internal();
+    {
+        NPL_HANDLE_SCOPE(scope);
+        NplHandle *handle = fresh_pair_handle();
+        scrub_handle_test_stack();
+        /* A direct minor request is a no-op below half the nursery. */
+        for (int i = 0; i < 65536; ++i)
+            (void)npl_cons(npl_fixnum(i), npl_nil());
+        npl_gc_collect_minor_internal();
+        NplVal outer = npl_handle_get(handle);
+        CHECK(npl_is_pair(outer) && npl_is_nil(npl_cdr(outer)));
+        NplVal pair = npl_car(outer);
+        CHECK(npl_is_pair(pair));
+        CHECK(((uintptr_t)pair ^ HANDLE_MASK) != old_handle_pair);
+        CHECK(npl_car(pair) == npl_fixnum(304) && npl_cdr(pair) == npl_fixnum(402));
+    }
+    CHECK(npl_handle_count_internal() == before);
+}
+
 static void test_pin_refcount_and_liveness(void)
 {
     NplVal v = make_vec(64, 0x5a);
@@ -95,6 +132,7 @@ int main(void)
 {
     npl_runtime_init();
     test_nested_handle_scopes();
+    test_handle_forwarding();
     test_pin_refcount_and_liveness();
 
     pthread_t threads[4];
@@ -102,9 +140,12 @@ int main(void)
     for (int i = 0; i < 4; i++) {
         CHECK(pthread_create(&threads[i], NULL, worker_fn, &ids[i]) == 0);
     }
+    /* A worker can collect while main is joining, especially at 4 KiB. */
+    npl_gc_block_begin();
     for (int i = 0; i < 4; i++) {
         CHECK(pthread_join(threads[i], NULL) == 0);
     }
+    npl_gc_block_end();
     npl_gc_collect();
     printf("PASS: handle_pin_test\n");
     return 0;

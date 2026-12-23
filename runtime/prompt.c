@@ -852,6 +852,7 @@ NplVal npl_program_run(NplVal body, NplVal halt)
     int saved_root_count = npl_gc_root_count_internal();
     int saved_cleanup = npl_cleanup_depth();
     int saved_handle_count = npl_handle_count_internal();
+    NplHandleScope *saved_handle_scope = CTX->handle_scope;
     uintptr_t saved_stack_bottom = npl_gc_stack_bottom_internal();
     NplVal result;
 
@@ -867,7 +868,7 @@ NplVal npl_program_run(NplVal body, NplVal halt)
         npl_cleanup_release_to(saved_cleanup);
         npl_trampoline_release_abandoned();
         npl_gc_restore_root_count_internal(saved_root_count);
-        npl_handle_restore_count_internal(saved_handle_count);
+        npl_handle_restore_internal(saved_handle_count, saved_handle_scope);
         (void)npl_gc_swap_stack_bottom(saved_stack_bottom);
         result = CTX->program_result;
     }

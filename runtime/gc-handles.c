@@ -52,16 +52,15 @@ int npl_handle_count_internal(void)
     return CTX->handle_count;
 }
 
-void npl_handle_restore_count_internal(int count)
+void npl_handle_restore_internal(int count, NplHandleScope *scope)
 {
     NplThreadContext *ctx = CTX;
     if (count < 0) count = 0;
     if (count <= ctx->handle_count)
         ctx->handle_count = count;
-    while (ctx->handle_scope &&
-           ctx->handle_scope->saved_handle_count > ctx->handle_count) {
-        ctx->handle_scope = ctx->handle_scope->previous;
-    }
+    /* A scope opened at the saved count may have been unwound too. Do not
+     * walk records whose C frames have already been discarded by longjmp. */
+    ctx->handle_scope = scope;
 }
 
 NplHandle *npl_handle_new(NplVal value)

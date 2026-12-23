@@ -124,5 +124,20 @@
   (check-output (list (tmp "symid-app")) "((#t #t #t) #t #t #t 42 42)\n")
   (build "-I" (tmp "iface") (tmp "shadow-eq.scm") (tmp "symid-lib.o") "-o" (tmp "shadow-eq-app"))
   (check-output (list (tmp "shadow-eq-app")) "42\n"))
-(dynamic-wind (lambda () #f) (lambda () (diamond) (macro-helper) (packages) (symbol-identity) (display "p13 PASS\n"))
+(define (global-relocation)
+  (make-directory* (tmp "iface/relocation"))
+  (build "-c" "--nplm-out" (tmp "iface/relocation/state.nplm")
+         "-o" (tmp "gc-state.o") (source "gc-roots/state.sld"))
+  (build "-c" "-I" (tmp "iface") "-o" (tmp "gc-main.o") (source "gc-roots/main.scm"))
+  (command (list "cc" "-O2" "-Iruntime" "-c" (source "gc-roots/native.c")
+                 "-o" (tmp "gc-native.o")) #f)
+  (build (tmp "gc-main.o") (tmp "gc-state.o") (tmp "gc-native.o") "-o" (tmp "gc-app"))
+  (with-environment "NPL_GC_VERIFY" "10"
+    (lambda ()
+      (with-environment "NPL_GC_NURSERY_BYTES" "4096"
+        (lambda () (check-output (list (tmp "gc-app")) "GC-ROOT-MODULE-OK\n"))))))
+
+(dynamic-wind (lambda () #f)
+              (lambda () (diamond) (macro-helper) (packages) (symbol-identity)
+                (global-relocation) (display "p13 PASS\n"))
               (lambda () (delete-directory* work)))

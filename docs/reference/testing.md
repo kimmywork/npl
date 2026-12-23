@@ -80,8 +80,8 @@ Fixtures outside the gate (`core-bindings`, `smoke`, `integer-io`,
 | Trigger | Verification |
 | --- | --- |
 | PR to `master` | `Linux gate` remains the stable aggregate check. Documentation-only PRs skip the SDK build; other PRs run ordinary suites selected by changed paths. Bootstrap-sensitive changes retain the fixed-point check. Coverage-related, core infrastructure, and unknown changes run profiler contracts, but PRs do not collect whole-repository coverage. |
-| Push to `master` | Full ordinary Linux suites, formal witnesses, and strict bootstrap fixed point; successful runs can publish the verified seed. No automatic whole-repository instrumentation or sanitizers on each push. |
-| Nightly, Monday through Saturday at 08:41 UTC | Runtime tests, precise-root and concurrent error regressions, ASan and TSan. |
+| Push to `master` | Full ordinary Linux suites, formal witnesses, and strict bootstrap fixed point. The verified seed must publish after the Linux gate and fixed-point job succeed; the master publication gate fails on a skipped or failed publish. No automatic whole-repository instrumentation or sanitizers on each push. |
+| Nightly, Monday through Saturday at 08:41 UTC | Runtime tests, precise-root and concurrent error regressions, 4 KiB nursery tests at 1, 4, and 8 carriers, ASan and TSan. Does not publish a seed. |
 | Sunday at 08:41 UTC | Full verification, sanitizers, profiler contracts and whole-repository execution coverage. |
 | Manual dispatch | Full verification with sanitizers. The `coverage` toggle defaults to on; turning it off omits repository instrumentation and its profiler contract job. |
 

@@ -432,9 +432,9 @@ void npl_gc_unroot(NplVal *root)
     }
 }
 
-/* Pre-sorted snapshot of registered exact root slot addresses built once per
- * STW collection so mark_words can skip exact stack slots in O(log R) without
- * taking g_registry_lock per scanned word. */
+/* Sorted snapshot of registered exact root slot addresses built once per
+ * STW collection. The conservative scanner merges with this list instead
+ * of searching it separately for every potential pointer. */
 static uintptr_t *g_exact_root_slots = NULL;
 static size_t g_exact_root_slot_count = 0;
 static size_t g_exact_root_slot_capacity = 0;
@@ -474,20 +474,20 @@ void npl_gc_prepare_exact_root_slots_internal(void)
     }
 }
 
-int npl_gc_is_exact_root_slot_internal(uintptr_t address)
+const uintptr_t *npl_gc_exact_root_slots_from_internal(uintptr_t address, size_t *count)
 {
     size_t n = g_exact_root_slot_count;
-    if (n == 0) return 0;
-    if (address < g_exact_root_slots[0] || address > g_exact_root_slots[n - 1])
-        return 0;
+    *count = 0;
+    if (n == 0 || address > g_exact_root_slots[n - 1])
+        return NULL;
     size_t lo = 0;
     size_t hi = n;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
         uintptr_t v = g_exact_root_slots[mid];
-        if (v == address) return 1;
         if (v < address) lo = mid + 1;
         else hi = mid;
     }
-    return 0;
+    *count = n - lo;
+    return g_exact_root_slots + lo;
 }

@@ -282,13 +282,20 @@ static void mark_one_stack(NplThreadContext *context, void *data)
         stack_end = context->fiber_stack_top;
     else if (context->stack_os_top > stack_end)
         stack_end = context->stack_os_top;
-    if (npl_diag_stats && stack_end > context->saved_stack_pointer) {
-        uintptr_t bytes = stack_end - context->saved_stack_pointer;
+    uintptr_t begin = context->saved_stack_pointer;
+    size_t bytes = npl_gc_mark_words_internal(begin, stack_end);
+    if (npl_diag_stats) {
         NPL_DIAG_ADD(stack_scan_bytes_total, bytes);
         NPL_DIAG_MAX(stack_scan_bytes_max, bytes);
+        /* Count the omitted, aligned words, not the alignment padding. */
+        uintptr_t alignment = sizeof(uintptr_t) - 1;
+        uintptr_t aligned = (begin + alignment) & ~alignment;
+        if (stack_end > aligned) {
+            size_t span = (stack_end - aligned) & ~alignment;
+            NPL_DIAG_ADD(stack_exact_bytes_skipped, span - bytes);
+        }
     }
-    npl_gc_mark_words_internal(context->saved_stack_pointer, stack_end);
-    uintptr_t begin = (uintptr_t)(void *)&context->registers;
+    begin = (uintptr_t)(void *)&context->registers;
     npl_gc_mark_words_internal(begin, begin + sizeof(context->registers));
 }
 

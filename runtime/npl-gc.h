@@ -39,7 +39,7 @@ void npl_gc_block_begin(void);
 void npl_gc_block_end(void);
 int npl_try_collect_lock(void);
 void npl_collect_unlock(void);
-void npl_gc_mark_words_internal(uintptr_t begin, uintptr_t end);
+size_t npl_gc_mark_words_internal(uintptr_t begin, uintptr_t end);
 void npl_gc_mark_heap_words_internal(uintptr_t begin, uintptr_t end);
 /* Subsystem and per-port locks (runtime/shared-lock.c, P1a/P1b).
  * Ports use striped per-port locks; symbol interning and FFI/directory
@@ -142,7 +142,7 @@ int npl_gc_pin(NplVal value);
 void npl_gc_unpin(NplVal value);
 int npl_gc_is_pinned(NplVal value);
 int npl_handle_count_internal(void);
-void npl_handle_restore_count_internal(int count);
+void npl_handle_restore_internal(int count, NplHandleScope *scope);
 void npl_gc_mark_handles_and_pins_internal(void);
 
 #endif /* NPL_GC_H */

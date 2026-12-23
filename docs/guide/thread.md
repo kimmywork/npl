@@ -36,6 +36,8 @@ An OS thread is a good starting point for a small number of long-lived workers o
 
 A virtual thread is a logical task that runs on a carrier until it parks or yields. Pick it for many mostly waiting jobs: TCP connections, retry delays, or work that waits on another virtual task. A virtual thread does not grant extra CPU cores, and an arbitrary blocking call can monopolize a carrier. `virtual-thread-block!` runs bounded blocking work on the helper pool instead; regular virtual sleeps and virtual-to-virtual joins do not consume helpers.
 
+Opening a FIFO or a file on a slow filesystem can block before the first read or write. The runtime lets a collection proceed while the native thread is in that open call, but the call still occupies its current carrier. Use a dedicated native worker for an unbounded wait, or the helper pool for bounded work. A GC-safe blocked region does not make an arbitrary OS call interruptible.
+
 | Workload | Start with | Reason |
 | --- | --- | --- |
 | A few independent CPU jobs | Fixed number of OS threads | Simple ownership and parallel execution. |

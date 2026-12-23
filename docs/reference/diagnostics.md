@@ -53,7 +53,8 @@ The counters are grouped by subsystem:
 | `gc.stw_micros_total` / `_max` | stop-the-world time, cumulative and worst single pause |
 | `gc.stw_park_micros_total` / `_max` | time waiting for mutators to reach a safepoint, cumulative and worst single wait |
 | `gc.block_parks` | native-thread GC-block regions entered (`npl_gc_block_begin`) |
-| `gc.stack_scan_bytes_total` / `_max` | bytes conservatively scanned per parked stack |
+| `gc.stack_scan_bytes_total` / `_max` | aligned bytes actually read by the conservative scan of parked stacks, cumulative and largest one; excludes exact root slots, saved registers, the collecting thread's active stack, and heap-copied stacks |
+| `gc.stack_exact_bytes_skipped` | aligned bytes in parked stacks visited as exact roots instead of read by the conservative scan |
 | `gc.remembered_peak` | largest remembered set seen at a minor collection |
 | `sched.vthreads_created` | virtual threads created |
 | `sched.vthreads_parked` | carriers currently parked with no work |

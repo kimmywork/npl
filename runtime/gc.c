@@ -35,7 +35,7 @@ __attribute__((noinline, no_sanitize("address", "thread")))
 #elif defined(__GNUC__)
 __attribute__((noinline, no_sanitize_address))
 #endif
-static void mark_words_impl(uintptr_t begin, uintptr_t end, int check_exact_roots)
+static size_t mark_words_impl(uintptr_t begin, uintptr_t end, int check_exact_roots)
 {
     if (begin > end) {
         uintptr_t tmp = begin;
@@ -43,17 +43,26 @@ static void mark_words_impl(uintptr_t begin, uintptr_t end, int check_exact_root
         end = tmp;
     }
     begin = (begin + sizeof(uintptr_t) - 1) & ~(sizeof(uintptr_t) - 1);
+    size_t count = 0, bytes = 0;
+    const uintptr_t *exact = check_exact_roots
+        ? npl_gc_exact_root_slots_from_internal(begin, &count) : NULL;
     for (uintptr_t address = begin; address + sizeof(uintptr_t) <= end;
          address += sizeof(uintptr_t)) {
+        while (count && *exact < address) {
+            ++exact;
+            --count;
+        }
+        /* Verified by the registered-slot visitor, not by a conservative
+         * load. Do not exclude the rest of the frame: it may hold other
+         * native roots, spilled registers, or unregistered values. */
+        if (count && *exact == address)
+            continue;
         uintptr_t candidate;
         memcpy(&candidate, (const void *)address, sizeof(candidate));
-        if (check_exact_roots &&
-            npl_is_pair((NplVal)candidate) &&
-            npl_gc_is_exact_root_slot_internal(address)) {
-            continue;
-        }
         npl_gc_mark_candidate_internal((NplVal)candidate);
+        bytes += sizeof(uintptr_t);
     }
+    return bytes;
 }
 
 static void mark_words(uintptr_t begin, uintptr_t end)
@@ -63,9 +72,9 @@ static void mark_words(uintptr_t begin, uintptr_t end)
 
 /* The T1.3 coordinator uses this to scan a parked mutator's C stack and
  * register snapshot with the collector's own conservative word scan. */
-void npl_gc_mark_words_internal(uintptr_t begin, uintptr_t end)
+size_t npl_gc_mark_words_internal(uintptr_t begin, uintptr_t end)
 {
-    mark_words_impl(begin, end, 1);
+    return mark_words_impl(begin, end, 1);
 }
 
 /* Scan heap-copied captured stacks without checking C-stack exact root slots. */

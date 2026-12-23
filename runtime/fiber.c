@@ -479,6 +479,7 @@ static void restore_dynamic_state(const NplCapturedStack *cap, intptr_t delta)
     void *saved = cap->saved_tail_context;
     while ((*tail = restore_link(saved, sp, top, delta, f->parent_tail)) != f->parent_tail) {
         (*tail)->root_count += root_delta;
+        (*tail)->handle_scope = restore_link((*tail)->handle_scope, sp, top, delta, f->parent_scope);
         saved = (*tail)->previous;
         tail = &(*tail)->previous;
     }
@@ -493,6 +494,7 @@ static void restore_dynamic_state(const NplCapturedStack *cap, intptr_t delta)
     saved = cap->saved_sync_frame;
     while ((*sync = restore_link(saved, sp, top, delta, f->parent_sync)) != f->parent_sync) {
         (*sync)->saved_root_count += root_delta;
+        (*sync)->saved_handle_scope = restore_link((*sync)->saved_handle_scope, sp, top, delta, f->parent_scope);
         saved = (*sync)->previous;
         sync = &(*sync)->previous;
     }

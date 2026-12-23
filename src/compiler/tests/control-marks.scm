@@ -57,6 +57,16 @@
                  (equal? (continuation-mark-set->list*
                            #f (list key1 key2) 'none)
                          '(#(a none)))))
+  (test-assert "mark vectors preserve duplicate keys and false values"
+               (with-continuation-marks ((key1 #f) (key2 'b))
+                 (let ((keys (list 'missing key1 key2 key1)))
+                   (let ((row (car (continuation-mark-set->list* #f keys 'none))))
+                     (and (equal? row '#(none #f b #f))
+                          (null? (continuation-mark-set->list* #f '(missing)))
+                          (begin
+                            (vector-set! row 0 'changed)
+                            (equal? (continuation-mark-set->list* #f keys 'none)
+                                    '(#(none #f b #f)))))))))
   (test-assert "same key replaces in one frame"
                (with-continuation-mark key 1
                  (with-continuation-mark key 2

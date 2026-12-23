@@ -47,6 +47,7 @@ typedef struct {
     uint64_t cancel_latency_micros_max;
     uint64_t stack_scan_bytes_total;
     uint64_t stack_scan_bytes_max;
+    uint64_t stack_exact_bytes_skipped;
     uint64_t remembered_peak;
     /* scheduler and I/O */
     uint64_t vthreads_created;

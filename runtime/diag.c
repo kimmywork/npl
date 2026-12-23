@@ -177,6 +177,7 @@ void npl_diag_dump(int fd, const char *reason)
                  c->cancel_latency_micros_max);
     write_metric(fd, "gc.stack_scan_bytes_total", c->stack_scan_bytes_total);
     write_metric(fd, "gc.stack_scan_bytes_max", c->stack_scan_bytes_max);
+    write_metric(fd, "gc.stack_exact_bytes_skipped", c->stack_exact_bytes_skipped);
     write_metric(fd, "gc.remembered_peak", c->remembered_peak);
 
     write_metric(fd, "sched.vthreads_created", c->vthreads_created);

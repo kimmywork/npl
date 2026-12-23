@@ -12,6 +12,8 @@ build/bin/npli tools/bench.scm --runs 5 closures
 
 The harness reports compile time and wall/CPU summaries for the implementations it runs. Supply the same workload and repeat count for the base and candidate; install the comparison runtimes if you intend to use them. For networking or scheduler work, use `tools/bench_net_http.py` or `tools/bench_threads.py` and record concurrency and request size. Historical throughput from a different host is not a budget for a new build.
 
+On Linux, `python3 tools/bench_scheduler_gc.py --runs 3` emits JSON for a mixed I/O and CPU workload, one million allocations, cancellation of sleeping native threads, and same-frame continuation mark operations. It runs each workload at 1, 4, and 8 carriers with `NPL_STATS=1`. See the [scheduler and GC baseline](../scheduler-gc-baseline.md) for reproduction details and which results did not justify changes.
+
 ## Pick the measurement
 
 | Question | Tool | Readout |

@@ -201,6 +201,8 @@ static int require_port_mode_status(NplVal value, uint32_t access,
     return 0;
 }
 
+static void cleanup_fclose(void *pointer);
+
 /* Open a file port, or return #f when the OS refuses (missing file,
  * permission). (scheme file) turns #f into a file-error object. */
 static int try_open_file_port_status(NplVal path, const char *mode,
@@ -210,13 +212,21 @@ static int try_open_file_port_status(NplVal path, const char *mode,
     const NplString *ps = NULL;
     if (npl_require_bytes_status_internal(path, who, &ps, out) != 0) return 1;
     char *buffer = npl_c_string_internal(ps);
+    /* A FIFO or remote filesystem can wait indefinitely. Publish the
+     * blocked region before entering libc, not just on subsequent I/O. */
+    npl_gc_block_begin();
 #ifdef _WIN32
     FILE *stream = npl_win32_fopen(buffer, mode);
 #else
     FILE *stream = fopen(buffer, mode);
 #endif
     free(buffer);
+    /* block_end can collect. Keep the stream owned by the unwind stack
+     * until make_port has transferred ownership. */
+    if (stream) npl_cleanup_push(cleanup_fclose, stream);
+    npl_gc_block_end();
     *out = stream ? make_port(stream, port_mode | NPL_PORT_OWNED) : npl_false();
+    if (stream) npl_cleanup_pop();
     return 0;
 }
 
