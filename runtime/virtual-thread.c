@@ -619,6 +619,7 @@ static void start_carriers(void)
     npl_vthread_sched_unlock();
     g_carrier_handles = (pthread_t *)calloc((size_t)count, sizeof(pthread_t));
     if (!g_carrier_handles) npl_runtime_oom_internal();
+    npl_vthread_helper_configure();
     for (int i = 0; i < count; i++) {
         if (pthread_create(&g_carrier_handles[i], NULL,
                            carrier_entry, (void *)(intptr_t)i) != 0) {
@@ -626,8 +627,6 @@ static void start_carriers(void)
             exit(1);
         }
     }
-    npl_vthread_helper_configure();
-    npl_vthread_helper_start();
 }
 
 int npl_vthread_start_status(NplVal value, NplVal *out)

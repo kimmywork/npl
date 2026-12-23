@@ -88,29 +88,39 @@ NplVal npl_set_command_line(NplVal arguments) {
     return npl_nil();
 }
 
-NplVal npl_read_file(NplVal path) {
-    char *buf = npl_c_string_internal(npl_require_bytes_internal(path, "read-file"));
+static int file_status(NplVal *out, const char *who, const char *message,
+                       NplVal path)
+{
+    *out = npl_make_error_object_internal("file", who, message, path);
+    return 1;
+}
+
+int npl_read_file_status(NplVal path, NplVal *out)
+{
+    const NplString *text = NULL;
+    if (npl_require_bytes_status_internal(path, "read-file", &text, out) != 0)
+        return 1;
+    char *buf = npl_c_string_internal(text);
 #ifdef _WIN32
     FILE *fp = npl_win32_fopen(buf, "rb");
 #else
     FILE *fp = fopen(buf, "rb");
 #endif
     free(buf);
-    if (!fp) npl_primitive_file_error("read-file", "cannot open file", path);
+    if (!fp) return file_status(out, "read-file", "cannot open file", path);
     /* fopen() accepts directories on Linux, where ftell() then reports a
      * bogus size.  Reject them before allocating a buffer: callers expect a
      * catchable file error on every platform. */
     struct stat info;
-    if (fstat(fileno(fp), &info) != 0 || S_ISDIR(info.st_mode)) {
+    if (fstat(fileno(fp), &info) != 0 || S_ISDIR(info.st_mode) ||
+        fseek(fp, 0, SEEK_END) != 0) {
         fclose(fp);
-        npl_primitive_file_error("read-file", "cannot read file", path);
+        return file_status(out, "read-file", "cannot read file", path);
     }
-    fseek(fp, 0, SEEK_END);
     long size = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    if (size < 0) {
+    if (size < 0 || fseek(fp, 0, SEEK_SET) != 0) {
         fclose(fp);
-        npl_primitive_file_error("read-file", "cannot read file", path);
+        return file_status(out, "read-file", "cannot read file", path);
     }
     char *data = (char *)malloc((size_t)size + 1);
     if (!data) {
@@ -121,11 +131,20 @@ NplVal npl_read_file(NplVal path) {
     fclose(fp);
     if (got != (size_t)size) {
         free(data);
-        npl_primitive_file_error("read-file", "short read", path);
+        return file_status(out, "read-file", "short read", path);
     }
     data[got] = '\0';
-    NplVal out = npl_c_text_internal(data, got);
+    npl_cleanup_push(free, data);
+    *out = npl_c_text_internal(data, got);
+    npl_cleanup_pop();
     free(data);
+    return 0;
+}
+
+NplVal npl_read_file(NplVal path)
+{
+    NplVal out = npl_false();
+    if (npl_read_file_status(path, &out) != 0) npl_raise_record(out);
     return out;
 }
 
@@ -636,21 +655,26 @@ NplVal npl_delete_file(NplVal path_value)
     return out;
 }
 
-NplVal npl_make_temporary_directory(void)
+static void discard_temporary_directory(void *path)
+{
+#ifdef _WIN32
+    (void)npl_win32_rmdir(path);
+#else
+    (void)rmdir(path);
+#endif
+    free(path);
+}
+
+int npl_make_temporary_directory_status(NplVal *out)
 {
 #ifdef _WIN32
     char root[512];
     root[0] = '.';
     root[1] = '\0';
     char *path = npl_win32_make_temp_dir(root, sizeof(root));
-    if (!path) {
-        npl_primitive_file_error("make-temporary-directory",
-                                 "cannot create directory",
-                                 npl_c_text_internal(root, strlen(root)));
-    }
-    NplVal value = npl_c_text_internal(path, strlen(path));
-    free(path);
-    return value;
+    if (!path)
+        return file_status(out, "make-temporary-directory", "cannot create directory",
+                           npl_c_text_internal(root, strlen(root)));
 #else
     const char *root = getenv("TMPDIR");
     if (!root || root[0] == '\0') root = "/tmp";
@@ -660,14 +684,22 @@ NplVal npl_make_temporary_directory(void)
     (void)snprintf(path, length, "%s/npl-driver.XXXXXX", root);
     if (!mkdtemp(path)) {
         free(path);
-        npl_primitive_file_error("make-temporary-directory",
-                                 "cannot create directory",
-                                 npl_c_text_internal(root, strlen(root)));
+        return file_status(out, "make-temporary-directory", "cannot create directory",
+                           npl_c_text_internal(root, strlen(root)));
     }
-    NplVal value = npl_c_text_internal(path, strlen(path));
-    free(path);
-    return value;
 #endif
+    npl_cleanup_push(discard_temporary_directory, path);
+    *out = npl_c_text_internal(path, strlen(path));
+    npl_cleanup_pop();
+    free(path);
+    return 0;
+}
+
+NplVal npl_make_temporary_directory(void)
+{
+    NplVal out = npl_false();
+    if (npl_make_temporary_directory_status(&out) != 0) npl_raise_record(out);
+    return out;
 }
 
 int npl_delete_directory_status(NplVal path_value, NplVal *out)

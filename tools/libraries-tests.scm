@@ -1,6 +1,7 @@
 ; (tools libraries) definition identity, duplicate, and origin checks, run
 ; against small library trees so each rule is shown to fire on its own.
 (import (scheme base)
+        (only (scheme cxr) caddr)
         (scheme file)
         (scheme process-context)
         (scheme write)
@@ -13,12 +14,36 @@
 
 (test-begin "tools-libraries")
 
-(when (member "--suite" (command-line))
+(define checks
+  (list (list "--metadata" "library metadata" check-libraries)
+        (list "--duplicates" "duplicate definitions" check-duplicate-definitions)
+        (list "--origins" "export origins" check-export-origins)))
+(define arguments (cdr (command-line)))
+(define suite? (equal? arguments '("--suite")))
+(define selected
+  (cond (suite? checks)
+        ((null? arguments) '())
+        ((and (null? (cdr arguments)) (assoc (car arguments) checks))
+         => list)
+        ((equal? arguments '("--self-tests")) '())
+        (else (error "expected --suite, --metadata, --duplicates, --origins or --self-tests"))))
+
+(unless (null? selected)
+  (display "building library index\n")
+  (flush-output-port)
   (with-library-index "."
     (lambda ()
-      (test-assert "library metadata" (check-libraries "."))
-      (test-assert "duplicate definitions" (check-duplicate-definitions "."))
-      (test-assert "export origins" (check-export-origins ".")))))
+      (for-each
+        (lambda (entry)
+          (display (cadr entry))
+          (display " start\n")
+          (flush-output-port)
+          (test-assert (cadr entry) ((caddr entry) ".")))
+        selected))))
+
+(when (and (pair? arguments) (not suite?) (pair? selected))
+  (test-end "tools-libraries")
+  (finish-tests "tools-libraries"))
 
 ; ---- normalization ----
 

@@ -30,6 +30,34 @@
                   workers)
         (loop (- left 1) (cons (worker (lambda () (allocation per-worker))) workers)))))
 
+(define (read-fifo fifo)
+  (call-with-port (open-binary-input-file fifo) read-u8))
+
+(define (read-custom)
+  (call-with-port
+    (make-custom-binary-input-port
+      "delayed input"
+      (lambda (bytes start count)
+        (thread-sleep! 0.03)
+        (bytevector-u8-set! bytes start 42)
+        1)
+      #f #f #f)
+    read-u8))
+
+;; Compare the identical operation with and without a helper. Measure a
+;; runnable probe separately from overall wall time, so merely waiting for
+;; the external peer is not mistaken for time occupying a carrier.
+(define (blocking-probe operation helper?)
+  (let* ((begin (current-jiffy))
+         (task (worker (lambda ()
+                         (if helper? (virtual-thread-block! operation)
+                             (operation)))))
+         (probe (worker (lambda () (micros begin))))
+         (ready (virtual-thread-join! probe))
+         (value (virtual-thread-join! task)))
+    (unless (equal? value 42) (error "blocking I/O data mismatch" value))
+    (display "READY ") (display ready) (newline)))
+
 (define (mixed fifo)
   (let* ((listener (tcp-listen "127.0.0.1" 0))
          (server
@@ -46,27 +74,13 @@
                (virtual-thread-sleep! 0.02)
                (socket-write-all socket #u8(42))
                (socket-close socket)))))
-         (file-task
-          (worker
-           (lambda ()
-             (call-with-port (open-binary-input-file fifo)
-               (lambda (p)
-                 (unless (= (read-u8 p) 42) (error "file data mismatch")))))))
-         (custom-task
-          (worker
-           (lambda ()
-             (let ((port (make-custom-binary-input-port
-                          "delayed input"
-                          (lambda (bytes start count)
-                            (thread-sleep! 0.03)
-                            (bytevector-u8-set! bytes start 42)
-                            1)
-                          #f #f #f)))
-               (call-with-port port
-                 (lambda (p)
-                   (unless (= (read-u8 p) 42) (error "custom port data mismatch")))))))))
+         (file-task (worker (lambda () (read-fifo fifo))))
+         (custom-task (worker read-custom)))
     (allocate-workers 8 25000)
-    (for-each virtual-thread-join! (list file-task custom-task server client))
+    (unless (and (equal? (virtual-thread-join! file-task) 42)
+                 (equal? (virtual-thread-join! custom-task) 42))
+      (error "mixed I/O data mismatch"))
+    (for-each virtual-thread-join! (list server client))
     (tcp-close listener)))
 
 (define (cancel-blocked count)
@@ -95,6 +109,11 @@
 (let ((mode (cadr (command-line))) (begin (current-jiffy)))
   (cond ((string=? mode "allocate") (allocate-workers 8 125000))
         ((string=? mode "mixed") (mixed (list-ref (command-line) 2)))
+        ((or (string=? mode "fifo-direct") (string=? mode "fifo-helper"))
+         (blocking-probe (lambda () (read-fifo (list-ref (command-line) 2)))
+                         (string=? mode "fifo-helper")))
+        ((or (string=? mode "custom-direct") (string=? mode "custom-helper"))
+         (blocking-probe read-custom (string=? mode "custom-helper")))
         ((string=? mode "cancel") (cancel-blocked 32))
         ((string=? mode "marks-lookup") (marks #f))
         ((string=? mode "marks-copy") (marks #t))

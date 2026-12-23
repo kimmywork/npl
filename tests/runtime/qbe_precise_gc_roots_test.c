@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "npl.h"
+#include "bibop.h"
 #include "thread.h"
 
 extern uint32_t npl_bibop_move_epoch;
@@ -193,9 +194,47 @@ static void *mt_stress_worker(void *raw) {
     return NULL;
 }
 
+static NplVal late_module_global;
+static NplVal *const late_module_roots[] = { &late_module_global };
+
+static void *initialize_late_module(void *unused) {
+    (void)unused;
+    (void)npl_thread_attach();
+    npl_gc_register_roots_slice(late_module_roots, 1);
+    late_module_global = make_nested_pair_xored(921, 922, 923);
+    npl_thread_detach();
+    return NULL;
+}
+
+static int check_detached_initializer(void) {
+    pthread_t initializer;
+    npl_gc_block_begin();
+    int status = pthread_create(&initializer, NULL, initialize_late_module, NULL);
+    if (status == 0) status = pthread_join(initializer, NULL);
+    npl_gc_block_end();
+    if (status != 0) {
+        fprintf(stderr, "FAIL test15: initializer thread: %d\n", status);
+        return 0;
+    }
+    npl_gc_collect();
+    if (!npl_is_pair(late_module_global) ||
+        !npl_bibop_find_live_pair(npl_pair_ptr(late_module_global), NULL) ||
+        npl_cdr(late_module_global) != npl_fixnum(923) ||
+        !npl_is_pair(npl_car(late_module_global)) ||
+        !npl_bibop_find_live_pair(npl_pair_ptr(npl_car(late_module_global)), NULL) ||
+        npl_car(npl_car(late_module_global)) != npl_fixnum(921) ||
+        npl_cdr(npl_car(late_module_global)) != npl_fixnum(922)) {
+        fprintf(stderr, "FAIL test15: global root lost on initializer detach\n");
+        return 0;
+    }
+    printf("PASS test15 (late module global): root survives initializer detach\n");
+    return 1;
+}
+
 int main(void) {
     char *fake_argv[] = { "qbe_precise_gc_roots_test", NULL };
     npl_helper_init(1, fake_argv);
+    size_t initial_nursery = npl_gc_nursery_bytes();
 
     /* Test 1: Direct call roots live young pair, unpinned inner pair relocates, root count restored */
     int roots_before = npl_gc_root_count_internal();
@@ -518,6 +557,13 @@ int main(void) {
             fprintf(stderr, "FAIL test14: FFI unwind leaked roots or handle scopes\n");
             return 1;
         }
+    }
+    if (!check_detached_initializer()) return 1;
+    const char *fixed = getenv("NPL_GC_NURSERY_FIXED");
+    if (fixed && fixed[0] == '1' && fixed[1] == '\0' &&
+        npl_gc_nursery_bytes() != initial_nursery) {
+        fprintf(stderr, "FAIL: fixed nursery changed during collection\n");
+        return 1;
     }
     printf("ALL QBE PRECISE GC ROOT TESTS PASSED\n");
     return 0;

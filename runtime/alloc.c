@@ -130,6 +130,7 @@ size_t g_nursery_bytes = NPL_GC_NURSERY_DEFAULT;
  * survivor share at about a quarter, but never shrinks below it: a smaller
  * nursery than the user asked for only adds collection frequency. */
 size_t g_nursery_floor = NPL_GC_NURSERY_DEFAULT;
+int g_nursery_fixed = 0;
 int g_gc_running = 0;
 
 typedef struct NplChunkIndexEntry NplChunkIndexEntry;
@@ -823,6 +824,7 @@ static void runtime_init_once(void)
                                NPL_GC_MAX_HEADROOM_DEFAULT, 1);
     g_nursery_floor = env_bytes("NPL_GC_NURSERY_BYTES",
                                 NPL_GC_NURSERY_DEFAULT, 1);
+    g_nursery_fixed = env_bytes("NPL_GC_NURSERY_FIXED", 0, 1) == 1;
     __atomic_store_n(&g_nursery_bytes, g_nursery_floor, __ATOMIC_RELAXED);
     __atomic_store_n(&g_tlab_bytes,
                      env_bytes("NPL_TLAB_BYTES", NPL_TLAB_DEFAULT, 1),

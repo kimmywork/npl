@@ -444,6 +444,30 @@ static void test_control_and_thread_status(void)
     assert_balanced(r0, c0, "after root prompt completion");
 }
 
+static void test_host_file_status(void)
+{
+    int roots = npl_gc_root_count_internal();
+    int cleanup = npl_cleanup_depth();
+    NplVal directory = npl_false();
+    NplVal out = npl_false();
+
+    check(npl_read_file_status(npl_fixnum(42), &out) == 1 &&
+          is_error_record(out), "read-file status rejects non-path");
+    if (npl_make_temporary_directory_status(&directory) != 0) {
+        check(0, "make-temporary-directory returns a path");
+        return;
+    }
+    npl_gc_root(&directory);
+    check(npl_read_file_status(directory, &out) == 1 && is_error_record(out),
+          "read-file status rejects a directory");
+    check(npl_delete_directory_status(directory, &out) == 0,
+          "delete temporary directory");
+    check(npl_read_file_status(directory, &out) == 1 && is_error_record(out),
+          "read-file status rejects a missing path");
+    npl_gc_unroot(&directory);
+    assert_balanced(roots, cleanup, "test_host_file_status");
+}
+
 int main(void)
 {
     npl_runtime_init();
@@ -452,6 +476,7 @@ int main(void)
     test_data_status_primitives();
     test_keyword_parse_status();
     test_port_and_custom_callback_status();
+    test_host_file_status();
     test_ffi_status_and_reentrancy();
     test_control_and_thread_status();
     if (failures == 0) {

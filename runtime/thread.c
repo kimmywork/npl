@@ -386,24 +386,36 @@ void npl_gc_root(NplVal *root)
     context->roots[context->root_count++] = root;
 }
 
+/* Compiler-emitted tables and their slots are static. They belong to the
+ * program, not the thread that happens to run a module initializer. */
+typedef struct NplGlobalRootSlice {
+    struct NplGlobalRootSlice *next;
+    NplVal *const *slots;
+    int64_t count;
+} NplGlobalRootSlice;
+
+static NplGlobalRootSlice *g_global_root_slices;
+
 void npl_gc_register_roots_slice(NplVal *const *roots, int64_t count)
 {
     if (!roots || count <= 0) return;
-    NplThreadContext *context = CTX;
-    int64_t needed = (int64_t)context->root_count + count;
-    if (needed > (int64_t)context->root_capacity) {
-        int64_t capacity = context->root_capacity ? (int64_t)context->root_capacity
-                                                  : NPL_ROOTS_INITIAL;
-        while (capacity < needed) capacity *= 2;
-        NplVal **grown = (NplVal **)realloc(
-            context->roots, (size_t)capacity * sizeof(NplVal *));
-        if (!grown) npl_runtime_oom_internal();
-        context->roots = grown;
-        context->root_capacity = (int)capacity;
-    }
-    for (int64_t i = 0; i < count; i++) {
-        context->roots[context->root_count++] = roots[i];
-    }
+    NplGlobalRootSlice *slice = malloc(sizeof(*slice));
+    if (!slice) npl_runtime_oom_internal();
+    slice->slots = roots;
+    slice->count = count;
+    npl_heap_lock();
+    slice->next = g_global_root_slices;
+    g_global_root_slices = slice;
+    npl_heap_unlock();
+}
+
+/* GC holds the heap lock. These non-stack slots need marking and forwarding,
+ * but do not participate in the sorted conservative-stack exclusion list. */
+void npl_gc_visit_global_roots_internal(void (*visit)(NplVal *))
+{
+    for (NplGlobalRootSlice *slice = g_global_root_slices; slice; slice = slice->next)
+        for (int64_t i = 0; i < slice->count; i++)
+            if (slice->slots[i]) visit(slice->slots[i]);
 }
 
 /* Primitive-error unwinding (trampoline.c) drops roots registered by the C

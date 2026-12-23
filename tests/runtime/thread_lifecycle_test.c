@@ -56,6 +56,86 @@ static NplVal make_started(NplGenericFunction function, NplVal *thread_out)
     return thread;
 }
 
+static NplVal wait_for_mutex(NplVal mutex, int64_t argc, NplVal *argv)
+{
+    (void)argc;
+    NplVal result = npl_mutex_lock(mutex, npl_false(), npl_false(), npl_fixnum(0));
+    npl_tail_request_closure(argv[0], 1, &result);
+    return npl_nil();
+}
+
+static void check_cancelled_waiter(NplVal mutex)
+{
+    NplVal thunk = npl_make_closure(wait_for_mutex, mutex, 1);
+    npl_gc_root(&thunk);
+    NplVal thread = npl_thread_make_prim(thunk, npl_false());
+    npl_gc_root(&thread);
+    npl_thread_start(thread);
+
+    /* Check actual publication under the scheduler lock, not elapsed time. */
+    int waiting;
+    do {
+        npl_sched_lock_enter();
+        NplVal waiters = ((NplMutex *)npl_header(mutex))->waiters;
+        waiting = npl_is_pair(waiters) && npl_car(waiters) == thread;
+        npl_sched_lock_leave();
+        if (!waiting) npl_thread_yield();
+    } while (!waiting);
+
+    npl_gc_collect();
+    npl_thread_terminate(thread);
+    npl_sched_lock_enter();
+    int empty = npl_is_nil(((NplMutex *)npl_header(mutex))->waiters);
+    npl_sched_lock_leave();
+    CHECK(empty, "cancelled mutex waiter retires its link after GC");
+    npl_gc_unroot(&thread);
+    npl_gc_unroot(&thunk);
+}
+
+static NplVal wait_on_temporary_condvar(NplVal environment, int64_t argc,
+                                       NplVal *argv)
+{
+    (void)environment;
+    (void)argc;
+    NplVal mutex = npl_mutex_make_prim(npl_false());
+    npl_gc_root(&mutex);
+    NplVal cv = npl_condvar_make_prim(npl_false());
+    NplVal result = npl_mutex_unlock(mutex, cv, npl_false(), npl_fixnum(1));
+    npl_gc_unroot(&mutex);
+    npl_tail_request_closure(argv[0], 1, &result);
+    return npl_nil();
+}
+
+static void check_condvar_wait_root(void)
+{
+    NplVal thread;
+    make_started(wait_on_temporary_condvar, &thread);
+    npl_gc_root(&thread);
+    NplThread *waiter = (NplThread *)npl_header(thread);
+    int waiting, rooted = 0;
+    do {
+        /* Look at the exact slots only, with the owner parked. A stray raw
+         * pointer in a conservatively scanned register cannot pass this. */
+        while (!npl_try_collect_lock()) npl_safepoint_poll();
+        npl_gc_stop_world();
+        NplThreadContext *context = waiter->context;
+        waiting = context && context->blocked &&
+                  waiter->wait_kind == NPL_WAIT_CONDVAR && waiter->wait_target;
+        if (waiting) {
+            NplVal target = (NplVal)(uintptr_t)waiter->wait_target | TAG_BOXED;
+            for (int i = 0; i < context->root_count; i++)
+                if (*context->roots[i] == target) rooted = 1;
+        }
+        npl_gc_start_world();
+        npl_collect_unlock();
+        if (!waiting) npl_thread_yield();
+    } while (!waiting);
+    CHECK(rooted, "native condvar wait owns an exact target root");
+    npl_gc_collect();
+    npl_thread_terminate(thread);
+    npl_gc_unroot(&thread);
+}
+
 int main(void)
 {
     /* Watchdog: if a wait never completes, do not hang the acceptance gate. */
@@ -101,6 +181,7 @@ int main(void)
                          npl_fixnum(0)) == npl_true(), "mutex-lock! succeeds");
     CHECK(npl_mutex_state(mutex) == npl_thread_current(),
           "mutex-state reports the owner thread");
+    check_cancelled_waiter(mutex);
     (void)npl_mutex_unlock(mutex, npl_false(), npl_false(), npl_fixnum(0));
     CHECK(npl_mutex_state(mutex) == npl_symbol("not-abandoned", 13),
           "mutex-unlock! makes the mutex unlocked/not-abandoned");
@@ -118,6 +199,7 @@ int main(void)
     (void)npl_condvar_broadcast(cv);
     CHECK(npl_condvar_p(cv) == npl_true(), "condition-variable?");
     npl_gc_unroot(&cv);
+    check_condvar_wait_root();
 
     /* sleep with an already-reached timeout does not block; yield returns. */
     (void)npl_thread_sleep(npl_fixnum(0));

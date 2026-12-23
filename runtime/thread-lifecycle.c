@@ -178,6 +178,11 @@ static void realtime_deadline(const struct timespec *deadline,
 static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
                      void *data, struct timespec *deadline, int has_deadline)
 {
+    /* A non-null predicate argument is a boxed wait target. The descriptor
+     * itself is native state, not a traced reference. Keep the target rooted
+     * across the blocked interval, re-entry and waiter-list removal. */
+    NplVal target_root = data ? (NplVal)(uintptr_t)data | TAG_BOXED : npl_false();
+    if (data) npl_gc_root(&target_root);
     /* Publish the safe blocked snapshot before releasing exclusion. The
      * thread stays parked for GC for the whole wait. */
     npl_gc_block_begin();
@@ -216,22 +221,20 @@ static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
         }
         done = ready(self, data);
     }
-    /* Capture the wait fields before clearing them: a cancellation longjmps
-     * out of this function, so the waiter entry must be retired first. */
+    npl_sched_lock_leave();
+    /* Re-entry can collect and deliver cancellation. Keep the descriptor
+     * published until that safepoint so thread termination can unlink us.
+     * Do not change the traced waiter list while parked for GC. */
+    npl_gc_block_end();
+    npl_sched_lock_enter();
     int cancelled = self->cancel_requested;
-    int saved_wait_kind = self->wait_kind;
-    void *saved_wait_target = self->wait_target;
+    npl_sched_remove_waiter(self, self->wait_kind, self->wait_target);
     self->wake = 0;
     self->wait_kind = NPL_WAIT_NONE;
     self->wait_target = NULL;
     npl_sched_lock_leave();
-    npl_gc_block_end();
-    if (cancelled) {
-        npl_sched_lock_enter();
-        npl_sched_remove_waiter(self, saved_wait_kind, saved_wait_target);
-        npl_sched_lock_leave();
-        npl_safepoint_cancelled();
-    }
+    if (data) npl_gc_unroot(&target_root);
+    if (cancelled) npl_safepoint_cancelled();
     if (timed_out && !done) return 0;   /* 0 = timeout */
     return done ? 1 : 0;
 }
@@ -684,21 +687,14 @@ int npl_mutex_lock_status(NplVal value, NplVal timeout, NplVal thread_value,
                 list_link(&mutex->waiters, mutex, waiter_cell);
                 waiter_cell = npl_nil();
             }
-            npl_sched_lock_leave();
             /* Publish the descriptor only while a wait is active. wait_loop
-             * clears it on return, and an uncontended acquisition never sets
-             * it, so no stale wait_target (an untraced void*) can survive to
-             * a later cancellation's npl_sched_remove_waiter. */
+             * owns unlinking and clearing it after returning from GC. */
             self->wait_kind = NPL_WAIT_MUTEX;
             self->wait_target = mutex;
+            npl_sched_lock_leave();
             int result = wait_loop(self, mutex_free, mutex, &deadline,
                                    has_deadline);
             if (result == 0) {
-                /* Timed out: retire this thread's waiter entry under the lock
-                 * instead of leaving it on the mutex forever. */
-                npl_sched_lock_enter();
-                list_unlink(&mutex->waiters, mutex, self_value);
-                npl_sched_lock_leave();
                 npl_gc_unroot(&waiter_cell);
                 npl_gc_unroot(&owned_cell);
                 *out = npl_false();
@@ -827,15 +823,9 @@ int npl_mutex_unlock_status(NplVal value, NplVal condvar_value, NplVal timeout,
     wake_one_mutex_waiter(mutex);
     npl_sched_lock_leave();
 
-    if (cv) {
-        int result = wait_loop(self, cv_ready, cv, &deadline, has_deadline);
-        npl_sched_lock_enter();
-        list_unlink(&cv->waiters, cv, self_value);
-        npl_sched_lock_leave();
-        if (result == 0) {
-            *out = npl_false();
-            return 0;
-        }
+    if (cv && wait_loop(self, cv_ready, cv, &deadline, has_deadline) == 0) {
+        *out = npl_false();
+        return 0;
     }
     *out = npl_true();
     return 0;

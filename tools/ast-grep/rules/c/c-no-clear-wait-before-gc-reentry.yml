@@ -1,0 +1,10 @@
+id: c-no-clear-wait-before-gc-reentry
+language: c
+severity: error
+message: Keep the native wait descriptor visible through GC re-entry so cancellation can unlink the waiter.
+files: [runtime/thread-lifecycle.c]
+rule:
+  pattern: $SELF->wait_kind = NPL_WAIT_NONE;
+  precedes:
+    pattern: npl_gc_block_end();
+    stopBy: end

@@ -14,7 +14,8 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODES = ("mixed", "allocate", "cancel", "marks-lookup", "marks-copy")
+MODES = ("mixed", "allocate", "cancel", "marks-lookup", "marks-copy",
+         "fifo-direct", "fifo-helper", "custom-direct", "custom-helper")
 REQUIRED = (
     "gc.stw_park_micros_total", "gc.stw_park_micros_max", "gc.block_parks",
     "sched.cancel_requests", "sched.cancel_latency_micros_max",
@@ -29,7 +30,7 @@ def sample(program, mode, carriers, nursery):
         fifo = Path(work) / "input.fifo"
         writer = None
         args = [str(program), mode]
-        if mode == "mixed":
+        if mode in ("mixed", "fifo-direct", "fifo-helper"):
             os.mkfifo(fifo)
             # Independent peer: its progress cannot depend on the NPL
             # scheduler or on its mutators acknowledging a world stop.
@@ -64,10 +65,12 @@ def sample(program, mode, carriers, nursery):
     for metric in REQUIRED:
         if metric not in metrics:
             raise RuntimeError(f"missing counter: {metric}")
+    ready = re.search(r"^READY (\d+)$", result.stdout, re.M)
     return {
         "mode": mode, "carriers": carriers,
         "micros": int(re.search(r"^BENCH (\d+)$", result.stdout, re.M)[1]),
         "rss_kib": int(re.search(r"^RSS_KIB (\d+)$", result.stderr, re.M)[1]),
+        "probe_ready_micros": int(ready[1]) if ready else None,
         "cancel_micros": [int(v) for v in re.findall(r"\d+", result.stdout.splitlines()[0])]
         if mode == "cancel" else [],
         "counters": metrics,
@@ -77,6 +80,7 @@ def sample(program, mode, carriers, nursery):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, default=ROOT / "build/bin/nplc")
+    parser.add_argument("--runtime", type=Path, help="override the linked runtime archive")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--nursery", type=int, default=65536)
     parser.add_argument("--mode", action="append", choices=MODES)
@@ -86,8 +90,11 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         exe = Path(work) / "bench"
         before = time.monotonic_ns()
-        subprocess.run([args.compiler.resolve(), ROOT / "bench/workloads/scheduler-gc.scm",
-                        "-o", exe], cwd=ROOT, check=True, timeout=120)
+        command = [args.compiler.resolve()]
+        if args.runtime is not None:
+            command.extend(("--runtime", args.runtime.resolve()))
+        command.extend((ROOT / "bench/workloads/scheduler-gc.scm", "-o", exe))
+        subprocess.run(command, cwd=ROOT, check=True, timeout=120)
         compile_micros = (time.monotonic_ns() - before) // 1000
         samples = []
         for _ in range(args.runs):

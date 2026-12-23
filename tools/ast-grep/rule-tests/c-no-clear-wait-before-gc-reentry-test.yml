@@ -1,0 +1,14 @@
+id: c-no-clear-wait-before-gc-reentry
+valid:
+  - |
+    void resume(NplThread *self) {
+        npl_gc_block_end();
+        self->wait_kind = NPL_WAIT_NONE;
+    }
+invalid:
+  - |
+    void resume(NplThread *self) {
+        self->wait_kind = NPL_WAIT_NONE;
+        npl_sched_lock_leave();
+        npl_gc_block_end();
+    }
