@@ -178,6 +178,12 @@ void npl_diag_dump(int fd, const char *reason)
     write_metric(fd, "gc.stack_scan_bytes_total", c->stack_scan_bytes_total);
     write_metric(fd, "gc.stack_scan_bytes_max", c->stack_scan_bytes_max);
     write_metric(fd, "gc.stack_exact_bytes_skipped", c->stack_exact_bytes_skipped);
+    write_metric(fd, "gc.stack_exempt_frames", c->stack_exempt_frames);
+    write_metric(fd, "gc.stack_exempt_bytes_skipped", c->stack_exempt_bytes_skipped);
+    write_metric(fd, "gc.bibop_compacted_pages", c->bibop_compacted_pages);
+    write_metric(fd, "gc.bibop_compacted_pairs", c->bibop_compacted_pairs);
+    write_metric(fd, "gc.parallel_mark_runs", c->parallel_mark_runs);
+    write_metric(fd, "gc.mark_micros_total", c->mark_micros_total);
     write_metric(fd, "gc.remembered_peak", c->remembered_peak);
 
     write_metric(fd, "sched.vthreads_created", c->vthreads_created);

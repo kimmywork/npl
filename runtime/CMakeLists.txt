@@ -23,6 +23,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/ffi-memory.c
   ${RUNTIME_SRC_DIR}/gc.c
   ${RUNTIME_SRC_DIR}/gc-sweep.c
+  ${RUNTIME_SRC_DIR}/gc-parallel-mark.c
   ${RUNTIME_SRC_DIR}/bibop.c
   ${RUNTIME_SRC_DIR}/gc-handles.c
   ${RUNTIME_SRC_DIR}/hashtable.c
@@ -216,6 +217,8 @@ function(npl_add_runtime_test target_name source_file)
 endfunction()
 
 npl_add_runtime_test(gc_stress               gc_stress.c)
+npl_add_runtime_test(gc_old_compaction_test  gc_old_compaction_test.c)
+npl_add_runtime_test(gc_parallel_mark_test   gc_parallel_mark_test.c)
 npl_add_runtime_test(numeric_stress          numeric_stress.c)
 npl_add_runtime_test(thread_test             thread_test.c)
 npl_add_runtime_test(parameter_test          parameter_test.c)

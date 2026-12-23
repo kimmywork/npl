@@ -36,7 +36,15 @@ void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot);
 void npl_gc_forward_handles_internal(void);
 void npl_gc_mark_child_internal(NplVal value);
 
+int npl_gc_try_parallel_drain_internal(void);
+size_t npl_gc_parallel_mark_threshold_internal(void);
+size_t npl_bibop_mark_len_internal(void);
+size_t npl_bibop_take_mark_buf_internal(NplPair ***out_buf);
+
 static NplAllocMeta *g_mark_stack = NULL;
+static size_t g_mark_stack_count = 0;
+static uintptr_t *g_parallel_init_buf = NULL;
+static size_t g_parallel_init_cap = 0;
 static int g_minor = 0;
 /* Entries handed over by a thread that detached with a non-empty set. The
  * collector drains them like any other remembered set. */
@@ -60,6 +68,7 @@ void npl_gc_begin_internal(int minor)
     __atomic_store_n(&g_gc_running, 1, __ATOMIC_RELAXED);
     g_minor = minor;
     g_mark_stack = NULL;
+    g_mark_stack_count = 0;
     npl_bibop_gc_begin(minor);
 }
 
@@ -79,6 +88,7 @@ static void mark_value_internal(NplVal value, int pin)
     meta->marked = 1;
     meta->link.mark_next = g_mark_stack;
     g_mark_stack = meta;
+    g_mark_stack_count++;
 }
 
 void npl_gc_mark_candidate_internal(NplVal value)
@@ -168,12 +178,52 @@ void npl_gc_mark_roots_internal(void)
     }
 }
 
+int npl_gc_is_minor_internal(void) { return g_minor; }
+
+void npl_gc_pop_initial_work_internal(uintptr_t **out_items, size_t *out_count)
+{
+    size_t pair_len = npl_bibop_mark_len_internal();
+    size_t total = g_mark_stack_count + pair_len;
+    size_t thresh = npl_gc_parallel_mark_threshold_internal();
+    if (total == 0 || (total < thresh && (g_minor || g_live_objects < thresh * 4u))) {
+        *out_items = NULL;
+        *out_count = 0;
+        return;
+    }
+    if (total > g_parallel_init_cap) {
+        size_t cap = g_parallel_init_cap ? g_parallel_init_cap * 2u : 2048u;
+        while (cap < total) cap *= 2u;
+        uintptr_t *grown =
+            (uintptr_t *)realloc(g_parallel_init_buf, cap * sizeof(uintptr_t));
+        if (!grown) npl_runtime_oom_internal();
+        g_parallel_init_buf = grown;
+        g_parallel_init_cap = cap;
+    }
+    size_t pos = 0;
+    while (g_mark_stack) {
+        NplAllocMeta *meta = g_mark_stack;
+        g_mark_stack = meta->link.mark_next;
+        meta->link.mark_next = NULL;
+        g_parallel_init_buf[pos++] = (uintptr_t)meta;
+    }
+    g_mark_stack_count = 0;
+    NplPair **pairs = NULL;
+    size_t taken = npl_bibop_take_mark_buf_internal(&pairs);
+    for (size_t i = 0; i < taken; i++)
+        g_parallel_init_buf[pos++] = (uintptr_t)pairs[i] | (uintptr_t)1u;
+    *out_items = g_parallel_init_buf;
+    *out_count = pos;
+}
+
 void npl_gc_drain_internal(void)
 {
+    if (npl_gc_try_parallel_drain_internal())
+        return;
     while (g_mark_stack || npl_bibop_drain_step()) {
         while (g_mark_stack) {
             NplAllocMeta *meta = g_mark_stack;
             g_mark_stack = meta->link.mark_next;
+            g_mark_stack_count--;
             npl_parameter_extents_prune((NplHeader *)npl_meta_object(meta));
             mark_children((NplHeader *)npl_meta_object(meta));
         }
@@ -467,6 +517,36 @@ static void forward_thread_roots(NplThreadContext *context, void *data)
     for (size_t i = 0; i < context->remembered_count; i++) {
         npl_gc_visit_slots_internal(context->remembered[i],
                                     npl_bibop_forward_slot);
+    }
+}
+
+static void forward_thread_roots_full(NplThreadContext *context, void *data)
+{
+    (void)data;
+    if (!context->attached) return;
+    for (int i = 0; i < context->root_count; i++) {
+        if (context->roots[i])
+            npl_bibop_forward_slot(context->roots[i]);
+    }
+}
+
+void npl_gc_forward_all_full_slots_internal(void)
+{
+    npl_gc_visit_global_roots_internal(npl_bibop_forward_slot);
+    npl_thread_foreach(forward_thread_roots_full, NULL);
+    npl_gc_forward_handles_internal();
+    for (NplChunk *chunk = g_chunks; chunk; chunk = chunk->next) {
+        if (chunk->decommitted) continue;
+        unsigned char *cursor = (unsigned char *)chunk + NPL_CHUNK_HEADER;
+        unsigned char *end = (unsigned char *)chunk + chunk->used;
+        while (cursor < end) {
+            NplAllocMeta *meta = (NplAllocMeta *)(void *)cursor;
+            cursor += NPL_META_SIZE + meta->capacity;
+            if (meta->magic == NPL_META_MAGIC_LIVE) {
+                npl_gc_visit_slots_internal((NplHeader *)npl_meta_object(meta),
+                                            npl_bibop_forward_slot);
+            }
+        }
     }
 }
 

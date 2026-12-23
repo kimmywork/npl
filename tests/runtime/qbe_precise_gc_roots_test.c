@@ -231,6 +231,67 @@ static int check_detached_initializer(void) {
     return 1;
 }
 
+__attribute__((noinline))
+static void exempt_range_inner(NplVal *exact_slot, uintptr_t *xored_before_out) {
+    /* Place an unrooted raw pointer to a young pair inside an exempt stack buffer
+     * while keeping the pair alive through *exact_slot. If conservative scanning
+     * scanned the exempt buffer, the pair would be pinned and fail to relocate. */
+    volatile NplVal exempt_buf[4];
+    int saved_roots = npl_gc_root_count_internal();
+    int exempt_before = npl_gc_exempt_count_internal();
+    NplVal p = npl_cons(npl_fixnum(1601), npl_fixnum(1602));
+    *exact_slot = p;
+    *xored_before_out = ((uintptr_t)p) ^ XOR_MASK;
+    exempt_buf[0] = p;
+    exempt_buf[1] = p;
+    exempt_buf[2] = npl_false();
+    exempt_buf[3] = npl_false();
+    p = npl_false();
+    npl_gc_exempt_range_internal((uintptr_t)&exempt_buf[0],
+                                 (uintptr_t)(&exempt_buf[4]),
+                                 saved_roots);
+    if (npl_gc_exempt_count_internal() != exempt_before + 1) {
+        fprintf(stderr, "FAIL test16: exempt_count did not increment\n");
+        exit(1);
+    }
+    /* Allocate enough young pairs (> 1 BIBOP page) to trigger minor GC evacuation. */
+    for (int i = 0; i < 5000; i++)
+        (void)npl_cons(npl_fixnum(i), npl_nil());
+    npl_gc_restore_root_count_internal(saved_roots);
+    if (npl_gc_exempt_count_internal() != exempt_before) {
+        fprintf(stderr, "FAIL test16: exempt_count not restored (%d != %d)\n",
+                npl_gc_exempt_count_internal(), exempt_before);
+        exit(1);
+    }
+}
+
+static int check_exempt_frame_range(void) {
+    int roots_before = npl_gc_root_count_internal();
+    int exempt_before = npl_gc_exempt_count_internal();
+    NplVal exact_holder = npl_false();
+    npl_gc_root(&exact_holder);
+    uintptr_t xored_before = 0;
+    uint32_t epoch_before = npl_bibop_move_epoch;
+    exempt_range_inner(&exact_holder, &xored_before);
+    uintptr_t addr_after = (uintptr_t)exact_holder;
+    int ok = npl_is_pair(exact_holder) &&
+             npl_car(exact_holder) == npl_fixnum(1601) &&
+             npl_cdr(exact_holder) == npl_fixnum(1602) &&
+             (addr_after ^ XOR_MASK) != xored_before &&
+             npl_bibop_move_epoch != epoch_before &&
+             npl_gc_exempt_count_internal() == exempt_before;
+    npl_gc_unroot(&exact_holder);
+    if (!ok || npl_gc_root_count_internal() != roots_before) {
+        fprintf(stderr, "FAIL test16 (exempt frame range): old=%p new=%p epoch=%u->%u exempt=%d->%d\n",
+                (void *)(xored_before ^ XOR_MASK), (void *)addr_after,
+                epoch_before, npl_bibop_move_epoch,
+                exempt_before, npl_gc_exempt_count_internal());
+        return 0;
+    }
+    printf("PASS test16 (exempt frame range): unpinned relocation through exempt stack block & watermark unwind clean\n");
+    return 1;
+}
+
 int main(void) {
     char *fake_argv[] = { "qbe_precise_gc_roots_test", NULL };
     npl_helper_init(1, fake_argv);
@@ -559,6 +620,7 @@ int main(void) {
         }
     }
     if (!check_detached_initializer()) return 1;
+    if (!check_exempt_frame_range()) return 1;
     const char *fixed = getenv("NPL_GC_NURSERY_FIXED");
     if (fixed && fixed[0] == '1' && fixed[1] == '\0' &&
         npl_gc_nursery_bytes() != initial_nursery) {
