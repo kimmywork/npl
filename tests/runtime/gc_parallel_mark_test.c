@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #define FANOUT 64
@@ -28,8 +29,21 @@ static NplVal make_filled_vector(int64_t len, NplVal fill)
     return npl_make_boxed_val(v);
 }
 
-int main(void)
+size_t npl_gc_parallel_mark_threshold_internal(void);
+
+int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--check-default-threshold") == 0) {
+        size_t threshold = npl_gc_parallel_mark_threshold_internal();
+        if (threshold != 8192u) {
+            fprintf(stderr, "FAIL: expected default parallel mark threshold 8192, got %zu\n",
+                    threshold);
+            return 1;
+        }
+        puts("PASS gc_parallel_mark_test: default parallel mark threshold");
+        return 0;
+    }
+
     npl_runtime_init();
 
     /* Build a wide + deep mixed graph: FANOUT vectors, each holding LIST_LEN

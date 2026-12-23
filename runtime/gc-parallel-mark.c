@@ -2,8 +2,9 @@
  * gc-parallel-mark.c — stop-the-world parallel mark worklist & worker pool
  * (Stage 3B).
  *
- * All mutators are parked and g_heap_lock is held while npl_gc_drain_parallel
- * runs. Workers never attach as NPL mutators and never allocate NPL objects;
+ * All other mutators are parked and g_heap_lock is held while
+ * npl_gc_try_parallel_drain_internal runs. Workers never attach as NPL
+ * mutators and never allocate NPL objects;
  * they claim boxed NplAllocMeta blocks via atomic exchange on meta->marked and
  * BIBOP pairs via atomic bit-set on page->mark_bits.
  *
@@ -12,10 +13,14 @@
  * starved (or to fetch work when locally empty), eliminating futex storms.
  */
 #define _POSIX_C_SOURCE 200809L
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#endif
 
 #include "bibop.h"
 #include "diag.h"
 #include "heap.h"
+#include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -80,8 +85,9 @@ static int detect_mark_threads(void)
     const char *env = getenv("NPL_GC_MARK_THREADS");
     if (env && *env) {
         char *end = NULL;
+        errno = 0;
         long v = strtol(env, &end, 10);
-        if (end != env && *end == '\0' && v >= 1 && v <= 16) {
+        if (errno == 0 && end != env && *end == '\0' && v >= 1 && v <= 16) {
             cached = (int)v;
             return cached;
         }
@@ -108,8 +114,9 @@ static size_t parallel_threshold(void)
     const char *env = getenv("NPL_GC_PARALLEL_THRESHOLD");
     if (env && *env) {
         char *end = NULL;
+        errno = 0;
         long v = strtol(env, &end, 10);
-        if (end != env && *end == '\0' && v >= 1) {
+        if (errno == 0 && end != env && *end == '\0' && v >= 1) {
             cached = (size_t)v;
             return cached;
         }
@@ -303,6 +310,8 @@ static void drain_worker_loop(int minor)
         if (g_active_workers == 0)
             break;
         __atomic_fetch_add(&g_waiting_workers, 1, __ATOMIC_RELAXED);
+        /* Only the STW collector and its unattached helpers drain work here. */
+        // ast-grep-ignore: c-no-blocking-wait-without-gc-park
         pthread_cond_wait(&g_pmark_work_cond, &g_pmark_lock);
         __atomic_fetch_sub(&g_waiting_workers, 1, __ATOMIC_RELAXED);
     }
@@ -321,8 +330,11 @@ static void *mark_worker_main(void *arg)
     uint64_t seen_epoch = 0;
     for (;;) {
         pthread_mutex_lock(&g_pmark_lock);
-        while (g_mark_epoch == seen_epoch)
+        while (g_mark_epoch == seen_epoch) {
+            /* Idle mark helpers have no mutator context to park. */
+            // ast-grep-ignore: c-no-blocking-wait-without-gc-park
             pthread_cond_wait(&g_pmark_work_cond, &g_pmark_lock);
+        }
         seen_epoch = g_mark_epoch;
         int minor = g_epoch_minor;
         pthread_mutex_unlock(&g_pmark_lock);
@@ -390,8 +402,11 @@ int npl_gc_try_parallel_drain_internal(void)
 
     if (g_worker_count > 0) {
         pthread_mutex_lock(&g_pmark_lock);
-        while (g_epoch_workers_finished < g_worker_count)
+        while (g_epoch_workers_finished < g_worker_count) {
+            /* The collector must finish marking before it can resume the world. */
+            // ast-grep-ignore: c-no-blocking-wait-without-gc-park
             pthread_cond_wait(&g_pmark_done_cond, &g_pmark_lock);
+        }
         pthread_mutex_unlock(&g_pmark_lock);
     }
 

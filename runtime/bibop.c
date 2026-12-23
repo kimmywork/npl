@@ -7,6 +7,7 @@
 #include "diag.h"
 #include "heap.h"
 #include "thread.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -720,8 +721,9 @@ static unsigned bibop_compact_threshold_percent(void)
         const char *env = getenv("NPL_GC_COMPACT_THRESHOLD");
         if (env && *env) {
             char *end = NULL;
+            errno = 0;
             long val = strtol(env, &end, 10);
-            if (end != env && *end == '\0' && val >= 0 && val <= 99)
+            if (errno == 0 && end != env && *end == '\0' && val >= 0 && val <= 99)
                 cached = (int)val;
             else
                 cached = 50;

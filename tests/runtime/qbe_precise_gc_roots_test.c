@@ -232,6 +232,18 @@ static int check_detached_initializer(void) {
 }
 
 __attribute__((noinline))
+static void store_exempt_pair(volatile NplVal *exempt_buf, NplVal *exact_slot,
+                              uintptr_t *xored_before_out) {
+    NplVal pair = npl_cons(npl_fixnum(1601), npl_fixnum(1602));
+    *exact_slot = pair;
+    *xored_before_out = ((uintptr_t)pair) ^ XOR_MASK;
+    exempt_buf[0] = pair;
+    exempt_buf[1] = pair;
+    exempt_buf[2] = npl_false();
+    exempt_buf[3] = npl_false();
+}
+
+__attribute__((noinline))
 static void exempt_range_inner(NplVal *exact_slot, uintptr_t *xored_before_out) {
     /* Place an unrooted raw pointer to a young pair inside an exempt stack buffer
      * while keeping the pair alive through *exact_slot. If conservative scanning
@@ -239,14 +251,7 @@ static void exempt_range_inner(NplVal *exact_slot, uintptr_t *xored_before_out) 
     volatile NplVal exempt_buf[4];
     int saved_roots = npl_gc_root_count_internal();
     int exempt_before = npl_gc_exempt_count_internal();
-    NplVal p = npl_cons(npl_fixnum(1601), npl_fixnum(1602));
-    *exact_slot = p;
-    *xored_before_out = ((uintptr_t)p) ^ XOR_MASK;
-    exempt_buf[0] = p;
-    exempt_buf[1] = p;
-    exempt_buf[2] = npl_false();
-    exempt_buf[3] = npl_false();
-    p = npl_false();
+    store_exempt_pair(exempt_buf, exact_slot, xored_before_out);
     npl_gc_exempt_range_internal((uintptr_t)&exempt_buf[0],
                                  (uintptr_t)(&exempt_buf[4]),
                                  saved_roots);
@@ -254,10 +259,20 @@ static void exempt_range_inner(NplVal *exact_slot, uintptr_t *xored_before_out) 
         fprintf(stderr, "FAIL test16: exempt_count did not increment\n");
         exit(1);
     }
-    /* Allocate enough young pairs (> 1 BIBOP page) to trigger minor GC evacuation. */
-    for (int i = 0; i < 5000; i++)
-        (void)npl_cons(npl_fixnum(i), npl_nil());
+    size_t minor_before = npl_gc_minor_collections();
+    size_t full_before = npl_gc_collections();
+    while (!npl_gc_minor_due_internal() &&
+           npl_gc_minor_collections() == minor_before &&
+           npl_gc_collections() == full_before)
+        (void)npl_cons(npl_false(), npl_nil());
+    if (npl_gc_minor_collections() == minor_before &&
+        npl_gc_collections() == full_before)
+        npl_gc_collect_minor_internal();
     npl_gc_restore_root_count_internal(saved_roots);
+    if (npl_gc_minor_collections() == minor_before) {
+        fprintf(stderr, "FAIL test16: expected minor GC during stack exemption\n");
+        exit(1);
+    }
     if (npl_gc_exempt_count_internal() != exempt_before) {
         fprintf(stderr, "FAIL test16: exempt_count not restored (%d != %d)\n",
                 npl_gc_exempt_count_internal(), exempt_before);
@@ -266,6 +281,10 @@ static void exempt_range_inner(NplVal *exact_slot, uintptr_t *xored_before_out) 
 }
 
 static int check_exempt_frame_range(void) {
+    if (npl_gc_nursery_bytes() == 0) {
+        fprintf(stderr, "FAIL test16: minor GC requires an enabled nursery\n");
+        return 0;
+    }
     int roots_before = npl_gc_root_count_internal();
     int exempt_before = npl_gc_exempt_count_internal();
     NplVal exact_holder = npl_false();
