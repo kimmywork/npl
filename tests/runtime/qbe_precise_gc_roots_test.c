@@ -21,6 +21,7 @@ extern NplVal _npl_dfn_direct_2dmake_2descaping_2dclosure(NplVal pair);
 extern NplVal _npl_dfn_direct_2dsave_2dglobal_2dpair(NplVal pair);
 extern NplVal _npl_dfn_direct_2dcollect_2dglobal_2dpair(void);
 extern NplVal _npl_fn_direct_2dinvoke_2dgc_2dcallback(NplVal env, int64_t argc, NplVal *argv);
+extern NplVal _npl_fn_direct_2dinvoke_2dgc_2dcallback_2dcaught(NplVal env, int64_t argc, NplVal *argv);
 extern int64_t npl_helper_init(int64_t argc, char **argv);
 
 #define XOR_MASK ((uintptr_t)0x5a5a5a5a5a5a5a5aULL)
@@ -54,7 +55,14 @@ static NplVal make_closure_with_young_capture(void) {
 }
 
 NplVal npl_test_invoke_gc_callback(NplVal callback) {
-    return npl_apply_sync(callback, 0, NULL);
+    NPL_HANDLE_SCOPE(scope);
+    NplHandle *saved = npl_handle_new(callback);
+    return npl_apply_sync(npl_handle_get(saved), 0, NULL);
+}
+
+static NplVal invoke_through_ffi_caught(NplVal callback) {
+    return npl_call_sync(_npl_fn_direct_2dinvoke_2dgc_2dcallback_2dcaught,
+                         npl_false(), 1, &callback);
 }
 
 static NplVal invoke_through_ffi(NplVal callback) {
@@ -498,6 +506,19 @@ int main(void) {
     if (!check_escaping_closure_capture("test11 (escaping closure)", npl_test_invoke_gc_callback) ||
         !check_global_pair() ||
         !check_escaping_closure_capture("test13 (FFI callback)", invoke_through_ffi)) return 1;
+    {
+        int handles_before = npl_handle_count_internal();
+        NPL_HANDLE_SCOPE(surviving);
+        NplHandle *outer = npl_handle_new(npl_fixnum(999));
+        if (!check_escaping_closure_capture("test14 (FFI callback unwind)",
+                                            invoke_through_ffi_caught) ||
+            npl_handle_count_internal() != handles_before + 1 ||
+            npl_ctx()->handle_scope != &surviving ||
+            npl_handle_get(outer) != npl_fixnum(999)) {
+            fprintf(stderr, "FAIL test14: FFI unwind leaked roots or handle scopes\n");
+            return 1;
+        }
+    }
     printf("ALL QBE PRECISE GC ROOT TESTS PASSED\n");
     return 0;
 }

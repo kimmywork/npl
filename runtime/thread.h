@@ -48,6 +48,7 @@ typedef struct NplTailContext {
     jmp_buf unwind;
     int root_count;
     int handle_count;
+    NplHandleScope *handle_scope;
     uintptr_t stack_bottom;
     int escape_depth;
     /* npl_stack_limit (stack.c) when the trampoline started. */
@@ -82,6 +83,7 @@ typedef struct NplSyncFrame {
     NplVal raised;
     int saved_root_count;
     int saved_handle_count;
+    NplHandleScope *saved_handle_scope;
 } NplSyncFrame;
 
 /* ---- Per-thread context ----

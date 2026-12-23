@@ -131,6 +131,10 @@
 (define (direct-invoke-gc-callback callback)
   (%invoke-callback callback))
 
+(define (direct-invoke-gc-callback-caught callback)
+  (guard (condition (else condition))
+    (%invoke-callback (lambda () (raise (callback))))))
+
 (if (null? (command-line))
     (list (direct-hold-pair (cons (cons 1 2) 0))
           (direct-loop-pair (cons (cons 3 4) 0) 1)
@@ -149,5 +153,6 @@
           (direct-make-escaping-closure (cons 5 6))
           (direct-save-global-pair (cons 7 8))
           (direct-collect-global-pair)
-          (direct-invoke-gc-callback (lambda () 42)))
+          (direct-invoke-gc-callback (lambda () 42))
+          (direct-invoke-gc-callback-caught (lambda () 'raised)))
     #t)

@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Reproduce the NPL scheduler/GC comparison on Linux; emits raw JSON samples."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MODES = ("mixed", "allocate", "cancel", "marks-lookup", "marks-copy")
+REQUIRED = (
+    "gc.stw_park_micros_total", "gc.stw_park_micros_max", "gc.block_parks",
+    "sched.cancel_requests", "sched.cancel_latency_micros_max",
+    "gc.stw_micros_total", "gc.stw_micros_max", "gc.stack_scan_bytes_total",
+)
+
+
+def sample(program, mode, carriers, nursery):
+    env = dict(os.environ, NPL_STATS="1", NPL_VTHREAD_CARRIERS=str(carriers),
+               NPL_GC_NURSERY_BYTES=str(nursery))
+    with tempfile.TemporaryDirectory() as work:
+        fifo = Path(work) / "input.fifo"
+        writer = None
+        args = [str(program), mode]
+        if mode == "mixed":
+            os.mkfifo(fifo)
+            # Independent peer: its progress cannot depend on the NPL
+            # scheduler or on its mutators acknowledging a world stop.
+            writer = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import sys,time; time.sleep(.15); "
+                 "f=open(sys.argv[1],'wb',buffering=0); f.write(bytes([42])); f.close()",
+                 str(fifo)])
+            args.append(str(fifo))
+        try:
+            # A fresh supervisor has only this one reaped child, so
+            # RUSAGE_CHILDREN does not include nplc or earlier workloads.
+            supervisor = (
+                "import resource,subprocess,sys; "
+                "rc=subprocess.run(sys.argv[1:],timeout=85).returncode; "
+                "print('RSS_KIB', resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "
+                "file=sys.stderr); sys.exit(rc)"
+            )
+            result = subprocess.run([sys.executable, "-c", supervisor, *args],
+                                    env=env, capture_output=True, text=True,
+                                    check=True, timeout=90)
+            if writer and writer.wait(timeout=5) != 0:
+                raise RuntimeError("FIFO peer failed")
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"{mode}/{carriers}: {exc.stderr}") from exc
+        finally:
+            if writer and writer.poll() is None:
+                writer.kill()
+                writer.wait()
+    metrics = {k: int(v) for k, v in
+               re.findall(r"^diag ([\w.]+)=(\d+)$", result.stderr, re.M)}
+    for metric in REQUIRED:
+        if metric not in metrics:
+            raise RuntimeError(f"missing counter: {metric}")
+    return {
+        "mode": mode, "carriers": carriers,
+        "micros": int(re.search(r"^BENCH (\d+)$", result.stdout, re.M)[1]),
+        "rss_kib": int(re.search(r"^RSS_KIB (\d+)$", result.stderr, re.M)[1]),
+        "cancel_micros": [int(v) for v in re.findall(r"\d+", result.stdout.splitlines()[0])]
+        if mode == "cancel" else [],
+        "counters": metrics,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", type=Path, default=ROOT / "build/bin/nplc")
+    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--nursery", type=int, default=65536)
+    parser.add_argument("--mode", action="append", choices=MODES)
+    args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be positive")
+    with tempfile.TemporaryDirectory() as work:
+        exe = Path(work) / "bench"
+        before = time.monotonic_ns()
+        subprocess.run([args.compiler.resolve(), ROOT / "bench/workloads/scheduler-gc.scm",
+                        "-o", exe], cwd=ROOT, check=True, timeout=120)
+        compile_micros = (time.monotonic_ns() - before) // 1000
+        samples = []
+        for _ in range(args.runs):
+            for mode in args.mode or MODES:
+                for carriers in (1, 4, 8):
+                    samples.append(sample(exe, mode, carriers, args.nursery))
+        print(json.dumps({"host": platform.platform(), "cpus": os.cpu_count(),
+                          "affinity_cpus": len(os.sched_getaffinity(0)),
+                          "compile_micros": compile_micros, "nursery": args.nursery,
+                          "samples": samples}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

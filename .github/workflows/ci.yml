@@ -424,9 +424,20 @@ jobs:
           ./build/runtime/status_primitives_test
           ./build/runtime/qbe_precise_gc_roots_test
           ./build/runtime/handle_pin_test
+          ./build/runtime/blocking_io_test
           ./build/bin/nplc tests/runtime/concurrent-bytevector-errors.scm -o "$RUNNER_TEMP/bytevector-errors"
           timeout 120 "$RUNNER_TEMP/bytevector-errors"
           timeout 120 ./build/bin/npli tests/runtime/concurrent-bytevector-errors.scm
+
+      - name: Stress small-nursery scheduling on 1, 4, and 8 carriers
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          NPL_GC_VERIFY: '10'
+          NPL_GC_NURSERY_BYTES: '4096'
+        run: |
+          for carriers in 1 4 8; do
+            timeout 90 ./build/runtime/virtual_thread_test "$carriers"
+          done
 
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''
@@ -1013,7 +1024,11 @@ jobs:
   release-bootstrap:
     name: Publish verified bootstrap seed
     needs: [linux-gate, fixed-point]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    # Override the implicit success() across transitive needs: ordinary
+    # master pushes intentionally skip coverage and sanitizer jobs.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+          needs.linux-gate.result == 'success' && needs.fixed-point.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1039,3 +1054,18 @@ jobs:
           SOURCE_TOKEN: ${{ github.token }}
           RELEASE_REPO: npl-lang/npl-ssa-releases
         run: ./build/bin/npli tools/release-bootstrap.scm "$RUNNER_TEMP/verified-bootstrap/current.ssa"
+
+  bootstrap-publication-gate:
+    name: Master bootstrap publication gate
+    needs: [release-bootstrap]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      PUBLICATION_RESULT: ${{ needs.release-bootstrap.result }}
+    steps:
+      - run: |
+          if [[ "$PUBLICATION_RESULT" != success ]]; then
+            echo "::error::Master's verified bootstrap seed was not published ($PUBLICATION_RESULT)"
+            exit 1
+          fi

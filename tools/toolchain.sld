@@ -162,90 +162,11 @@
                             (newline)))
                       (loop (cdr rest) (if passed ok #f)))))))))
 
-    (define (build-compiler qbe cc runtime input binary work stem)
-      (let ((assembly (string-append work "/" stem ".s")))
-        (if (not (= (run-command qbe "-o" assembly input) 0))
-            #f
-            (= (run-command cc "-o" binary assembly runtime "-lm") 0))))
-
-    (define (emit-ssa compiler stdlib source output error)
-      (let ((status
-              (run-process*
-                (list compiler "--emit-qbe" "--stdlib-root" stdlib source)
-                #f output error)))
-        (if (= status 0)
-            (> (file-info:size (file-info output #t)) 0)
-            #f)))
-
     (define (check-current-fixed-point root)
-      (let ((build (string-append root "/build"))
-            (runtime (string-append root "/build/runtime/libnpl_runtime.a"))
-            (qbe (string-append root "/build/qbe/qbe"))
-            (source (string-append root "/src/compiler/main.scm"))
-            (stdlib (string-append root "/lib"))
-            (seed (string-append root "/build/bootstrap/current.ssa"))
-            (work (make-temporary-directory)))
-        (let ((configured (= (run-command "cmake" "-S" root "-B" build
-                                          "-G" "Ninja") 0))
-              (built #f))
-          (if configured
-              (set! built (= (run-command "ninja" "-C" build
-                                          "npl_bootstrap_seed" "qbe_build" "npl_runtime") 0))
-              #f)
-          (if (not built)
-              (begin
-                (display "fixed-point build failed")
-                (newline)
-                #f)
-              (let ((cc (if (get-environment-variable "NPL_CC")
-                          (get-environment-variable "NPL_CC")
-                          (if (get-environment-variable "CC")
-                              (get-environment-variable "CC")
-                              "cc")))
-                  (current-bin (string-append work "/current"))
-                    (gen1 (string-append work "/gen1.ssa"))
-                    (gen1-bin (string-append work "/gen1"))
-                    (gen2 (string-append work "/gen2.ssa"))
-                    (gen2-bin (string-append work "/gen2"))
-                    (gen3 (string-append work "/gen3.ssa"))
-                    (error (string-append work "/error")))
-                (let ((ok
-                        (if (build-compiler qbe cc runtime seed current-bin
-                                            work "current")
-                            (if (emit-ssa current-bin stdlib source gen1 error)
-                                (if (build-compiler qbe cc runtime gen1
-                                                    gen1-bin work "gen1")
-                                    (if (emit-ssa gen1-bin stdlib source gen2
-                                                  error)
-                                        (if (build-compiler qbe cc runtime
-                                                            gen2 gen2-bin
-                                                            work "gen2")
-                                            (if (emit-ssa gen2-bin stdlib
-                                                          source gen3 error)
-                                                (if (file-equal? gen1 gen2)
-                                                    (file-equal? gen2 gen3)
-                                                    #f)
-                                                #f)
-                                            #f)
-                                        #f)
-                                    #f)
-                                #f)
-                            #f)))
-                  (if ok
-                      (begin
-                        (display "current compiler fixed point: PASS")
-                        (newline)
-                        (display "SSA lines: ")
-                        (display (line-count gen1))
-                        (newline)
-                        #t)
-                      (begin
-                        (display "current compiler fixed point: FAIL")
-                        (newline)
-                        (if (file-exists? error)
-                            (begin (display (read-text-file error))
-                                   (newline)))
-                        #f))))))))
+      ;; The canonical seed is an SSA bundle, not a single QBE input.
+      ;; Use the same relay as CI rather than maintaining a second parser.
+      (= (run-command "bash" (path-join root "tools/check_current_fixed_point.sh")) 0))
+
     (define (check-numeric-reference root)
       (let ((build (string-append root "/build"))
             (numeric (if (get-environment-variable "NUMERIC_STRESS")

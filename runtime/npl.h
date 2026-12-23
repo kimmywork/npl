@@ -760,7 +760,7 @@ void npl_control_mark_roots(void);
 int npl_gc_root_count_internal(void);
 void npl_gc_restore_root_count_internal(int count);
 void npl_gc_prepare_exact_root_slots_internal(void);
-int npl_gc_is_exact_root_slot_internal(uintptr_t address);
+const uintptr_t *npl_gc_exact_root_slots_from_internal(uintptr_t address, size_t *count);
 /* Catchable primitive errors (error.c, trampoline.c). */
 int npl_raise_from_primitive(NplVal object);
 /* C pointers (ffi.c, docs/ffi.md): boxed addresses compared by address. */

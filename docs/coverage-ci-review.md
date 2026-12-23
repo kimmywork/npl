@@ -50,6 +50,8 @@ CSV 列出任一非空指标低于 80% 的 189 个文件及 121 个无 map 的�
 
 ## #81 与 #76 精确 GC
 
+后续的独立分模块、FFI unwind、精确槽扫描和 1 / 4 / 8 carrier 实测见 [Scheduler and precise GC baseline](scheduler-gc-baseline.md)。本节保留前一轮的审查记录，不能代替后续验收状态。
+
 #81 第一份报告在 Apple Silicon carrier 的 GC mark 崩溃。第二份在主线程 npl_apply 后跳向异常地址，同时另一 carrier 在构造同类参数错误。GC slot visitor 没有 bytevector payload 扫描分支。先用 crash 对应 dylib UUID、dSYM 与反汇编解析 +1600。再核对 QBE root slots、continuation 与 FFI 返回值、vthread handoff、old-to-young 屏障。堆查找由候选地址回读 magic，npl_meta_object(meta) 与候选地址的相等检查在该计算下恒成立。独立对象起始位图可作为保守候选加强方案，需量化增加的分配与 GC 成本。 [#81](https://github.com/kimmywork/npl/issues/81) · [参数错误](../lib/scheme/primitives.scm#L38) · [Visitor](../runtime/gc.c#L92) · [堆查找](../runtime/alloc.c#L246)
 
 #76 本轮给现有 harness 增加了三个入口，分别验证逃逸闭包、跨库可变全局槽、已编译 Scheme 经 C 回调闭包。三项均检查对象内容、内部 pair 实际移动和根计数恢复。跨库用例在同一链接单元内，后续需验证独立编译模块和 FFI handle 的异常退出。缩小保守扫描范围前，先明确 C host attach、FFI 及 continuation 保存栈各自的扫描边界。老年代压缩和并行标记需要评估 pinned 对象、指针修正、mark work 和停顿。 [#76](https://github.com/kimmywork/npl/issues/76) · [精确根 harness](../tests/runtime/qbe_precise_gc_roots_test.c)

@@ -26,6 +26,8 @@ For unresolved symbols in native output, check the link flags and library order.
 
 `with-resource` calls the release procedure once when the dynamic body exits. It neither reacquires the resource nor makes an old pointer valid if a continuation re-enters the scope. Native error recovery must independently restore the pre-call root and cleanup state when unwinding skips C locals.
 
+For managed values retained across allocations or callbacks in C, put the value in an exact root slot or an `NplHandle` created inside `NPL_HANDLE_SCOPE`, and reload it after the call. A young pair may move even if its Scheme value is unchanged. The handle is valid only inside its owning scope. The runtime restores both the handle count and the surviving scope on nonlocal exits. Use the status-returning callback API if the caller still needs to release native resources; C cleanup attributes alone do not run across a Scheme `longjmp`. Captured stacks and unregistered native frames still require conservative scanning.
+
 ## Error propagation and status-code primitives
 
 Runtime primitives implement a non-`longjmp` status-code entry point so compiler fast paths (`lib/npl/compiler/backend/inline*.scm`), the ORGASM VM (`runtime/orgasm_vm.c`), custom port callbacks (`runtime/port_custom.c`), and reentrant FFI boundaries (`npl_apply_sync_status`) propagate errors without skipping C epilogues:
