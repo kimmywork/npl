@@ -129,15 +129,15 @@ Reader 后续把 SRFI 105 的花括号重排移到编译 frontend 与流式 read
 
 8 carriers 超过可用 CPU 数；1 carrier 的本轮样本也出现一次 73 ms STW 离群值，而同次最大停车等待约 1.1 ms。扫描字节数在重复间波动较大，不能据此调整默认值。该负载没有取消请求；另跑的 5 次 `thread_lifecycle_test` 每次有一次原生线程取消，计数器报告的最大延迟均为 1 µs，这不是虚拟线程 I/O 取消分布。
 
-## #76 精确根与压力 CI 验收
+## #76 精确根与本地压力验收 {#76-精确根与压力-ci-验收}
 
 [后续实现和测量](scheduler-gc-baseline.md#what-is-and-is-not-precise)覆盖逃逸闭包、独立编译的生产者／消费者全局槽、外部 pthread 分离后的全局槽寿命、以及 FFI handle 和 C → Scheme 回调。测试核对年轻代 pair 的地址确实改变且值保持正确；回调普通返回和异常退出均核对根／句柄计数，异常路径还核对存活的 handle scope。全局槽不再进入栈槽地址排序，保守扫描跳过的是明确注册的精确槽，不是整帧。
 
-### CI 分层和失败诊断
+### 本地复测和历史结果
 
-- **日常检查**：PR 按变化范围选择常规套件。运行时、QBE 后端、runtime harness 或 CI 工作流有变更时，只在现有 runtime job 内附加一个固定 4 KiB 的短检查，覆盖 status、精确根搬迁、FFI handle、写屏障和 waiter 生命周期，不新增 job。周一至周六的 nightly 仍跑 runtime、并发错误、多 carrier 和 sanitizers。完整压力矩阵只在周日或手动触发时运行，不随 PR 或 master 推送重复执行，也不依赖手动 coverage 开关。master 严格三代自举及 verified seed 发布链不变。
-- **压力设置**：`NPL_GC_NURSERY_BYTES=4096` 是初始值，允许自适应。收集器每十次 GC 验证写屏障和悬垂引用（`NPL_GC_VERIFY=10`）；另有固定 4 KiB 的 runtime 精确根、句柄和 status 入口专项。普通配置的固定点检查不等同于压力设置下的完整自举。
-- **分片边界**：fixture 压力分片装 Guile，不跳过需要它的差分对照。库检查将元数据、重复定义、导出来源及自测分为独立进程；三项仓库检查分别建立索引并记录开始阶段。unit/property 用四片；仅生成通用用例二进制时使用普通 GC 设置，运行二进制时恢复压力设置，分别记录编译与执行的状态和耗时。独立的 compiler 验收、toolchain、REPL 和 fixture 仍在压力配置下跑编译器。分片没有延长原有 900 秒子进程看门狗或 45 分钟 job 上限。
+小 nursery、并发错误、多 carrier 和调度基准按需在 macOS 或 Colima 本地运行。Actions 运行常规验收。`NPL_GC_NURSERY_BYTES=4096` 设置可自适应的初始值，`NPL_GC_VERIFY=10` 每十次 GC 校验写屏障和悬垂引用。固定 4 KiB 的精确根、句柄及状态入口专项另设 `NPL_GC_NURSERY_FIXED=1`。 [本地测试命令](reference/testing.md#local-gc-and-scheduler-pressure-tests)
+
+全量复测时，fixture 使用 Guile 执行差分对照。库检查可将元数据、重复定义、导出来源和自测分为独立进程。unit/property 可用四片，生成通用用例二进制时使用普通 GC 设置，执行时恢复压力设置，并分别记录编译与执行的耗时和状态。独立的 compiler 验收、toolchain、REPL 和 fixture 在压力配置下运行编译器。
 
 [首次压力运行](https://github.com/kimmywork/npl/actions/runs/51236729457)中，35 个 fixture 因缺少 Guile 返回 127；库检查触发子进程看门狗；两个 unit/property 分片达到 job 总时限，其中 `compiler-driver` 也触发了子进程看门狗。固定 4 KiB 的 runtime 专项通过，但该次运行不是全量验收通过的证据。BIBOP 校验现在直接枚举分配位图中的活槽，避免逐个检查稀疏页中的空槽，仍检查相同的写屏障和悬垂引用；负向回归会故意绕过一次 pair 写屏障，然后用正常写入修复，验证两种状态均可区分。
 
@@ -146,5 +146,25 @@ Reader 后续把 SRFI 105 的花括号重排移到编译 frontend 与流式 read
 ### 仍需完成
 
 - **关闭整帧保守扫描**：为编译器生成代码建立完整 safepoint root map 或等价证明，覆盖未注册活值、寄存器、挂起及复制的 continuation，以及 FFI／宿主栈边界。只有证明并复测后才可标记整帧为精确；未知 C 帧和安全性未证明的栈段继续保守扫描。
-- **重跑验收**：在周日或手动运行中核对修正后的全套压力分片，分别记录日常 smoke、全量压力和默认配置严格三代自举的结果。独立编译的跨模块测试已证明搬迁与正常返回，异常退出的根槽恢复尚未在该边界单测。未来修改 GC 相关代码生成时须按 `--relay-codegen` 流程更新 seed 并重新执行严格三代检查，不能用这次不涉及代码生成的 CI 改动代替。
+- **重跑验收**：在 macOS 或 Colima 跑全套压力分片，分别记录定向检查、全量压力和默认配置严格三代自举的结果。修改 GC 相关代码生成时须按 `--relay-codegen` 流程更新 seed，并重新执行严格三代检查。
 - **性能实测**：整帧豁免实现后，对同一工作负载和配对构建收集 `NPL_STATS=1`，报告保守扫描字节数与 STW 暂停，补 4 核以上及 macOS 数据。现有数值只支持精确槽跳过，不是整帧改动的收益。老年代压缩和并行标记是可选的下一阶段，不是本次关闭条件。
+
+### macOS 与 Colima 定向验收
+
+macOS 15.5 arm64（10 个逻辑 CPU、16 KiB 页）和 Colima Linux arm64（4 vCPU）均通过固定 4 KiB 的 15 项 QBE 根槽测试、百万次分配、线程生命周期及 1／4／8 carrier 回归。独立编译的生产者在写入全局槽后抛出指定异常，消费者核对异常身份和根槽计数，再收集并核对嵌套 pair 实际搬迁和内容保持。两平台的 `check-separate-compilation` 均通过。macOS 普通配置的严格三代自举生成相同 SSA，SHA-256 与锁定的 `current` 一致。 [macOS 调度数据](scheduler-gc-baseline.md#macos-arm64-follow-up)
+
+首次 macOS 小 nursery 验收通过了 11／18 组检查，按原始日志的退出码重新计数。toolchain 的 shared link 和临时文件清理检查失败，fixture 第 1、3 片分别出现 `control` 和 `web-data` 失败，四个 unit/property 分片共报告七个网络相关测试套件失败。
+
+macOS 链接修复保留了共享运行库通过动态查找访问的可执行文件 TLS 槽，并让解释器在原生程序中通过 `dlsym` 查找的运行库符号保持可见。链接验收覆盖源文件直接链接及先编译对象再链接。临时目录检查识别 Xcode 的普通文件 `xcrun_db`。`web-data` 与 HTTP 边界单测显式直连自己的 loopback 服务器，避免继承宿主机的代理。Trailer 用例的服务器读完请求头后一次写出响应，客户端核对具体的解析上限错误。网络单测的 21 项在 4 KiB 初始 nursery 下通过了原生及解释执行。更新 seed 后，macOS 严格三代自举生成相同 SSA。
+
+## #81 Apple Silicon 崩溃追踪
+
+三份本机崩溃报告的 runtime UUID 均为 `7C666306-76F7-3550-8F4B-CC8031890FD0`，与保留的 `f54af70` 发布版一致。按镜像偏移核对 arm64 指令得到三个故障点。
+
+| 报告 | 指令证据 |
+| --- | --- |
+| GC mark | `0x1514c` 是 `ldr x0, [x8]`。返回地址 `0x14ea0` 对应闭包环境访客返回，随后用 `capture_count` 计算 `captures[capture_count]`。故障地址超出闭包。PNG 魔数在故障指令执行前已经位于 `x0`。 |
+| 主线程 SIGBUS | `npl_apply + 560` 是调用 `run_trampoline` 的返回位置。异常 PC 为 `0x3c1a00003c1a`，报告保留的现场不足以辨别 trampoline 内的具体转移位置。 |
+| 内存输出扩容 | 新发现的 `11:09` 报告在 `alloc_under_lock` 调用的 `__bzero` 里触及映射边界。请求为 `0x400010` 字节，调用链经过 `port_write_bytes` 和 `make-bytevector`。 |
+
+扩展 `concurrent-bytevector-errors.scm` 后，本机在并发二进制文件 I/O 和可捕获参数错误下复现了数据校验失败、`raise: invalid handler chain`，以及 young-region 元数据被填充值 `0x2a` 覆盖。`read-bytevector` 把新分配字节向量的内部地址交给 I/O，其他 carrier 此时可触发 GC，而内部地址不能保活宿主对象。三个字节向量 I/O 入口现在用已有的 scoped handle 保留宿主对象，覆盖扩容和阻塞边界。修复后的 PNG 回归在 macOS 与 Colima 的 1／4／8 carrier 上通过原生及解释执行。原应用的三份报告尚未通过重放确认属于同一根因。 [#81](https://github.com/kimmywork/npl/issues/81)

@@ -1136,7 +1136,11 @@ int npl_read_bytevector_status(int64_t argc, NplVal *argv, NplVal *out)
     if (require_port_mode_status(argv[1], NPL_PORT_INPUT, NPL_PORT_BINARY,
                                  "read-bytevector", &port, out) != 0)
         return 1;
+    NPL_HANDLE_SCOPE(scope);
     NplVal value = make_byte_buffer(count);
+    /* The blocking read gets an interior pointer. Keep its owning object
+     * reachable even if the compiler has discarded the tagged value. */
+    npl_handle_new(value);
     NplBytevector *bytes = (NplBytevector *)npl_header(value);
     size_t got = 0;
     if (port_read_bytes_status(port, bytes->data, count, &got, out) != 0)
@@ -1181,6 +1185,8 @@ int npl_read_bytevector_into_status(int64_t argc, NplVal *argv, NplVal *out)
                                         "read-bytevector!", &start, &end,
                                         out) != 0)
         return 1;
+    NPL_HANDLE_SCOPE(scope);
+    npl_handle_new(argv[0]);
     size_t got = 0;
     if (port_read_bytes_status(port, bytes->data + start, end - start,
                                &got, out) != 0)
@@ -1217,6 +1223,8 @@ int npl_write_bytevector_status(int64_t argc, NplVal *argv, NplVal *out)
                                         "write-bytevector", &start, &end,
                                         out) != 0)
         return 1;
+    NPL_HANDLE_SCOPE(scope);
+    npl_handle_new(argv[0]);
     if (port_write_bytes_status(port, bytes->data + start, end - start,
                                 "write-bytevector", out) != 0)
         return 1;

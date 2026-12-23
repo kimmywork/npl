@@ -169,8 +169,13 @@
           (lambda ()
             (remove-tree work)))))
 
-    (define (empty-directory? directory)
-      (null? (directory-files directory #t)))
+    (define (driver-temporaries-clean? directory)
+      (let ((entries (directory-files directory #t)))
+        (or (null? entries)
+            ;; Xcode can leave its tool lookup cache in the caller's TMPDIR.
+            (and (platform-feature? 'darwin)
+                 (equal? entries '("xcrun_db"))
+                 (file-info-regular? (file-info (path-join directory "xcrun_db") #f))))))
 
     (define (line-after-prefix text prefix)
       (let ((index (string-contains text prefix)))

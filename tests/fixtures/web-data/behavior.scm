@@ -40,7 +40,11 @@
        (url (string-append "http://127.0.0.1:"
                            (number->string (http-server-port srv))
                            "/hello")))
-  (let ((resp (http-get url)))
-    (http-server-stop srv)
-    (report 'http (list (http-response-status resp)
-                        (string->json (utf8->string (http-response-body resp)))))))
+  (dynamic-wind
+    (lambda () (values))
+    (lambda ()
+      (parameterize ((current-http-proxy #f))
+        (let ((resp (http-get url)))
+          (report 'http (list (http-response-status resp)
+                              (string->json (utf8->string (http-response-body resp))))))))
+    (lambda () (http-server-stop srv))))

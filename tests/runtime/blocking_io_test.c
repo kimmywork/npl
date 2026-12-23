@@ -7,6 +7,10 @@
  * it nor loses a value reachable only from its C stack. A blocking waitpid
  * in run-process is covered by the same boundary.
  */
+#ifdef __APPLE__
+/* macOS hides mkdtemp when only _POSIX_C_SOURCE is defined. */
+#define _DARWIN_C_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 
 #include "npl.h"
