@@ -85,7 +85,7 @@ jobs:
                   formal/*|tools/formal/*|.github/workflows/ci.yml) formal=true ;;
                 esac
                 case "$path" in
-                  runtime/*|lib/npl/compiler/backend/*|tests/runtime/*|tools/run-tests.scm|.github/workflows/ci.yml)
+                  runtime/*|lib/npl/compiler/backend.sld|lib/npl/compiler/backend/*|tests/runtime/*|tools/run-tests.scm|.github/workflows/ci.yml)
                     gc_verify=true ;;
                 esac
               done < "$RUNNER_TEMP/ci-paths"
@@ -935,7 +935,10 @@ jobs:
           runner=./build/tools/run-tests
           case "$SHARD" in
             libraries-*)
+              # Bound promoted garbage left by the repository-wide index;
+              # keep small-nursery and whole-heap verification enabled.
               time env "NPL_TEST_DEADLINE_SECONDS=$NPL_SUITE_CHILD_DEADLINE_SECONDS" \
+                NPL_GC_THRESHOLD_BYTES=4194304 NPL_GC_MAX_HEADROOM=4194304 \
                 build/tools/library-checks "--${SHARD#libraries-}" ;;
             runtime) "$runner" --suite runtime ;;
             toolchain-repl) "$runner" --suite toolchain --suite repl ;;

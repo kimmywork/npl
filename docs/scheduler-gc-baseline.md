@@ -56,7 +56,7 @@ The same measurement batch included a Scheme trial that filled result vectors di
 
 ### Blocking I/O on a carrier versus a helper
 
-The `fifo-direct` and `fifo-helper` modes read one byte from the same FIFO with an independent, delayed writer. The `custom-direct` and `custom-helper` modes read one byte through a custom port callback that sleeps for 30 ms. The caller queues a second virtual thread and measures when that runnable probe executes. This is enqueue-to-run latency, not total I/O time. The probe does not wait for the worker and several carriers can race to run it.
+The `fifo-direct` and `fifo-helper` modes read one byte from the same FIFO with an independent, delayed writer. The `custom-direct` and `custom-helper` modes read one byte through a custom port callback that sleeps for 30 ms. The timer starts before submitting the blocking worker and stops when the second virtual thread (the runnable probe) executes. It includes task submission and any carrier startup, so it is neither pure enqueue-to-run latency nor total I/O time. The probe does not wait for the worker and several carriers can race to run it.
 
 These are medians from five runs per mode on two Linux vCPUs, in microseconds:
 

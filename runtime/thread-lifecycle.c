@@ -178,6 +178,11 @@ static void realtime_deadline(const struct timespec *deadline,
 static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
                      void *data, struct timespec *deadline, int has_deadline)
 {
+    /* A non-null predicate argument is a boxed wait target. The descriptor
+     * itself is native state, not a traced reference. Keep the target rooted
+     * across the blocked interval, re-entry and waiter-list removal. */
+    NplVal target_root = data ? (NplVal)(uintptr_t)data | TAG_BOXED : npl_false();
+    if (data) npl_gc_root(&target_root);
     /* Publish the safe blocked snapshot before releasing exclusion. The
      * thread stays parked for GC for the whole wait. */
     npl_gc_block_begin();
@@ -228,6 +233,7 @@ static int wait_loop(NplThread *self, int (*ready)(NplThread *, void *),
     self->wait_kind = NPL_WAIT_NONE;
     self->wait_target = NULL;
     npl_sched_lock_leave();
+    if (data) npl_gc_unroot(&target_root);
     if (cancelled) npl_safepoint_cancelled();
     if (timed_out && !done) return 0;   /* 0 = timeout */
     return done ? 1 : 0;
