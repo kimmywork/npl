@@ -82,20 +82,57 @@ The table compares the eager and on-demand helper archives on the same host, wit
 
 The cancellation column uses the separate 32-cancellation workload. Less parked-stack scanning is consistent with not starting idle helpers, but not proof that the same reduction holds for every scheduler mix. Wall time and maximum STW park are mixed, and the cancellation samples do not establish a stable latency win. Keep carrier count and helper cap unchanged until an isolated, larger-host run can separate oversubscription from scheduler costs.
 
+### Saturated helpers and virtual-thread I/O cancellation
+
+Measured at `7164cca` on a 2-vCPU x86-64 Linux sandbox (GCC RelWithDebInfo, 64 KiB starting nursery, 5 runs × 32 samples = 160 samples per carrier count, nearest-rank percentiles). `helper-saturated` runs 12 × 30 ms `virtual-thread-block!` tasks against `NPL_VTHREAD_MAX_HELPERS=4` (3 waves, 8 queued) while measuring 32 runnable virtual-thread probes. `io-cancel` parks a virtual thread in loopback TCP `socket-read-line` and wakes it via `thread-terminate!`, timing until the `guard` handler catches `"socket-read: interrupted"`; `io-cancel-close` wakes the same wait via `socket-close`. `cancel` is the existing native-thread `thread-terminate!` workload for reference.
+
+```sh
+NPL_NATIVE_PATH=build/lib/npl/native python3 tools/bench_scheduler_gc.py \
+  --runs 5 --helper-cap 4 \
+  --mode helper-saturated --mode io-cancel --mode io-cancel-close --mode cancel
+```
+
+| Workload | Carriers | Wall median (ms) | RSS median (KiB) | STW max median (µs) | STW park max median (µs) | Latency p50 / p95 / p99 / max (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `helper-saturated` | 1 | 90.86 | 4736 | 62 | 1 | 6 / 14 / 42 / 95 |
+| `helper-saturated` | 4 | 90.92 | 4736 | 99 | 62 | 8 / 48 / 76 / 123 |
+| `helper-saturated` | 8 | 91.19 | 4736 | 255 | 188 | 8 / 56 / 89 / 89 |
+| `io-cancel` | 1 | 156.31 | 4736 | 56 | 1 | 74 / 136 / 188 / 191 |
+| `io-cancel` | 4 | 156.32 | 4736 | 52 | 6 | 94 / 162 / 277 / 683 |
+| `io-cancel` | 8 | 159.00 | 4736 | 90 | 6 | 121 / 209 / 353 / 834 |
+| `io-cancel-close` | 1 | 155.98 | 4736 | 67 | 1 | 85 / 148 / 249 / 291 |
+| `io-cancel-close` | 4 | 157.02 | 4736 | 51 | 10 | 112 / 175 / 282 / 421 |
+| `io-cancel-close` | 8 | 156.80 | 4736 | 72 | 13 | 119 / 177 / 245 / 1011 |
+| `cancel` (native) | 1 | 67.76 | 4736 | 10 | 0 | 22 / 33 / 42 / 48 |
+| `cancel` (native) | 4 | 67.94 | 4736 | 11 | 0 | 22 / 30 / 32 / 38 |
+| `cancel` (native) | 8 | 67.82 | 4736 | 13 | 0 | 22 / 34 / 70 / 115 |
+
+Under full helper saturation, runnable virtual-thread probes stay at 6–8 µs median (p99 ≤ 89 µs), confirming that helper queuing does not stall carriers. Virtual-thread network I/O cancel-to-resume takes 74–121 µs median (p99 ≤ 353 µs) for `thread-terminate!` and 85–119 µs median (p99 ≤ 282 µs) for `socket-close`, versus 22 µs median for native-thread cancellation; runtime `sched.cancel_requests` remains 0 for virtual-thread poller wakes because that counter only tracks native `npl_thread_request_cancel`. Default carrier count and helper cap remain unchanged until the same command is repeated on a 4+ core / macOS host without oversubscription.
+
 ## What is and is not precise
 
-- **Escaping closures**: The native harness checks a young nested pair moves and the closure reads its forwarded value. It checks the original root count after normal return and after an exception through a native callback.
-- **Independently compiled global**: Compile the producer library and consumer into separate objects, publish the interface through `.nplm`, link them, then collect before reading the imported slot. The test rejects a pass unless the inner address changed and its contents and root count are correct.
-- **Process-lifetime global slot table**: Compiler-emitted tables are visited and forwarded separately from per-thread roots. Their slots no longer enter the sort used to skip exact stack words. A regression initializes a table on a foreign pthread, detaches it, collects on another thread, and checks that the pair is still allocated and intact.
-- **FFI**: A scoped C handle is tested across young-pair forwarding. The Scheme → C → Scheme regression verifies normal return and a caught exception; unwind restores the saved handle count and the surviving handle-scope pointer. Equal handle counts do not imply equal scope boundaries.
-- **Conservative remainder**: Only explicitly registered exact stack words are excluded. There is no whole-frame exemption yet. Unknown C frames, register snapshots, unregistered generated values and copied continuation stacks retain conservative coverage. Whole-frame proof and an independent 4+ core/macOS measurement are still open. The skipped-byte counts are not evidence that old-generation compaction or parallel marking should be started.
+### #76 acceptance boundary
+
+- **Ready to accept now (Phase 1 exact root boundaries)**:
+  - **Escaping closures**: Native harness verifies a young nested pair relocates and the closure reads its forwarded value, with exact root count restored after both normal return and an exception through a native callback.
+  - **Independently compiled cross-module globals**: Producer and consumer compile to separate objects linked via `.nplm`; tests verify both normal return and an exception thrown after writing a global slot, confirming inner-pair relocation, value integrity, and root-count restoration on macOS and Colima Linux.
+  - **Process-lifetime global slot table**: Compiler-emitted global slot tables are visited and forwarded separately from per-thread stack roots and excluded from stack-slot sorting; foreign-pthread detach regression verifies survival across collection on another thread.
+  - **FFI handles and C → Scheme callbacks**: Scoped C handles forward across young-pair relocation; Scheme → C → Scheme normal return and caught-exception unwind verify both handle count and surviving handle-scope pointer restoration.
+  - **Exact-slot skip during conservative scan**: Explicitly registered exact stack words are skipped during parked-stack scanning; 15 fixed-4 KiB QBE root-slot tests pass on macOS and Colima, and strict three-generation bootstrap passes on macOS.
+- **Still lacking evidence / not ready to accept (Phase 2 whole-frame exemption)**:
+  - **Disabling whole-frame conservative scanning**: No compiler-emitted safepoint root map or equivalent live-value proof exists yet covering unregistered generated temporaries, callee-saved/register snapshots, copied/suspended continuation stacks, and unknown C/FFI/host frames. Conservative scanning must remain enabled for all unproven stack segments.
+  - **Whole-frame performance evidence**: Existing `NPL_STATS=1` scan-byte and STW numbers measure exact-slot skipping only, not whole-frame exemption. Paired 4+ core / macOS before-and-after measurements are required after whole-frame exemption lands.
+  - **Full small-nursery pressure matrix**: Only 11/18 initial macOS groups + targeted follow-ups (`web-data`, `control` runtime/REPL, 21 network boundary unit tests, shared/object link, 15 precise-root tests) are verified; `control` compilation under `NPL_GC_VERIFY=10` exceeds the 120 s child watchdog due to `O(collections × live old heap)` verification cost, not a compiler/runtime bug.
+- **Deferred / optional Phase 3 (not a #76 closing blocker)**:
+  - **Old-generation compaction**: Not started; requires pinning policy, pointer fixup design, and post-Phase-2 fragmentation/RSS evidence.
+  - **Parallel marking**: Not started; requires post-Phase-2 STW mark-time evidence on 4+ core workloads showing mark work dominates pause time.
 
 ## macOS arm64 follow-up
 
 macOS 15.5, ten logical CPUs, 16 KiB pages. The same compiler and workload linked the published `0f3e8b8` archive and the locally built `0350b52` runtime. Each cell is the median of seven runs with `NPL_STATS=1` and a 64 KiB starting nursery. These were separate batches on a development machine, and the baseline overlapped the start of local verification. Build provenance and host load limit attribution to individual scheduler changes.
 
 | Carriers | Million allocations wall (ms) | RSS (MiB) | Total STW park (ms) | Max STW park (µs) | Block parks | Parked-stack scan (MB) |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 194 → 160 | 8.6 → 8.4 | 0.054 → 0.034 | 1 → 1 | 14 → 12 | 15.94 → 15.33 |
 | 4 | 1281 → 413 | 22.1 → 55.9 | 901 → 126 | 16763 → 392 | 21 → 18 | 41.09 → 107.46 |
 | 8 | 844 → 990 | 26.8 → 76.3 | 549 → 485 | 15181 → 3282 | 34 → 33 | 68.92 → 238.65 |

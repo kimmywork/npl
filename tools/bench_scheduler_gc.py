@@ -15,7 +15,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MODES = ("mixed", "allocate", "cancel", "marks-lookup", "marks-copy",
-         "fifo-direct", "fifo-helper", "custom-direct", "custom-helper")
+         "fifo-direct", "fifo-helper", "custom-direct", "custom-helper",
+         "helper-saturated", "io-cancel", "io-cancel-close")
 REQUIRED = (
     "gc.stw_park_micros_total", "gc.stw_park_micros_max", "gc.block_parks",
     "sched.cancel_requests", "sched.cancel_latency_micros_max",
@@ -23,9 +24,11 @@ REQUIRED = (
 )
 
 
-def sample(program, mode, carriers, nursery):
+def sample(program, mode, carriers, nursery, helper_cap=None):
     env = dict(os.environ, NPL_STATS="1", NPL_VTHREAD_CARRIERS=str(carriers),
                NPL_GC_NURSERY_BYTES=str(nursery))
+    if mode == "helper-saturated" and helper_cap is not None:
+        env["NPL_VTHREAD_MAX_HELPERS"] = str(helper_cap)
     with tempfile.TemporaryDirectory() as work:
         fifo = Path(work) / "input.fifo"
         writer = None
@@ -67,6 +70,7 @@ def sample(program, mode, carriers, nursery):
         if metric not in metrics:
             raise RuntimeError(f"missing counter: {metric}")
     ready = re.search(r"^READY (\d+)$", result.stdout, re.M)
+    samples_line = re.search(r"^SAMPLES \(([^)]*)\)$", result.stdout, re.M)
     return {
         "mode": mode, "carriers": carriers,
         "micros": int(re.search(r"^BENCH (\d+)$", result.stdout, re.M)[1]),
@@ -74,6 +78,8 @@ def sample(program, mode, carriers, nursery):
         "probe_ready_micros": int(ready[1]) if ready else None,
         "cancel_micros": [int(v) for v in re.findall(r"\d+", result.stdout.splitlines()[0])]
         if mode == "cancel" else [],
+        "latency_micros": [int(v) for v in re.findall(r"\d+", samples_line[1])]
+        if samples_line else [],
         "counters": metrics,
     }
 
@@ -84,6 +90,8 @@ def main():
     parser.add_argument("--runtime", type=Path, help="override the linked runtime archive")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--nursery", type=int, default=65536)
+    parser.add_argument("--helper-cap", type=int, default=4,
+                        help="NPL_VTHREAD_MAX_HELPERS for helper-saturated mode")
     parser.add_argument("--mode", action="append", choices=MODES)
     args = parser.parse_args()
     if args.runs < 1:
@@ -101,11 +109,12 @@ def main():
         for _ in range(args.runs):
             for mode in args.mode or MODES:
                 for carriers in (1, 4, 8):
-                    samples.append(sample(exe, mode, carriers, args.nursery))
+                    samples.append(sample(exe, mode, carriers, args.nursery, args.helper_cap))
         print(json.dumps({"host": platform.platform(), "cpus": os.cpu_count(),
                           "affinity_cpus": len(os.sched_getaffinity(0))
                           if hasattr(os, "sched_getaffinity") else None,
                           "compile_micros": compile_micros, "nursery": args.nursery,
+                          "helper_cap": args.helper_cap,
                           "samples": samples}, indent=2))
 
 

@@ -6,6 +6,12 @@
 (define (micros begin)
   (quotient (* (- (current-jiffy) begin) 1000000) (jiffies-per-second)))
 
+(define (micros-between begin end)
+  (let ((delta (- end begin)))
+    (if (< delta 0)
+        0
+        (quotient (* delta 1000000) (jiffies-per-second)))))
+
 (define (worker thunk)
   (let ((t (make-virtual-thread thunk)))
     (virtual-thread-start! t)
@@ -57,6 +63,89 @@
          (value (virtual-thread-join! task)))
     (unless (equal? value 42) (error "blocking I/O data mismatch" value))
     (display "READY ") (display ready) (newline)))
+
+;; Saturate the helper pool (e.g. 12 blocking tasks over a 4-helper cap) and
+;; measure runnable-task wait latency for 32 ordinary virtual-thread probes
+;; submitted while helpers are full and queued.
+(define (helper-saturated blockers probes)
+  (let loop ((left blockers) (tasks '()))
+    (if (> left 0)
+        (loop (- left 1)
+              (cons (worker (lambda ()
+                              (virtual-thread-block!
+                                (lambda ()
+                                  (thread-sleep! 0.03)
+                                  42))))
+                    tasks))
+        (begin
+          (thread-sleep! 0.005)
+          (let probe-loop ((rem probes) (samples '()))
+            (if (= rem 0)
+                (begin
+                  (for-each (lambda (t)
+                              (unless (equal? (virtual-thread-join! t) 42)
+                                (error "helper-saturated blocker mismatch")))
+                            tasks)
+                  (display "SAMPLES ") (write (reverse samples)) (newline))
+                (let* ((begin (current-jiffy))
+                       (probe (worker (lambda () (micros begin))))
+                       (wait-us (virtual-thread-join! probe)))
+                  (probe-loop (- rem 1) (cons wait-us samples)))))))))
+
+(define (make-loopback-pair)
+  (let* ((srv (tcp-listen "127.0.0.1" 0))
+         (port (tcp-local-port srv))
+         (cli (tcp-connect "127.0.0.1" port))
+         (conn (tcp-accept srv)))
+    (values srv cli conn)))
+
+;; Measure virtual-thread network I/O cancel-to-resume latency: a virtual
+;; thread parks in socket-read-line on a loopback TCP socket, then the caller
+;; triggers either thread-terminate! (poller interrupt) or socket-close
+;; (fd close cancellation), recording time until the virtual thread's guard
+;; handler resumes on a carrier.
+(define (io-cancel count close-mode?)
+  (let loop ((left count) (samples '()))
+    (if (= left 0)
+        (begin (display "SAMPLES ") (write (reverse samples)) (newline))
+        (call-with-values make-loopback-pair
+          (lambda (srv cli conn)
+            (let ((entered #f)
+                  (resumed #f)
+                  (how 'not-done))
+              (let ((vt (make-virtual-thread
+                          (lambda ()
+                            (set! entered #t)
+                            (guard (e (#t
+                                       (set! resumed (current-jiffy))
+                                       (set! how
+                                             (if (error-object? e)
+                                                 (error-object-message e)
+                                                 'non-error))))
+                              (socket-read-line cli)
+                              (set! how 'read))))))
+                (virtual-thread-start! vt)
+                (let wait-enter ((tries 0))
+                  (when (and (not entered) (< tries 200))
+                    (thread-sleep! 0.0005)
+                    (wait-enter (+ tries 1))))
+                ;; Allow the virtual thread to arm and park in the poller.
+                (thread-sleep! 0.004)
+                (let ((begin (current-jiffy)))
+                  (if close-mode?
+                      (socket-close cli)
+                      (thread-terminate! vt))
+                  (virtual-thread-join! vt)
+                  (unless close-mode? (socket-close cli))
+                  (socket-close conn)
+                  (tcp-close srv)
+                  (unless resumed
+                    (error "io-cancel: virtual thread did not resume via guard" how))
+                  (when (and (not close-mode?)
+                             (not (equal? how "socket-read: interrupted")))
+                    (error "io-cancel: unexpected error message" how))
+                  (loop (- left 1)
+                        (cons (micros-between begin resumed) samples))))))))))
 
 (define (mixed fifo)
   (let* ((listener (tcp-listen "127.0.0.1" 0))
@@ -114,6 +203,9 @@
                          (string=? mode "fifo-helper")))
         ((or (string=? mode "custom-direct") (string=? mode "custom-helper"))
          (blocking-probe read-custom (string=? mode "custom-helper")))
+        ((string=? mode "helper-saturated") (helper-saturated 12 32))
+        ((string=? mode "io-cancel") (io-cancel 32 #f))
+        ((string=? mode "io-cancel-close") (io-cancel 32 #t))
         ((string=? mode "cancel") (cancel-blocked 32))
         ((string=? mode "marks-lookup") (marks #f))
         ((string=? mode "marks-copy") (marks #t))
