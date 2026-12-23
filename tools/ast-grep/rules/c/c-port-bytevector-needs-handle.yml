@@ -1,0 +1,22 @@
+id: c-port-bytevector-needs-handle
+language: c
+severity: error
+message: Keep the owning bytevector in a scoped GC handle across port I/O.
+files:
+  - runtime/port.c
+rule:
+  any:
+    - pattern: port_read_bytes_status($PORT, $BYTES->data, $$$ARGS)
+    - pattern: port_read_bytes_status($PORT, $BYTES->data + $START, $$$ARGS)
+    - pattern: port_write_bytes_status($PORT, $BYTES->data + $START, $$$ARGS)
+  inside:
+    kind: function_definition
+    stopBy: end
+    not:
+      all:
+        - has:
+            pattern: NPL_HANDLE_SCOPE($SCOPE);
+            stopBy: end
+        - has:
+            pattern: npl_handle_new($OWNER);
+            stopBy: end

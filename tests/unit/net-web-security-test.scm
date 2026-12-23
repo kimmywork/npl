@@ -12,6 +12,9 @@
         (npl thread)
         (npl thread virtual))
 
+(define (direct-http-get . args)
+  (parameterize ((current-http-proxy #f)) (apply http-get args)))
+
 (test-begin "net-web-security")
 
 ;; 1. Buffered socket-read-line across the 8192-byte boundary (CRLF split at 8191/8192)
@@ -95,9 +98,9 @@
       (lambda ()
         (let ((crlf-rejected
                 (guard (exn (else #t))
-                  (http-get url '(("X-Evil" . "foo\r\nX-Injected: bar")))
+                  (direct-http-get url '(("X-Evil" . "foo\r\nX-Injected: bar")))
                   #f))
-              (resp (http-get url)))
+              (resp (direct-http-get url)))
           (and crlf-rejected
                (= (http-response-status resp) 200)
                (= (bytevector-length (http-response-body resp)) 70000)
@@ -192,7 +195,7 @@
                          #f)))
          (json-rat (string=? (json->string 1/2) "0.5"))
          (hdr-name-rej (guard (exn (else #t))
-                         (http-get "http://127.0.0.1:1/" '(("Bad:Name" . "v")))
+                         (direct-http-get "http://127.0.0.1:1/" '(("Bad:Name" . "v")))
                          #f))
          ;; Raw TCP test against HTTP server: CL.CL & TE.CL must return 400
          (srv (http-server-start
@@ -323,36 +326,37 @@
                 (else (loop (cdr xs)))))))
         (lambda () (http-server-stop srv))))))
 
-;; An endless trailer section must be rejected, not read forever.
+;; A trailer section over the limit must raise the parser's limit error.
 (test-equal "http-chunked-trailer-bound"
-  #t
+  "http: too many chunked trailers"
   (let* ((srv (tcp-listen "127.0.0.1" 0))
          (port (tcp-local-port srv))
+         (response
+           (let loop ((i 0) (lines '("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n")))
+             (if (= i 200)
+                 (apply string-append (reverse (cons "\r\n" lines)))
+                 (loop (+ i 1) (cons "X-Trailer: v\r\n" lines)))))
          (server (make-virtual-thread
                    (lambda ()
-                     ;; The client hangs up as soon as it rejects the trailer
-                     ;; section, so a write can fail; that is the point of the
-                     ;; test and must not turn into an uncaught exception.
-                     (guard (exn (else #f))
-                       (let ((conn (tcp-accept srv)))
-                         (socket-write-all
-                           conn
-                           "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n")
-                         (let loop ((i 0))
-                           (when (< i 200)
-                             (socket-write-all conn "X-Trailer: v\r\n")
-                             (loop (+ i 1))))
-                         (socket-write-all conn "\r\n")
-                         (socket-close conn)))
-                     (guard (exn (else #f)) (tcp-close srv))))))
-    (virtual-thread-start! server)
-    (let ((rejected
-            (guard (exn (else #t))
-              (http-get (string-append "http://127.0.0.1:"
-                                       (number->string port) "/"))
-              #f)))
-      (guard (exn (else #f)) (virtual-thread-join! server))
-      rejected)))
+                     (let ((conn (tcp-accept srv)))
+                       (dynamic-wind
+                         (lambda () (values))
+                         (lambda ()
+                           (socket-read-line conn)
+                           (read-response-head conn)
+                           (socket-write-all conn response))
+                         (lambda () (socket-close conn))))))))
+    (dynamic-wind
+      (lambda () (virtual-thread-start! server))
+      (lambda ()
+        (let ((result
+                (guard (exn ((error-object? exn) (error-object-message exn)))
+                  (direct-http-get (string-append "http://127.0.0.1:"
+                                                  (number->string port) "/"))
+                  #f)))
+          (virtual-thread-join! server)
+          result))
+      (lambda () (tcp-close srv)))))
 
 ;; A connection that never sends a request must be closed by the idle
 ;; timeout, not held open (and not left pinning a worker).
@@ -397,12 +401,13 @@
     (dynamic-wind
       (lambda () (values))
       (lambda ()
-        (utf8->string
-          (http-response-body
-            (http-post (string-append "http://127.0.0.1:"
-                                      (number->string (http-server-port srv))
-                                      "/ab/204")
-                       "body"))))
+        (parameterize ((current-http-proxy #f))
+          (utf8->string
+            (http-response-body
+              (http-post (string-append "http://127.0.0.1:"
+                                        (number->string (http-server-port srv))
+                                        "/ab/204")
+                         "body")))))
       (lambda () (http-server-stop srv)))))
 
 ;; Truncated markup must be reported as a syntax error, not as a char=?

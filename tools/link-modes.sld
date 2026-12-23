@@ -87,6 +87,13 @@
                          (compile nplc "static" small small-static)))
         (set! ok (expect ok "small shared compile"
                          (compile nplc "shared" small small-shared)))
+        (let ((object (path-join directory "small.o"))
+              (linked (path-join directory "small-object-shared")))
+          (set! ok (expect ok "small object links and runs with shared runtime"
+                           (and (= (run-status (list nplc "--native=shared" "-c"
+                                                     small "-o" object)) 0)
+                                (compile nplc "shared" object linked)
+                                (= (run-status (list linked)) 0)))))
         (set! ok (expect ok "NPL_NATIVE_LINK=shared compile"
                          (with-native-environment
                            "shared"

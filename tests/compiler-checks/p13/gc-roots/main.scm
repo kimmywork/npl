@@ -19,4 +19,21 @@
         (error "separately compiled root was not forwarded" value before (%root-count))))))
 
 (check)
+
+(define (check-unwind)
+  (let ((before (%root-count))
+        (condition (list 'module-unwind)))
+    (unless (eq? condition
+                 (guard (caught (else caught))
+                   (raise-after-store! (%make-pair) condition)
+                   #f))
+      (error "wrong exception crossing module boundary"))
+    (unless (= before (%root-count))
+      (error "roots leaked across module unwind" before (%root-count)))
+    (let ((value (read-after-collection)))
+      (unless (and (%moved? value) (equal? value '((701 . 702) . 703))
+                   (= before (%root-count)))
+        (error "separately compiled root was not forwarded after unwind" value)))))
+
+(check-unwind)
 (display "GC-ROOT-MODULE-OK\n")

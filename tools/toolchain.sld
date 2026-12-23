@@ -11,6 +11,7 @@
           (only (npl string) string-contains)
           (only (npl util) path-join)
           (npl process)
+          (only (npl platform) platform-feature?)
           (npl unix)
           (only (npl test util) read-text-file write-text text-lines
                 file-equal? with-directory with-environment trim-newline remove-tree)
@@ -596,7 +597,7 @@
                              (file-exists? (path-join kept "source.s")))
                       (remove-tree kept))
                     (check "kept directory" #f))))
-            (check "no temporary leftovers" (empty-directory? tmp))
+            (check "no temporary leftovers" (driver-temporaries-clean? tmp))
             (if ok
                 (begin (display "unified nplc driver: PASS") (newline) #t)
                 #f))

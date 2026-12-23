@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce the NPL scheduler/GC comparison on Linux; emits raw JSON samples."""
+"""Measure the NPL scheduler and GC on macOS or Linux and emit raw JSON."""
 
 import argparse
 import json
@@ -46,7 +46,8 @@ def sample(program, mode, carriers, nursery):
             supervisor = (
                 "import resource,subprocess,sys; "
                 "rc=subprocess.run(sys.argv[1:],timeout=85).returncode; "
-                "print('RSS_KIB', resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss, "
+                "rss=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss; "
+                "print('RSS_KIB', rss // 1024 if sys.platform == 'darwin' else rss, "
                 "file=sys.stderr); sys.exit(rc)"
             )
             result = subprocess.run([sys.executable, "-c", supervisor, *args],
@@ -102,7 +103,8 @@ def main():
                 for carriers in (1, 4, 8):
                     samples.append(sample(exe, mode, carriers, args.nursery))
         print(json.dumps({"host": platform.platform(), "cpus": os.cpu_count(),
-                          "affinity_cpus": len(os.sched_getaffinity(0)),
+                          "affinity_cpus": len(os.sched_getaffinity(0))
+                          if hasattr(os, "sched_getaffinity") else None,
                           "compile_micros": compile_micros, "nursery": args.nursery,
                           "samples": samples}, indent=2))
 

@@ -1,6 +1,9 @@
-;; Exercise the Scheme argument-error path while multiple carriers allocate
-;; bytevectors and retain their contents across scheduler yields.
-(import (scheme base) (npl test) (npl thread virtual))
+;; Exercise the Scheme argument-error path concurrently with binary I/O.
+(import (scheme base) (scheme file) (npl test) (npl thread virtual)
+        (only (npl fs) delete-directory* path-join)
+        (only (npl process) make-temporary-directory))
+
+(define png-header #u8(137 80 78 71 13 10 26 10))
 
 (define (expected-argument-error? value)
   (guard (condition
@@ -13,7 +16,7 @@
     (bytevector-length value)
     #f))
 
-(define (worker seed)
+(define (error-worker seed)
   (let loop ((iteration 0))
     (if (= iteration 256)
         iteration
@@ -29,14 +32,64 @@
               (error "bytevector or its argument error changed across a yield"
                      seed iteration))))))
 
+(define (check-binary-data value count)
+  (unless (and (bytevector? value)
+               (= (bytevector-length value) (+ count 8))
+               (equal? (bytevector-copy value 0 8) png-header)
+               (= (bytevector-u8-ref value (+ count 7)) 42))
+    (error "PNG fixture data changed" count)))
+
+(define (read-binary-data in count offset?)
+  (let ((size (+ count 8)))
+    (if offset?
+        (let ((bytes (make-bytevector (+ size 2) 255)))
+          (unless (and (eqv? (read-bytevector! bytes in 1 (+ size 1)) size)
+                       (= (bytevector-u8-ref bytes 0) 255)
+                       (= (bytevector-u8-ref bytes (+ size 1)) 255))
+            (error "PNG read-bytevector! range changed"))
+          (bytevector-copy bytes 1 (+ size 1)))
+        (read-bytevector size in))))
+
+(define (io-worker path)
+  (let ((count 32768) (payload (make-bytevector 32768 42)))
+    (do ((iteration 0 (+ iteration 1))) ((= iteration 16) iteration)
+      (let ((bytes (call-with-port (open-output-bytevector)
+                     (lambda (out)
+                       (write-bytevector png-header out)
+                       (write-bytevector payload out)
+                       (get-output-bytevector out)))))
+        (check-binary-data bytes count)
+        (when (file-exists? path) (delete-file path))
+        (call-with-port (open-binary-output-file path)
+          (lambda (out) (write-bytevector bytes out))))
+      (call-with-port (open-binary-input-file path)
+        (lambda (in)
+          (check-binary-data (read-binary-data in count (odd? iteration)) count)
+          (unless (eof-object? (read-u8 in)) (error "expected EOF"))))
+      (virtual-thread-yield!))))
+
+(define (run-workers directory)
+  (let* ((errors (map (lambda (seed)
+                        (make-virtual-thread (lambda () (error-worker seed))))
+                      '(1 2 3 4 5 6 7 8)))
+         (io (map (lambda (file)
+                    (make-virtual-thread
+                      (lambda () (io-worker (path-join directory file)))))
+                  '("cover-a.png" "cover-b.png"))))
+    (for-each virtual-thread-start! (append errors io))
+    (for-each (lambda (thread)
+                (let ((result (virtual-thread-join! thread)))
+                  (test-equal "all errors caught and bytevectors intact" 256 result)))
+              errors)
+    (for-each (lambda (thread)
+                (let ((result (virtual-thread-join! thread)))
+                  (test-equal "PNG binary I/O completed" 16 result)))
+              io)))
+
 (test-begin "concurrent-bytevector-errors")
-(let ((threads (map (lambda (seed)
-                      (make-virtual-thread (lambda () (worker seed))))
-                    '(1 2 3 4 5 6 7 8))))
-  (for-each virtual-thread-start! threads)
-  (for-each (lambda (thread)
-              (test-equal "all errors caught and bytevectors intact"
-                          256 (virtual-thread-join! thread)))
-            threads))
+(let ((directory (make-temporary-directory)))
+  (dynamic-wind (lambda () #f)
+                (lambda () (run-workers directory))
+                (lambda () (delete-directory* directory))))
 (test-end "concurrent-bytevector-errors")
 (finish-tests "concurrent-bytevector-errors")

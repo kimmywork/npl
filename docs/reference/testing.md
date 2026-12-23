@@ -79,17 +79,41 @@ Fixtures outside the gate (`core-bindings`, `smoke`, `integer-io`,
 
 | Trigger | Verification |
 | --- | --- |
-| PR to `master` | `Linux gate` remains the stable aggregate check. Documentation-only PRs skip the SDK build; other PRs run ordinary suites selected by changed paths. Runtime, QBE backend, runtime harness and CI workflow changes add one fixed-4-KiB smoke step to the existing runtime job, not another job or a matrix. Bootstrap-sensitive changes retain the fixed-point check. PRs do not run the full GC pressure matrix or collect whole-repository coverage. |
-| Push to `master` | Full ordinary Linux suites, formal witnesses, and strict bootstrap fixed point. The verified seed must publish after the Linux gate and fixed-point job succeed; the master publication gate fails on a skipped or failed publish. No automatic GC pressure matrix, whole-repository instrumentation, or sanitizers on each push. |
-| Nightly, Monday through Saturday at 08:41 UTC | Runtime tests, precise-root and concurrent error regressions, 4 KiB nursery tests at 1, 4, and 8 carriers, ASan and TSan. Does not publish a seed. |
-| Sunday at 08:41 UTC | Full verification, small-nursery verification, sanitizers, profiler contracts and whole-repository execution coverage. |
-| Manual dispatch | Full verification, small-nursery verification and sanitizers. The `coverage` toggle defaults to on; turning it off omits repository instrumentation and its profiler contract job. |
+| PR to `master` | `Linux gate` aggregates checks. Documentation-only PRs skip the SDK build. Other PRs run ordinary suites selected by changed paths, including fixed-point verification for bootstrap-sensitive changes. |
+| Push to `master` | Full ordinary Linux suites, formal witnesses, and strict bootstrap fixed point. The verified seed publishes after Linux gate and fixed-point verification succeed. The publication gate fails on a skipped or failed publish. |
+| Nightly, Monday through Saturday at 08:41 UTC | Runtime tests, ASan and TSan. |
+| Sunday at 08:41 UTC | Full ordinary verification, sanitizers, profiler contracts and whole-repository execution coverage. |
+| Manual dispatch | Full ordinary verification and sanitizers. The `coverage` toggle defaults to on. Turning it off omits repository instrumentation and its profiler contract job. |
 
 Fixture and unit shards use deterministic cost estimates from CI logs. These estimates affect test placement, not selection, and a single unsharded run retains the original order.
 
-The fixed-4-KiB smoke step uses prebuilt native tests for error status, root relocation, FFI handles, write barriers and waiter lifetime. It sets `NPL_GC_NURSERY_FIXED=1`, which disables growth of the nursery budget; individual allocations and concurrent thread-local buffers can still exceed that budget. On scheduled and manual runs, separate runtime steps exercise concurrent errors and 1, 4 and 8 carriers.
+## Local GC and scheduler pressure tests
 
-The full small-nursery matrix runs only on Sundays or manual dispatch, independently of the manual coverage toggle. It reuses the ordinary SDK and reruns executable suites with `NPL_GC_NURSERY_BYTES=4096` (adaptive from a 4 KiB initial size) and `NPL_GC_VERIFY=10`. Tests that explicitly select their own heap configuration retain those settings. The strict three-generation bootstrap comparison remains a separate job. `NPL_SUITE_CHILD_DEADLINE_SECONDS=900` applies only to child processes in the stress matrix; ordinary suites keep their 120-second default. The matrix runtime shard archives the scheduler measurements as `scheduler-gc-samples`.
+Run these checks on macOS or in a Linux environment such as Colima after building the corresponding native toolchain and runtime harnesses. The fixed-size checks cover error status, root relocation, FFI handles, write barriers and waiter lifetime. `NPL_GC_NURSERY_FIXED=1` disables growth of the nursery budget. Individual allocations and concurrent thread-local buffers can still exceed that budget.
+
+```sh
+(
+  set -e
+  export NPL_GC_NURSERY_BYTES=4096 NPL_GC_VERIFY=10
+  export NPL_VTHREAD_CARRIERS=4
+  for test in status_primitives_test qbe_precise_gc_roots_test handle_pin_test \
+              hardening_test thread_lifecycle_test; do
+    NPL_GC_NURSERY_FIXED=1 "./build/runtime/$test"
+  done
+
+  scratch=$(mktemp -d)
+  trap 'rm -f "$scratch/bytevector-errors"; rmdir "$scratch"' EXIT
+  ./build/bin/nplc tests/runtime/concurrent-bytevector-errors.scm -o "$scratch/bytevector-errors"
+  "$scratch/bytevector-errors"
+  ./build/bin/npli tests/runtime/concurrent-bytevector-errors.scm
+
+  for carriers in 1 4 8; do
+    NPL_VTHREAD_CARRIERS="$carriers" ./build/runtime/virtual_thread_test "$carriers"
+  done
+)
+```
+
+For broader verification, rerun the relevant `build/tools/run-tests` suites with `NPL_GC_NURSERY_BYTES=4096` and `NPL_GC_VERIFY=10`. Tests that explicitly select their own heap configuration retain those settings. See the scheduler benchmark for the Linux timing commands and raw JSON output. [Scheduler and precise GC baseline](../scheduler-gc-baseline.md)
 
 ## Execution coverage
 

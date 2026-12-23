@@ -89,3 +89,23 @@ The cancellation column uses the separate 32-cancellation workload. Less parked-
 - **Process-lifetime global slot table**: Compiler-emitted tables are visited and forwarded separately from per-thread roots. Their slots no longer enter the sort used to skip exact stack words. A regression initializes a table on a foreign pthread, detaches it, collects on another thread, and checks that the pair is still allocated and intact.
 - **FFI**: A scoped C handle is tested across young-pair forwarding. The Scheme → C → Scheme regression verifies normal return and a caught exception; unwind restores the saved handle count and the surviving handle-scope pointer. Equal handle counts do not imply equal scope boundaries.
 - **Conservative remainder**: Only explicitly registered exact stack words are excluded. There is no whole-frame exemption yet. Unknown C frames, register snapshots, unregistered generated values and copied continuation stacks retain conservative coverage. Whole-frame proof and an independent 4+ core/macOS measurement are still open. The skipped-byte counts are not evidence that old-generation compaction or parallel marking should be started.
+
+## macOS arm64 follow-up
+
+macOS 15.5, ten logical CPUs, 16 KiB pages. The same compiler and workload linked the published `0f3e8b8` archive and the locally built `0350b52` runtime. Each cell is the median of seven runs with `NPL_STATS=1` and a 64 KiB starting nursery. These were separate batches on a development machine, and the baseline overlapped the start of local verification. Build provenance and host load limit attribution to individual scheduler changes.
+
+| Carriers | Million allocations wall (ms) | RSS (MiB) | Total STW park (ms) | Max STW park (µs) | Block parks | Parked-stack scan (MB) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 194 → 160 | 8.6 → 8.4 | 0.054 → 0.034 | 1 → 1 | 14 → 12 | 15.94 → 15.33 |
+| 4 | 1281 → 413 | 22.1 → 55.9 | 901 → 126 | 16763 → 392 | 21 → 18 | 41.09 → 107.46 |
+| 8 | 844 → 990 | 26.8 → 76.3 | 549 → 485 | 15181 → 3282 | 34 → 33 | 68.92 → 238.65 |
+
+| Carriers | FIFO probe direct → helper (µs) | Custom port probe direct → helper (µs) | Native cancel max (µs) | Caller cancel p50 / p95 / p99 (µs) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 119028 → 31 | 35044 → 34 | 707 → 14 | 20 / 951 / 9324 → 8 / 27 / 40 |
+| 4 | 44 → 55 | 52 → 48 | 683 → 15 | 28 / 2550 / 5782 → 8 / 23 / 58 |
+| 8 | 86 → 90 | 96 → 120 | 54 → 11 | 21 / 522 / 2252 → 9 / 109 / 752 |
+
+The probe columns compare direct and helper modes within `0350b52`. Each cancellation run issued 32 native thread requests. Percentiles pool the 224 caller-observed samples per carrier configuration and use nearest ranks. The candidate's loopback TCP, FIFO, custom port and allocation mix took 204 / 112 / 120 ms at 1 / 4 / 8 carriers, with maximum STW park medians of 1 / 1455 / 2219 µs. Same-frame mark lookup took about 14 ms and copy about 24 ms per 20,000 operations. Compile-and-link took 2.14 s with the older archive and 1.91 s with the newer archive, one sample each.
+
+For this workload, offloading the blocking operation freed the sole carrier. With four or eight carriers the probe completed in tens of microseconds in either mode. At eight carriers the newer allocation batch traded lower maximum STW park for higher runtime, RSS and scan volume. The exact-slot skip counter for allocation measured 0 / 89728 / 243608 bytes in the candidate. Carrier and helper defaults stay at their existing values. A controlled comparison would alternate matched builds and measure saturated helpers and virtual-thread I/O cancellation.

@@ -32,4 +32,5 @@
   (include "driver/deps.scm")
   (include "driver/module.scm")
   (include "driver/parallel.scm")
+  (include "driver/link.scm")
   (include "driver/driver.scm"))

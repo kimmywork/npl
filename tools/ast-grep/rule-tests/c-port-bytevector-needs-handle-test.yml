@@ -1,0 +1,28 @@
+id: c-port-bytevector-needs-handle
+valid:
+  - |
+    int read_data(NplVal value, NplPort *port, NplBytevector *bytes) {
+        NPL_HANDLE_SCOPE(scope);
+        npl_handle_new(value);
+        return port_read_bytes_status(port, bytes->data, count, &got, out);
+    }
+  - |
+    int read_one(NplPort *port) {
+        unsigned char raw;
+        return port_read_bytes_status(port, &raw, 1, &got, out);
+    }
+invalid:
+  - |
+    int read_data(NplPort *port, NplBytevector *bytes) {
+        return port_read_bytes_status(port, bytes->data, count, &got, out);
+    }
+  - |
+    int read_into(NplPort *port, NplBytevector *bytes) {
+        NPL_HANDLE_SCOPE(scope);
+        return port_read_bytes_status(port, bytes->data + start, count, &got, out);
+    }
+  - |
+    int write_data(NplPort *port, NplBytevector *bytes) {
+        npl_handle_new(value);
+        return port_write_bytes_status(port, bytes->data + start, count, who, out);
+    }
