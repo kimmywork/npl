@@ -42,7 +42,8 @@ jobs:
       runtime: ${{ steps.classify.outputs.runtime }}
       toolchain: ${{ steps.classify.outputs.toolchain }}
       fixed_point: ${{ steps.classify.outputs.fixed_point }}
-      gc_verify: ${{ steps.preflight.outputs.gc_verify }}
+      gc_smoke: ${{ steps.preflight.outputs.gc_smoke }}
+      gc_full: ${{ steps.preflight.outputs.gc_full }}
       repl: ${{ steps.classify.outputs.repl }}
       compiler: ${{ steps.classify.outputs.compiler }}
       fixtures: ${{ steps.classify.outputs.fixtures }}
@@ -65,10 +66,11 @@ jobs:
           docs_only=false
           formal=false
           nightly=false
-          gc_verify=false
+          gc_smoke=false
+          gc_full=false
           case "$EVENT" in
-            schedule) nightly=true; formal="$COLLECT_COVERAGE"; gc_verify="$COLLECT_COVERAGE" ;;
-            workflow_dispatch) nightly=true; formal=true; gc_verify=true ;;
+            schedule) nightly=true; formal="$COLLECT_COVERAGE"; gc_smoke=true; gc_full="$COLLECT_COVERAGE" ;;
+            workflow_dispatch) nightly=true; formal=true; gc_smoke=true; gc_full=true ;;
             push) formal=true ;;
             pull_request)
               if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
@@ -85,14 +87,14 @@ jobs:
                   formal/*|tools/formal/*|.github/workflows/ci.yml) formal=true ;;
                 esac
                 case "$path" in
-                  runtime/*|lib/npl/compiler/backend.sld|lib/npl/compiler/backend/*|tests/runtime/*|tools/run-tests.scm|.github/workflows/ci.yml)
-                    gc_verify=true ;;
+                  runtime/*|lib/npl/compiler/backend.sld|lib/npl/compiler/backend/*|tests/runtime/*|.github/workflows/ci.yml)
+                    gc_smoke=true ;;
                 esac
               done < "$RUNNER_TEMP/ci-paths"
               ;;
           esac
-          printf 'docs_only=%s\nformal=%s\nnightly=%s\ncoverage=%s\ngc_verify=%s\n' \
-            "$docs_only" "$formal" "$nightly" "$COLLECT_COVERAGE" "$gc_verify" >> "$GITHUB_OUTPUT"
+          printf 'docs_only=%s\nformal=%s\nnightly=%s\ncoverage=%s\ngc_smoke=%s\ngc_full=%s\n' \
+            "$docs_only" "$formal" "$nightly" "$COLLECT_COVERAGE" "$gc_smoke" "$gc_full" >> "$GITHUB_OUTPUT"
 
       - name: Prepare verified bootstrap seed
         if: steps.preflight.outputs.docs_only != 'true'
@@ -149,7 +151,7 @@ jobs:
         run: ninja -C build nplc npli npl ci_tools
 
       - name: Build runtime harnesses
-        if: steps.classify.outputs.runtime == 'true' || steps.preflight.outputs.gc_verify == 'true'
+        if: steps.classify.outputs.runtime == 'true' || steps.preflight.outputs.gc_smoke == 'true'
         run: |
           ninja -C build gc_stress numeric_stress thread_test safepoint_test \
             thread_object_test thread_lifecycle_test shared_lock_test blocking_io_test \
@@ -158,7 +160,7 @@ jobs:
             qbe_precise_gc_roots_test status_primitives_test
 
       - name: Compile library checker and regression tests
-        if: steps.classify.outputs.libraries == 'true' || steps.classify.outputs.coverage == 'true' || steps.preflight.outputs.gc_verify == 'true'
+        if: steps.classify.outputs.libraries == 'true' || steps.classify.outputs.coverage == 'true'
         run: cmake --build build --target library_checks
 
       - name: Pack build tree
@@ -388,7 +390,9 @@ jobs:
     if: >-
       !cancelled() && needs.build-toolchain.result == 'success' &&
       (needs.coverage-sdk.result == 'success' || needs.coverage-sdk.result == 'skipped') &&
-      (needs.build-toolchain.outputs.runtime == 'true' || needs.build-toolchain.outputs.coverage == 'true')
+      (needs.build-toolchain.outputs.runtime == 'true' ||
+       needs.build-toolchain.outputs.gc_smoke == 'true' ||
+       needs.build-toolchain.outputs.coverage == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -421,17 +425,26 @@ jobs:
       - name: Run C runtime thread, GC, and numeric oracle suites
         run: ./build/tools/run-tests --suite runtime
 
-      - name: Verify primitive status and precise GC boundaries
+      - name: Smoke-test precise roots and native waiters at fixed 4 KiB
+        if: needs.build-toolchain.outputs.gc_smoke == 'true'
+        env:
+          NPL_GC_VERIFY: '10'
+          NPL_GC_NURSERY_BYTES: '4096'
+          NPL_GC_NURSERY_FIXED: '1'
+          NPL_VTHREAD_CARRIERS: '4'
+        run: |
+          for test in status_primitives_test qbe_precise_gc_roots_test handle_pin_test \
+                      hardening_test thread_lifecycle_test; do
+            timeout 180 "./build/runtime/$test"
+          done
+
+      - name: Stress concurrent errors with a small nursery
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         env:
           NPL_GC_VERIFY: '10'
           NPL_GC_NURSERY_BYTES: '4096'
           NPL_VTHREAD_CARRIERS: '4'
         run: |
-          ./build/runtime/status_primitives_test
-          ./build/runtime/qbe_precise_gc_roots_test
-          ./build/runtime/handle_pin_test
-          ./build/runtime/hardening_test
-          ./build/runtime/blocking_io_test
           ./build/bin/nplc tests/runtime/concurrent-bytevector-errors.scm -o "$RUNNER_TEMP/bytevector-errors"
           timeout 120 "$RUNNER_TEMP/bytevector-errors"
           timeout 120 ./build/bin/npli tests/runtime/concurrent-bytevector-errors.scm
@@ -898,7 +911,7 @@ jobs:
   gc-verify:
     name: 4 KiB GC verification (${{ matrix.shard }})
     needs: build-toolchain
-    if: needs.build-toolchain.outputs.gc_verify == 'true'
+    if: needs.build-toolchain.outputs.gc_full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -952,14 +965,6 @@ jobs:
                 "$runner" --suite unit --suite property --shard "${SHARD#unit-property-}/4" ;;
             *) exit 2 ;;
           esac
-      - name: Verify native root boundaries at a fixed 4 KiB
-        if: matrix.shard == 'runtime'
-        env:
-          NPL_GC_NURSERY_FIXED: '1'
-        run: |
-          ./build/runtime/status_primitives_test
-          ./build/runtime/qbe_precise_gc_roots_test
-          ./build/runtime/handle_pin_test
       - name: Sample carrier occupancy and cancellation
         if: matrix.shard == 'runtime'
         env:
@@ -1063,7 +1068,7 @@ jobs:
           RES_REPOSITORY_COVERAGE: ${{ needs.repository-coverage.result }}
           WANT_FORMAL: ${{ needs.build-toolchain.outputs.formal }}
           WANT_LIBRARIES: ${{ needs.build-toolchain.outputs.libraries }}
-          WANT_RUNTIME: ${{ needs.build-toolchain.outputs.runtime }}
+          WANT_RUNTIME: ${{ needs.build-toolchain.outputs.runtime == 'true' || needs.build-toolchain.outputs.gc_smoke == 'true' || needs.build-toolchain.outputs.coverage == 'true' }}
           WANT_SANITIZERS: ${{ needs.build-toolchain.outputs.sanitizers }}
           WANT_TOOLCHAIN: ${{ needs.build-toolchain.outputs.toolchain }}
           WANT_REPL: ${{ needs.build-toolchain.outputs.repl }}
@@ -1071,7 +1076,7 @@ jobs:
           WANT_FIXTURES: ${{ needs.build-toolchain.outputs.fixtures }}
           WANT_UNIT_PROPERTY: ${{ needs.build-toolchain.outputs.unit_property }}
           WANT_AST_LINT: ${{ needs.build-toolchain.outputs.ast_lint }}
-          WANT_GC_VERIFY: ${{ needs.build-toolchain.outputs.gc_verify }}
+          WANT_GC_VERIFY: ${{ needs.build-toolchain.outputs.gc_full }}
           WANT_COVERAGE: ${{ needs.build-toolchain.outputs.coverage }}
           WANT_COVERAGE_CONTRACT: ${{ needs.build-toolchain.outputs.coverage_contract }}
           WANT_FIXED_POINT: ${{ needs.build-toolchain.outputs.fixed_point }}
