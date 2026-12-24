@@ -1,9 +1,10 @@
-; package.meta v2 parser & linker flag generator (P1.3, npl_ir_v4 §3.2).
+; package.meta v2/v3 parser & linker flag generator (P1.3, npl_ir_v4 §3.2).
 ;
-; Parses (package (schema-version 2) ... (native ...)) declarations, evaluates
-; (when (feature? ...)) guards against platform features, and translates
-; prebuilt binaries and system-libs (including macOS frameworks) into linker
-; arguments for driver.scm.
+; Parses (package (schema-version 2|3) ... (native ...)) declarations, evaluates
+; (when (feature? ...)) guards against platform features, resolves optional or
+; required pkg-config queries, and translates prebuilt binaries, library search
+; directories, link flags, and system-libs (including macOS frameworks) into
+; linker arguments for driver.scm.
 
 (define (pkg-current-os)
   (cond
@@ -53,19 +54,177 @@
           (cdr (car clauses))
           (pkg-find-clause name (cdr clauses)))))
 
-(define (pkg-system-lib-flags items)
+(define (pkg-find-all-clauses name clauses)
+  (cond
+    ((null? clauses) ())
+    ((raw-form? (car clauses) name)
+     (cons (cdr (car clauses)) (pkg-find-all-clauses name (cdr clauses))))
+    (else (pkg-find-all-clauses name (cdr clauses)))))
+
+(define (pkg-whitespace-byte? b)
+  (or (= b 32)
+      (= b 9)
+      (= b 10)
+      (= b 13)))
+
+(define (pkg-split-tokens text)
+  (let ((len (string-length text)))
+    (let skip ((i 0) (acc ()))
+      (cond
+        ((>= i len) (rev acc))
+        ((pkg-whitespace-byte? (string-byte-ref text i))
+         (skip (+ i 1) acc))
+        (else
+         (let scan ((j i))
+           (if (and (< j len) (not (pkg-whitespace-byte? (string-byte-ref text j))))
+               (scan (+ j 1))
+               (skip j (cons (substring text i j) acc)))))))))
+
+(define (pkg-absolute-path? path)
+  (let ((len (string-length path)))
+    (cond
+      ((= len 0) #f)
+      ((= (string-byte-ref path 0) 47) #t)
+      ((and (npl_platform_feature "windows")
+            (>= len 3)
+            (= (string-byte-ref path 1) 58)
+            (or (= (string-byte-ref path 2) 92)
+                (= (string-byte-ref path 2) 47)))
+       #t)
+      (else #f))))
+
+(define (pkg-resolve-dir base dir)
+  (if (or (not base) (pkg-absolute-path? dir))
+      dir
+      (resolve-include-path base dir)))
+
+(define (pkg-string-items items who)
+  (cond
+    ((null? items) ())
+    ((datum-string? (car items))
+     (cons (datum-string-text (car items))
+           (pkg-string-items (cdr items) who)))
+    (else (fatal (string-append "package.meta: expected string in " who)))))
+
+(define (pkg-config-executable)
+  (let ((override (get-environment-variable "PKG_CONFIG")))
+    (if (and (string? override) (> (string-length override) 0))
+        override
+        "pkg-config")))
+
+(define (pkg-join-spaces items)
+  (cond
+    ((null? items) "")
+    ((null? (cdr items)) (car items))
+    (else (string-append (car items) " " (pkg-join-spaces (cdr items))))))
+
+(define (pkg-run-pkg-config packages mode optional?)
+  (if (null? packages)
+      ()
+      (let* ((exe (pkg-config-executable))
+             (cmd (if (string=? mode "static")
+                      (cons exe (cons "--static" (cons "--libs" packages)))
+                      (cons exe (cons "--libs" packages))))
+             (dir (make-temporary-directory))
+             (out (string-append dir "/pkg-config.out")))
+        (dynamic-wind
+          (lambda () #f)
+          (lambda ()
+            (let ((status (run-process cmd out)))
+              (cond
+                ((= status 0)
+                 (pkg-split-tokens (read-file out)))
+                (optional? ())
+                (else
+                 (fatal (string-append
+                          "package.meta: pkg-config failed for: "
+                          (pkg-join-spaces packages)))))))
+          (lambda ()
+            (if (file-exists? out) (delete-file out))
+            (if (file-exists? dir) (delete-directory dir)))))))
+
+(define (pkg-expand-pkg-config-items items mode optional?)
+  (if (null? items)
+      ()
+      (let ((item (car items)))
+        (cond
+          ((datum-string? item)
+           (append (pkg-run-pkg-config (list (datum-string-text item)) mode optional?)
+                   (pkg-expand-pkg-config-items (cdr items) mode optional?)))
+          ((raw-form? item "optional")
+           (append (pkg-expand-pkg-config-items (cdr item) mode #t)
+                   (pkg-expand-pkg-config-items (cdr items) mode optional?)))
+          ((raw-form? item "static")
+           (if (string=? mode "static")
+               (append (pkg-expand-pkg-config-items (cdr item) mode optional?)
+                       (pkg-expand-pkg-config-items (cdr items) mode optional?))
+               (pkg-expand-pkg-config-items (cdr items) mode optional?)))
+          ((raw-form? item "shared")
+           (if (string=? mode "shared")
+               (append (pkg-expand-pkg-config-items (cdr item) mode optional?)
+                       (pkg-expand-pkg-config-items (cdr items) mode optional?))
+               (pkg-expand-pkg-config-items (cdr items) mode optional?)))
+          ((raw-form? item "when")
+           (if (pkg-eval-feature-expr (car (cdr item)))
+               (append (pkg-expand-pkg-config-items (cdr (cdr item)) mode optional?)
+                       (pkg-expand-pkg-config-items (cdr items) mode optional?))
+               (pkg-expand-pkg-config-items (cdr items) mode optional?)))
+          (else (fatal "package.meta: invalid pkg-config entry"))))))
+
+(define (pkg-lib-dir-flags items base)
+  (cond
+    ((null? items) ())
+    ((datum-string? (car items))
+     (cons (string-append "-L" (pkg-resolve-dir base (datum-string-text (car items))))
+           (pkg-lib-dir-flags (cdr items) base)))
+    (else (fatal "package.meta: expected directory path string in lib-dirs"))))
+
+(define (pkg-expand-lib-items items base mode)
   (if (null? items)
       ()
       (let ((item (car items)))
         (cond
           ((datum-string? item)
            (cons (string-append "-l" (datum-string-text item))
-                 (pkg-system-lib-flags (cdr items))))
+                 (pkg-expand-lib-items (cdr items) base mode)))
           ((raw-form? item "framework")
            (cons "-framework"
                  (cons (datum-string-text (car (cdr item)))
-                       (pkg-system-lib-flags (cdr items)))))
-          (else (pkg-system-lib-flags (cdr items)))))))
+                       (pkg-expand-lib-items (cdr items) base mode))))
+          ((raw-form? item "lib-dir")
+           (cons (string-append "-L" (pkg-resolve-dir base (datum-string-text (car (cdr item)))))
+                 (pkg-expand-lib-items (cdr items) base mode)))
+          ((raw-form? item "lib-dirs")
+           (append (pkg-lib-dir-flags (cdr item) base)
+                   (pkg-expand-lib-items (cdr items) base mode)))
+          ((raw-form? item "flag")
+           (append (pkg-string-items (cdr item) "flag")
+                   (pkg-expand-lib-items (cdr items) base mode)))
+          ((raw-form? item "link-flags")
+           (append (pkg-string-items (cdr item) "link-flags")
+                   (pkg-expand-lib-items (cdr items) base mode)))
+          ((raw-form? item "pkg-config")
+           (append (pkg-expand-pkg-config-items (cdr item) mode #f)
+                   (pkg-expand-lib-items (cdr items) base mode)))
+          ((raw-form? item "static")
+           (if (string=? mode "static")
+               (append (pkg-expand-lib-items (cdr item) base mode)
+                       (pkg-expand-lib-items (cdr items) base mode))
+               (pkg-expand-lib-items (cdr items) base mode)))
+          ((raw-form? item "shared")
+           (if (string=? mode "shared")
+               (append (pkg-expand-lib-items (cdr item) base mode)
+                       (pkg-expand-lib-items (cdr items) base mode))
+               (pkg-expand-lib-items (cdr items) base mode)))
+          ((raw-form? item "when")
+           (if (pkg-eval-feature-expr (car (cdr item)))
+               (append (pkg-expand-lib-items (cdr (cdr item)) base mode)
+                       (pkg-expand-lib-items (cdr items) base mode))
+               (pkg-expand-lib-items (cdr items) base mode)))
+          (else (pkg-expand-lib-items (cdr items) base mode))))))
+
+(define (pkg-system-lib-flags items)
+  (pkg-expand-lib-items items #f "static"))
 
 (define (pkg-resolve-string-list base items)
   (if (null? items)
@@ -97,13 +256,77 @@
                                  (pkg-current-os)))
                         ()))))))))
 
-(define (pkg-system-libs-args native-clauses)
+(define (pkg-scoped-items-for-os clauses os mode)
+  (if (null? clauses)
+      ()
+      (let* ((items (car clauses))
+             (os-clause (pkg-find-clause os items)))
+        (append (if (and os-clause (pair? (car os-clause)))
+                    (car os-clause)
+                    ())
+                (pkg-scoped-items-for-os (cdr clauses) os mode)))))
+
+(define (pkg-lib-dirs-args native-clauses base mode)
+  (let ((clauses (pkg-find-all-clauses "lib-dirs" native-clauses)))
+    (if (null? clauses)
+        ()
+        (let loop ((xs clauses))
+          (if (null? xs)
+              ()
+              (let* ((body (car xs))
+                     (os-clause (pkg-find-clause (pkg-current-os) body)))
+                (append (cond
+                          (os-clause
+                           (pkg-lib-dir-flags (car os-clause) base))
+                          ((and (pair? body) (raw-form? (car body) "static"))
+                           (if (string=? mode "static")
+                               (pkg-lib-dir-flags (cdr (car body)) base)
+                               ()))
+                          ((and (pair? body) (raw-form? (car body) "shared"))
+                           (if (string=? mode "shared")
+                               (pkg-lib-dir-flags (cdr (car body)) base)
+                               ()))
+                          (else (pkg-lib-dir-flags body base)))
+                        (loop (cdr xs)))))))))
+
+(define (pkg-link-flags-args native-clauses mode)
+  (let ((clauses (pkg-find-all-clauses "link-flags" native-clauses)))
+    (if (null? clauses)
+        ()
+        (let loop ((xs clauses))
+          (if (null? xs)
+              ()
+              (let* ((body (car xs))
+                     (os-clause (pkg-find-clause (pkg-current-os) body)))
+                (append (cond
+                          (os-clause
+                           (pkg-string-items (car os-clause) "link-flags"))
+                          ((and (pair? body) (raw-form? (car body) "static"))
+                           (if (string=? mode "static")
+                               (pkg-string-items (cdr (car body)) "link-flags")
+                               ()))
+                          ((and (pair? body) (raw-form? (car body) "shared"))
+                           (if (string=? mode "shared")
+                               (pkg-string-items (cdr (car body)) "link-flags")
+                               ()))
+                          (else (pkg-string-items body "link-flags")))
+                        (loop (cdr xs)))))))))
+
+(define (pkg-pkg-config-args native-clauses mode)
+  (let ((clauses (pkg-find-all-clauses "pkg-config" native-clauses)))
+    (let loop ((xs clauses))
+      (if (null? xs)
+          ()
+          (append (pkg-expand-pkg-config-items (car xs) mode #f)
+                  (loop (cdr xs)))))))
+
+(define (pkg-system-libs-args native-clauses base mode)
   (let ((sys (pkg-find-clause "system-libs" native-clauses)))
     (if (not sys)
         ()
         (let ((os-clause (pkg-find-clause (pkg-current-os) sys)))
           (if (if os-clause (pair? (car os-clause)) #f)
-              (pkg-system-lib-flags (car os-clause))
+              (pkg-expand-lib-items (car os-clause) base mode)
               ())))))
 
 (define (pkg-active-native path)
@@ -135,8 +358,12 @@
 (define (package-meta-link-args path mode)
   (let ((native (pkg-active-native path)))
     (if native
-        (append (pkg-prebuilt-args native (path-dir path) mode)
-                (pkg-system-libs-args native))
+        (let ((base (path-dir path)))
+          (append (pkg-prebuilt-args native base mode)
+                  (append (pkg-lib-dirs-args native base mode)
+                          (append (pkg-link-flags-args native mode)
+                                  (append (pkg-pkg-config-args native mode)
+                                          (pkg-system-libs-args native base mode))))))
         ())))
 
 (define (package-meta-all-link-args paths mode)
