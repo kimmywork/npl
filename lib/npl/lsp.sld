@@ -5,7 +5,8 @@
           (scheme process-context)
           (only (scheme internal frontend-runtime) nplm-init-search-paths!)
           (npl lsp transport)
-          (npl lsp analyzer))
+          (npl lsp analyzer)
+          (npl lsp toolchain))
   (begin
     (define (alist-set alist key val)
       (cond
@@ -23,8 +24,12 @@
       (let ((p (assoc key alist)))
         (if p (cdr p) default)))
 
-    (define (publish-diagnostics out uri text)
-      (let ((diags (lsp-analyze-diagnostics text)))
+    (define (publish-diagnostics out root uri text)
+      (let* ((syntax-diags (lsp-analyze-diagnostics text))
+             (lint-diags (if (= (vector-length syntax-diags) 0)
+                             (lsp-lint-diagnostics (uri->path uri) root text)
+                             '()))
+             (diags (lsp-merge-diagnostics syntax-diags lint-diags)))
         (lsp-notify out "textDocument/publishDiagnostics"
           (list (cons 'uri uri)
                 (cons 'diagnostics diags)))))
@@ -45,18 +50,20 @@
     (define (server-capabilities)
       (list
         (cons 'capabilities
-          (list
-            (cons 'textDocumentSync 1)
-            (cons 'hoverProvider #t)
-            (cons 'definitionProvider #t)
-            (cons 'referencesProvider #t)
-            (cons 'documentSymbolProvider #t)
-            (cons 'workspaceSymbolProvider #t)
-            (cons 'renameProvider #t)
-            (cons 'documentFormattingProvider #t)
-            (cons 'completionProvider
-              (list (cons 'resolveProvider #f)
-                    (cons 'triggerCharacters (vector "(" " " "-"))))))
+          (append
+            (list
+              (cons 'textDocumentSync 1)
+              (cons 'hoverProvider #t)
+              (cons 'definitionProvider #t)
+              (cons 'referencesProvider #t)
+              (cons 'documentSymbolProvider #t)
+              (cons 'workspaceSymbolProvider #t)
+              (cons 'renameProvider #t)
+              (cons 'documentFormattingProvider #t)
+              (cons 'completionProvider
+                (list (cons 'resolveProvider #f)
+                      (cons 'triggerCharacters (vector "(" " " "-")))))
+            (lsp-toolchain-capabilities)))
         (cons 'serverInfo
           (list (cons 'name "npl-lsp")
                 (cons 'version "0.1.0")))))
@@ -112,7 +119,7 @@
                      (let* ((td (lsp-alist-ref 'textDocument params '()))
                             (uri (lsp-alist-ref 'uri td ""))
                             (txt (lsp-alist-ref 'text td "")))
-                       (publish-diagnostics out uri txt)
+                       (publish-diagnostics out root uri txt)
                        (loop (alist-set docs uri txt) root shutdown?)))
 
                     ((string=? method "textDocument/didChange")
@@ -123,13 +130,13 @@
                                        (vector-ref changes (- (vector-length changes) 1))
                                        (alist-lookup docs uri ""))
                                      (alist-lookup docs uri ""))))
-                       (publish-diagnostics out uri txt)
+                       (publish-diagnostics out root uri txt)
                        (loop (alist-set docs uri txt) root shutdown?)))
 
                     ((string=? method "textDocument/didSave")
                      (let* ((uri (or (get-td-uri params) ""))
                             (txt (lsp-alist-ref 'text params (alist-lookup docs uri ""))))
-                       (publish-diagnostics out uri txt)
+                       (publish-diagnostics out root uri txt)
                        (loop (alist-set docs uri txt) root shutdown?)))
 
                     ((string=? method "textDocument/didClose")
@@ -178,10 +185,11 @@
                     ((string=? method "textDocument/completion")
                      (let* ((uri (or (get-td-uri params) ""))
                             (txt (alist-lookup docs uri ""))
-                            (pos (get-pos params)))
+                            (pos (get-pos params))
+                            (base (lsp-completion root txt (car pos) (cdr pos))))
                        (when id
                          (lsp-reply out id
-                           (lsp-completion root txt (car pos) (cdr pos))))
+                           (lsp-merge-completions base txt (car pos) (cdr pos))))
                        (loop docs root shutdown?)))
 
                     ((string=? method "textDocument/rename")
@@ -197,7 +205,41 @@
                     ((string=? method "textDocument/formatting")
                      (let* ((uri (or (get-td-uri params) ""))
                             (txt (alist-lookup docs uri "")))
-                       (when id (lsp-reply out id (lsp-format-text txt)))
+                       (when id (lsp-reply out id (lsp-format-document txt root)))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "textDocument/onTypeFormatting")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri ""))
+                            (pos (get-pos params))
+                            (ch (lsp-alist-ref 'ch params "\n")))
+                       (when id
+                         (lsp-reply out id
+                           (lsp-on-type-format txt (car pos) ch root)))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "textDocument/semanticTokens/full")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri "")))
+                       (when id (lsp-reply out id (lsp-semantic-tokens-full txt)))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "textDocument/foldingRange")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri "")))
+                       (when id (lsp-reply out id (lsp-folding-ranges txt)))
+                       (loop docs root shutdown?)))
+
+                    ((string=? method "textDocument/selectionRange")
+                     (let* ((uri (or (get-td-uri params) ""))
+                            (txt (alist-lookup docs uri ""))
+                            (positions-vec (lsp-alist-ref 'positions params '#()))
+                            (positions (if (vector? positions-vec)
+                                           (vector->list positions-vec)
+                                           '())))
+                       (when id
+                         (lsp-reply out id
+                           (lsp-selection-ranges txt positions)))
                        (loop docs root shutdown?)))
 
                     (else
