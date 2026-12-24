@@ -7,11 +7,13 @@
 ; NplDebugDesc layout (32 bytes, 4 x 64-bit words):
 ;   word 0: $_npl_fn_<mangled>    (CPS entry address)
 ;   word 1: $_npl_dfn_<mangled>   (direct entry address, or 0 if none)
-;   word 2: $npl_dbg_s_<tag>_<i>  (NUL-terminated UTF-8 display name)
-;   word 3: $npl_dbg_l_<tag>_<i>  (NUL-terminated "file:line:col", or 0)
+;   word 2: $npl_dbg_str_<tag>_<id> (pooled NUL-terminated UTF-8 display name)
+;   word 3: $npl_dbg_str_<tag>_<id> (pooled NUL-terminated "file:line:col", or 0)
 
 (define DEBUG-DESCS (cell ()))
 (define DEBUG-SOURCE-LOCS (cell ()))
+(define DEBUG-STRING-POOL (cell #f))
+(define DEBUG-STRING-N (cell 0))
 
 (define (debug-basename-at path i)
   (if (< i 0)
@@ -210,6 +212,8 @@
 
 (define (debug-reset!)
   (cell-set! DEBUG-DESCS ())
+  (cell-set! DEBUG-STRING-POOL (npl_make_hash_table 3 #f #f 0))
+  (cell-set! DEBUG-STRING-N 0)
   (cell-set! SOURCE-LOC-HOOK debug-index-source!))
 
 (define (debug-register-fn! name)
@@ -304,38 +308,59 @@
         (display ", ")
         (print-debug-cstr-bytes text (+ index 1) len))))
 
-(define (print-debug-strings tag descs index)
-  (if (null? descs)
-      0
-      (let ((dname (debug-demangle-name (car (car descs))))
-            (loc (cdr (cdr (car descs)))))
-        (display "data $npl_dbg_s_")
-        (display tag)
-        (display "_")
-        (display index)
-        (display " = { ")
-        (print-debug-cstr-bytes dname 0 (string-length dname))
-        (display " }")
-        (newline)
-        (if loc
-            (begin
-              (display "data $npl_dbg_l_")
-              (display tag)
-              (display "_")
-              (display index)
-              (display " = { ")
-              (print-debug-cstr-bytes loc 0 (string-length loc))
-              (display " }")
-              (newline))
-            0)
-        (print-debug-strings tag (cdr descs) (+ index 1)))))
+(define (debug-ensure-string-pool!)
+  (let ((pool (cell-get DEBUG-STRING-POOL)))
+    (if pool
+        pool
+        (let ((fresh (npl_make_hash_table 3 #f #f 0)))
+          (cell-set! DEBUG-STRING-POOL fresh)
+          fresh))))
 
-(define (print-debug-table-items tag descs index first?)
+(define (debug-display-cstring-section!)
+  (cond
+    ((npl_platform_feature "darwin")
+     (display "section \"__TEXT\" \"__cstring,cstring_literals\"")
+     (newline))
+    ((npl_platform_feature "windows") 0)
+    (else
+     (display "section \".rodata.str1.1\" \"aMS\"")
+     (newline))))
+
+(define (debug-intern-string! tag text)
+  (let* ((pool (debug-ensure-string-pool!))
+         (found (npl_hash_table_ref pool text #f)))
+    (if found
+        found
+        (let* ((id (cell-get DEBUG-STRING-N))
+               (lab (string-append "$npl_dbg_str_" tag "_" (number->string id))))
+          (cell-set! DEBUG-STRING-N (+ id 1))
+          (npl_hash_table_set pool text lab)
+          (debug-display-cstring-section!)
+          (display "data ")
+          (display lab)
+          (display " = align 1 { ")
+          (print-debug-cstr-bytes text 0 (string-length text))
+          (display " }")
+          (newline)
+          lab))))
+
+(define (print-debug-strings tag descs)
+  (if (null? descs)
+      ()
+      (let* ((dname (debug-demangle-name (car (car descs))))
+             (loc (cdr (cdr (car descs))))
+             (name-lab (debug-intern-string! tag dname))
+             (loc-lab (if loc (debug-intern-string! tag loc) #f)))
+        (cons (cons name-lab loc-lab)
+              (print-debug-strings tag (cdr descs))))))
+
+(define (print-debug-table-items descs labels first?)
   (if (null? descs)
       0
       (let ((name (car (car descs)))
             (has-direct? (car (cdr (car descs))))
-            (loc (cdr (cdr (car descs)))))
+            (name-lab (car (car labels)))
+            (loc-lab (cdr (car labels))))
         (if first? 0 (display ", "))
         (display "l $")
         (display (function-symbol name))
@@ -345,29 +370,22 @@
               (display "$")
               (display (direct-function-symbol name)))
             (display "0"))
-        (display ", l $npl_dbg_s_")
-        (display tag)
-        (display "_")
-        (display index)
         (display ", l ")
-        (if loc
-            (begin
-              (display "$npl_dbg_l_")
-              (display tag)
-              (display "_")
-              (display index))
+        (display name-lab)
+        (display ", l ")
+        (if loc-lab
+            (display loc-lab)
             (display "0"))
-        (print-debug-table-items tag (cdr descs) (+ index 1) #f))))
+        (print-debug-table-items (cdr descs) (cdr labels) #f))))
 
 (define (print-debug-desc-table tag descs)
   (if (or (cell-get OMIT-DESCRIPTORS) (null? descs))
       0
-      (begin
-        (print-debug-strings tag descs 0)
+      (let ((labels (print-debug-strings tag descs)))
         (display "data $npl_dbg_t_")
         (display tag)
         (display " = { ")
-        (print-debug-table-items tag descs 0 #t)
+        (print-debug-table-items descs labels #t)
         (display " }")
         (newline))))
 

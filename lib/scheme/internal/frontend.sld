@@ -22,7 +22,7 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1079 names; regenerate with tools/gen_frontend_exports.py
+    ; 1101 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
@@ -861,9 +861,31 @@
     pkg-eval-feature-expr
     pkg-section-active?
     pkg-find-clause
+    pkg-find-all-clauses
+    pkg-whitespace-byte?
+    pkg-unescape-token
+    pkg-split-tokens
+    pkg-absolute-path?
+    pkg-resolve-dir
+    pkg-string-items
+    pkg-config-executable
+    pkg-join-spaces
+    pkg-run-pkg-config
+    pkg-expand-pkg-config-items
+    pkg-lib-dir-flags
+    pkg-expand-lib-items
     pkg-system-lib-flags
     pkg-resolve-string-list
     pkg-prebuilt-args
+    pkg-scoped-items-for-os
+    pkg-os-name?
+    pkg-scoped-form?
+    pkg-os-clause-body
+    pkg-expand-lib-dirs-items
+    pkg-expand-link-flags-items
+    pkg-lib-dirs-args
+    pkg-link-flags-args
+    pkg-pkg-config-args
     pkg-system-libs-args
     pkg-active-native
     pkg-runtime-files

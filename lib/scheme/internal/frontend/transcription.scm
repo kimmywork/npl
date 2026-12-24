@@ -98,14 +98,25 @@
     (else form)))
 
 (define (resolve-marked-identifier form name definition-env definition-macros)
-  (let ((binding (lookup-value-binding-key name 0 0 definition-env))
-        (keyword (lookup-macro-cell-key name 0 0 definition-macros)))
+  (let* ((source (identifier-source-mark form))
+         (binding (lookup-value-binding-key name source source definition-env))
+         (keyword (lookup-macro-cell-key name source source definition-macros)))
     (cond
       ((> (string-length binding) 0)
        (transcription-alias form TRANSCRIPTION-ALIASES binding))
       ((not (null? keyword))
        (transcription-alias form TRANSCRIPTION-MACRO-ALIASES keyword))
-      (else form))))
+      (else
+       (let ((value-alias
+               (lookup-value-alias name source source (cell-get TRANSCRIPTION-ALIASES)))
+             (macro-alias
+               (lookup-macro-alias name source source (cell-get TRANSCRIPTION-MACRO-ALIASES))))
+         (cond
+           ((> (string-length value-alias) 0)
+            (transcription-alias form TRANSCRIPTION-ALIASES value-alias))
+           ((not (null? macro-alias))
+            (transcription-alias form TRANSCRIPTION-MACRO-ALIASES macro-alias))
+           (else form)))))))
 
 (define (transcription-alias form table meaning)
   (let ((alias (datum-symbol (datum-symbol-name form)))

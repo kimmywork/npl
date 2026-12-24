@@ -151,8 +151,12 @@
             (let ((found
                     (if (car (cdr entry))
                         (if (= mark (car (cdr entry)))
-                            (lookup-value-binding-key
-                              name source source (car (cdr (cdr entry))))
+                            (let ((inner (lookup-value-binding-key
+                                           name source source (car (cdr (cdr entry))))))
+                              (if (and (= (string-length inner) 0) (not (= source 0)))
+                                  (lookup-value-binding-key
+                                    name 0 0 (car (cdr (cdr entry))))
+                                  inner))
                             "")
                         (layer-binding-with-mark
                           (npl_hash_table_ref (car (cdr (cdr entry))) name ())
@@ -289,4 +293,3 @@
   (add-macro-cell-binding identifier (cell transformer) environment))
 
 (define (macro-entry-cell entry) (car (cdr (cdr entry))))
-
