@@ -99,6 +99,27 @@
         (outer 2)))
     result))
 
+(define (three-gen-helper x) (+ x 40))
+
+(define (three-gen-macro-alias-result)
+  (let ((result 0))
+    (let-syntax
+        ((make-maker
+           (syntax-rules ()
+             ((make-maker m)
+              (define-syntax m
+                (syntax-rules ()
+                  ((m i)
+                   (define-syntax i
+                     (syntax-rules ()
+                       ((i v)
+                        (define tmp (set! result (three-gen-helper v)))))))))))))
+      (let ((three-gen-helper (lambda (x) 0)))
+        (make-maker middle)
+        (middle inner)
+        (inner 2)))
+    result))
+
 (define (main)
   (test-equal "let-syntax local binding"
               (lambda () (local-syntax-result)) 42)
@@ -122,5 +143,7 @@
               (lambda () (sequence 1 2 42)) 42)
   (test-equal "nested let-syntax macro-generated definition resolves outer helper"
               (lambda () (nested-let-syntax-def-result)) 42)
+  (test-equal "three-generation macro preserves transcription alias"
+              (lambda () (three-gen-macro-alias-result)) 42)
   (finish-tests "macro-scopes"))
 (main)
