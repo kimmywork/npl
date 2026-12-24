@@ -61,8 +61,10 @@ export default defineConfig({
           text: 'Toolchain and extensions',
           items: [
             { text: 'npl, nplc, npli, and nplup', link: '/guide/toolchain/toolchain' },
+            { text: 'Format', link: '/guide/toolchain/fmt' },
             { text: 'Lint', link: '/guide/toolchain/lint' },
             { text: 'Rainbow', link: '/guide/toolchain/rainbow' },
+            { text: 'LSP and editor plugins', link: '/guide/toolchain/lsp' },
             { text: 'Generate API documentation', link: '/guide/toolchain/doc' },
             { text: 'Tests and coverage', link: '/guide/toolchain/testing' },
             { text: 'Profiling', link: '/guide/toolchain/profiling' },

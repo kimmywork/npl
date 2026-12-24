@@ -21,7 +21,9 @@ npl run
 npl build
 npl repl
 npl -j 4 test
+npl fmt
 npl doc
+npl lsp
 ```
 
 `npl` finds the manifest by walking up from the current directory. `npl run TOOL ARG ...` chooses a tool explicitly and passes its arguments. `npl build TOOL -o OUTPUT` keeps the executable at a path you choose. `npl repl` loads the project's library map, not all its libraries; enter the usual `import` forms.
@@ -49,7 +51,7 @@ The first command evaluates the file with arguments visible through `(command-li
 
 If an installed tool cannot find its standard libraries, first verify all four tools resolve to the intended installation. The compiler normally finds the runtime, QBE, and libraries relative to its own binary; flags such as `--stdlib-root` and `--qbe` override that layout.
 
-Next: [Lint](lint.md), [Rainbow](rainbow.md), [Tests and coverage](testing.md), or [Profiling](profiling.md).
+Next: [Format](fmt.md), [Lint](lint.md), [Rainbow](rainbow.md), [LSP and editor plugins](lsp.md), [Tests and coverage](testing.md), or [Profiling](profiling.md).
 
 ## Build and inspect a source installation
 
