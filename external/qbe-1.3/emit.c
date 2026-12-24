@@ -44,8 +44,11 @@ emitlnk(char *n, Lnk *l, int s, FILE *f)
 	}
 	if (l->sec) {
 		fprintf(f, ".section %s", l->sec);
-		if (l->secf)
+		if (l->secf) {
 			fprintf(f, ",%s", l->secf);
+			if (!T.apple && !T.windows && strcmp(l->secf, "\"aMS\"") == 0)
+				fputs(",@progbits,1", f);
+		}
 	} else
 		fputs(sec[l->thread != 0][s], f);
 	fputc('\n', f);
