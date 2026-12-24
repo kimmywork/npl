@@ -92,6 +92,12 @@ typedef struct NplSyncFrame {
  * thread-local class; heap metadata, symbol interning, ports, command line,
  * and the EOF singleton stay process-wide. */
 
+typedef struct NplGcExemptRange {
+    uintptr_t low;
+    uintptr_t high;
+    int root_watermark;
+} NplGcExemptRange;
+
 typedef struct NplThreadContext {
     /* Hot inline-allocation state (offsets 0..48, identical on all 64-bit targets). */
     unsigned char *tlab_cursor;
@@ -127,6 +133,9 @@ typedef struct NplThreadContext {
     int handle_count;
     void *handle_blocks;
     NplHandleScope *handle_scope;
+    NplGcExemptRange *exempt_frames;
+    int exempt_count;
+    int exempt_capacity;
 
     /* This thread's remembered set: old objects it stored a young pointer
      * into. A store already holds the heap lock, so the common barrier is a

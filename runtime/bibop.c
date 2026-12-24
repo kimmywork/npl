@@ -4,8 +4,10 @@
  */
 
 #include "bibop.h"
+#include "diag.h"
 #include "heap.h"
 #include "thread.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +34,7 @@ NPL_STATIC_ASSERT(ctx_bibop_page, offsetof(NplThreadContext, bibop_page) == 40);
 /* Forward hooks implemented in gc-sweep.c / alloc.c. */
 void npl_gc_mark_child_internal(NplVal value);
 void npl_gc_forward_all_slots_internal(void);
+void npl_gc_forward_all_full_slots_internal(void);
 void npl_gc_maybe_collect_bytes_internal(size_t size);
 
 static NplBibopPage *g_bibop_pages = NULL;
@@ -306,6 +309,7 @@ static NplPair *bibop_alloc_old_pair_locked(void)
         NplBibopPage *page = g_bibop_old_avail_pages;
         NplPair *p = alloc_from_page(page);
         if (p) {
+            page->accounted_live = page->live_count;
             (void)__atomic_fetch_add(&g_live_objects, 1u, __ATOMIC_RELAXED);
             (void)__atomic_fetch_add(&g_allocated, sizeof(NplPair),
                                      __ATOMIC_RELAXED);
@@ -318,6 +322,7 @@ static NplPair *bibop_alloc_old_pair_locked(void)
     page->avail_next = g_bibop_old_avail_pages;
     g_bibop_old_avail_pages = page;
     NplPair *p = alloc_from_page(page);
+    page->accounted_live = page->live_count;
     (void)__atomic_fetch_add(&g_live_objects, 1u, __ATOMIC_RELAXED);
     (void)__atomic_fetch_add(&g_allocated, sizeof(NplPair), __ATOMIC_RELAXED);
     return p;
@@ -458,14 +463,46 @@ void npl_bibop_mark_pair(NplVal value, int pin)
     NplBibopPage *page = npl_bibop_find_live_pair(p, &idx);
     if (!page) return;
     if (g_bibop_minor && page->is_old) return;
-    if (pin && !page->is_old) {
-        npl_bibop_bit_set(page->pin_bits, idx);
-        page->has_pinned = 1;
+    if (pin) {
+        npl_bibop_bit_set_atomic(page->pin_bits, idx);
+        __atomic_store_n(&page->has_pinned, 1u, __ATOMIC_RELAXED);
     }
     if (!npl_bibop_bit_test(page->mark_bits, idx)) {
         npl_bibop_bit_set(page->mark_bits, idx);
         push_pair_mark(p);
     }
+}
+
+int npl_bibop_claim_pair_atomic(NplVal value, int pin, NplPair **out_pair)
+{
+    uint16_t idx;
+    NplPair *p = npl_pair_ptr(value);
+    NplBibopPage *page = npl_bibop_find_live_pair(p, &idx);
+    if (!page) return 0;
+    if (g_bibop_minor && page->is_old) return 0;
+    if (pin) {
+        npl_bibop_bit_set_atomic(page->pin_bits, idx);
+        __atomic_store_n(&page->has_pinned, 1u, __ATOMIC_RELAXED);
+    }
+    if (npl_bibop_bit_test_atomic(page->mark_bits, idx)) return 0;
+    if (!npl_bibop_bit_set_atomic(page->mark_bits, idx)) {
+        *out_pair = p;
+        return 1;
+    }
+    return 0;
+}
+
+size_t npl_bibop_mark_len_internal(void)
+{
+    return g_pair_mark_len;
+}
+
+size_t npl_bibop_take_mark_buf_internal(NplPair ***out_buf)
+{
+    size_t len = g_pair_mark_len;
+    *out_buf = g_pair_mark_buf;
+    g_pair_mark_len = 0;
+    return len;
 }
 
 int npl_bibop_drain_step(void)
@@ -507,7 +544,8 @@ void npl_bibop_forward_slot(NplVal *slot)
     NplPair *p = npl_pair_ptr(v);
     uint16_t idx;
     NplBibopPage *page = npl_bibop_find_live_pair(p, &idx);
-    if (!page || page->is_old) return;
+    if (!page) return;
+    if (g_bibop_minor && page->is_old) return;
     if (npl_bibop_bit_test(page->forwarded_bits, idx)) {
         *slot = p->car;
     }
@@ -676,25 +714,72 @@ void npl_bibop_minor_evacuate_and_sweep(size_t *out_survivor_bytes)
     *out_survivor_bytes += survivors;
 }
 
+static unsigned bibop_compact_threshold_percent(void)
+{
+    static int cached = -1;
+    if (cached < 0) {
+        const char *env = getenv("NPL_GC_COMPACT_THRESHOLD");
+        if (env && *env) {
+            char *end = NULL;
+            errno = 0;
+            long val = strtol(env, &end, 10);
+            if (errno == 0 && end != env && *end == '\0' && val >= 0 && val <= 99)
+                cached = (int)val;
+            else
+                cached = 50;
+        } else {
+            cached = 50;
+        }
+    }
+    return (unsigned)cached;
+}
+
+static void reset_free_bibop_page(NplBibopPage *page)
+{
+    page->is_old = 0;
+    page->has_pinned = 0;
+    page->live_count = 0;
+    page->accounted_live = 0;
+    page->bump_idx = NPL_BIBOP_FIRST_SLOT;
+    page->free_head = NPL_BIBOP_NONE;
+    page->in_rem_list = 0;
+    page->young_next = NULL;
+    page->rem_next = NULL;
+    memset(page->alloc_bits, 0, sizeof(page->alloc_bits));
+    memset(page->mark_bits, 0, sizeof(page->mark_bits));
+    memset(page->pin_bits, 0, sizeof(page->pin_bits));
+    memset(page->literal_bits, 0, sizeof(page->literal_bits));
+    memset(page->remembered_bits, 0, sizeof(page->remembered_bits));
+    memset(page->forwarded_bits, 0, sizeof(page->forwarded_bits));
+}
+
 void npl_bibop_full_sweep(void)
 {
+    const size_t usable_slots = (size_t)(NPL_BIBOP_SLOTS - NPL_BIBOP_FIRST_SLOT);
+    const unsigned threshold_pct = bibop_compact_threshold_percent();
+
     g_bibop_old_avail_pages = NULL;
     g_bibop_free_pages = NULL;
     g_bibop_young_pages = NULL;
     __atomic_store_n(&g_bibop_rem_pages, NULL, __ATOMIC_RELAXED);
-    size_t warm_free = 0;
 
+    NplBibopPage *sparse_pages = NULL;
+    size_t sparse_count = 0;
+    size_t sparse_live_total = 0;
+    size_t dense_free_slots = 0;
+
+    /* Pass 1: sweep unmarked pairs and classify sparse unpinned old pages. */
     for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
         page->young_next = NULL;
         page->rem_next = NULL;
+        page->avail_next = NULL;
         page->in_rem_list = 0;
+        memset(page->remembered_bits, 0, sizeof(page->remembered_bits));
+        memset(page->forwarded_bits, 0, sizeof(page->forwarded_bits));
+
         if (page->bump_idx == NPL_BIBOP_FIRST_SLOT && page->live_count == 0) {
             page->is_old = 0;
-            if (warm_free < BIBOP_MAX_WARM_FREE_PAGES) {
-                warm_free++;
-            } else {
-                bibop_decommit_page_tail(page);
-            }
+            page->has_pinned = 0;
             page->avail_next = g_bibop_free_pages;
             g_bibop_free_pages = page;
             continue;
@@ -722,33 +807,131 @@ void npl_bibop_full_sweep(void)
                                      (size_t)freed * sizeof(NplPair),
                                      __ATOMIC_RELAXED);
         }
-        memset(page->mark_bits, 0, sizeof(page->mark_bits));
-        memset(page->pin_bits, 0, sizeof(page->pin_bits));
-        memset(page->remembered_bits, 0, sizeof(page->remembered_bits));
-        memset(page->forwarded_bits, 0, sizeof(page->forwarded_bits));
-        page->has_pinned = 0;
         if (new_live == 0) {
-            page->is_old = 0;
-            page->live_count = 0;
-            page->accounted_live = 0;
-            page->bump_idx = NPL_BIBOP_FIRST_SLOT;
-            page->free_head = NPL_BIBOP_NONE;
-            if (warm_free < BIBOP_MAX_WARM_FREE_PAGES) {
-                warm_free++;
-            } else {
-                bibop_decommit_page_tail(page);
-            }
+            reset_free_bibop_page(page);
             page->avail_next = g_bibop_free_pages;
             g_bibop_free_pages = page;
+            continue;
+        }
+        page->is_old = 1;
+        page->live_count = new_live;
+        page->accounted_live = new_live;
+        page->free_head = free_head;
+
+        if (threshold_pct > 0 && !page->has_pinned &&
+            (size_t)new_live * 100u < usable_slots * (size_t)threshold_pct) {
+            page->in_rem_list = 2u; /* tag as compaction source */
+            page->young_next = sparse_pages;
+            sparse_pages = page;
+            sparse_count++;
+            sparse_live_total += new_live;
         } else {
-            page->is_old = 1;
-            page->live_count = new_live;
-            page->accounted_live = new_live;
-            page->free_head = free_head;
+            memset(page->mark_bits, 0, sizeof(page->mark_bits));
+            memset(page->pin_bits, 0, sizeof(page->pin_bits));
+            page->has_pinned = 0;
             if (free_head != NPL_BIBOP_NONE || page->bump_idx < NPL_BIBOP_SLOTS) {
                 page->avail_next = g_bibop_old_avail_pages;
                 g_bibop_old_avail_pages = page;
+                dense_free_slots += usable_slots - (size_t)new_live;
             }
+        }
+    }
+
+    /* Pass 2: compact sparse unpinned old pages only when page count strictly drops. */
+    size_t overflow = sparse_live_total > dense_free_slots
+                          ? (sparse_live_total - dense_free_slots)
+                          : 0;
+    size_t needed_new_pages =
+        overflow ? (overflow + usable_slots - 1u) / usable_slots : 0;
+
+    if (sparse_count > 0 && sparse_count > needed_new_pages) {
+        size_t evacuated_pairs = 0;
+        for (NplBibopPage *page = sparse_pages; page; page = page->young_next) {
+            for (size_t w = NPL_BIBOP_FIRST_SLOT / 64u;
+                 w < (page->bump_idx + 63u) / 64u; w++) {
+                uint64_t bits = page->alloc_bits[w];
+                while (bits) {
+                    unsigned bit = (unsigned)__builtin_ctzll(bits);
+                    bits &= bits - 1u;
+                    uint16_t idx = (uint16_t)(w * 64u + bit);
+                    NplPair *p = npl_bibop_slot_ptr(page, idx);
+                    NplPair *dst = bibop_alloc_old_pair_locked();
+                    *dst = *p;
+                    if (npl_bibop_bit_test(page->literal_bits, idx)) {
+                        uint16_t dst_idx = npl_bibop_slot_index(dst);
+                        npl_bibop_bit_set(npl_bibop_page_base(dst)->literal_bits,
+                                          dst_idx);
+                    }
+                    npl_bibop_bit_set(page->forwarded_bits, idx);
+                    p->car = npl_make_pair_val(dst);
+                    evacuated_pairs++;
+                }
+            }
+        }
+        if (evacuated_pairs > 0) {
+            uint32_t next = npl_bibop_move_epoch + 1u;
+            __atomic_store_n(&npl_bibop_move_epoch, next ? next : 1u,
+                             __ATOMIC_RELAXED);
+            npl_gc_forward_all_full_slots_internal();
+            for (NplBibopPage *page = g_bibop_pages; page; page = page->next) {
+                if (page->in_rem_list == 2u || page->live_count == 0) continue;
+                for (size_t w = NPL_BIBOP_FIRST_SLOT / 64u;
+                     w < (page->bump_idx + 63u) / 64u; w++) {
+                    uint64_t bits = page->alloc_bits[w];
+                    while (bits) {
+                        unsigned bit = (unsigned)__builtin_ctzll(bits);
+                        bits &= bits - 1u;
+                        NplPair *p =
+                            npl_bibop_slot_ptr(page, (uint16_t)(w * 64u + bit));
+                        npl_bibop_forward_slot(&p->car);
+                        npl_bibop_forward_slot(&p->cdr);
+                    }
+                }
+            }
+        }
+        /* Reclaim every evacuated sparse page. */
+        while (sparse_pages) {
+            NplBibopPage *page = sparse_pages;
+            sparse_pages = page->young_next;
+            uint16_t old_live = page->live_count;
+            if (old_live > 0) {
+                (void)__atomic_fetch_sub(&g_live_objects, old_live,
+                                         __ATOMIC_RELAXED);
+                (void)__atomic_fetch_sub(&g_allocated,
+                                         (size_t)old_live * sizeof(NplPair),
+                                         __ATOMIC_RELAXED);
+            }
+            reset_free_bibop_page(page);
+            page->avail_next = g_bibop_free_pages;
+            g_bibop_free_pages = page;
+        }
+        NPL_DIAG_ADD(bibop_compacted_pages, sparse_count);
+        NPL_DIAG_ADD(bibop_compacted_pairs, evacuated_pairs);
+    } else {
+        while (sparse_pages) {
+            NplBibopPage *page = sparse_pages;
+            sparse_pages = page->young_next;
+            page->young_next = NULL;
+            page->in_rem_list = 0;
+            memset(page->mark_bits, 0, sizeof(page->mark_bits));
+            memset(page->pin_bits, 0, sizeof(page->pin_bits));
+            page->has_pinned = 0;
+            if (page->free_head != NPL_BIBOP_NONE ||
+                page->bump_idx < NPL_BIBOP_SLOTS) {
+                page->avail_next = g_bibop_old_avail_pages;
+                g_bibop_old_avail_pages = page;
+            }
+        }
+    }
+
+    /* Pass 3: decommit free BIBOP pages past the warm pool. */
+    size_t warm_free = 0;
+    for (NplBibopPage *page = g_bibop_free_pages; page;
+         page = page->avail_next) {
+        if (warm_free < BIBOP_MAX_WARM_FREE_PAGES) {
+            warm_free++;
+        } else {
+            bibop_decommit_page_tail(page);
         }
     }
 }

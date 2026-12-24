@@ -14,6 +14,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include "diag.h"
 #include "thread.h"
 #include "heap.h"
 #ifdef _WIN32
@@ -253,6 +254,10 @@ void npl_thread_detach(void)
     context->roots = NULL;
     context->root_count = 0;
     context->root_capacity = 0;
+    free(context->exempt_frames);
+    context->exempt_frames = NULL;
+    context->exempt_count = 0;
+    context->exempt_capacity = 0;
     if (context->held_locks && context->held_locks != context->held_locks_inline)
         free(context->held_locks);
     context->held_locks = NULL;
@@ -422,11 +427,36 @@ void npl_gc_visit_global_roots_internal(void (*visit)(NplVal *))
  * frames it discards; roots are registered and released in LIFO order. */
 int npl_gc_root_count_internal(void) { return CTX->root_count; }
 
+void npl_gc_exempt_range_internal(uintptr_t low, uintptr_t high, int root_watermark)
+{
+    if (low >= high) return;
+    NplThreadContext *context = CTX;
+    if (context->exempt_count == context->exempt_capacity) {
+        int cap = context->exempt_capacity ? context->exempt_capacity * 2 : 32;
+        NplGcExemptRange *grown = (NplGcExemptRange *)realloc(
+            context->exempt_frames, (size_t)cap * sizeof(NplGcExemptRange));
+        if (!grown) npl_runtime_oom_internal();
+        context->exempt_frames = grown;
+        context->exempt_capacity = cap;
+    }
+    NplGcExemptRange *r = &context->exempt_frames[context->exempt_count++];
+    r->low = low;
+    r->high = high;
+    r->root_watermark = root_watermark;
+}
+
+int npl_gc_exempt_count_internal(void) { return CTX->exempt_count; }
+
 void npl_gc_restore_root_count_internal(int count)
 {
     NplThreadContext *context = CTX;
-    if (count >= 0 && count <= context->root_count)
+    if (count >= 0 && count <= context->root_count) {
         context->root_count = count;
+        while (context->exempt_count > 0 &&
+               context->exempt_frames[context->exempt_count - 1].root_watermark >= count) {
+            context->exempt_count--;
+        }
+    }
 }
 
 /* Search from the top (roots are normally released LIFO) and keep the
@@ -476,14 +506,92 @@ static int compare_uintptr(const void *a, const void *b)
     return (ua > ub) - (ua < ub);
 }
 
+/* Sorted, merged [low, high) exempt stack ranges built once per STW collection.
+ * Stored as flat pairs [low0, high0, low1, high1, ...] for compact binary search. */
+static uintptr_t *g_exempt_ranges = NULL;
+static size_t g_exempt_range_count = 0;
+static size_t g_exempt_range_capacity = 0;
+
+static void collect_thread_exempt_ranges(NplThreadContext *context, void *data)
+{
+    (void)data;
+    if (!context->attached || context->exempt_count <= 0) return;
+    size_t needed = g_exempt_range_count + (size_t)context->exempt_count;
+    if (needed > g_exempt_range_capacity) {
+        size_t cap = g_exempt_range_capacity ? g_exempt_range_capacity * 2 : 64;
+        while (cap < needed) cap *= 2;
+        uintptr_t *grown = (uintptr_t *)realloc(
+            g_exempt_ranges, cap * 2u * sizeof(uintptr_t));
+        if (!grown) npl_runtime_oom_internal();
+        g_exempt_ranges = grown;
+        g_exempt_range_capacity = cap;
+    }
+    for (int i = 0; i < context->exempt_count; i++) {
+        uintptr_t low = context->exempt_frames[i].low;
+        uintptr_t high = context->exempt_frames[i].high;
+        if (low < high) {
+            g_exempt_ranges[g_exempt_range_count * 2u] = low;
+            g_exempt_ranges[g_exempt_range_count * 2u + 1u] = high;
+            g_exempt_range_count++;
+        }
+    }
+}
+
+static int compare_range_pair(const void *a, const void *b)
+{
+    const uintptr_t *ra = (const uintptr_t *)a;
+    const uintptr_t *rb = (const uintptr_t *)b;
+    if (ra[0] != rb[0]) return (ra[0] > rb[0]) - (ra[0] < rb[0]);
+    return (ra[1] > rb[1]) - (ra[1] < rb[1]);
+}
+
 void npl_gc_prepare_exact_root_slots_internal(void)
 {
     g_exact_root_slot_count = 0;
+    g_exempt_range_count = 0;
     npl_thread_foreach(collect_thread_root_slots, NULL);
+    npl_thread_foreach(collect_thread_exempt_ranges, NULL);
     if (g_exact_root_slot_count > 1) {
         qsort(g_exact_root_slots, g_exact_root_slot_count,
               sizeof(uintptr_t), compare_uintptr);
     }
+    if (g_exempt_range_count > 1) {
+        qsort(g_exempt_ranges, g_exempt_range_count,
+              2u * sizeof(uintptr_t), compare_range_pair);
+        size_t out = 0;
+        for (size_t i = 0; i < g_exempt_range_count; i++) {
+            uintptr_t low = g_exempt_ranges[i * 2u];
+            uintptr_t high = g_exempt_ranges[i * 2u + 1u];
+            if (out > 0 && low <= g_exempt_ranges[(out - 1u) * 2u + 1u]) {
+                if (high > g_exempt_ranges[(out - 1u) * 2u + 1u])
+                    g_exempt_ranges[(out - 1u) * 2u + 1u] = high;
+            } else {
+                g_exempt_ranges[out * 2u] = low;
+                g_exempt_ranges[out * 2u + 1u] = high;
+                out++;
+            }
+        }
+        g_exempt_range_count = out;
+    }
+    if (g_exempt_range_count > 0)
+        NPL_DIAG_ADD(stack_exempt_frames, g_exempt_range_count);
+}
+
+const uintptr_t *npl_gc_exempt_ranges_from_internal(uintptr_t address, size_t *pair_count)
+{
+    size_t n = g_exempt_range_count;
+    *pair_count = 0;
+    if (n == 0 || address >= g_exempt_ranges[(n - 1u) * 2u + 1u])
+        return NULL;
+    size_t lo = 0;
+    size_t hi = n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2u;
+        if (g_exempt_ranges[mid * 2u + 1u] <= address) lo = mid + 1u;
+        else hi = mid;
+    }
+    *pair_count = n - lo;
+    return g_exempt_ranges + lo * 2u;
 }
 
 const uintptr_t *npl_gc_exact_root_slots_from_internal(uintptr_t address, size_t *count)

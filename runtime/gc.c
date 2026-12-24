@@ -43,25 +43,44 @@ static size_t mark_words_impl(uintptr_t begin, uintptr_t end, int check_exact_ro
         end = tmp;
     }
     begin = (begin + sizeof(uintptr_t) - 1) & ~(sizeof(uintptr_t) - 1);
-    size_t count = 0, bytes = 0;
+    size_t count = 0, exempt_count = 0, bytes = 0, exempt_skipped = 0;
     const uintptr_t *exact = check_exact_roots
         ? npl_gc_exact_root_slots_from_internal(begin, &count) : NULL;
-    for (uintptr_t address = begin; address + sizeof(uintptr_t) <= end;
-         address += sizeof(uintptr_t)) {
+    const uintptr_t *exempt = check_exact_roots
+        ? npl_gc_exempt_ranges_from_internal(begin, &exempt_count) : NULL;
+    for (uintptr_t address = begin; address + sizeof(uintptr_t) <= end; ) {
+        while (exempt_count && exempt[1] <= address) {
+            exempt += 2;
+            --exempt_count;
+        }
+        if (exempt_count && address >= exempt[0] &&
+            address + sizeof(uintptr_t) <= exempt[1]) {
+            uintptr_t jump = exempt[1] & ~(sizeof(uintptr_t) - 1u);
+            if (jump > end) jump = end & ~(sizeof(uintptr_t) - 1u);
+            if (jump > address) {
+                exempt_skipped += (size_t)(jump - address);
+                address = jump;
+                continue;
+            }
+        }
         while (count && *exact < address) {
             ++exact;
             --count;
         }
         /* Verified by the registered-slot visitor, not by a conservative
-         * load. Do not exclude the rest of the frame: it may hold other
-         * native roots, spilled registers, or unregistered values. */
-        if (count && *exact == address)
+         * load. Do not exclude unproven words outside registered ranges. */
+        if (count && *exact == address) {
+            address += sizeof(uintptr_t);
             continue;
+        }
         uintptr_t candidate;
         memcpy(&candidate, (const void *)address, sizeof(candidate));
         npl_gc_mark_candidate_internal((NplVal)candidate);
         bytes += sizeof(uintptr_t);
+        address += sizeof(uintptr_t);
     }
+    if (exempt_skipped > 0)
+        NPL_DIAG_ADD(stack_exempt_bytes_skipped, exempt_skipped);
     return bytes;
 }
 
@@ -84,22 +103,29 @@ void npl_gc_mark_heap_words_internal(uintptr_t begin, uintptr_t end)
 }
 
 typedef void (*NplSlotVisitor)(NplVal *slot);
+typedef void (*NplSlotVisitorCtx)(NplVal *slot, void *ctx);
+typedef void (*NplChildVisitorCtx)(NplVal value, void *ctx);
 
 /* The I/O poller may publish an immediate value while mutators are parked.
  * Visit a snapshot and only forward if that snapshot is still current. */
-static void visit_atomic_slot(NplVal *slot, NplSlotVisitor visit)
+static void visit_atomic_slot_ctx(NplVal *slot, NplSlotVisitorCtx visit, void *ctx)
 {
     NplVal original = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     NplVal value = original;
-    visit(&value);
+    visit(&value, ctx);
     if (value != original)
         __atomic_compare_exchange_n(slot, &original, value, 0,
                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
 
 /* Every mutable NplVal slot of a boxed object, for forwarding and marking. */
-void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot)
+void npl_gc_visit_slots_ctx_internal(NplHeader *header,
+                                     NplSlotVisitorCtx visit_slot,
+                                     void *ctx)
 {
+    NplSlotVisitorCtx _vs = visit_slot;
+#define visit_slot(s) _vs((s), ctx)
+#define visit_atomic_slot(s, fn) visit_atomic_slot_ctx((s), _vs, ctx)
         switch (header->tag) {
         case BOX_BIGNUM:
         case BOX_STRING:
@@ -421,20 +447,53 @@ void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot)
 }
 
 
-static NplChildVisitor g_child_visitor = NULL;
-static void slot_to_child_adapter(NplVal *slot) { g_child_visitor(*slot); }
+#undef visit_slot
+#undef visit_atomic_slot
 
-void npl_gc_visit_children_internal(NplHeader *header, NplChildVisitor visit)
+static void slot_noctx_adapter(NplVal *slot, void *ctx)
+{
+    ((NplSlotVisitor)(uintptr_t)ctx)(slot);
+}
+
+void npl_gc_visit_slots_internal(NplHeader *header, NplSlotVisitor visit_slot)
+{
+    npl_gc_visit_slots_ctx_internal(header, slot_noctx_adapter,
+                                    (void *)(uintptr_t)visit_slot);
+}
+
+typedef struct {
+    NplChildVisitorCtx visit;
+    void *ctx;
+} ChildCtxAdapter;
+
+static void slot_to_child_ctx_adapter(NplVal *slot, void *raw)
+{
+    ChildCtxAdapter *a = (ChildCtxAdapter *)raw;
+    a->visit(*slot, a->ctx);
+}
+
+void npl_gc_visit_children_ctx_internal(NplHeader *header,
+                                        NplChildVisitorCtx visit,
+                                        void *ctx)
 {
     if (header->tag == BOX_STRING || header->tag == BOX_SYMBOL ||
         header->tag == BOX_KEYWORD) {
-        visit(npl_string_owned_buffer_internal((const NplString *)header));
+        visit(npl_string_owned_buffer_internal((const NplString *)header), ctx);
         return;
     }
-    NplChildVisitor prev = g_child_visitor;
-    g_child_visitor = visit;
-    npl_gc_visit_slots_internal(header, slot_to_child_adapter);
-    g_child_visitor = prev;
+    ChildCtxAdapter adapter = { visit, ctx };
+    npl_gc_visit_slots_ctx_internal(header, slot_to_child_ctx_adapter, &adapter);
+}
+
+static void child_noctx_adapter(NplVal value, void *ctx)
+{
+    ((NplChildVisitor)(uintptr_t)ctx)(value);
+}
+
+void npl_gc_visit_children_internal(NplHeader *header, NplChildVisitor visit)
+{
+    npl_gc_visit_children_ctx_internal(header, child_noctx_adapter,
+                                       (void *)(uintptr_t)visit);
 }
 
 /* NPL_GC_VERIFY=N (N >= 1): at every Nth collection, check before it that

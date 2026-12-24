@@ -416,12 +416,16 @@
               #f)
           #f)))
 
-(define (direct-root-alloc-lines slots)
+(define (direct-root-slice-lines base slots offset)
   (if (null? slots)
       0
       (begin
-        (func-line (string-append (car slots) " =l alloc8 8"))
-        (direct-root-alloc-lines (cdr slots)))))
+        (func-line
+          (if (= offset 0)
+              (string-append (car slots) " =l copy " base)
+              (string-append (car slots) " =l add " base ", "
+                             (number->string offset))))
+        (direct-root-slice-lines base (cdr slots) (+ offset 8)))))
 
 (define (direct-root-register-lines slots ops acc)
   (if (null? slots)
@@ -431,10 +435,12 @@
               (cons (string-append "storel " (car ops) ", " (car slots))
                     acc)))))
 
-(define (direct-root-init-lines slots ops saved guard)
-  (direct-root-register-lines slots ops
-    (cons (string-append saved " =w call $npl_gc_root_count_internal()")
-          guard)))
+(define (direct-root-init-lines slots ops saved frame-base frame-end guard)
+  (cons (string-append "call $npl_gc_exempt_range_internal(l "
+                       frame-base ", l " frame-end ", w " saved ")")
+        (direct-root-register-lines slots ops
+          (cons (string-append saved " =w call $npl_gc_root_count_internal()")
+                guard))))
 
 (define (bind-direct-root-slots params slots env)
   (if (null? params)
@@ -463,13 +469,23 @@
                      (direct-function-symbol name) "("
                      (if (null? ops) "" (args-join ops)) ") {"))
     (func-line "@start")
-    (func-line
-      (string-append slot " =l alloc8 "
-        (number->string (* 8 (if (null? ops) 1 (length ops))))))
-    (let ((temps (direct-param-temps ops))
+    (let ((nops (if (null? ops) 1 (length ops)))
+          (frame-base (if rooted (new-tmp) #f))
+          (frame-end (if rooted (new-tmp) #f))
+          (temps (direct-param-temps ops))
           (saved-roots (if rooted (new-tmp) #f))
           (bounded (direct-bounded-dag-name? name)))
-      (if rooted (direct-root-alloc-lines temps) 0)
+      (if rooted
+          (begin
+            (func-line (string-append frame-base " =l alloc8 "
+                                      (number->string (* 16 nops))))
+            (func-line (string-append slot " =l add " frame-base ", "
+                                      (number->string (* 8 nops))))
+            (func-line (string-append frame-end " =l add " frame-base ", "
+                                      (number->string (* 16 nops))))
+            (direct-root-slice-lines frame-base temps 0))
+          (func-line
+            (string-append slot " =l alloc8 " (number->string (* 8 nops)))))
       (let ((prologue (append (cell-get FUNC-BUF) before)))
         (cell-set! FUNC-BUF ())
         (if bounded (emit-safepoint-poll) (emit-direct-guard name ops slot rest))
@@ -480,7 +496,8 @@
               (begin
                 (cell-set! DIRECT-SAVED-ROOTS saved-roots)
                 (emit-direct-body-rooted name params params body temps
-                  (direct-root-init-lines temps ops saved-roots guard))
+                  (direct-root-init-lines temps ops saved-roots
+                                          frame-base frame-end guard))
                 (cell-set! DIRECT-SAVED-ROOTS #f))
               (emit-direct-body name (if rest signature params) params body temps
                 (lambda (jumps)
@@ -751,11 +768,9 @@
                      (if (null? ops) "" (string-append ", " (args-join ops)))
                      ") {"))
     (func-line "@start")
-    (func-line
-      (string-append slot " =l alloc8 "
-        (number->string (* 8 (if (null? ops) 1 (length ops))))))
     (let ((capture-env (bind-captures captures 0 ()))
           (temps (direct-param-temps ops))
+          (nops (if (null? ops) 1 (length ops)))
           ; A nested direct lambda with neither parameters nor captures holds
           ; nothing but %npl_env, which is #f there: registering a root slot
           ; for it would cost an alloc8 and three runtime calls per entry.
@@ -763,12 +778,21 @@
                       #f
                       (direct-params-plain? params))))
       (let ((env-slot (if rooted (new-tmp) #f))
-            (saved-lam-roots (if rooted (new-tmp) #f)))
+            (frame-base (if rooted (new-tmp) #f))
+            (frame-end (if rooted (new-tmp) #f))
+            (saved-lam-roots (if rooted (new-tmp) #f))
+            (nroots (+ 1 (length ops))))
         (if rooted
             (begin
-              (func-line (string-append env-slot " =l alloc8 8"))
-              (direct-root-alloc-lines temps))
-            0)
+              (func-line (string-append frame-base " =l alloc8 "
+                                        (number->string (* 8 (+ nroots nops)))))
+              (func-line (string-append slot " =l add " frame-base ", "
+                                        (number->string (* 8 nroots))))
+              (func-line (string-append frame-end " =l add " frame-base ", "
+                                        (number->string (* 8 (+ nroots nops)))))
+              (direct-root-slice-lines frame-base (cons env-slot temps) 0))
+            (func-line
+              (string-append slot " =l alloc8 " (number->string (* 8 nops)))))
         (let ((prologue (cell-get LOCAL-BUF)))
           (cell-set! LOCAL-BUF ())
           (emit-stack-guard (string-append "$" name) "%npl_env" ops slot #f)
@@ -784,7 +808,7 @@
                         (direct-root-init-lines
                           (cons env-slot temps)
                           (cons "%npl_env" ops)
-                          saved-lam-roots guard))
+                          saved-lam-roots frame-base frame-end guard))
                       #t))
                   (cell-set! DIRECT-SAVED-ROOTS #f))
                 (begin

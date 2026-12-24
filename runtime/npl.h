@@ -763,6 +763,9 @@ int npl_gc_root_count_internal(void);
 void npl_gc_restore_root_count_internal(int count);
 void npl_gc_prepare_exact_root_slots_internal(void);
 const uintptr_t *npl_gc_exact_root_slots_from_internal(uintptr_t address, size_t *count);
+void npl_gc_exempt_range_internal(uintptr_t low, uintptr_t high, int root_watermark);
+int npl_gc_exempt_count_internal(void);
+const uintptr_t *npl_gc_exempt_ranges_from_internal(uintptr_t address, size_t *pair_count);
 /* Catchable primitive errors (error.c, trampoline.c). */
 int npl_raise_from_primitive(NplVal object);
 /* C pointers (ffi.c, docs/ffi.md): boxed addresses compared by address. */
