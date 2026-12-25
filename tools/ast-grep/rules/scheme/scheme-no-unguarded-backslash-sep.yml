@@ -14,6 +14,7 @@ ignores:
   - lib/npl/repl.sld
   - lib/scheme/internal/frontend/lexer.scm
   - lib/scheme/internal/frontend/package-meta.scm
+  - lib/npl/fmt/cst.scm
   - lib/npl/lint/rules.scm
   - lib/npl/lint/suppress.scm
   - lib/npl/rainbow/lexer.scm

@@ -1,0 +1,65 @@
+{
+  "name": "npl-lang",
+  "displayName": "NPL (R7RS Scheme)",
+  "description": "Language support for NPL powered by `npl lsp` (syntax highlighting, formatting via `npl fmt`, lint diagnostics via `npl lint`, semantic tokens, and bracket completion).",
+  "version": "0.1.0",
+  "publisher": "npl-lang",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters",
+    "Linters"
+  ],
+  "activationEvents": [
+    "onLanguage:npl"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "npl",
+        "aliases": ["NPL", "npl", "Scheme (NPL)"],
+        "extensions": [".npl", ".scm", ".sld"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "npl",
+        "scopeName": "source.npl",
+        "path": "./syntaxes/npl.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "NPL",
+      "properties": {
+        "npl.path": {
+          "type": "string",
+          "default": "npl",
+          "description": "Path to the `npl` toolchain executable."
+        },
+        "npl.lsp.args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["lsp"],
+          "description": "Arguments passed to `npl` to start the Language Server."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}

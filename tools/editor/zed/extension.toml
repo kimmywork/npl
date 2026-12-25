@@ -1,0 +1,15 @@
+id = "npl"
+name = "NPL"
+description = "NPL (R7RS Scheme) language support powered by `npl lsp`."
+version = "0.1.0"
+schema_version = 1
+authors = ["NPL Contributors"]
+repository = "https://github.com/kimmywork/npl"
+
+[grammars.scheme]
+repository = "https://github.com/6cdh/tree-sitter-scheme"
+rev = "af3af6c9356b936f8a515a1e449c32e804c2b1a8"
+
+[language_servers.npl-lsp]
+name = "NPL Language Server"
+languages = ["NPL"]

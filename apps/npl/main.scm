@@ -1,6 +1,6 @@
 (import (scheme base) (scheme char) (scheme cxr) (scheme file) (scheme process-context)
-        (scheme read) (scheme time) (scheme write) (npl doc) (npl fs) (npl json) (npl lint) (npl platform)
-        (npl process) (npl rainbow)
+        (scheme read) (scheme time) (scheme write) (npl doc) (npl fmt) (npl fs) (npl json) (npl lint)
+        (npl lsp) (npl platform) (npl process) (npl rainbow)
         (only (npl cli args-fold) args-fold option)
         (only (npl list) append-map every filter-map find)
         (only (npl sort) list-sort)
@@ -9,7 +9,7 @@
         (only (npl thread) make-thread thread-start! thread-join! thread-sleep!
                            make-mutex mutex-lock! mutex-unlock!))
 
-(include "../../lib/npl/compiler/version.scm" "io.scm" "manifest.scm" "resolve.scm" "native.scm" "cache.scm" "test.scm" "lint.scm" "rainbow.scm" "coverage.scm" "coverage-report.scm" "doc.scm" "commands.scm")
+(include "../../lib/npl/compiler/version.scm" "io.scm" "manifest.scm" "resolve.scm" "native.scm" "cache.scm" "test.scm" "lint.scm" "fmt.scm" "lsp.scm" "rainbow.scm" "coverage.scm" "coverage-report.scm" "doc.scm" "commands.scm")
 
 (define (report condition)
   (let ((port (current-error-port)))
