@@ -145,15 +145,6 @@
         (mir-tagged? s MIR-CALL-VAL-TAG)
         (mir-tagged? s MIR-SET-TAG))))
 
-(define (mir-gvn-add-params params locals)
-  (cond
-    ((null? params) locals)
-    ((sym-atom? params) (cons (cdr params) locals))
-    ((pair? params)
-     (mir-gvn-add-params (cdr params)
-       (if (sym-atom? (car params)) (cons (cdr (car params)) locals) locals)))
-    (else locals)))
-
 (define (mir-gvn-add-fn-params params locals)
   (cond
     ((null? params) locals)
@@ -190,7 +181,7 @@
           (let ((new-rhs (mir-lambda (mir-lambda-params rhs)
                            (mir-gvn-term (mir-lambda-body rhs)
                              (mir-gvn-shadow-params (mir-lambda-params rhs) ())
-                             (mir-gvn-add-params (mir-lambda-params rhs) locals)))))
+                             (mir-gvn-add-fn-params (mir-lambda-params rhs) locals)))))
             (mir-let var new-rhs (mir-gvn-term body (mir-gvn-shadow var vmap) next-locals))))
          ((mir-tagged? rhs MIR-PRIM-TAG)
           (let ((kinfo (mir-gvn-prim-key (mir-prim-op rhs) (mir-prim-args rhs) locals)))

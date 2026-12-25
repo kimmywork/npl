@@ -158,7 +158,7 @@
           (require-fixed asm expected-fn)
           (when forbid-ams?
             (match-check asm "-F" "\"aMS\"" #f))))
-      '(("amd64_win"   ".section .rdata,\"dr\"" ".section .text$fn_sec_probe,\"xr\"" #t)
+      '(("amd64_win"   ".section .rdata,\"dr\"" ".section \".text$fn_sec_probe\",\"xr\"" #t)
         ("amd64_sysv"  ".section \".rodata.str1.1\",\"aMS\",@progbits,1" ".section \".text.fn_sec_probe\",\"ax\",@progbits" #f)
         ("arm64_apple" ".section __TEXT,__cstring,cstring_literals" ".text" #t)))))
 
