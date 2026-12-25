@@ -8,6 +8,8 @@
 (define MIR-NEXT-TMP (cell 0))
 (define MIR-NEXT-JOIN (cell 0))
 (define MIR-SHADOWED-PRIMS (cell ()))
+; Active local escape call/cc join map: ((k-name . jid) ...).
+(define MIR-ESCAPE-JOINS (cell ()))
 
 (define (mir-collect-defined-names forms acc)
   (if (null? forms)
@@ -50,7 +52,8 @@
 
 (define (mir-reset-counters!)
   (cell-set! MIR-NEXT-TMP 0)
-  (cell-set! MIR-NEXT-JOIN 0))
+  (cell-set! MIR-NEXT-JOIN 0)
+  (cell-set! MIR-ESCAPE-JOINS ()))
 
 ; Conservative check for whether a call head is a registered synchronous
 ; primitive (reusing frontend/control.scm's primitive-row check).
@@ -203,21 +206,97 @@
                 (mir-with-mark katom vatom
                   (mir-lower-expr body #f)))))))))
 
+; Reject direct-join lowering if `k` is referenced inside a `letrec` body
+; (letrec loops stay on control-escape-cc-candidate in control-capture.scm).
+(define (mir-escape-no-letrec-list? k exprs)
+  (if (null? exprs)
+      #t
+      (if (mir-escape-no-letrec-expr? k (car exprs))
+          (mir-escape-no-letrec-list? k (cdr exprs))
+          #f)))
+
+(define (mir-escape-no-letrec-bindings? k bs)
+  (if (null? bs)
+      #t
+      (if (mir-escape-no-letrec-expr? k (cdr (car bs)))
+          (mir-escape-no-letrec-bindings? k (cdr bs))
+          #f)))
+
+(define (mir-escape-no-letrec-expr? k expr)
+  (if (not (pair? expr))
+      #t
+      (if (number? (car expr))
+          (let ((tag (car expr)))
+            (cond
+              ((or (= tag 221) (= tag 222))
+               (if (control-escape-bindings-shadow? k (car (cdr expr)))
+                   #t
+                   (and (control-escape-no-ref-bindings k (car (cdr expr)))
+                        (control-escape-check-no-ref k (car (cdr (cdr expr)))))))
+              ((= tag 212) #t)
+              ((= tag 213) (mir-escape-no-letrec-list? k (cdr expr)))
+              ((= tag 216) (mir-escape-no-letrec-list? k (cdr expr)))
+              ((= tag 217) (mir-escape-no-letrec-expr? k (car (cdr (cdr expr)))))
+              ((= tag 214)
+               (and (mir-escape-no-letrec-bindings? k (car (cdr expr)))
+                    (if (control-escape-bindings-shadow? k (car (cdr expr)))
+                        #t
+                        (mir-escape-no-letrec-list? k (car (cdr (cdr expr)))))))
+              ((= tag 220)
+               (let loop ((bs (car (cdr expr))))
+                 (cond
+                   ((null? bs) (mir-escape-no-letrec-list? k (car (cdr (cdr expr)))))
+                   ((not (mir-escape-no-letrec-expr? k (cdr (car bs)))) #f)
+                   ((string=? k (cdr (car (car bs)))) #t)
+                   (else (loop (cdr bs))))))
+              (else #t)))
+          (mir-escape-no-letrec-list? k expr))))
+
+(define (mir-escape-cc-direct-candidate head args)
+  (if (and (sym-atom? head)
+           (control-call-cc-name? head)
+           (not (npl_hash_table_ref (cell-get MIR-DEFINED) (cdr head) #f))
+           (pair? args)
+           (null? (cdr args)))
+      (let ((esc (control-escape-cc-candidate (car args))))
+        (if (and esc (mir-escape-no-letrec-list? (car esc) (cdr esc)))
+            esc
+            #f))
+      #f))
+
 ; Lower application (head arg ...).
 (define (mir-lower-app expr cont)
   (let ((head (car expr))
         (args (cdr expr)))
-    (if (mir-prim-head? head)
-        (mir-lower-list args ()
-          (lambda (arg-atoms)
-            (mir-bind-simple (mir-prim (cdr head) arg-atoms) cont)))
-        (mir-lower-expr head
-          (lambda (fn-atom)
-            (mir-lower-list args ()
-              (lambda (arg-atoms)
-                (if cont
-                    (mir-bind-simple (mir-call-val fn-atom arg-atoms) cont)
-                    (mir-call fn-atom arg-atoms)))))))))
+    (let ((esc-jid (if (sym-atom? head)
+                       (string-assoc-value (cdr head) (cell-get MIR-ESCAPE-JOINS))
+                       #f)))
+      (if (and esc-jid (pair? args) (null? (cdr args)))
+          (mir-lower-expr (car args) (lambda (a) (mir-jump esc-jid a)))
+          (let ((esc-cand (mir-escape-cc-direct-candidate head args)))
+            (if esc-cand
+                (let* ((k-name (car esc-cand))
+                       (body (cdr esc-cand))
+                       (jid (mir-fresh-join))
+                       (param (mir-fresh-var "_mir_esc_"))
+                       (jbody (if cont (cont (cons 100 param))
+                                  (mir-return (cons 100 param))))
+                       (saved (cell-get MIR-ESCAPE-JOINS)))
+                  (cell-set! MIR-ESCAPE-JOINS (cons (cons k-name jid) saved))
+                  (let ((lowered (mir-lower-body body (lambda (a) (mir-jump jid a)))))
+                    (cell-set! MIR-ESCAPE-JOINS saved)
+                    (mir-let-join jid param jbody lowered)))
+                (if (mir-prim-head? head)
+                    (mir-lower-list args ()
+                      (lambda (arg-atoms)
+                        (mir-bind-simple (mir-prim (cdr head) arg-atoms) cont)))
+                    (mir-lower-expr head
+                      (lambda (fn-atom)
+                        (mir-lower-list args ()
+                          (lambda (arg-atoms)
+                            (if cont
+                                (mir-bind-simple (mir-call-val fn-atom arg-atoms) cont)
+                                (mir-call fn-atom arg-atoms)))))))))))))
 
 ; Main expression lowering entry point.
 (define (mir-lower-expr expr cont)

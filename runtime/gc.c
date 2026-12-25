@@ -215,6 +215,12 @@ void npl_gc_visit_slots_ctx_internal(NplHeader *header,
             visit_slot(&(segment->parent));
             visit_slot(&(segment->origin_prompt));
             visit_slot(&(segment->marks));
+            uint32_t mc = segment->mark_count;
+            if (mc > NPL_SEGMENT_INLINE_MARKS) mc = NPL_SEGMENT_INLINE_MARKS;
+            for (uint32_t i = 0; i < mc; i++) {
+                visit_slot(&(segment->mark_keys[i]));
+                visit_slot(&(segment->mark_vals[i]));
+            }
             break;
         }
         case BOX_CONTINUATION_GRAFT: {

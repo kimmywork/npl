@@ -108,6 +108,10 @@ typedef struct NplThreadContext {
     void *bibop_page;              /* current young NplBibopPage * (+40) */
     size_t tlab_region;            /* index into the young-region log (+48) */
     void *boxed_pages[6];          /* BIBOP boxed size-class pages (+56..+103) */
+    /* Per-thread GC root stack (fixed offsets +104..+119 for inline QBE push). */
+    NplVal **roots;
+    int root_count;
+    int root_capacity;
 
     struct NplThreadContext *next;   /* process-wide registry linkage */
     uintptr_t native_handle;         /* pthread_self() at registration */
@@ -127,10 +131,7 @@ typedef struct NplThreadContext {
      * the attach-time marker, which is NOT a scan bound. */
     uintptr_t stack_os_top;
 
-    /* Per-thread GC root stack. */
-    NplVal **roots;
-    int root_count;
-    int root_capacity;
+    /* Per-thread GC handle stack & exempt frame ranges. */
     int handle_count;
     void *handle_blocks;
     NplHandleScope *handle_scope;

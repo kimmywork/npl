@@ -13,12 +13,21 @@
         (if (>= m n) m (loop (+ m 16))))))
 
 ; Emit a QBE block that jumps to `slow` unless `$npl_exec_ctx` is non-null.
+; Reuses the entry-cached `CURRENT-EXEC-CTX` temp when available so hot loops
+; perform only one TLS lookup per function entry.
 (define (emit-load-exec-ctx slow)
-  (let ((ctx (new-tmp)) (has-ctx (new-label)))
-    (func-line (string-append ctx " =l loadl thread $npl_exec_ctx"))
-    (func-line (string-append "jnz " ctx ", " has-ctx ", " slow))
-    (func-line has-ctx)
-    ctx))
+  (let ((cached (cell-get CURRENT-EXEC-CTX))
+        (has-ctx (new-label)))
+    (if cached
+        (begin
+          (func-line (string-append "jnz " cached ", " has-ctx ", " slow))
+          (func-line has-ctx)
+          cached)
+        (let ((ctx (new-tmp)))
+          (func-line (string-append ctx " =l loadl thread $npl_exec_ctx"))
+          (func-line (string-append "jnz " ctx ", " has-ctx ", " slow))
+          (func-line has-ctx)
+          ctx))))
 
 ; Inline BIBOP young-page pair allocation (NplPair, 16 bytes, TAG_PAIR = 1).
 ; NplThreadContext.bibop_page = +40; NplBibopPage.live_count = +10,

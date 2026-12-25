@@ -412,14 +412,16 @@ typedef struct {
     NplVal closure;
     NplVal parent;
     NplVal origin_prompt;
-    /* persistent continuation-mark metadata for this semantic frame.
- * The list is (key . value) in most-recent-first order with one entry per
- * key (object identity). A copy-on-write update creates a new segment with
- * the same id, so a tail mark replaces metadata without growing the
- * frame; snapshots and multi-shot continuations keep the old list. */
+#define NPL_SEGMENT_INLINE_MARKS 4u
+    /* Overflow alist for >4 mark keys; <=4 keys live in the flat arrays below
+     * with zero pair allocation. Total struct size is 128 B (BIBOP sc 5). */
     NplVal marks;
     uint64_t id;
     uint64_t depth; /* immutable parent chain; a root has depth 1 */
+    uint32_t mark_count;
+    uint32_t mark_pad;
+    NplVal mark_keys[NPL_SEGMENT_INLINE_MARKS];
+    NplVal mark_vals[NPL_SEGMENT_INLINE_MARKS];
 } NplContinuationSegment;
 
 /* A graft carries a procedure and its argument list through the ordinary

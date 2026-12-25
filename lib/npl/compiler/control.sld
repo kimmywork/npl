@@ -14,6 +14,11 @@
     control-tagged?
     control-fresh-name
     control-transfer-name?
+    control-call-cc-name?
+    control-escape-cc-candidate
+    control-escape-bindings-shadow?
+    control-escape-no-ref-bindings
+    control-escape-check-no-ref
     stack-op-name?
     stack-intrinsic-active?
     control-application
