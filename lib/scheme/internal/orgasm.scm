@@ -989,7 +989,7 @@
 (define (orgasm-compile-lambda-with-mode formals body scope environment name allow-mut?)
   (let* ((raw-body (core-body-expression body))
          (mutated (orgasm-collect-set-names raw-body '()))
-         (opt-body (if (null? scope)
+         (opt-body (if (and (null? scope) (not (orgasm-has-define? raw-body)))
                        (mir-optimize-expr raw-body (not (eval-environment-mutable? environment)))
                        raw-body))
          (cache-key (and allow-mut?
@@ -1045,7 +1045,9 @@
 
 (define (orgasm-compile-thunk expr environment name)
   (let* ((mutated (orgasm-collect-set-names expr '()))
-         (opt (mir-optimize-expr expr (not (eval-environment-mutable? environment))))
+         (opt (if (orgasm-has-define? expr)
+                  expr
+                  (mir-optimize-expr expr (not (eval-environment-mutable? environment)))))
          (marked (eval-tail-mark opt #t))
          (cache-key (and (orgasm-cache-dir)
                          (not (eval-environment-mutable? environment))

@@ -22,7 +22,7 @@
 (define-library (scheme internal frontend)
   (export
     ; BEGIN GENERATED EXPORTS
-    ; 1101 names; regenerate with tools/gen_frontend_exports.py
+    ; 1114 names; regenerate with tools/gen_frontend_exports.py
     cell
     cell-get
     cell-set!
@@ -1050,7 +1050,17 @@
     NPLM-EXTERNAL-EXPORTS
     NPLM-HIDDEN-EXPORTS
     NPLM-MACRO-REFS
+    NPLM-IPO-EFFECTS
+    NPLM-IPO-RET-TYPES
+    NPLM-IPO-CONSTS
+    NPLM-IPO-INLINES
+    NPLM-LOADED-HASHES
     nplm-reset!
+    nplm-loaded-hashes
+    nplm-ipo-effects-list
+    nplm-ipo-consts-list
+    nplm-ipo-ret-type
+    nplm-ipo-inline
     nplm-add-search-path!
     nplm-split-paths
     nplm-init-env-paths!
@@ -1070,13 +1080,11 @@
     nplm-parse-exports
     nplm-parse-hidden-exports
     nplm-register-native-pkgs
+    nplm-parse-ipo-const-datum
+    nplm-parse-ipo-entries
+    nplm-parse-ipo-inlines
     nplm-load-interface
     nplm-try-load-library
-    nplm-loaded-hashes
-    nplm-ipo-effects-list
-    nplm-ipo-consts-list
-    nplm-ipo-ret-type
-    nplm-ipo-inline
     FRONTEND-ERROR-TAG
     FRONTEND-SESSION-TAG
     frontend-error

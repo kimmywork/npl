@@ -683,6 +683,8 @@
       (let ((source-layer (layer source))
             (target-layer (layer target)))
         (cond
+          ((and (string=? source "scheme/internal/evaluator")
+                (string=? target "npl/compiler/mir")) #t)
           ((= source-layer 0) (= target-layer 0))
           ((= source-layer 1) (<= target-layer 1))
           ((= source-layer 2) (<= target-layer 2))

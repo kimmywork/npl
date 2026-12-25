@@ -16,13 +16,6 @@
 
 ; ---- Infer uniform static return type of a mir-fn body ----
 
-(define (mir-ipo-merge-type t1 t2)
-  (cond
-    ((eq? t1 'none) t2)
-    ((eq? t2 'none) t1)
-    ((and (string? t1) (string? t2) (string=? t1 t2)) t1)
-    (else #f)))
-
 (define (mir-ipo-body-ret-type term tenv)
   (cond
     ((mir-tagged? term MIR-RET-TAG)
@@ -36,7 +29,7 @@
                     (mir-simple-result-type rhs tenv))))
        (mir-ipo-body-ret-type body (cons (cons var ty) tenv))))
     ((mir-tagged? term MIR-IF-TAG)
-     (mir-ipo-merge-type
+     (mir-join-merge-type
        (mir-ipo-body-ret-type (mir-if-then term) tenv)
        (mir-ipo-body-ret-type (mir-if-else term) tenv)))
     ((mir-tagged? term MIR-SEQ-TAG)

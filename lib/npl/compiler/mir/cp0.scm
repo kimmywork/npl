@@ -485,7 +485,8 @@
          (else
           (let ((t-branch (mir-cp0-term (mir-if-then term) env))
                 (e-branch (mir-cp0-term (mir-if-else term) env)))
-            (if (mir-term-equal? t-branch e-branch)
+            (if (and (not (sym-atom? test))
+                     (mir-term-equal? t-branch e-branch))
                 t-branch
                 (mir-if test t-branch e-branch)))))))
     ((mir-tagged? term MIR-CALL-TAG)
