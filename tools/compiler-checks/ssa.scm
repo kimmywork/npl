@@ -133,7 +133,30 @@
     (checked (list (tmp "escape-cc")) (tmp "out") #f)
     (expect-text (tmp "out") "(99 99 7)\n")))
 
+(define (check-qbe-cstring-section)
+  ;; Canonical bootstrap seeds emit ELF mergeable cstring sections.
+  ;; QBE must translate them to valid COFF/Mach-O sections on non-ELF targets.
+  (let ((ssa (tmp "qbe-cstring-section.ssa")))
+    (call-with-output-file ssa
+      (lambda (p)
+        (display "section \".rodata.str1.1\" \"aMS\"\n" p)
+        (display "data $s0 = align 1 { b 104, b 105, b 0 }\n" p)))
+    (for-each
+      (lambda (spec)
+        (let* ((target (car spec))
+               (expected (cadr spec))
+               (forbid-ams? (caddr spec))
+               (asm (tmp (string-append "qbe-cstring-" target ".s"))))
+          (run qbe "-t" target "-o" asm ssa)
+          (require-fixed asm expected)
+          (when forbid-ams?
+            (match-check asm "-F" "\"aMS\"" #f))))
+      '(("amd64_win"   ".section .rdata,\"dr\"" #t)
+        ("amd64_sysv"  ".section \".rodata.str1.1\",\"aMS\",@progbits,1" #f)
+        ("arm64_apple" ".section __TEXT,__cstring,cstring_literals" #t)))))
+
 (define (check-ssa)
+  (check-qbe-cstring-section)
   (let ((ssa (emit (string-append test-dir "control-segment/probe.scm") "segment")))
     (require-fixed (function-body ssa "_npl_fn_f") "call $npl_segment_make("))
   (require-fixed (tmp "c-primitives.ssa") "call $npl_integer_string_p(")

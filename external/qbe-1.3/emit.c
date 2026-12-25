@@ -43,7 +43,15 @@ emitlnk(char *n, Lnk *l, int s, FILE *f)
 		);
 	}
 	if (l->sec) {
-		if (T.apple && strcmp(l->sec, "\"__TEXT\"") == 0 &&
+		if (strcmp(l->sec, "\".rodata.str1.1\"") == 0 &&
+		    l->secf && strcmp(l->secf, "\"aMS\"") == 0) {
+			if (T.apple)
+				fputs(".section __TEXT,__cstring,cstring_literals", f);
+			else if (T.windows)
+				fputs(".section .rdata,\"dr\"", f);
+			else
+				fputs(".section \".rodata.str1.1\",\"aMS\",@progbits,1", f);
+		} else if (T.apple && strcmp(l->sec, "\"__TEXT\"") == 0 &&
 		    l->secf && strcmp(l->secf, "\"__cstring,cstring_literals\"") == 0)
 			fputs(".section __TEXT,__cstring,cstring_literals", f);
 		else {
