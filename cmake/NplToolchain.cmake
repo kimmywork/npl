@@ -324,6 +324,43 @@ if(TARGET npl_typed_vector)
   add_dependencies(npli npl_typed_vector npl_typed_vector_static)
 endif()
 
+# QBE precise GC roots runtime test: compiles a Scheme helper via nplc -> qbe
+# -> C object (renaming $main -> $npl_helper_init) and links it with the C test
+# harness. Do NOT link standalone-slots.c: the compiled helper defines the slots.
+set(QBE_ROOTS_HELPER_RAW_SSA ${CMAKE_BINARY_DIR}/runtime/qbe_precise_gc_roots_helper.raw.ssa)
+set(QBE_ROOTS_HELPER_SSA     ${CMAKE_BINARY_DIR}/runtime/qbe_precise_gc_roots_helper.ssa)
+set(QBE_ROOTS_HELPER_STUBS_C ${CMAKE_BINARY_DIR}/runtime/qbe_precise_gc_roots_helper_stubs.c)
+set(QBE_ROOTS_HELPER_ASM     ${CMAKE_BINARY_DIR}/runtime/qbe_precise_gc_roots_helper.s)
+set(QBE_ROOTS_HELPER_OBJ     ${CMAKE_BINARY_DIR}/runtime/qbe_precise_gc_roots_helper.o)
+add_custom_command(
+  OUTPUT ${QBE_ROOTS_HELPER_OBJ} ${QBE_ROOTS_HELPER_STUBS_C}
+  DEPENDS ${NPLC_BIN} nplc ${QBE_BIN} qbe_build
+          ${CMAKE_SOURCE_DIR}/tests/runtime/qbe_precise_gc_roots_helper.scm
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/runtime
+  COMMAND ${NPLC_BIN} --emit=ssa --stdlib-root ${CMAKE_SOURCE_DIR}/lib
+          -o ${QBE_ROOTS_HELPER_RAW_SSA}
+          ${CMAKE_SOURCE_DIR}/tests/runtime/qbe_precise_gc_roots_helper.scm
+  COMMAND ${NPLC_BIN} --emit=c-stubs --stdlib-root ${CMAKE_SOURCE_DIR}/lib
+          -o ${QBE_ROOTS_HELPER_STUBS_C}
+          ${CMAKE_SOURCE_DIR}/tests/runtime/qbe_precise_gc_roots_helper.scm
+  COMMAND /bin/sh -c "sed -e 's/export function l \$main(/export function l \$npl_helper_init(/' -e 's/^function l \$_npl_dfn_direct_2d/export function l \$_npl_dfn_direct_2d/' -e 's/^function l \$_npl_dfn_stack_2d/export function l \$_npl_dfn_stack_2d/' -e 's/^function l \$_npl_fn_call_2ddirect_2d/export function l \$_npl_fn_call_2ddirect_2d/' -e 's/^function l \$_npl_fn_direct_2d/export function l \$_npl_fn_direct_2d/' -e 's/^function l \$_npl_fn_escape_2dk_2d/export function l \$_npl_fn_escape_2dk_2d/' \"$1\" > \"$2\"" --
+          ${QBE_ROOTS_HELPER_RAW_SSA} ${QBE_ROOTS_HELPER_SSA}
+  COMMAND ${QBE_BIN} -o ${QBE_ROOTS_HELPER_ASM} ${QBE_ROOTS_HELPER_SSA}
+  COMMAND ${CMAKE_C_COMPILER} -c -o ${QBE_ROOTS_HELPER_OBJ} ${QBE_ROOTS_HELPER_ASM}
+  COMMENT "runtime: qbe_precise_gc_roots_helper.o (QBE precise GC roots)"
+  VERBATIM)
+add_executable(qbe_precise_gc_roots_test
+  ${CMAKE_SOURCE_DIR}/tests/runtime/qbe_precise_gc_roots_test.c
+  ${QBE_ROOTS_HELPER_STUBS_C}
+  ${QBE_ROOTS_HELPER_OBJ}
+)
+target_include_directories(qbe_precise_gc_roots_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime)
+target_link_libraries(qbe_precise_gc_roots_test PRIVATE npl_runtime)
+target_compile_options(qbe_precise_gc_roots_test PRIVATE
+  -std=c99 -Wall -Wextra -Wpedantic -Wno-unused-parameter -O2 -fno-omit-frame-pointer)
+set_target_properties(qbe_precise_gc_roots_test PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/runtime)
+
 install(PROGRAMS ${NPLC_BIN} ${NPLI_BIN} DESTINATION bin)
 install(PROGRAMS ${QBE_BIN} DESTINATION libexec/npl)
 install(FILES ${NPL_RUNTIME_ARCHIVE} DESTINATION lib/npl)
