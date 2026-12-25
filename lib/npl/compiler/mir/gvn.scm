@@ -59,17 +59,29 @@
 
 ; Build a canonical lookup key `(kind . key-string)` where kind is 'pure or 'read,
 ; or #f if the primitive is not eligible for GVN.
-(define (mir-gvn-prim-key op args)
-  (let ((kind (cond
-                ((or (mir-gvn-pure-op? op) (mir-gvn-immutable-length-op? op)) 'pure)
-                ((mir-gvn-mutable-read-op? op) 'read)
-                (else #f))))
-    (if (not kind)
+(define (mir-gvn-has-global-atom? atoms locals)
+  (if (null? atoms)
+      #f
+      (let ((a (car atoms)))
+        (if (and (sym-atom? a) (not (string-member? (cdr a) locals)))
+            #t
+            (mir-gvn-has-global-atom? (cdr atoms) locals)))))
+
+(define (mir-gvn-prim-key op args locals)
+  (let ((base-kind (cond
+                     ((or (mir-gvn-pure-op? op) (mir-gvn-immutable-length-op? op)) 'pure)
+                     ((mir-gvn-mutable-read-op? op) 'read)
+                     (else #f))))
+    (if (not base-kind)
         #f
         (let ((ks (mir-gvn-atoms-keys args ())))
           (if (not ks)
               #f
-              (let ((norm-ks
+              (let ((kind (if (and (eq? base-kind 'pure)
+                                   (mir-gvn-has-global-atom? args locals))
+                              'read
+                              base-kind))
+                    (norm-ks
                       (if (and (mir-gvn-commutative-op? op)
                                (pair? ks) (pair? (cdr ks)) (null? (cdr (cdr ks)))
                                (string<? (car (cdr ks)) (car ks)))
@@ -133,79 +145,111 @@
         (mir-tagged? s MIR-CALL-VAL-TAG)
         (mir-tagged? s MIR-SET-TAG))))
 
-(define (mir-gvn-bindings bs vmap)
+(define (mir-gvn-add-params params locals)
+  (cond
+    ((null? params) locals)
+    ((sym-atom? params) (cons (cdr params) locals))
+    ((pair? params)
+     (mir-gvn-add-params (cdr params)
+       (if (sym-atom? (car params)) (cons (cdr (car params)) locals) locals)))
+    (else locals)))
+
+(define (mir-gvn-add-fn-params params locals)
+  (cond
+    ((null? params) locals)
+    ((string? params) (cons params locals))
+    ((sym-atom? params) (cons (cdr params) locals))
+    ((pair? params)
+     (mir-gvn-add-fn-params (cdr params)
+       (cond
+         ((string? (car params)) (cons (car params) locals))
+         ((sym-atom? (car params)) (cons (cdr (car params)) locals))
+         (else locals))))
+    (else locals)))
+
+(define (mir-gvn-add-bindings bs locals)
+  (if (null? bs)
+      locals
+      (mir-gvn-add-bindings (cdr bs) (cons (car (car bs)) locals))))
+
+(define (mir-gvn-bindings bs vmap locals)
   (if (null? bs)
       ()
-      (cons (cons (car (car bs)) (mir-gvn-term (cdr (car bs)) vmap))
-            (mir-gvn-bindings (cdr bs) vmap))))
+      (cons (cons (car (car bs)) (mir-gvn-term (cdr (car bs)) vmap locals))
+            (mir-gvn-bindings (cdr bs) vmap locals))))
 
-(define (mir-gvn-term term vmap)
+(define (mir-gvn-term term vmap locals)
   (cond
     ((mir-tagged? term MIR-LET-TAG)
      (let ((var (mir-let-var term))
            (rhs (mir-let-rhs term))
-           (body (mir-let-body term)))
+           (body (mir-let-body term))
+           (next-locals (cons (mir-let-var term) locals)))
        (cond
          ((mir-tagged? rhs MIR-LAMBDA-TAG)
           (let ((new-rhs (mir-lambda (mir-lambda-params rhs)
                            (mir-gvn-term (mir-lambda-body rhs)
-                             (mir-gvn-shadow-params (mir-lambda-params rhs) ())))))
-            (mir-let var new-rhs (mir-gvn-term body (mir-gvn-shadow var vmap)))))
+                             (mir-gvn-shadow-params (mir-lambda-params rhs) ())
+                             (mir-gvn-add-params (mir-lambda-params rhs) locals)))))
+            (mir-let var new-rhs (mir-gvn-term body (mir-gvn-shadow var vmap) next-locals))))
          ((mir-tagged? rhs MIR-PRIM-TAG)
-          (let ((kinfo (mir-gvn-prim-key (mir-prim-op rhs) (mir-prim-args rhs))))
+          (let ((kinfo (mir-gvn-prim-key (mir-prim-op rhs) (mir-prim-args rhs) locals)))
             (if kinfo
                 (let ((found (mir-gvn-lookup (cdr kinfo) vmap)))
                   (if found
                       (mir-let var (cons 100 found)
-                        (mir-gvn-term body (mir-gvn-shadow var vmap)))
+                        (mir-gvn-term body (mir-gvn-shadow var vmap) next-locals))
                       (let* ((base (mir-gvn-shadow var vmap))
                              (next-vmap (if (mir-var-set-in-term? var body)
                                             base
                                             (cons (cons (car kinfo) (cons (cdr kinfo) var))
                                                   base))))
-                        (mir-let var rhs (mir-gvn-term body next-vmap)))))
+                        (mir-let var rhs (mir-gvn-term body next-vmap next-locals)))))
                 (let ((next-vmap (mir-gvn-shadow var
                                    (if (mir-gvn-simple-clobbers-reads? rhs)
                                        (mir-gvn-drop-reads vmap)
                                        vmap))))
-                  (mir-let var rhs (mir-gvn-term body next-vmap))))))
+                  (mir-let var rhs (mir-gvn-term body next-vmap next-locals))))))
          (else
           (let ((next-vmap (mir-gvn-shadow var
                              (if (mir-gvn-simple-clobbers-reads? rhs)
                                  (mir-gvn-drop-reads vmap)
                                  vmap))))
-            (mir-let var rhs (mir-gvn-term body next-vmap)))))))
+            (mir-let var rhs (mir-gvn-term body next-vmap next-locals)))))))
     ((mir-tagged? term MIR-JOIN-TAG)
      (let ((param (mir-join-param term)))
        (mir-let-join (mir-join-id term) param
-         (mir-gvn-term (mir-join-jbody term) (mir-gvn-shadow param (mir-gvn-drop-reads vmap)))
-         (mir-gvn-term (mir-join-body term) vmap))))
+         (mir-gvn-term (mir-join-jbody term) (mir-gvn-shadow param (mir-gvn-drop-reads vmap))
+           (cons param locals))
+         (mir-gvn-term (mir-join-body term) vmap locals))))
     ((mir-tagged? term MIR-IF-TAG)
      (mir-if (mir-if-test term)
-       (mir-gvn-term (mir-if-then term) vmap)
-       (mir-gvn-term (mir-if-else term) vmap)))
+       (mir-gvn-term (mir-if-then term) vmap locals)
+       (mir-gvn-term (mir-if-else term) vmap locals)))
     ((mir-tagged? term MIR-LETREC-TAG)
-     (let ((bs (mir-letrec-bindings term)))
-       (let ((inner (mir-gvn-shadow-bindings bs (mir-gvn-drop-reads vmap))))
-         (mir-letrec (mir-letrec-kind term)
-           (mir-gvn-bindings bs inner)
-           (mir-gvn-term (mir-letrec-body term) inner)))))
+     (let* ((bs (mir-letrec-bindings term))
+            (inner (mir-gvn-shadow-bindings bs (mir-gvn-drop-reads vmap)))
+            (inner-locals (mir-gvn-add-bindings bs locals)))
+       (mir-letrec (mir-letrec-kind term)
+         (mir-gvn-bindings bs inner inner-locals)
+         (mir-gvn-term (mir-letrec-body term) inner inner-locals))))
     ((mir-tagged? term MIR-MARK-TAG)
      (mir-with-mark (mir-mark-key term) (mir-mark-val term)
-       (mir-gvn-term (mir-mark-body term) (mir-gvn-drop-reads vmap))))
+       (mir-gvn-term (mir-mark-body term) (mir-gvn-drop-reads vmap) locals)))
     ((mir-tagged? term MIR-SEQ-TAG)
      (let* ((s (mir-seq-simple term))
             (next-vmap (if (mir-gvn-simple-clobbers-reads? s)
                            (mir-gvn-drop-reads vmap)
                            vmap)))
-       (mir-seq s (mir-gvn-term (mir-seq-next term) next-vmap))))
+       (mir-seq s (mir-gvn-term (mir-seq-next term) next-vmap locals))))
     (else term)))
 
 (define (mir-gvn-fns fns)
   (if (null? fns)
       ()
       (let ((fn (car fns)))
-        (let ((body (mir-gvn-term (mir-fn-body fn) ())))
+        (let ((body (mir-gvn-term (mir-fn-body fn) ()
+                      (mir-gvn-add-fn-params (mir-fn-params fn) ()))))
           (cons (make-mir-fn (mir-fn-name fn) (mir-fn-params fn)
                              (mir-fn-vis fn) (mir-compute-effects body) body)
                 (mir-gvn-fns (cdr fns)))))))
@@ -216,8 +260,8 @@
       (let ((item (car inits)))
         (cons (if (mir-tagged? item MIR-INIT-GLOBAL-TAG)
                   (make-mir-init-global (car (cdr item))
-                    (mir-gvn-term (car (cdr (cdr item))) ()))
-                  (make-mir-init-expr (mir-gvn-term (car (cdr item)) ())))
+                    (mir-gvn-term (car (cdr (cdr item))) () ()))
+                  (make-mir-init-expr (mir-gvn-term (car (cdr item)) () ())))
               (mir-gvn-inits (cdr inits))))))
 
 (define (mir-gvn-module mod)

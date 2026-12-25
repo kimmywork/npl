@@ -68,14 +68,14 @@ emitlnk(char *n, Lnk *l, int s, FILE *f)
 				fputs(".section .rdata,\"dr\"", f);
 			else
 				fputs(".section \".rodata.str1.1\",\"aMS\",@progbits,1", f);
-		} else if (seclen > 8 && strncmp(l->sec, "\".text.", 7) == 0 &&
-		    l->sec[seclen - 1] == '"') {
+		} else if (s == SecText && seclen > 8 && strncmp(l->sec, "\".text.", 7) == 0 &&
+		    l->sec[seclen - 1] == '"' && (!l->secf || strcmp(l->secf, "\"ax\"") == 0)) {
 			if (T.apple)
 				fputs(".text", f);
 			else if (T.windows) {
-				fputs(".section .text$", f);
+				fputs(".section \".text$", f);
 				fwrite(l->sec + 7, 1, seclen - 8, f);
-				fputs(",\"xr\"", f);
+				fputs("\",\"xr\"", f);
 			} else {
 				fprintf(f, ".section %s,\"ax\",@progbits", l->sec);
 			}
@@ -92,9 +92,9 @@ emitlnk(char *n, Lnk *l, int s, FILE *f)
 		}
 	} else if (!l->thread && s == SecText && !T.apple) {
 		if (T.windows) {
-			fputs(".section .text$", f);
+			fputs(".section \".text$", f);
 			emitrawsym(n, f);
-			fputs(",\"xr\"", f);
+			fputs("\",\"xr\"", f);
 		} else {
 			fputs(".section \".text.", f);
 			emitrawsym(n, f);

@@ -110,17 +110,22 @@
            '("-Wl,--gc-sections" "-ldl" "-lm")
            '("-ldl" "-lm")))
       (else
-       (if (and (cell-get PRUNE-FUNCTIONS) dynlist-path)
-           (list "-Wl,--gc-sections"
-                 (string-append "-Wl,--dynamic-list," dynlist-path)
-                 "-ldl" "-lm")
+       (if (cell-get PRUNE-FUNCTIONS)
+           (if dynlist-path
+               (list "-Wl,--gc-sections"
+                     "-Xlinker" "--dynamic-list" "-Xlinker" dynlist-path
+                     "-ldl" "-lm")
+               '("-Wl,--gc-sections" "-ldl" "-rdynamic" "-lm"))
            '("-ldl" "-rdynamic" "-lm"))))))
 
 (define (driver-needs-elf-dynlist? config)
   (and (not (npl_platform_feature "darwin"))
        (not (driver-windows?))
        (not (string=? (driver-native-mode config) "shared"))
-       (cell-get PRUNE-FUNCTIONS)))
+       (cell-get PRUNE-FUNCTIONS)
+       (null? (cell-get DRIVER-EXTRA-OBJECTS))
+       (null? (cell-get DRIVER-PACKAGE-METAS))
+       (null? (vector-ref config DRIVER-LINK))))
 
 (define (driver-link-objects config directory assembly stubs executable)
   (let* ((runtime (if (string=? (driver-native-mode config) "static")
