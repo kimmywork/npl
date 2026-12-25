@@ -107,8 +107,12 @@
             #t
             (mir-renv-lt-len? idx-name container-name (cdr renv))))))
 
+(define MIR-FIXNUM-MIN -2305843009213693952)
+(define MIR-FIXNUM-MAX 2305843009213693951)
+
 (define (mir-fixnum-literal? atom)
-  (and (number? atom) (npl_integer_p atom) (not (npl_inexact_p atom))))
+  (and (number? atom) (npl_integer_p atom) (not (npl_inexact_p atom))
+       (>= atom MIR-FIXNUM-MIN) (<= atom MIR-FIXNUM-MAX)))
 
 (define (mir-range-nonneg? atom renv)
   (cond
@@ -127,9 +131,11 @@
 (define (mir-range-mutable? atom renv)
   (and (sym-atom? atom) (mir-renv-has-flag? 'mutable (cdr atom) renv)))
 
-(define (mir-range-in-bounds? container idx renv)
+(define (mir-range-in-bounds? container idx tenv renv)
   (and (sym-atom? container)
        (sym-atom? idx)
+       (let ((ti (mir-atom-type idx tenv)))
+         (and ti (string=? ti "fixnum")))
        (mir-range-nonneg? idx renv)
        (mir-renv-lt-len? (cdr idx) (cdr container) renv)))
 
@@ -139,7 +145,7 @@
   (cond
     ((number? atom)
      (cond
-       ((and (npl_integer_p atom) (not (npl_inexact_p atom))) "fixnum")
+       ((mir-fixnum-literal? atom) "fixnum")
        ((and (npl_inexact_p atom) (not (npl_complex_p atom))) "flonum")
        (else "number")))
     ((null? atom) "null")
@@ -238,12 +244,12 @@
              ((and (string=? fop "vector-ref")
                    (let ((ta (mir-atom-type a tenv)))
                      (and ta (string=? ta "vector")))
-                   (mir-range-in-bounds? a b renv))
+                   (mir-range-in-bounds? a b tenv renv))
               (mir-prim "%unsafe-vector-ref" args))
              ((and (string=? fop "bytevector-u8-ref")
                    (let ((ta (mir-atom-type a tenv)))
                      (and ta (string=? ta "bytevector")))
-                   (mir-range-in-bounds? a b renv))
+                   (mir-range-in-bounds? a b tenv renv))
               (mir-prim "%unsafe-bytevector-u8-ref" args))
              (else (mir-prim op args))))))
       ; 3-arg primitives: %unsafe-*-set!
@@ -256,13 +262,13 @@
                  (let ((tc (mir-atom-type c tenv)))
                    (and tc (string=? tc "vector")))
                  (mir-range-mutable? c renv)
-                 (mir-range-in-bounds? c i renv))
+                 (mir-range-in-bounds? c i tenv renv))
             (mir-prim "%unsafe-vector-set!" args))
            ((and (string=? fop "bytevector-u8-set!")
                  (let ((tc (mir-atom-type c tenv)))
                    (and tc (string=? tc "bytevector")))
                  (mir-range-mutable? c renv)
-                 (mir-range-in-bounds? c i renv)
+                 (mir-range-in-bounds? c i tenv renv)
                  (mir-range-u8? v renv))
             (mir-prim "%unsafe-bytevector-u8-set!" args))
            (else (mir-prim op args)))))
