@@ -105,8 +105,9 @@ typedef struct NplThreadContext {
     void *tlab_chunk;              /* NplChunk *, opaque here */
     size_t tlab_bytes;             /* bytes handed out, not yet flushed */
     size_t tlab_objects;           /* blocks handed out, not yet flushed */
-    void *bibop_page;              /* current young NplBibopPage * */
-    size_t tlab_region;            /* index into the young-region log */
+    void *bibop_page;              /* current young NplBibopPage * (+40) */
+    size_t tlab_region;            /* index into the young-region log (+48) */
+    void *boxed_pages[6];          /* BIBOP boxed size-class pages (+56..+103) */
 
     struct NplThreadContext *next;   /* process-wide registry linkage */
     uintptr_t native_handle;         /* pthread_self() at registration */

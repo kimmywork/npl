@@ -16,6 +16,7 @@
 
 #include "diag.h"
 #include "bibop.h"
+#include "bibop-boxed.h"
 #include "heap.h"
 #include "thread-sched.h"
 #include <stdio.h>
@@ -70,6 +71,7 @@ void npl_gc_begin_internal(int minor)
     g_mark_stack = NULL;
     g_mark_stack_count = 0;
     npl_bibop_gc_begin(minor);
+    npl_boxed_gc_begin(minor);
 }
 
 static void mark_value_internal(NplVal value, int pin)
@@ -79,7 +81,9 @@ static void mark_value_internal(NplVal value, int pin)
         npl_bibop_mark_pair(value, pin);
         return;
     }
-    NplAllocMeta *meta = npl_heap_find_managed_meta(npl_header(value));
+    NplHeader *hdr = npl_header(value);
+    if (npl_boxed_mark_serial(hdr, g_minor)) return;
+    NplAllocMeta *meta = npl_heap_find_managed_meta(hdr);
     if (!meta || meta->marked) return;
     /* A minor collection neither marks nor traces old objects: their young
      * children are reached through the remembered set. */
@@ -183,7 +187,8 @@ int npl_gc_is_minor_internal(void) { return g_minor; }
 void npl_gc_pop_initial_work_internal(uintptr_t **out_items, size_t *out_count)
 {
     size_t pair_len = npl_bibop_mark_len_internal();
-    size_t total = g_mark_stack_count + pair_len;
+    size_t boxed_len = npl_boxed_mark_len_internal();
+    size_t total = g_mark_stack_count + pair_len + boxed_len;
     size_t thresh = npl_gc_parallel_mark_threshold_internal();
     if (total == 0 || (total < thresh && (g_minor || g_live_objects < thresh * 4u))) {
         *out_items = NULL;
@@ -211,6 +216,10 @@ void npl_gc_pop_initial_work_internal(uintptr_t **out_items, size_t *out_count)
     size_t taken = npl_bibop_take_mark_buf_internal(&pairs);
     for (size_t i = 0; i < taken; i++)
         g_parallel_init_buf[pos++] = (uintptr_t)pairs[i] | (uintptr_t)1u;
+    NplHeader **bheaders = NULL;
+    size_t btaken = npl_boxed_take_mark_buf_internal(&bheaders);
+    for (size_t i = 0; i < btaken; i++)
+        g_parallel_init_buf[pos++] = (uintptr_t)bheaders[i] | (uintptr_t)2u;
     *out_items = g_parallel_init_buf;
     *out_count = pos;
 }
@@ -219,7 +228,7 @@ void npl_gc_drain_internal(void)
 {
     if (npl_gc_try_parallel_drain_internal())
         return;
-    while (g_mark_stack || npl_bibop_drain_step()) {
+    while (g_mark_stack || npl_bibop_drain_step() || npl_boxed_drain_step()) {
         while (g_mark_stack) {
             NplAllocMeta *meta = g_mark_stack;
             g_mark_stack = meta->link.mark_next;
@@ -352,7 +361,7 @@ static void verify_child(NplVal value)
         return;
     }
     NplHeader *child = npl_header(value);
-    if (!npl_heap_find_managed_meta(child) ||
+    if (!npl_heap_is_managed_object(child) ||
         (npl_header_flags_load(child) & (NPL_FLAG_OLD | NPL_FLAG_STATIC)))
         return;
     if (g_verify_report && g_verify_missed < 8)
@@ -384,6 +393,7 @@ size_t npl_gc_verify_barriers(int report)
         }
     }
     g_verify_missed += npl_bibop_verify_barriers(report);
+    g_verify_missed += npl_boxed_verify_barriers(report);
     return g_verify_missed;
 }
 
@@ -455,18 +465,89 @@ static void forget_remembered_context(NplThreadContext *context, void *data)
  * touching ->flags on any entry would write freed memory; sweep_chunk has
  * already cleared REMEMBERED on every survivor, so only the counts have to
  * go. */
+static NplHeader **g_keep_rem_buf = NULL;
+static size_t g_keep_rem_len = 0;
+static size_t g_keep_rem_cap = 0;
+static int g_found_young_edge = 0;
+
+static void check_young_edge_child(NplVal v)
+{
+    if (!g_found_young_edge && npl_is_ptr(v) &&
+        npl_gc_is_young_value_internal(v))
+        g_found_young_edge = 1;
+}
+
+static int scan_raw_words_for_young(uintptr_t begin, uintptr_t end)
+{
+    if (begin > end) { uintptr_t t = begin; begin = end; end = t; }
+    begin = (begin + sizeof(uintptr_t) - 1u) & ~(sizeof(uintptr_t) - 1u);
+    for (uintptr_t a = begin; a + sizeof(uintptr_t) <= end; a += sizeof(uintptr_t)) {
+        uintptr_t cand;
+        memcpy(&cand, (const void *)a, sizeof(cand));
+        if (npl_is_pair((NplVal)cand) && npl_gc_is_young_value_internal((NplVal)cand))
+            return 1;
+    }
+    return 0;
+}
+
+void npl_gc_keep_remembered_if_young_internal(NplHeader *hdr)
+{
+    g_found_young_edge = 0;
+    npl_gc_visit_children_internal(hdr, check_young_edge_child);
+    if (!g_found_young_edge && hdr->tag == BOX_CAPTURED_STACK) {
+        NplCapturedStack *cap = (NplCapturedStack *)hdr;
+        uintptr_t regs = (uintptr_t)&cap->regs;
+        if (scan_raw_words_for_young(regs, regs + sizeof(cap->regs)))
+            g_found_young_edge = 1;
+        else if (!npl_is_nil(cap->stack_bv)) {
+            NplBytevector *stack = (NplBytevector *)npl_header(cap->stack_bv);
+            uintptr_t b = (uintptr_t)stack->data;
+            if (scan_raw_words_for_young(b, b + cap->used_bytes))
+                g_found_young_edge = 1;
+        }
+    }
+    if (!g_found_young_edge) return;
+    if (g_keep_rem_len == g_keep_rem_cap) {
+        size_t cap = g_keep_rem_cap ? g_keep_rem_cap * 2u : 64u;
+        NplHeader **grown =
+            (NplHeader **)realloc(g_keep_rem_buf, cap * sizeof(NplHeader *));
+        if (!grown) npl_runtime_oom_internal();
+        g_keep_rem_buf = grown;
+        g_keep_rem_cap = cap;
+    }
+    g_keep_rem_buf[g_keep_rem_len++] = hdr;
+}
+
+static void collect_pinned_rem_context(NplThreadContext *context, void *data)
+{
+    (void)data;
+    for (size_t i = 0; i < context->remembered_count; i++)
+        npl_gc_keep_remembered_if_young_internal(context->remembered[i]);
+}
+
 static void end_young_generation(int clear_flags)
 {
     if (clear_flags) {
+        if (npl_bibop_has_pinned_young_internal()) {
+            npl_thread_foreach(collect_pinned_rem_context, NULL);
+            for (size_t i = 0; i < g_orphan_count; i++)
+                npl_gc_keep_remembered_if_young_internal(g_orphans[i]);
+        }
         npl_thread_foreach(clear_remembered_context, NULL);
         for (size_t i = 0; i < g_orphan_count; i++)
             npl_header_clear_flag(g_orphans[i], NPL_FLAG_REMEMBERED);
     } else {
         npl_thread_foreach(forget_remembered_context, NULL);
+        g_keep_rem_len = 0;
     }
     g_orphan_count = 0;
     g_young_region_count = 0;
     __atomic_store_n(&g_young_bytes, 0, __ATOMIC_RELAXED);
+    if (clear_flags && g_keep_rem_len > 0) {
+        for (size_t i = 0; i < g_keep_rem_len; i++)
+            npl_gc_remember_internal(g_keep_rem_buf[i]);
+        g_keep_rem_len = 0;
+    }
 }
 
 /* Minor sweep over the young regions. A region is one thread-local buffer's
@@ -548,6 +629,7 @@ void npl_gc_forward_all_full_slots_internal(void)
             }
         }
     }
+    npl_boxed_visit_all_live(npl_bibop_forward_slot);
 }
 
 void npl_gc_forward_all_slots_internal(void)
@@ -570,6 +652,7 @@ void npl_gc_forward_all_slots_internal(void)
             }
         }
     }
+    npl_boxed_visit_young_survivors(npl_bibop_forward_slot);
 }
 
 static const char *magic_hint(uint64_t magic)
@@ -646,7 +729,10 @@ void npl_gc_sweep_minor_internal(void)
 {
     NplAllocMeta *run = NULL;
     size_t survivors = 0;
+    g_keep_rem_len = 0;
     npl_bibop_minor_evacuate_and_sweep(&survivors);
+    npl_boxed_sweep_minor(&survivors, g_poison_freed);
+    int check_pinned = npl_bibop_has_pinned_young_internal();
     for (size_t index = 0; index < g_young_region_count; index++) {
         unsigned char *begin = g_young_regions[index].begin;
         unsigned char *cursor = begin;
@@ -663,6 +749,8 @@ void npl_gc_sweep_minor_internal(void)
             NplHeader *header = (NplHeader *)npl_meta_object(meta);
             if (meta->marked) {
                 npl_header_set_flag(header, NPL_FLAG_OLD);
+                if (check_pinned)
+                    npl_gc_keep_remembered_if_young_internal(header);
                 meta->marked = 0;
                 meta->link.mark_next = NULL;
                 survivors += NPL_META_SIZE + meta->capacity;
@@ -718,8 +806,8 @@ static void verify_live_child(NplVal value)
         return;
     }
     NplHeader *child = npl_header(value);
-    if (npl_heap_find_managed_meta(child) ||
-        !npl_heap_address_in_chunk((uintptr_t)child))
+    if (npl_heap_is_managed_object(child) ||
+        !npl_heap_address_in_managed((uintptr_t)child))
         return;
     if (g_dangling < 8)
         fprintf(stderr, "npl gc verify: tag %u holds a freed object\n",
@@ -746,6 +834,7 @@ size_t npl_gc_verify_heap_internal(void)
         }
     }
     g_dangling += npl_bibop_verify_heap(1);
+    g_dangling += npl_boxed_verify_heap();
     return g_dangling;
 }
 
@@ -804,6 +893,7 @@ void npl_gc_sweep_internal(void)
         }
     }
     npl_bibop_full_sweep();
+    npl_boxed_sweep_full(g_poison_freed);
     end_young_generation(0);
 
     size_t allocated = __atomic_load_n(&g_allocated, __ATOMIC_RELAXED);

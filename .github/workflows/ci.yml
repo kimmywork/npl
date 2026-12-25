@@ -149,7 +149,8 @@ jobs:
             thread_object_test thread_lifecycle_test shared_lock_test blocking_io_test \
             virtual_thread_test parameter_test parameter_integrity_test atomic_test \
             io_poller_test diag_test hardening_test pbt_runtime_test handle_pin_test \
-            qbe_precise_gc_roots_test status_primitives_test
+            qbe_precise_gc_roots_test status_primitives_test \
+            gc_old_compaction_test gc_parallel_mark_test gc_bibop_boxed_test
 
       - name: Compile library checker and regression tests
         if: steps.classify.outputs.libraries == 'true' || steps.classify.outputs.coverage == 'true'
@@ -414,7 +415,11 @@ jobs:
           stage: runtime
 
       - name: Run C runtime thread, GC, and numeric oracle suites
-        run: ./build/tools/run-tests --suite runtime
+        run: |
+          ./build/tools/run-tests --suite runtime
+          ./build/runtime/gc_old_compaction_test
+          ./build/runtime/gc_parallel_mark_test
+          ./build/runtime/gc_bibop_boxed_test
 
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''
