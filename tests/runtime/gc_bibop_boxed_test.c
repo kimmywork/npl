@@ -102,7 +102,12 @@ static void allocate_and_drop_burst(void)
 
 int main(void)
 {
-#ifndef _WIN32
+#ifdef _WIN32
+    _putenv_s("NPL_GC_NURSERY_BYTES", "65536");
+    _putenv_s("NPL_GC_NURSERY_FIXED", "1");
+    _putenv_s("NPL_GC_MARK_THREADS", "2");
+    _putenv_s("NPL_GC_PARALLEL_THRESHOLD", "64");
+#else
     setenv("NPL_GC_NURSERY_BYTES", "65536", 1);
     setenv("NPL_GC_NURSERY_FIXED", "1", 1);
     setenv("NPL_GC_MARK_THREADS", "2", 1);

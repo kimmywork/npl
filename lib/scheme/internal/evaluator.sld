@@ -12,6 +12,7 @@
           (only (scheme process-context) get-environment-variable)
           (only (npl internal primitive)
                 npl_freeze_literal npl_closure_set_name string->keyword read-file
+                npl_platform_feature
                 npl_keyword_parse npl_keyword_missing
                 npl_mark_scope_begin npl_mark_scope_begin_frame
                 npl_mark_scope_end npl_mark_scope_save npl_mark_scope_push
