@@ -56,7 +56,7 @@
     (for-each (lambda (pattern) (require-fixed ssa pattern))
               '("export thread data $npl_stack_limit = { l 0 }" "export data $npl_opaque_zero = { l 0 }"
                 "export data $npl_gc_stop_requested = { l 0 }"))
-    (match-check (function-body ssa "_npl_fn_fib") "-F" "$_npl_dfn_fib(" #f)
+    (require-fixed (function-body ssa "_npl_fn_fib") "$_npl_dfn_fib(")
     (require-fixed ssa "function l $_npl_dfn_sum_2dall(l %npl_p0, l %npl_p1)")
     (require-fixed (function-body ssa "_npl_dfn_checked_2dsqrt") "call $npl_raise_direct(l ")
     (match-check ssa "-F" "function l $_npl_dfn_my_2deven_3f(" #f)

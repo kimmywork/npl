@@ -1,25 +1,3 @@
-#ifdef _WIN32
-#include "fiber.h"
-#include "thread.h"
-void npl_fiber_entry_c(void) {}
-NplVal npl_fiber_run(NplVal proc) { return npl_apply_sync(proc, 0, NULL); }
-int npl_fiber_call_cc_status(NplVal proc, NplVal *out)
-{
-    (void)proc;
-    *out = npl_make_error_object_internal("error", "fiber-call/cc",
-                                          "not supported on Windows yet",
-                                          npl_nil());
-    return 1;
-}
-NplVal npl_fiber_call_cc(NplVal proc)
-{
-    NplVal out = npl_nil();
-    if (npl_fiber_call_cc_status(proc, &out) != 0)
-        npl_raise_record(out);
-    return out;
-}
-NplVal npl_fiber_active_p(void) { return npl_false(); }
-#else
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif
@@ -152,6 +130,16 @@ static NplVal call_direct_or_apply(NplVal proc, int64_t argc, NplVal *argv)
 void npl_fiber_entry_c(void)
 {
     NplFiber *f = CTX->current_fiber;
+    if (f->restored_entry == 3) {
+        NplVal out = npl_nil();
+        f->fallback_status = npl_call_sync_status(
+            f->fallback_fn, f->fallback_env,
+            f->fallback_argc, f->fallback_argv, &out);
+        f = CTX->current_fiber;
+        f->result = out;
+        npl_fiber_swap(&f->regs, &f->parent_regs);
+        return;
+    }
     NplVal result = f->restored_entry == 2
         ? npl_fiber_call_cc(f->entry_proc)
         : call_direct_or_apply(f->entry_proc, 0, NULL);
@@ -227,6 +215,72 @@ static NplVal run_on_fresh_fiber(NplVal proc, int mode)
 NplVal npl_fiber_run(NplVal proc)
 {
     return run_on_fresh_fiber(proc, 0);
+}
+
+NplVal npl_fiber_run_direct_fallback(NplGenericFunction fn, NplVal env,
+                                     int64_t argc, NplVal *argv)
+{
+    NplFiber *f = fiber_alloc();
+    f->prev_fiber = CTX->current_fiber;
+    f->prev_fiber_stack_top = CTX->fiber_stack_top;
+    f->prev_stack_limit = NPL_STACK_LIMIT_GET();
+    f->entry_proc = npl_nil();
+    f->result = npl_nil();
+    f->restored_entry = 3;
+    f->fallback_fn = fn;
+    f->fallback_env = env;
+    f->fallback_argc = argc;
+    f->fallback_argv = argv;
+    f->fallback_status = 0;
+
+#if defined(__aarch64__)
+    f->regs.regs[11] = (uint64_t)(f->stack_top - 16);
+    f->regs.regs[12] = (uint64_t)(uintptr_t)npl_fiber_trampoline_entry;
+    f->regs.regs[10] = 0;
+#else
+    f->regs.rsp = (uint64_t)(f->stack_top - 16);
+    f->regs.rip = (uint64_t)(uintptr_t)npl_fiber_trampoline_entry;
+    f->regs.rbp = 0;
+#endif
+
+    save_parent_frames(f);
+    CTX->current_fiber = f;
+    CTX->fiber_stack_top = f->stack_top;
+    NPL_STACK_LIMIT_SET(f->stack_base + NPL_FIBER_GUARD_BYTES);
+
+    npl_fiber_swap(&f->parent_regs, &f->regs);
+
+    restore_parent_frames(f);
+    CTX->current_fiber = f->prev_fiber;
+    CTX->fiber_stack_top = f->prev_fiber_stack_top;
+    NPL_STACK_LIMIT_SET(f->prev_stack_limit);
+    NplVal res = f->result;
+    int status = f->fallback_status;
+    fiber_free(f);
+    if (status != 0)
+        npl_raise_record(res);
+    return res;
+}
+
+void npl_gc_mark_suspended_fiber_parents_internal(NplThreadContext *ctx)
+{
+    if (!ctx) return;
+    for (NplFiber *f = ctx->current_fiber; f; f = f->prev_fiber) {
+        uintptr_t reg_begin = (uintptr_t)(const void *)&f->parent_regs;
+        npl_gc_mark_words_internal(reg_begin, reg_begin + sizeof(f->parent_regs));
+#if defined(__aarch64__)
+        uintptr_t parent_sp = (uintptr_t)f->parent_regs.regs[11];
+#else
+        uintptr_t parent_sp = (uintptr_t)f->parent_regs.rsp;
+#endif
+        uintptr_t parent_top = f->prev_fiber_stack_top
+            ? f->prev_fiber_stack_top
+            : (ctx->stack_os_top > ctx->stack_bottom
+                   ? ctx->stack_os_top
+                   : ctx->stack_bottom);
+        if (parent_sp && parent_top > parent_sp)
+            npl_gc_mark_words_internal(parent_sp, parent_top);
+    }
 }
 
 NplVal npl_fiber_active_p(void)
@@ -622,5 +676,3 @@ NplVal npl_fiber_call_cc(NplVal proc)
     CTX->fiber_restored_cap = npl_nil();
     return res;
 }
-
-#endif /* !_WIN32 */

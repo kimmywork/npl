@@ -33,6 +33,7 @@
 #include "dap.h"
 #include "model-trace.h"
 #include "npl.h"
+#include "fiber.h"
 #include "thread.h"
 #include "thread-sched.h"
 #include <pthread.h>
@@ -297,6 +298,7 @@ static void mark_one_stack(NplThreadContext *context, void *data)
     }
     begin = (uintptr_t)(void *)&context->registers;
     npl_gc_mark_words_internal(begin, begin + sizeof(context->registers));
+    npl_gc_mark_suspended_fiber_parents_internal(context);
 }
 
 void npl_gc_mark_parked_stacks(void)

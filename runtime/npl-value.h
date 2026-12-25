@@ -763,6 +763,9 @@ typedef struct {
 #if defined(__aarch64__)
     uint64_t regs[13];
     uint64_t fpregs[8];
+#elif defined(__x86_64__) && defined(_WIN32)
+    uint64_t rbx, rbp, rdi, rsi, r12, r13, r14, r15, rsp, rip;
+    uint64_t xmm[20]; /* xmm6..xmm15 */
 #else
     uint64_t rbx, rbp, r12, r13, r14, r15, rsp, rip;
 #endif

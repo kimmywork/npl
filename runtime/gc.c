@@ -7,6 +7,7 @@
  */
 
 #include "diag.h"
+#include "fiber.h"
 #include "npl.h"
 #include <time.h>
 #include "thread-sched.h"
@@ -581,6 +582,7 @@ static void collect(int minor)
 
     if (stack_bottom)
         mark_words((uintptr_t)(void *)&stack_marker, stack_bottom);
+    npl_gc_mark_suspended_fiber_parents_internal(npl_ctx());
     npl_gc_drain_internal();
     if (minor) npl_gc_sweep_minor_internal();
     else npl_gc_sweep_internal();
