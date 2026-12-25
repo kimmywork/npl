@@ -264,6 +264,8 @@
 (define (mir-escape-cc-direct-candidate head args)
   (if (and (sym-atom? head)
            (control-call-cc-name? head)
+           (or (mangle-library-symbol? (cdr head))
+               (cell-get MIR-ALLOW-BARE-PRIMS))
            (not (npl_hash_table_ref (cell-get MIR-DEFINED) (cdr head) #f))
            (pair? args)
            (null? (cdr args)))
