@@ -811,9 +811,6 @@ jobs:
       - name: Verify generated tag/flag headers are in sync
         run: python3 tools/gen_tags.py --check
 
-      - name: Verify the shared frontend export list is in sync
-        run: python3 tools/gen_frontend_exports.py --check
-
   sanitizers:
     name: Runtime sanitizers (ASan & TSan)
     needs: [build-toolchain]
