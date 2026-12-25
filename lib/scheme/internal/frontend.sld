@@ -113,6 +113,8 @@
     PROFILE-LOCATIONS
     PROFILE-READING
     profile-enable!
+    profile-parse-rules
+    profile-rules-ignore?
     profile-write-zero-map!
     PRIMITIVE-TABLE
     primitive-row-kind
