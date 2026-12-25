@@ -60,9 +60,21 @@
            (integer? (cadr spec))
            (>= (cadr spec) 0))))
 
+(define (parse-if-style-value v)
+  (cond
+    ((or (eq? v 'modern)
+         (and (symbol? v) (string=? (symbol->string v) "2/2"))
+         (and (string? v) (string=? v "2/2")))
+     'modern)
+    ((or (eq? v 'standard)
+         (and (symbol? v) (string=? (symbol->string v) "4/4"))
+         (and (string? v) (string=? v "4/4")))
+     'standard)
+    (else #f)))
+
 ;;; Parse pure-data S-expression config forms:
 ;;;   (line-width 80)
-;;;   (if-style modern)          ; or 'standard (4/4)
+;;;   (if-style modern)          ; 'modern / "2/2" / |2/2| or 'standard / "4/4" / |4/4|
 ;;;   (define-indent-spec with-lock 1)
 ;;;   (define-indent-spec define-handler defun)
 ;;;   (define-indent-spec match (body 1))
@@ -86,13 +98,11 @@
                  (loop (cdr rest) (cadr form) if-style specs)
                  (values #f "invalid line-width: expected exact integer >= 20")))
             ((eq? (car form) 'if-style)
-             (if (and (= (length form) 2)
-                      (memq (cadr form) '(modern standard 2/2 4/4)))
-                 (let ((normalized (if (memq (cadr form) '(standard 4/4))
-                                       'standard
-                                       'modern)))
-                   (loop (cdr rest) width normalized specs))
-                 (values #f "invalid if-style: expected 'modern (2/2) or 'standard (4/4)")))
+             (let ((normalized (and (= (length form) 2)
+                                    (parse-if-style-value (cadr form)))))
+               (if normalized
+                   (loop (cdr rest) width normalized specs)
+                   (values #f "invalid if-style: expected 'modern (\"2/2\") or 'standard (\"4/4\")"))))
             ((eq? (car form) 'define-indent-spec)
              (if (and (= (length form) 3)
                       (symbol? (cadr form))

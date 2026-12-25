@@ -103,15 +103,23 @@
            first-arg-col
            (+ open-col 2))))))
 
-;;; Compute indentation for a new line at `target-line` (0-based) in `src`
+;;; Compute indentation for a line at `target-line` (0-based) in `src`.
+;;; Returns an exact non-negative integer, or `#f` on tokenizer error or if
+;;; `target-line` begins inside a multiline string literal or barred identifier.
 ;;; Used by LSP `textDocument/onTypeFormatting` on `\n` or `)`.
 (define (fmt-compute-line-indent src target-line cfg)
   (call-with-values (lambda () (cst-tokenize src))
     (lambda (tokens err)
       (if err
-          0
-          ;; Walk tokens before `target-line` tracking open paren stack
-          (let loop ((rest tokens) (stack '()))
+          #f
+          ;; Frame: #(open-col head-sym arg-count first-arg-col named-let? open-line datum-comment?)
+          ;; `pending-prefix-col` tracks the start column of a quote/prefix (if on opening line).
+          ;; `datum-comment-pending` counts consecutive `#;` prefixes waiting for their target datum.
+          (let loop ((rest tokens)
+                     (stack '())
+                     (pending-prefix-col #f)
+                     (pending-prefix-line #f)
+                     (datum-comment-pending 0))
             (cond
               ((null? rest)
                (if (null? stack)
@@ -132,41 +140,72 @@
                (let* ((tok (car rest))
                       (kind (cst-token-kind tok))
                       (sp (cst-token-span tok))
-                      (ln (cst-span-start-line sp))
+                      (sl (cst-span-start-line sp))
+                      (el (cst-span-end-line sp))
                       (col (cst-span-start-col sp)))
-                 (if (>= ln target-line)
-                     (loop '() stack)
-                     (cond
-                       ((memq kind '(open-paren open-bracket open-vector open-bytevector))
-                        ;; Frame: #(open-col head-sym arg-count first-arg-col named-let? open-line)
+                 (cond
+                   ;; Never indent lines inside multiline strings or barred identifiers
+                   ((and (memq kind '(string symbol))
+                         (< sl target-line)
+                         (>= el target-line))
+                    #f)
+                   ((>= sl target-line)
+                    (loop '() stack #f #f 0))
+                   ((memq kind '(newline line-comment block-comment))
+                    (loop (cdr rest) stack pending-prefix-col pending-prefix-line datum-comment-pending))
+                   ((eq? kind 'prefix)
+                    (if (string=? (cst-token-text tok) "#;")
+                        (loop (cdr rest) stack #f #f (+ datum-comment-pending 1))
                         (loop (cdr rest)
-                              (cons (vector col #f 0 #f #f ln) stack)))
-                       ((memq kind '(close-paren close-bracket))
-                        (let ((new-stack (if (pair? stack) (cdr stack) '())))
-                          ;; Count closed form as an argument in parent frame
-                          (when (pair? new-stack)
-                            (let ((p (car new-stack)))
-                              (vector-set! p 2 (+ (vector-ref p 2) 1))))
-                          (loop (cdr rest) new-stack)))
-                       ((memq kind '(newline line-comment block-comment))
-                        (loop (cdr rest) stack))
-                       (else
-                        (when (pair? stack)
-                          (let* ((top (car stack))
-                                 (cnt (vector-ref top 2))
-                                 (open-ln (vector-ref top 5)))
-                            (cond
-                              ((= cnt 0)
-                               (when (eq? kind 'symbol)
-                                 (vector-set! top 1 (string->symbol (cst-token-text tok))))
-                               (vector-set! top 2 1))
-                              ((= cnt 1)
-                               (when (= ln open-ln)
-                                 (vector-set! top 3 col))
-                               (when (and (eq? (vector-ref top 1) 'let)
-                                          (eq? kind 'symbol))
-                                 (vector-set! top 4 #t))
-                               (vector-set! top 2 2))
-                              (else
-                               (vector-set! top 2 (+ cnt 1))))))
-                        (loop (cdr rest) stack))))))))))))
+                              stack
+                              (or pending-prefix-col col)
+                              (or pending-prefix-line sl)
+                              datum-comment-pending)))
+                   ((memq kind '(open-paren open-bracket open-brace open-vector open-bytevector))
+                    (let ((commented? (> datum-comment-pending 0))
+                          (arg-col (or pending-prefix-col col))
+                          (arg-ln (or pending-prefix-line sl)))
+                      (when (and (not commented?) (pair? stack))
+                        (let ((p (car stack)))
+                          (when (and (= (vector-ref p 2) 1)
+                                     (= arg-ln (vector-ref p 5))
+                                     (not (vector-ref p 3)))
+                            (vector-set! p 3 arg-col))))
+                      (loop (cdr rest)
+                            (cons (vector col #f 0 #f #f sl commented?) stack)
+                            #f
+                            #f
+                            (if commented? (- datum-comment-pending 1) 0))))
+                   ((memq kind '(close-paren close-bracket close-brace))
+                    (let* ((closed-commented? (and (pair? stack) (vector-ref (car stack) 6)))
+                           (new-stack (if (pair? stack) (cdr stack) '())))
+                      (when (and (not closed-commented?) (pair? new-stack))
+                        (let ((p (car new-stack)))
+                          (vector-set! p 2 (+ (vector-ref p 2) 1))))
+                      (loop (cdr rest) new-stack #f #f 0)))
+                   (else
+                    (if (> datum-comment-pending 0)
+                        (loop (cdr rest) stack #f #f (- datum-comment-pending 1))
+                        (begin
+                          (when (pair? stack)
+                            (let* ((top (car stack))
+                                   (cnt (vector-ref top 2))
+                                   (open-ln (vector-ref top 5))
+                                   (arg-col (or pending-prefix-col col))
+                                   (arg-ln (or pending-prefix-line sl)))
+                              (cond
+                                ((= cnt 0)
+                                 (when (and (eq? kind 'symbol) (not pending-prefix-col))
+                                   (vector-set! top 1 (string->symbol (cst-token-text tok))))
+                                 (vector-set! top 2 1))
+                                ((= cnt 1)
+                                 (when (and (= arg-ln open-ln) (not (vector-ref top 3)))
+                                   (vector-set! top 3 arg-col))
+                                 (when (and (eq? (vector-ref top 1) 'let)
+                                            (eq? kind 'symbol)
+                                            (not pending-prefix-col))
+                                   (vector-set! top 4 #t))
+                                 (vector-set! top 2 2))
+                                (else
+                                 (vector-set! top 2 (+ cnt 1))))))
+                          (loop (cdr rest) stack #f #f 0)))))))))))))

@@ -65,13 +65,28 @@
     (for-each walk targets)
     (list-sort string<? acc)))
 
+;;; Walk up from `start-dir` to find `.nplfmt.scm`, stopping at project root (`npl.toml`/`.git`) or FS root.
+(define (fmt-find-config-file start-dir)
+  (let loop ((dir start-dir))
+    (let ((candidate (path-join dir ".nplfmt.scm")))
+      (cond
+        ((fs-file? candidate) candidate)
+        ((or (fs-file? (path-join dir "npl.toml"))
+             (fs-directory? (path-join dir ".git")))
+         #f)
+        (else
+         (let ((parent (path-dirname dir)))
+           (if (or (not (string? parent))
+                   (string=? parent "")
+                   (string=? parent dir))
+               #f
+               (loop parent))))))))
+
 (define (fmt-load-effective-config root-dir config-path no-config? width-override)
-  (let* ((auto-cfg (path-join root-dir ".nplfmt.scm"))
-         (cfg-file (cond
+  (let* ((cfg-file (cond
                      (no-config? #f)
                      (config-path config-path)
-                     ((fs-file? auto-cfg) auto-cfg)
-                     (else #f))))
+                     (else (fmt-find-config-file root-dir)))))
     (let-values (((cfg err)
                   (if cfg-file
                       (fmt-load-config cfg-file)
@@ -82,6 +97,39 @@
                       (fmt-config-with-width cfg width-override)
                       cfg)
                   #f)))))
+
+;;; Atomically stage formatted output to an exclusive temp file beside `path`,
+;;; preserve permissions, and replace `path` only after flush+close succeed.
+(define (fmt-write-file-atomic path content)
+  (let* ((target-p (if (fs-symlink? path)
+                       (fs-realpath path)
+                       path))
+         (st (fs-stat target-p))
+         (orig-mode (and st (fs-stat-mode st)))
+         (opened (%open-exclusive-temp-file (string-append target-p ".fmt.tmp"))))
+    (unless (pair? opened)
+      (error "cannot create temporary file for fmt" target-p))
+    (let ((tmp-p (car opened))
+          (port (cdr opened))
+          (renamed? #f))
+      (dynamic-wind
+        (lambda () #f)
+        (lambda ()
+          (write-string content port)
+          (flush-output-port port)
+          (close-output-port port)
+          (set! port #f)
+          (when orig-mode
+            (fs-chmod tmp-p orig-mode))
+          (fs-rename tmp-p target-p)
+          (set! renamed? #t))
+        (lambda ()
+          (when port
+            (let ((p port))
+              (set! port #f)
+              (guard (e (else #f)) (close-output-port p))))
+          (unless renamed?
+            (guard (e (else #f)) (fs-delete-file tmp-p))))))))
 
 (define (fmt-command args manifest)
   (let ((check? #f)
@@ -169,17 +217,47 @@
                               (cons 'ok (fmt-collect-files targets)))))
                        (if (eq? (car files-res) 'err)
                            (fmt-report-error (cdr files-res))
-                           (let loop ((fs (cdr files-res)) (had-diff? #f) (had-err? #f))
+                           ;; Phase 1: read & format all files in memory before touching disk,
+                           ;; so any parse/IO error in a batch leaves every original file untouched.
+                           (let loop ((fs (cdr files-res)) (pending '()) (had-err? #f))
                              (if (null? fs)
                                  (cond
                                    (had-err? 2)
-                                   ((and check? had-diff?) 1)
-                                   (else 0))
+                                   ((null? pending) 0)
+                                   (diff?
+                                    (for-each
+                                      (lambda (entry)
+                                        (display (fmt-unified-diff (car entry)
+                                                                   (cadr entry)
+                                                                   (caddr entry))))
+                                      (reverse pending))
+                                    (if check? 1 0))
+                                   (check?
+                                    (for-each
+                                      (lambda (entry)
+                                        (display (car entry) (current-error-port))
+                                        (newline (current-error-port)))
+                                      (reverse pending))
+                                    1)
+                                   (else
+                                    ;; Phase 2: atomically stage & replace each changed file
+                                    (let wloop ((ws (reverse pending)) (write-err? #f))
+                                      (if (null? ws)
+                                          (if write-err? 2 0)
+                                          (let ((entry (car ws)))
+                                            (let ((ok?
+                                                   (guard (exn
+                                                            (else
+                                                             (fmt-report-error "IO error writing" (car entry))
+                                                             #f))
+                                                     (fmt-write-file-atomic (car entry) (caddr entry))
+                                                     #t)))
+                                              (wloop (cdr ws) (or write-err? (not ok?)))))))))
                                  (let ((path (car fs)))
                                    (guard (exn
                                             (else
-                                             (fmt-report-error "IO error on" path)
-                                             (loop (cdr fs) had-diff? #t)))
+                                             (fmt-report-error "IO error reading" path)
+                                             (loop (cdr fs) pending #t)))
                                      (let ((src (read-file-string path)))
                                        (let-values (((clean? formatted err) (fmt-check-string src cfg)))
                                          (cond
@@ -189,16 +267,10 @@
                                                              (number->string (+ 1 (cst-error-line err))) ":"
                                                              (number->string (+ 1 (cst-error-col err))) ": "
                                                              (cst-error-message err)))
-                                            (loop (cdr fs) had-diff? #t))
+                                            (loop (cdr fs) pending #t))
                                            (clean?
-                                            (loop (cdr fs) had-diff? had-err?))
+                                            (loop (cdr fs) pending had-err?))
                                            (else
-                                            (cond
-                                              (diff?
-                                               (display (fmt-unified-diff path src formatted)))
-                                              (check?
-                                               (display path (current-error-port))
-                                               (newline (current-error-port)))
-                                              (else
-                                               (write-file-string path formatted)))
-                                            (loop (cdr fs) #t had-err?))))))))))))))))))))
+                                            (loop (cdr fs)
+                                                  (cons (list path src formatted) pending)
+                                                  had-err?))))))))))))))))))))
