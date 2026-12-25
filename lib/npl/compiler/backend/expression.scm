@@ -451,6 +451,12 @@
     ((stack-intrinsic-active? nm "%fx=") (inline-fx-compare "=" args env))
     ((stack-intrinsic-active? nm "%fx>") (inline-fx-compare ">" args env))
     ((stack-intrinsic-active? nm "%fx>=") (inline-fx-compare ">=" args env))
+    ((stack-intrinsic-active? nm "%unsafe-vector-set-nobarrier!")
+     (inline-unsafe-vector-set-nobarrier args env))
+    ((stack-intrinsic-active? nm "%unsafe-set-car-nobarrier!")
+     (inline-unsafe-pair-set-nobarrier 0 args env))
+    ((stack-intrinsic-active? nm "%unsafe-set-cdr-nobarrier!")
+     (inline-unsafe-pair-set-nobarrier 8 args env))
     (else
   (if (if (if (not (mangle-library-symbol? nm))
               (string-member? nm (cell-get MIR-SHADOWED-PRIMS))

@@ -632,7 +632,12 @@
 (define (mir-optimize-module mod)
   (mir-annotate-module-effects
     (mir-escape-module
-      (mir-cp0-module
-        (mir-types-module
-          (mir-contify-module
-            (mir-cp0-module mod)))))))
+      (mir-opt-escape-module
+        (mir-cp0-module
+          (mir-gvn-module
+            (mir-types-module
+              (mir-loop-module
+                (mir-fusion-module
+                  (mir-annotate-module-effects
+                    (mir-contify-module
+                      (mir-cp0-module mod))))))))))))

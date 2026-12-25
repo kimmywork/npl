@@ -48,6 +48,9 @@
     ((string=? name "%fx=") #t)
     ((string=? name "%fx>") #t)
     ((string=? name "%fx>=") #t)
+    ((string=? name "%unsafe-vector-set-nobarrier!") #t)
+    ((string=? name "%unsafe-set-car-nobarrier!") #t)
+    ((string=? name "%unsafe-set-cdr-nobarrier!") #t)
     (else #f)))
 
 (define (stack-intrinsic-active? name op)

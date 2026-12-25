@@ -44,6 +44,23 @@
   (let ((ops (eval-args-fixed args env 2 ())))
     (bool-from-raw (emit-fixnum-compare opn (car ops) (car (cdr ops))))))
 
+; Fresh-object write-barrier elided stores (proven young in same basic block).
+(define (inline-unsafe-vector-set-nobarrier args env)
+  (check-arity args 3 3)
+  (let ((ops (eval-args-fixed args env 3 ())))
+    (func-line (string-append "storel " (car (cdr (cdr ops))) ", "
+                              (element-address (car ops) (car (cdr ops)))))
+    "18"))
+
+(define (inline-unsafe-pair-set-nobarrier offset args env)
+  (check-arity args 2 2)
+  (let ((ops (eval-args-fixed args env 2 ()))
+        (addr (new-tmp)))
+    (func-line (string-append addr " =l add " (car ops) ", "
+                              (number->string (- offset 1))))
+    (func-line (string-append "storel " (car (cdr ops)) ", " addr))
+    "18"))
+
 ; ---------------- (npl bitwise) native QBE fast paths ----------------
 
 (define (inline-bitwise-binop nm qbe-op args env)
