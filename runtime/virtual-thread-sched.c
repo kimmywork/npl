@@ -467,10 +467,15 @@ void npl_vthread_sched_join_blocking(NplVirtualThread *vt, NplVal *result,
     npl_vthread_sched_lock();
     while (npl_vthread_state(vt) != NPL_VTHREAD_TERMINATED)
         pthread_cond_wait(&g_join_cond, &g_lock);
+    npl_vthread_sched_unlock();
+    npl_gc_block_end();
+    /* Read GC-managed fields only after leaving the GC-blocked region;
+     * otherwise a concurrent minor GC can evacuate a young pair in
+     * vt->end_result after scanning this thread's parked stack. */
+    npl_vthread_sched_lock();
     *result = vt->end_result;
     *exception = vt->end_exception;
     npl_vthread_sched_unlock();
-    npl_gc_block_end();
 }
 
 void npl_vthread_sched_join_broadcast_locked(void)
