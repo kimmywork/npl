@@ -20,16 +20,13 @@
        (loop (- i 1)))
       (else (substring line 0 (+ i 1))))))
 
-(define (split-lines str)
+(define (fmt-physical-lines str)
   (let ((len (string-length str)))
-    (let loop ((i 0) (start 0) (acc '()))
-      (cond
-        ((>= i len)
-         (reverse (cons (substring str start len) acc)))
-        ((char=? (string-ref str i) #\newline)
-         (loop (+ i 1) (+ i 1) (cons (substring str start i) acc)))
-        (else
-         (loop (+ i 1) start acc))))))
+    (if (= len 0)
+        (values '() #t)
+        (let* ((has-final-nl? (char=? (string-ref str (- len 1)) #\newline))
+               (body (if has-final-nl? (substring str 0 (- len 1)) str)))
+          (values (if (= (string-length body) 0) (list "") (string-split body "\n")) has-final-nl?)))))
 
 (define (join-lines lines)
   (if (null? lines)
@@ -42,12 +39,20 @@
                   (cdr lines))
         (get-output-string out))))
 
-;;; Check if a CST subtree contains any line comment or forced newline.
+(define (fmt-string-contains-char? s ch)
+  (let ((len (string-length s)))
+    (let loop ((i 0))
+      (cond
+        ((>= i len) #f)
+        ((char=? (string-ref s i) ch) #t)
+        (else (loop (+ i 1)))))))
+
+;;; Check if a CST subtree contains any line comment.
 (define (node-has-line-comment? node)
   (let ((k (cst-node-kind node)))
     (cond
       ((eq? k 'line-comment) #t)
-      ((memq k '(list vector bytevector prefix document))
+      ((memq k '(list vector bytevector prefix neoteric document))
        (let loop ((cs (cst-node-children node)))
          (and (pair? cs)
               (or (node-has-line-comment? (car cs))
@@ -58,7 +63,7 @@
   (let ((k (cst-node-kind node)))
     (cond
       ((eq? k 'newline) #t)
-      ((memq k '(list vector bytevector prefix))
+      ((memq k '(list vector bytevector prefix neoteric))
        (let loop ((cs (cst-node-children node)))
          (and (pair? cs)
               (or (eq? (cst-node-kind (car cs)) 'newline)
@@ -86,6 +91,14 @@
       ((cst-trivia-node? (car cs)) (loop (cdr cs) acc))
       (else (loop (cdr cs) (cons (car cs) acc))))))
 
+;;; Children for flat rendering: drop layout-only 'newline trivia, keep block comments.
+(define (node-flat-children node)
+  (let loop ((cs (cst-node-children node)) (acc '()))
+    (cond
+      ((null? cs) (reverse acc))
+      ((eq? (cst-node-kind (car cs)) 'newline) (loop (cdr cs) acc))
+      (else (loop (cdr cs) (cons (car cs) acc))))))
+
 (define (named-let-node? node)
   (let ((head (node-head-symbol node)))
     (and (eq? head 'let)
@@ -101,10 +114,10 @@
     (cond
       ((eq? k 'atom)
        (let ((txt (cst-token-text (cst-node-value node))))
-         (if (string-contains-char? txt #\newline) #f txt)))
+         (if (fmt-string-contains-char? txt #\newline) #f txt)))
       ((eq? k 'block-comment)
        (let ((txt (cst-node-value node)))
-         (if (string-contains-char? txt #\newline) #f txt)))
+         (if (fmt-string-contains-char? txt #\newline) #f txt)))
       ((memq k '(line-comment newline)) #f)
       ((eq? k 'prefix)
        (let ((children (cst-node-children node)))
@@ -114,12 +127,20 @@
              (let ((inner (render-flat (car children))))
                (and inner (string-append (cst-node-value node) inner)))
              #f)))
+      ((eq? k 'neoteric)
+       (let loop ((rest (cst-node-children node)) (parts '()))
+         (if (null? rest)
+             (apply string-append (reverse parts))
+             (let ((s (render-flat (car rest))))
+               (if (not s)
+                   #f
+                   (loop (cdr rest) (cons s parts)))))))
       ((memq k '(list vector bytevector))
        (if (node-has-line-comment? node)
            #f
            (let ((open-str (car (cst-node-value node)))
                  (close-str (cdr (cst-node-value node)))
-                 (items (node-non-trivia-children node)))
+                 (items (node-flat-children node)))
              (let loop ((rest items) (parts '()))
                (if (null? rest)
                    (let ((out (open-output-string)))
@@ -136,14 +157,6 @@
                          #f
                          (loop (cdr rest) (cons s parts)))))))))
       (else #f))))
-
-(define (string-contains-char? s ch)
-  (let ((len (string-length s)))
-    (let loop ((i 0))
-      (cond
-        ((>= i len) #f)
-        ((char=? (string-ref s i) ch) #t)
-        (else (loop (+ i 1)))))))
 
 ;;; Should this list preserve multiline layout (e.g. special forms with body or explicit breaks)?
 (define (force-multiline? node cfg)
@@ -172,7 +185,7 @@
          (display txt out)
          (last-line-col col txt)))
       ((eq? k 'line-comment)
-       (let ((txt (cst-node-value node)))
+       (let ((txt (trim-trailing-spaces (cst-node-value node))))
          (display txt out)
          (+ col (string-length txt))))
       ((eq? k 'prefix)
@@ -189,11 +202,17 @@
                     (display (make-spaces col) out)
                     (loop (cdr cs) col))
                    ((eq? (cst-node-kind ch) 'line-comment)
-                    (display "  " out)
-                    (display (if (eq? (cst-node-kind ch) 'line-comment) (trim-trailing-spaces (cst-node-value ch)) (cst-node-value ch)) out)
-                    (loop (cdr cs) (+ c 2 (string-length (if (eq? (cst-node-kind ch) 'line-comment) (trim-trailing-spaces (cst-node-value ch)) (cst-node-value ch))))))
+                    (let ((txt (trim-trailing-spaces (cst-node-value ch))))
+                      (display "  " out)
+                      (display txt out)
+                      (loop (cdr cs) (+ c 2 (string-length txt)))))
                    (else
                     (loop (cdr cs) (format-node ch c cfg out)))))))))
+      ((eq? k 'neoteric)
+       (let loop ((cs (cst-node-children node)) (c col))
+         (if (null? cs)
+             c
+             (loop (cdr cs) (format-node (car cs) c cfg out)))))
       ((memq k '(list vector bytevector))
        (let ((flat (and (not (force-multiline? node cfg))
                         (render-flat node))))
@@ -227,33 +246,41 @@
                (arg-index 0)
                (first-arg-col #f)
                (at-line-start? #f)
-               (prev-was-line-comment? #f))
+               ;; #t whenever the last emitted content on the current output line
+               ;; was a line-comment and no `\n` has been written to `out` yet.
+               (line-comment-open? #f))
       (if (null? rest)
           (begin
-            ;; Never place closing paren on its own line unless preceded by a line comment
-            (when prev-was-line-comment?
+            ;; Never place closing paren on its own line unless preceded by an unclosed line comment
+            (when line-comment-open?
               (write-char #\newline out)
               (display (make-spaces open-col) out))
             (display close-str out)
-            (if prev-was-line-comment?
+            (if line-comment-open?
                 (+ open-col (string-length close-str))
                 (+ col (string-length close-str))))
           (let* ((ch (car rest))
                  (ck (cst-node-kind ch)))
             (cond
-              ;; Collapse 2+ blank lines inside bodies into at most 1 blank line
+              ;; Collapse 2+ blank lines inside bodies into at most 1 blank line.
+              ;; Do NOT clear `line-comment-open?` unless we actually emit a newline to `out`.
               ((eq? ck 'newline)
                (if (= arg-index 0)
-                   (loop (cdr rest) col arg-index first-arg-col at-line-start? prev-was-line-comment?)
-                   (let ((blank? (and (>= (if (eq? (cst-node-kind ch) 'line-comment) (trim-trailing-spaces (cst-node-value ch)) (cst-node-value ch)) 2)
+                   (loop (cdr rest) col arg-index first-arg-col at-line-start? line-comment-open?)
+                   (let ((blank? (and (>= (cst-node-value ch) 2)
                                       (not at-line-start?))))
                      (when blank?
                        (write-char #\newline out))
-                     (loop (cdr rest) col arg-index first-arg-col #t #f))))
+                     (loop (cdr rest)
+                           col
+                           arg-index
+                           first-arg-col
+                           #t
+                           (if blank? #f line-comment-open?)))))
               ;; Line comment: inline (>= 2 spaces) or standalone on its own line
               ((eq? ck 'line-comment)
-               (let ((txt (if (eq? (cst-node-kind ch) 'line-comment) (trim-trailing-spaces (cst-node-value ch)) (cst-node-value ch))))
-                 (if at-line-start?
+               (let ((txt (trim-trailing-spaces (cst-node-value ch))))
+                 (if (or at-line-start? line-comment-open?)
                      (let ((ind (compute-child-indent head-sym (max 1 arg-index)
                                                       open-col first-arg-col named-let? cfg)))
                        (write-char #\newline out)
@@ -268,8 +295,8 @@
                              arg-index first-arg-col #f #t)))))
               ;; Block comment
               ((eq? ck 'block-comment)
-               (let ((txt (if (eq? (cst-node-kind ch) 'line-comment) (trim-trailing-spaces (cst-node-value ch)) (cst-node-value ch))))
-                 (if at-line-start?
+               (let ((txt (cst-node-value ch)))
+                 (if (or at-line-start? line-comment-open?)
                      (let ((ind (compute-child-indent head-sym (max 1 arg-index)
                                                       open-col first-arg-col named-let? cfg)))
                        (write-char #\newline out)
@@ -286,7 +313,7 @@
               (else
                (let* ((flat-item (render-flat ch))
                       (stay-on-open-line?
-                       (and (not prev-was-line-comment?)
+                       (and (not line-comment-open?)
                             (or (= arg-index 0)
                                 ;; Keep header arg on line 1 when it fits
                                 (and (= arg-index 1)
@@ -341,7 +368,7 @@
                (pending-blank? #f))
       (if (null? rest)
           (let* ((raw (get-output-string out))
-                 (lines (split-lines raw))
+                 (lines (string-split raw "\n"))
                  ;; Strip leading/trailing blank lines without mutating string literal interiors
                  (trimmed-lead
                   (let lloop ((ls lines))
@@ -364,26 +391,27 @@
                (loop (cdr rest)
                      emitted-any?
                      prev-kind
-                     (or pending-blank? (>= (if (eq? (cst-node-kind ch) 'line-comment) (trim-trailing-spaces (cst-node-value ch)) (cst-node-value ch)) 2))))
+                     (or pending-blank? (>= (cst-node-value ch) 2))))
               ((eq? ck 'line-comment)
-               (cond
-                 ;; Inline trailing comment on same line as previous top-level form
-                 ((and emitted-any?
-                       (not pending-blank?)
-                       (not (eq? prev-kind 'line-comment))
-                       (not (eq? prev-kind 'newline)))
-                  (display "  " out)
-                  (display (if (eq? (cst-node-kind ch) 'line-comment) (trim-trailing-spaces (cst-node-value ch)) (cst-node-value ch)) out)
-                  (write-char #\newline out)
-                  (loop (cdr rest) #t 'inline-comment #f))
-                 (else
-                  (when (and emitted-any?
-                             (or pending-blank?
-                                 (not (eq? prev-kind 'line-comment))))
-                    (write-char #\newline out))
-                  (display (if (eq? (cst-node-kind ch) 'line-comment) (trim-trailing-spaces (cst-node-value ch)) (cst-node-value ch)) out)
-                  (write-char #\newline out)
-                  (loop (cdr rest) #t 'line-comment #f))))
+               (let ((txt (trim-trailing-spaces (cst-node-value ch))))
+                 (cond
+                   ;; Inline trailing comment on same line as previous top-level form
+                   ((and emitted-any?
+                         (not pending-blank?)
+                         (not (eq? prev-kind 'line-comment))
+                         (not (eq? prev-kind 'newline)))
+                    (display "  " out)
+                    (display txt out)
+                    (write-char #\newline out)
+                    (loop (cdr rest) #t 'inline-comment #f))
+                   (else
+                    (when (and emitted-any?
+                               (or pending-blank?
+                                   (not (eq? prev-kind 'line-comment))))
+                      (write-char #\newline out))
+                    (display txt out)
+                    (write-char #\newline out)
+                    (loop (cdr rest) #t 'line-comment #f)))))
               (else
                (when emitted-any?
                  ;; Top-level forms separated by 1 blank line, unless directly preceded by attached comment
@@ -394,7 +422,7 @@
                         (eq? (cst-node-kind (cadr rest)) 'line-comment))
                    (begin
                      (display "  " out)
-                     (display (cst-node-value (cadr rest)) out)
+                     (display (trim-trailing-spaces (cst-node-value (cadr rest))) out)
                      (write-char #\newline out)
                      (loop (cddr rest) #t 'inline-comment #f))
                    (begin
@@ -411,7 +439,7 @@
             (values #f err)
             (values (format-document doc cfg) #f))))))
 
-;;; Check whether `src` is already canonically formatted.
+;;; Check whether `src` is already canonically formatted (comparing exact bytes including LF).
 ;;; Returns (values clean? formatted-or-#f err-or-#f).
 (define (fmt-check-string src . maybe-cfg)
   (let ((cfg (if (pair? maybe-cfg) (car maybe-cfg) (default-fmt-config))))
@@ -419,37 +447,59 @@
       (lambda (formatted err)
         (if err
             (values #f #f err)
-            (values (string=? (cst-normalize-newlines src) formatted)
+            (values (string=? src formatted)
                     formatted
                     #f))))))
 
-;;; Simple unified diff generator for `npl fmt --diff`.
+;;; Simple unified diff generator for `npl fmt --diff` using physical file lines.
 (define (fmt-unified-diff filename old-str new-str)
   (if (string=? old-str new-str)
       ""
-      (let ((old-lines (split-lines (cst-normalize-newlines old-str)))
-            (new-lines (split-lines new-str))
-            (out (open-output-string)))
-        (display (string-append "--- " filename "\n") out)
-        (display (string-append "+++ " filename " (formatted)\n") out)
-        (display (string-append "@@ -1," (number->string (length old-lines))
-                                " +1," (number->string (length new-lines))
-                                " @@\n")
-                 out)
-        (let loop ((os old-lines) (ns new-lines))
-          (cond
-            ((and (null? os) (null? ns))
-             (get-output-string out))
-            ((and (pair? os) (pair? ns) (string=? (car os) (car ns)))
-             (display (string-append " " (car os) "\n") out)
-             (loop (cdr os) (cdr ns)))
-            ((null? os)
-             (display (string-append "+" (car ns) "\n") out)
-             (loop os (cdr ns)))
-            ((null? ns)
-             (display (string-append "-" (car os) "\n") out)
-             (loop (cdr os) ns))
-            (else
-             (display (string-append "-" (car os) "\n") out)
-             (display (string-append "+" (car ns) "\n") out)
-             (loop (cdr os) (cdr ns))))))))
+      (call-with-values (lambda () (fmt-physical-lines (cst-normalize-newlines old-str)))
+        (lambda (old-lines old-has-nl?)
+          (call-with-values (lambda () (fmt-physical-lines new-str))
+            (lambda (new-lines new-has-nl?)
+              (let ((out (open-output-string)))
+                (display (string-append "--- " filename "\n") out)
+                (display (string-append "+++ " filename " (formatted)\n") out)
+                (display (string-append "@@ -1," (number->string (length old-lines))
+                                        " +1," (number->string (length new-lines))
+                                        " @@\n")
+                         out)
+                (let loop ((os old-lines) (ns new-lines))
+                  (cond
+                    ((and (null? os) (null? ns))
+                     (get-output-string out))
+                    ((and (pair? os) (pair? ns) (string=? (car os) (car ns)))
+                     (let ((last-old? (null? (cdr os)))
+                           (last-new? (null? (cdr ns))))
+                       (if (and last-old? last-new? (not (eqv? old-has-nl? new-has-nl?)))
+                           (begin
+                             (display (string-append "-" (car os) "\n") out)
+                             (unless old-has-nl?
+                               (display "\\ No newline at end of file\n" out))
+                             (display (string-append "+" (car ns) "\n") out)
+                             (unless new-has-nl?
+                               (display "\\ No newline at end of file\n" out))
+                             (loop (cdr os) (cdr ns)))
+                           (begin
+                             (display (string-append " " (car os) "\n") out)
+                             (loop (cdr os) (cdr ns))))))
+                    ((null? os)
+                     (display (string-append "+" (car ns) "\n") out)
+                     (when (and (null? (cdr ns)) (not new-has-nl?))
+                       (display "\\ No newline at end of file\n" out))
+                     (loop os (cdr ns)))
+                    ((null? ns)
+                     (display (string-append "-" (car os) "\n") out)
+                     (when (and (null? (cdr os)) (not old-has-nl?))
+                       (display "\\ No newline at end of file\n" out))
+                     (loop (cdr os) ns))
+                    (else
+                     (display (string-append "-" (car os) "\n") out)
+                     (when (and (null? (cdr os)) (not old-has-nl?))
+                       (display "\\ No newline at end of file\n" out))
+                     (display (string-append "+" (car ns) "\n") out)
+                     (when (and (null? (cdr ns)) (not new-has-nl?))
+                       (display "\\ No newline at end of file\n" out))
+                     (loop (cdr os) (cdr ns))))))))))))

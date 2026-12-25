@@ -53,7 +53,8 @@
           (scheme cxr)
           (scheme file)
           (scheme read)
-          (scheme write))
+          (scheme write)
+          (only (npl string cursor) string-split))
   (include "fmt/config.scm"
            "fmt/cst.scm"
            "fmt/indent.scm"
