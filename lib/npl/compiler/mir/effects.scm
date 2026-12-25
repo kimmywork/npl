@@ -20,6 +20,10 @@
 (define MIR-EFF-CALL-UNKNOWN MIR-EFF-ALL)
 (define MIR-EFF-CALL-CPS MIR-EFF-ALL)
 (define MIR-EFF-CALL-FFI MIR-EFF-ALL)
+; External cross-module .nplm IPO effect summaries: ((canon . mask) ...).
+(define MIR-EXTERNAL-EFFECTS '())
+(define (mir-set-external-effects! alist)
+  (set! MIR-EXTERNAL-EFFECTS alist))
 
 ; Effect query predicates.
 (define (mir-eff-pure? mask) (= mask MIR-EFF-PURE))
@@ -393,11 +397,19 @@
       (mir-fixpoint-fn-effects-table! fns known mutated)
       known))
 
+(define (mir-seed-external-effects! ext known)
+  (if (null? ext)
+      known
+      (begin
+        (compiler-name-table-set! known (car (car ext)) (cdr (car ext)))
+        (mir-seed-external-effects! (cdr ext) known))))
+
 (define (mir-compute-module-effects-table mod)
   (let ((fns (mir-module-functions mod))
         (inits (mir-module-inits mod))
         (known (make-compiler-name-table))
         (mutated (make-compiler-name-table)))
+    (mir-seed-external-effects! MIR-EXTERNAL-EFFECTS known)
     (mir-eff-record-sets-fns! fns mutated)
     (mir-eff-record-sets-inits! inits mutated)
     (mir-init-fn-effects-table! fns known mutated)

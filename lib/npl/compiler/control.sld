@@ -40,6 +40,7 @@
     direct-unsafe!
     nplm-direct-entries
     ;; .nplm interface writer
+    NPLM-PENDING-IPO
     nplm-write-interface)
   (import
     (npl internal primitive)

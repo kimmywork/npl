@@ -609,7 +609,8 @@
         (inits (mir-module-inits mod)))
     (let ((mutated (mir-collect-sets-inits inits
                      (mir-collect-sets-fns fns ()))))
-      (let ((global-env (mir-collect-const-globals inits mutated ())))
+      (let ((global-env (mir-collect-const-globals inits mutated
+                          (nplm-ipo-consts-list))))
         (make-mir-module
           (mir-module-id mod)
           (mir-module-kind mod)

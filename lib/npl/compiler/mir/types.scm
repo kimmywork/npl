@@ -296,6 +296,8 @@
     ((mir-atom? s) (mir-atom-type s tenv))
     ((mir-tagged? s MIR-LAMBDA-TAG) "procedure")
     ((mir-tagged? s MIR-PRIM-TAG) (mir-prim-result-type (mir-prim-op s)))
+    ((and (mir-tagged? s MIR-CALL-VAL-TAG) (sym-atom? (mir-call-val-fn s)))
+     (nplm-ipo-ret-type (cdr (mir-call-val-fn s))))
     (else #f)))
 
 ; Record range facts produced by a binding `var = rhs`.

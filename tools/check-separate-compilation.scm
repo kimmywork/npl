@@ -53,7 +53,7 @@
       (when (equal? first second) (error "macro and rest arity change left hash unchanged"))
       (client '())
       (edit-file updated (tmp "changed.sld") "(define (secret-add x) (+ x 10))"
-                 "(define (secret-add x) (call/cc (lambda (k) (k (+ x 10)))))")
+                 "(define (secret-add x) (call/cc (lambda (k) (apply k (list (+ x 10))))))")
       (when (equal? second (compile-helper (tmp "changed.sld"))) (error "helper convention change left hash unchanged"))
       (client '("--native=shared")))))
 (define (packages)

@@ -4,9 +4,11 @@
 (define-library (npl compiler mir)
   (export
     MIR-SHADOWED-PRIMS
+    MIR-IPO-INLINE
     mir-lower-program
     mir-verify-module!
     mir-optimize-module
+    mir-collect-ipo-summary
     mir-print-module
     mir-module-to-core)
   (import
@@ -25,5 +27,6 @@
   (include "mir/contify.scm")
   (include "mir/opt-escape.scm")
   (include "mir/escape.scm")
+  (include "mir/ipo.scm")
   (include "mir/print.scm")
   (include "mir/to-core.scm"))

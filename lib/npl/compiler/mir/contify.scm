@@ -630,6 +630,7 @@
       (mir-module-inits mod))))
 
 (define (mir-optimize-module mod)
+  (mir-set-external-effects! (nplm-ipo-effects-list))
   (mir-annotate-module-effects
     (mir-escape-module
       (mir-opt-escape-module
@@ -640,4 +641,5 @@
                 (mir-fusion-module
                   (mir-annotate-module-effects
                     (mir-contify-module
-                      (mir-cp0-module mod))))))))))))
+                      (mir-cp0-module
+                        (mir-ipo-inline-module mod)))))))))))))

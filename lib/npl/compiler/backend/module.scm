@@ -270,10 +270,12 @@
     (direct-calls-analyze! lowered)
     (if nplm-out
         (let ((port (open-output-file nplm-out)))
+          (cell-set! NPLM-PENDING-IPO (mir-collect-ipo-summary mir exports))
           (nplm-write-interface key prefix
             (rev (cell-get NPLM-LOADED-DEPS))
             (rev (cell-get NATIVE-PACKAGES))
             exports lowered port)
+          (cell-set! NPLM-PENDING-IPO #f)
           (close-port port))
         0)
     (cell-set! BACKEND-EXPORT-SET (npl_make_hash_table 3 #f #f 0))
@@ -299,7 +301,9 @@
          (mir (mir-verify-module! (mir-optimize-module (mir-lower-program key core))))
          (lowered (mir-module-to-core mir)))
     (direct-calls-analyze! lowered)
+    (cell-set! NPLM-PENDING-IPO (mir-collect-ipo-summary mir exports))
     (nplm-write-interface key prefix
       (rev (cell-get NPLM-LOADED-DEPS))
       (rev (cell-get NATIVE-PACKAGES))
-      exports lowered port)))
+      exports lowered port)
+    (cell-set! NPLM-PENDING-IPO #f)))

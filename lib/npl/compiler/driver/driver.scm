@@ -39,6 +39,7 @@ Options:
   --emit=deps       list resolved libraries, source files and imports on stdout
   --prune           omit unreachable procedures (default)
   --no-prune        keep unreachable procedures
+  --ipo             enable cross-module .nplm small-function inlining
   --profile         instrument source for execution counts
   --strip-debug     omit debug descriptors for section collection
   -j N, --jobs=N    parallel compilation jobs (default 8, env NPL_JOBS)
@@ -198,6 +199,10 @@ Options:
     (option '("no-prune") #f #f
       (lambda (opt name arg config)
         (cell-set! PRUNE-FUNCTIONS #f)
+        config))
+    (option '("ipo") #f #f
+      (lambda (opt name arg config)
+        (cell-set! MIR-IPO-INLINE #t)
         config))
     (option '("strip-debug") #f #f
       (lambda (opt name arg config)

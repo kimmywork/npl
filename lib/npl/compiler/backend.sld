@@ -4,6 +4,7 @@
   (export
     OMIT-DESCRIPTORS
     PRUNE-FUNCTIONS
+    MIR-IPO-INLINE
     emit-mir
     emit-program
     emit-module-ssa

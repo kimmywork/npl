@@ -1072,6 +1072,10 @@
     nplm-register-native-pkgs
     nplm-load-interface
     nplm-try-load-library
+    nplm-ipo-effects-list
+    nplm-ipo-consts-list
+    nplm-ipo-ret-type
+    nplm-ipo-inline
     FRONTEND-ERROR-TAG
     FRONTEND-SESSION-TAG
     frontend-error
