@@ -48,7 +48,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-start="$ROOT/build/bootstrap/$generation.ssa"
+start="$ROOT/build/bootstrap/$generation.nplb"
 cmake -DGENERATION="$generation" -DOUTPUT="$start" -P cmake/BootstrapSeed.cmake
 "$ROOT/tools/check_current_fixed_point.sh" --seed "$start" --work-dir "$WORK" "$@" &
 ACTIVE_PID=$!
@@ -57,11 +57,11 @@ wait "$ACTIVE_PID" || status=$?
 ACTIVE_PID=""
 [ "$status" -eq 0 ] || exit "$status"
 
-digest=$(sha256_file "$WORK/canonical.ssa")
+digest=$(sha256_file "$WORK/canonical.nplb")
 # Stage both files on their destination filesystems before publishing the pins.
 seed_tmp=$(mktemp build/bootstrap/current.XXXXXX)
 lock_tmp=$(mktemp bootstrap/seed.lock.XXXXXX)
-cp "$WORK/canonical.ssa" "$seed_tmp"
+cp "$WORK/canonical.nplb" "$seed_tmp"
 if [ "$digest" = "$base" ]; then
     if git cat-file -e "$base_ref:bootstrap/seed.lock" 2>/dev/null; then
         git show "$base_ref:bootstrap/seed.lock" > "$lock_tmp"
@@ -73,6 +73,6 @@ else
 fi
 [ "$(cat "$lock")" = "$original" ] || { echo 'Seed pins changed during relay' >&2; exit 1; }
 chmod 0644 "$lock_tmp"
-mv "$seed_tmp" build/bootstrap/current.ssa
+mv "$seed_tmp" build/bootstrap/current.nplb
 mv "$lock_tmp" "$lock"
 printf 'Verified current seed: %s\n' "$digest"

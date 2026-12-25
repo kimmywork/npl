@@ -25,9 +25,9 @@ cp "$ROOT/tools/"{bootstrap-base,prepare_bootstrap,check_current_fixed_point,upd
 cp "$ROOT/tools/build_nplc_from_seed.py" "$WORK/tools/"
 cp "$ROOT/cmake/BootstrapSeed.cmake" "$WORK/cmake/"
 cd "$WORK"
-printf 'seed\n' > build/bootstrap/current.ssa
-cp build/bootstrap/current.ssa build/bootstrap/previous.ssa
-base=$(cmake -E sha256sum build/bootstrap/current.ssa | cut -d' ' -f1)
+printf 'seed\n' > build/bootstrap/current.nplb
+cp build/bootstrap/current.nplb build/bootstrap/previous.nplb
+base=$(cmake -E sha256sum build/bootstrap/current.nplb | cut -d' ' -f1)
 printf 'previous=%s\ncurrent=%s\n' "$base" "$base" > bootstrap/seed.lock
 git init -q
 git add bootstrap/seed.lock
@@ -76,24 +76,24 @@ export STUB_COMPILER="$WORK/compiler"
 export RELAY_TEST_CHILD="$WORK/sleeper.pid"
 export RELAY_TEST_MODE=pass
 bash "$WORK/tools/update_current_ssa.sh" > "$WORK/pass.log" 2>&1 || fail 'passing relay failed'
-grep -Fx canonical "$WORK/build/bootstrap/current.ssa" >/dev/null || fail 'passing relay did not install the seed'
+grep -Fx canonical "$WORK/build/bootstrap/current.nplb" >/dev/null || fail 'passing relay did not install the seed'
 grep -F 'current compiler fixed point: PASS' "$WORK/pass.log" >/dev/null ||
     fail 'passing relay did not report the fixed point'
 
 [ -n "$(find bootstrap/seed.lock -perm 0644 -print)" ] || fail 'lock is not readable by other build users'
 pins=$(cat bootstrap/seed.lock)
-expected=$(cmake -E sha256sum build/bootstrap/current.ssa | cut -d' ' -f1)
+expected=$(cmake -E sha256sum build/bootstrap/current.nplb | cut -d' ' -f1)
 grep -Fxq "previous=$base" bootstrap/seed.lock || fail 'lost base pin'
 grep -Fxq "current=$expected" bootstrap/seed.lock || fail 'wrong canonical pin'
 # A fresh PR checkout can build an unpublished current from the published base.
-rm build/bootstrap/current.ssa
+rm build/bootstrap/current.nplb
 bash tools/prepare_bootstrap.sh HEAD > "$WORK/prepare.log" 2>&1 || fail 'unpublished seed recovery failed'
-grep -Fxq canonical build/bootstrap/current.ssa || fail 'incorrect recovered seed'
+grep -Fxq canonical build/bootstrap/current.nplb || fail 'incorrect recovered seed'
 bash tools/update_current_ssa.sh > "$WORK/repeat.log" 2>&1 || fail 'repeat rotation failed'
 [[ $(cat bootstrap/seed.lock) == "$pins" ]] || fail 'repeat rotation changed pins'
-if cmake -DOUTPUT="$WORK/build/bootstrap/current.ssa" -DINPUT="$WORK/build/bootstrap/previous.ssa" \
+if cmake -DOUTPUT="$WORK/build/bootstrap/current.nplb" -DINPUT="$WORK/build/bootstrap/previous.nplb" \
     -P cmake/BootstrapSeed.cmake > "$WORK/hash-error.log" 2>&1; then fail 'accepted wrong digest'; fi
-grep -Fxq canonical build/bootstrap/current.ssa || fail 'hash failure overwrote seed'
+grep -Fxq canonical build/bootstrap/current.nplb || fail 'hash failure overwrote seed'
 printf 'previous=%s\ncurrent=%s\n' "$expected" "$expected" > bootstrap/seed.lock
 if bash tools/prepare_bootstrap.sh HEAD > "$WORK/stale.log" 2>&1; then fail 'accepted stale predecessor'; fi
 printf '%s\n' "$pins" > bootstrap/seed.lock
@@ -103,7 +103,7 @@ printf '%s\n' "$pins" > bootstrap/seed.lock
 # appears. No external network or system curl configuration is consulted.
 git add bootstrap/seed.lock
 git -c user.email=test@example.invalid -c user.name=test commit -qm rotated
-cp build/bootstrap/current.ssa "$WORK/asset"
+cp build/bootstrap/current.nplb "$WORK/asset"
 cat > "$WORK/bin/curl" <<'STUB'
 #!/bin/bash
 set -eu
@@ -139,17 +139,17 @@ esac
 STUB
 chmod +x "$WORK/bin/curl"
 export MOCK_COUNT="$WORK/attempt" MOCK_ASSET="$WORK/asset"
-printf 'stale cache\n' > build/bootstrap/current.ssa
+printf 'stale cache\n' > build/bootstrap/current.nplb
 for code in 403 wrong; do
     if MOCK_HTTP=$code NPL_SEED_PUBLICATION_WAIT=1 bash tools/prepare_bootstrap.sh HEAD > "$WORK/http.log" 2>&1; then
         fail "accepted release response $code"
     fi
     if grep -q 'Waiting for publication' "$WORK/http.log"; then fail "retried $code"; fi
-    grep -Fxq 'stale cache' build/bootstrap/current.ssa || fail 'overwrote cache with invalid asset'
+    grep -Fxq 'stale cache' build/bootstrap/current.nplb || fail 'overwrote cache with invalid asset'
 done
 MOCK_HTTP=late NPL_SEED_PUBLICATION_WAIT=2 bash tools/prepare_bootstrap.sh HEAD > "$WORK/http.log" 2>&1 || { cat "$WORK/http.log" >&2; fail 'did not wait for pending release'; }
 grep -q 'Waiting for publication' "$WORK/http.log" || fail 'missing release retry'
-cmp "$MOCK_ASSET" build/bootstrap/current.ssa || fail 'installed wrong release'
+cmp "$MOCK_ASSET" build/bootstrap/current.nplb || fail 'installed wrong release'
 export NPL_BOOTSTRAP_BASE=HEAD^
 
 for mode in fail empty drift; do
@@ -157,7 +157,7 @@ for mode in fail empty drift; do
     status=0
     bash "$WORK/tools/update_current_ssa.sh" > "$WORK/fail.log" 2>&1 || status=$?
     [ "$status" -ne 0 ] || fail "$mode emission unexpectedly succeeded"
-    grep -Fx canonical "$WORK/build/bootstrap/current.ssa" >/dev/null ||
+    grep -Fx canonical "$WORK/build/bootstrap/current.nplb" >/dev/null ||
         fail "$mode emission overwrote the seed"
     artifacts=$(awk '/incomplete SSA update; artifacts:/ {print $NF}' "$WORK/fail.log")
     [ -n "$artifacts" ] || fail "$mode emission reported no artifacts"
@@ -189,7 +189,7 @@ check_cancellation() {
         kill -TERM "$child"
         fail 'relay cancellation left a child alive'
     fi
-    grep -Fx canonical "$WORK/build/bootstrap/current.ssa" >/dev/null ||
+    grep -Fx canonical "$WORK/build/bootstrap/current.nplb" >/dev/null ||
         fail 'cancellation overwrote the seed'
     artifacts=$(awk '/^incomplete .*; artifacts:/ {print $NF}' "$WORK/cancel.log")
     [ -n "$artifacts" ] || fail 'cancellation reported no artifacts'

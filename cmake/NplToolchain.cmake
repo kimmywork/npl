@@ -13,7 +13,7 @@
 set(NPL_BIN_DIR ${CMAKE_BINARY_DIR}/bin)
 set(NPLC_BIN ${NPL_BIN_DIR}/nplc${CMAKE_EXECUTABLE_SUFFIX})
 set(NPLI_BIN ${NPL_BIN_DIR}/npli${CMAKE_EXECUTABLE_SUFFIX})
-set(NPL_SEED ${CMAKE_BINARY_DIR}/bootstrap/current.ssa)
+set(NPL_SEED ${CMAKE_BINARY_DIR}/bootstrap/current.nplb)
 add_custom_target(npl_bootstrap_seed
   COMMAND ${CMAKE_COMMAND} -DOUTPUT=${NPL_SEED} -P ${CMAKE_SOURCE_DIR}/cmake/BootstrapSeed.cmake
   BYPRODUCTS ${NPL_SEED}

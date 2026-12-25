@@ -112,20 +112,31 @@
          (pkg-args (package-meta-all-link-args
                      (rev (cell-get DRIVER-PACKAGE-METAS))
                      (driver-native-mode config)))
-         (extra (driver-link-extra))
-         (status
-           (run-process
-             (cons (driver-cc config)
-               (cons "-o" (cons output
-                 (append objs
-                   (append pkg-args
-                     (append (rev-into (vector-ref config DRIVER-LINK) ())
-                       (append runtime extra)))))))
-             #f)))
-    (if (= status 0)
-        (begin
-          (if (and (driver-windows?) (string=? (driver-native-mode config) "shared"))
-              (driver-stage-one-dll (driver-windows-runtime-dll config) (path-dir output)))
-          (driver-stage-runtime-files! config output)
-          0)
-        (driver-stage-failure "link" status))))
+         (tmp-dir (if (driver-needs-elf-dynlist? config)
+                      (make-temporary-directory)
+                      #f))
+         (dynlist (if tmp-dir
+                      (string-append tmp-dir "/npl-dynsym.list")
+                      #f)))
+    (if dynlist (driver-write-dynsym-list! dynlist))
+    (let* ((extra (driver-link-extra config dynlist))
+           (status
+             (run-process
+               (cons (driver-cc config)
+                 (cons "-o" (cons output
+                   (append objs
+                     (append pkg-args
+                       (append (rev-into (vector-ref config DRIVER-LINK) ())
+                         (append runtime extra)))))))
+               #f)))
+      (if tmp-dir
+          (begin
+            (driver-delete-if-present dynlist)
+            (delete-directory tmp-dir)))
+      (if (= status 0)
+          (begin
+            (if (and (driver-windows?) (string=? (driver-native-mode config) "shared"))
+                (driver-stage-one-dll (driver-windows-runtime-dll config) (path-dir output)))
+            (driver-stage-runtime-files! config output)
+            0)
+          (driver-stage-failure "link" status)))))

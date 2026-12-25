@@ -6,6 +6,21 @@ enum {
 	SecBss,
 };
 
+static void
+emitrawsym(char *n, FILE *f)
+{
+	size_t len;
+
+	if (n[0] == '"') {
+		len = strlen(n);
+		if (len >= 2 && n[len - 1] == '"') {
+			fwrite(n + 1, 1, len - 2, f);
+			return;
+		}
+	}
+	fputs(n, f);
+}
+
 void
 emitlnk(char *n, Lnk *l, int s, FILE *f)
 {
@@ -18,6 +33,7 @@ emitlnk(char *n, Lnk *l, int s, FILE *f)
 		[1][SecBss] = ".section .tbss,\"awT\"",
 	};
 	char *pfx, *sfx;
+	size_t seclen;
 
 	pfx = n[0] == '"' ? "" : T.assym;
 	sfx = "";
@@ -43,6 +59,7 @@ emitlnk(char *n, Lnk *l, int s, FILE *f)
 		);
 	}
 	if (l->sec) {
+		seclen = strlen(l->sec);
 		if (strcmp(l->sec, "\".rodata.str1.1\"") == 0 &&
 		    l->secf && strcmp(l->secf, "\"aMS\"") == 0) {
 			if (T.apple)
@@ -51,6 +68,17 @@ emitlnk(char *n, Lnk *l, int s, FILE *f)
 				fputs(".section .rdata,\"dr\"", f);
 			else
 				fputs(".section \".rodata.str1.1\",\"aMS\",@progbits,1", f);
+		} else if (seclen > 8 && strncmp(l->sec, "\".text.", 7) == 0 &&
+		    l->sec[seclen - 1] == '"') {
+			if (T.apple)
+				fputs(".text", f);
+			else if (T.windows) {
+				fputs(".section .text$", f);
+				fwrite(l->sec + 7, 1, seclen - 8, f);
+				fputs(",\"xr\"", f);
+			} else {
+				fprintf(f, ".section %s,\"ax\",@progbits", l->sec);
+			}
 		} else if (T.apple && strcmp(l->sec, "\"__TEXT\"") == 0 &&
 		    l->secf && strcmp(l->secf, "\"__cstring,cstring_literals\"") == 0)
 			fputs(".section __TEXT,__cstring,cstring_literals", f);
@@ -61,6 +89,16 @@ emitlnk(char *n, Lnk *l, int s, FILE *f)
 				if (!T.apple && !T.windows && strcmp(l->secf, "\"aMS\"") == 0)
 					fputs(",@progbits,1", f);
 			}
+		}
+	} else if (!l->thread && s == SecText && !T.apple) {
+		if (T.windows) {
+			fputs(".section .text$", f);
+			emitrawsym(n, f);
+			fputs(",\"xr\"", f);
+		} else {
+			fputs(".section \".text.", f);
+			emitrawsym(n, f);
+			fputs("\",\"ax\",@progbits", f);
 		}
 	} else
 		fputs(sec[l->thread != 0][s], f);

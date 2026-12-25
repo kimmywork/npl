@@ -134,26 +134,30 @@
     (expect-text (tmp "out") "(99 99 7)\n")))
 
 (define (check-qbe-cstring-section)
-  ;; Canonical bootstrap seeds emit ELF mergeable cstring sections.
+  ;; Canonical bootstrap seeds emit ELF mergeable cstring and function sections.
   ;; QBE must translate them to valid COFF/Mach-O sections on non-ELF targets.
   (let ((ssa (tmp "qbe-cstring-section.ssa")))
     (call-with-output-file ssa
       (lambda (p)
         (display "section \".rodata.str1.1\" \"aMS\"\n" p)
-        (display "data $s0 = align 1 { b 104, b 105, b 0 }\n" p)))
+        (display "data $s0 = align 1 { b 104, b 105, b 0 }\n" p)
+        (display "export function w $fn_sec_probe() {\n@start\n  ret 0\n}\n" p)
+        (display "section \".text.explicit_probe\" \"ax\"\nfunction w $explicit_probe() {\n@start\n  ret 1\n}\n" p)))
     (for-each
       (lambda (spec)
         (let* ((target (car spec))
                (expected (cadr spec))
-               (forbid-ams? (caddr spec))
+               (expected-fn (car (cdr (cdr spec))))
+               (forbid-ams? (car (cdr (cdr (cdr spec)))))
                (asm (tmp (string-append "qbe-cstring-" target ".s"))))
           (run qbe "-t" target "-o" asm ssa)
           (require-fixed asm expected)
+          (require-fixed asm expected-fn)
           (when forbid-ams?
             (match-check asm "-F" "\"aMS\"" #f))))
-      '(("amd64_win"   ".section .rdata,\"dr\"" #t)
-        ("amd64_sysv"  ".section \".rodata.str1.1\",\"aMS\",@progbits,1" #f)
-        ("arm64_apple" ".section __TEXT,__cstring,cstring_literals" #t)))))
+      '(("amd64_win"   ".section .rdata,\"dr\"" ".section .text$fn_sec_probe,\"xr\"" #t)
+        ("amd64_sysv"  ".section \".rodata.str1.1\",\"aMS\",@progbits,1" ".section \".text.fn_sec_probe\",\"ax\",@progbits" #f)
+        ("arm64_apple" ".section __TEXT,__cstring,cstring_literals" ".text" #t)))))
 
 (define (check-ssa)
   (check-qbe-cstring-section)

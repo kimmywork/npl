@@ -737,17 +737,17 @@ jobs:
       - name: Extract build tree
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
-      - name: Verify current.ssa fixed point
+      - name: Verify current.nplb fixed point
         run: |
           ./tools/check_current_fixed_point.sh --work-dir "$RUNNER_TEMP/relay"
-          cmp build/bootstrap/current.ssa "$RUNNER_TEMP/relay/canonical.ssa"
-          cp "$RUNNER_TEMP/relay/canonical.ssa" "$RUNNER_TEMP/current.ssa"
+          cmp build/bootstrap/current.nplb "$RUNNER_TEMP/relay/canonical.nplb"
+          cp "$RUNNER_TEMP/relay/canonical.nplb" "$RUNNER_TEMP/current.nplb"
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
           name: verified-bootstrap
-          path: ${{ runner.temp }}/current.ssa
+          path: ${{ runner.temp }}/current.nplb
           if-no-files-found: error
           retention-days: 1
 
@@ -759,17 +759,17 @@ jobs:
       - name: Profile the compiler while reproducing the canonical SSA
         if: needs.build-toolchain.outputs.coverage == 'true'
         run: |
-          ./build/bin/nplc --prune --emit=bundle --stdlib-root "$PWD/lib" src/compiler/main.scm -o "$RUNNER_TEMP/profiled-producer.ssa"
+          ./build/bin/nplc --prune --emit=bundle --stdlib-root "$PWD/lib" src/compiler/main.scm -o "$RUNNER_TEMP/profiled-producer.nplb"
           # Instrumenting the producer can change the evaluation order of
           # independent expressions and thus the numbering of SSA locals.
           # Build that actual output and require its next generation to
           # reproduce the exact ordinary fixed point.
           python3 tools/build_nplc_from_seed.py build/qbe/qbe cc \
-            "$RUNNER_TEMP/profiled-producer.ssa" "$RUNNER_TEMP/from-profiled-producer" \
+            "$RUNNER_TEMP/profiled-producer.nplb" "$RUNNER_TEMP/from-profiled-producer" \
             build/runtime/libnpl_runtime.a -lm
           "$RUNNER_TEMP/from-profiled-producer" --prune --emit=bundle --stdlib-root "$PWD/lib" \
-            src/compiler/main.scm -o "$RUNNER_TEMP/profiled-relay.ssa"
-          cmp "$RUNNER_TEMP/current.ssa" "$RUNNER_TEMP/profiled-relay.ssa"
+            src/compiler/main.scm -o "$RUNNER_TEMP/profiled-relay.nplb"
+          cmp "$RUNNER_TEMP/current.nplb" "$RUNNER_TEMP/profiled-relay.nplb"
 
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''
@@ -1030,7 +1030,7 @@ jobs:
           GH_TOKEN: ${{ secrets.SSA_RELEASE_TOKEN }}
           SOURCE_TOKEN: ${{ github.token }}
           RELEASE_REPO: npl-lang/npl-ssa-releases
-        run: ./build/bin/npli tools/release-bootstrap.scm "$RUNNER_TEMP/verified-bootstrap/current.ssa"
+        run: ./build/bin/npli tools/release-bootstrap.scm "$RUNNER_TEMP/verified-bootstrap/current.nplb"
 
   bootstrap-publication-gate:
     name: Master bootstrap publication gate
