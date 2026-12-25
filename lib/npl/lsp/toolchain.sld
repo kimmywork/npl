@@ -2,10 +2,10 @@
 ;;; Integrates `(npl fmt)`, `(npl lint)`, and `(npl rainbow)` into `(npl lsp)`:
 ;;;   - textDocument/formatting          -> (npl fmt)
 ;;;   - textDocument/onTypeFormatting    -> (npl fmt) shared indent calculator
-;;;   - textDocument/semanticTokens/full -> CST / rainbow token classifier
-;;;   - textDocument/publishDiagnostics  -> syntax/rainbow + (npl lint) merged
+;;;   - textDocument/semanticTokens/full -> CST / rainbow token classifier (UTF-16)
+;;;   - textDocument/publishDiagnostics  -> syntax/rainbow + (npl lint) merged (UTF-16)
 ;;;   - textDocument/foldingRange        -> S-expression CST folding
-;;;   - textDocument/selectionRange      -> nested S-expression expansion
+;;;   - textDocument/selectionRange      -> nested S-expression expansion (UTF-16)
 ;;;   - textDocument/completion          -> balanced-paren special-form snippets
 
 (define-library (npl lsp toolchain)
@@ -67,16 +67,51 @@
         (cons 'foldingRangeProvider #t)
         (cons 'selectionRangeProvider #t)))
 
+    ;;; UTF-16 helpers (LSP default positionEncoding is UTF-16).
+    (define (char->utf16-units ch)
+      (if (> (char->integer ch) #xFFFF) 2 1))
+
+    (define (lsp-split-text-lines text)
+      (let ((len (string-length text)))
+        (let loop ((i 0) (start 0) (acc '()))
+          (cond
+            ((>= i len)
+             (list->vector (reverse (cons (substring text start len) acc))))
+            ((char=? (string-ref text i) #\newline)
+             (loop (+ i 1) (+ i 1) (cons (substring text start i) acc)))
+            (else
+             (loop (+ i 1) start acc))))))
+
+    (define (line-col->utf16 lines-vec line col)
+      (if (or (< line 0) (>= line (vector-length lines-vec)))
+          (max 0 col)
+          (let* ((s (vector-ref lines-vec line))
+                 (limit (min (max 0 col) (string-length s))))
+            (let loop ((i 0) (u 0))
+              (if (>= i limit)
+                  u
+                  (loop (+ i 1) (+ u (char->utf16-units (string-ref s i)))))))))
+
+    (define (line-utf16->col lines-vec line utf16-off)
+      (if (or (< line 0) (>= line (vector-length lines-vec)))
+          (max 0 utf16-off)
+          (let* ((s (vector-ref lines-vec line))
+                 (len (string-length s)))
+            (let loop ((i 0) (u 0))
+              (if (or (>= i len) (>= u utf16-off))
+                  i
+                  (loop (+ i 1) (+ u (char->utf16-units (string-ref s i)))))))))
+
+    ;;; Load workspace `.nplfmt.scm` if present.
+    ;;; Returns (values cfg #f) when valid or absent, or (values #f err-msg) when invalid.
     (define (load-workspace-fmt-config workspace-root)
       (let ((cfg-path (if (and (string? workspace-root)
                                (> (string-length workspace-root) 0))
                           (path-join workspace-root ".nplfmt.scm")
                           ".nplfmt.scm")))
         (if (guard (e (else #f)) (fs-file? cfg-path))
-            (call-with-values (lambda () (fmt-load-config cfg-path))
-              (lambda (cfg err)
-                (if err (default-fmt-config) cfg)))
-            (default-fmt-config))))
+            (fmt-load-config cfg-path)
+            (values (default-fmt-config) #f))))
 
     (define (load-workspace-lint-config workspace-root)
       (let ((cfg-path (if (and (string? workspace-root)
@@ -90,30 +125,34 @@
 
     (define (text-end-position text)
       (let ((len (string-length text)))
-        (let loop ((i 0) (line 0) (col 0))
+        (let loop ((i 0) (line 0) (u16 0))
           (if (>= i len)
-              (values line col)
-              (if (char=? (string-ref text i) #\newline)
-                  (loop (+ i 1) (+ line 1) 0)
-                  (loop (+ i 1) line (+ col 1)))))))
+              (values line u16)
+              (let ((ch (string-ref text i)))
+                (if (char=? ch #\newline)
+                    (loop (+ i 1) (+ line 1) 0)
+                    (loop (+ i 1) line (+ u16 (char->utf16-units ch)))))))))
 
     ;;; LSP `textDocument/formatting` powered by `(npl fmt)`.
-    ;;; Returns a 1-element TextEdit vector on valid syntax, or `#()` on syntax error.
+    ;;; Returns a 1-element TextEdit vector on valid syntax & config, or `#()` on error.
     (define (lsp-format-document text workspace-root)
-      (let ((cfg (load-workspace-fmt-config workspace-root)))
-        (call-with-values (lambda () (fmt-string text cfg))
-          (lambda (formatted err)
-            (if err
-                #()
-                (call-with-values (lambda () (text-end-position text))
-                  (lambda (end-line end-col)
-                    (vector
-                      (list
-                        (cons 'range
-                              (list
-                                (cons 'start (list (cons 'line 0) (cons 'character 0)))
-                                (cons 'end (list (cons 'line end-line) (cons 'character end-col)))))
-                        (cons 'newText formatted))))))))))
+      (call-with-values (lambda () (load-workspace-fmt-config workspace-root))
+        (lambda (cfg cfg-err)
+          (if cfg-err
+              #()
+              (call-with-values (lambda () (fmt-string text cfg))
+                (lambda (formatted err)
+                  (if err
+                      #()
+                      (call-with-values (lambda () (text-end-position text))
+                        (lambda (end-line end-col)
+                          (vector
+                            (list
+                              (cons 'range
+                                    (list
+                                      (cons 'start (list (cons 'line 0) (cons 'character 0)))
+                                      (cons 'end (list (cons 'line end-line) (cons 'character end-col)))))
+                              (cons 'newText formatted))))))))))))
 
     (define (extract-line text target-line)
       (let ((len (string-length text)))
@@ -147,23 +186,27 @@
           (else (loop (+ i 1))))))
 
     ;;; LSP `textDocument/onTypeFormatting` triggered on `\n` or `)`.
+    ;;; Returns `#()` on invalid config, tokenizer error, or lines inside multiline literals.
     (define (lsp-on-type-format text line ch workspace-root)
-      (let* ((cfg (load-workspace-fmt-config workspace-root))
-             (indent-col (fmt-compute-line-indent text line cfg))
-             (line-str (extract-line text line)))
-        (if (not line-str)
-            #()
-            (let ((existing-ws (count-leading-ws line-str)))
-              (if (and (= existing-ws indent-col)
-                       (not (string-has-tab? line-str existing-ws)))
-                  #()
-                  (vector
-                    (list
-                      (cons 'range
+      (call-with-values (lambda () (load-workspace-fmt-config workspace-root))
+        (lambda (cfg cfg-err)
+          (if cfg-err
+              #()
+              (let ((indent-col (fmt-compute-line-indent text line cfg))
+                    (line-str (extract-line text line)))
+                (if (or (not indent-col) (not line-str))
+                    #()
+                    (let ((existing-ws (count-leading-ws line-str)))
+                      (if (and (= existing-ws indent-col)
+                               (not (string-has-tab? line-str existing-ws)))
+                          #()
+                          (vector
                             (list
-                              (cons 'start (list (cons 'line line) (cons 'character 0)))
-                              (cons 'end (list (cons 'line line) (cons 'character existing-ws)))))
-                      (cons 'newText (make-string indent-col #\space)))))))))
+                              (cons 'range
+                                    (list
+                                      (cons 'start (list (cons 'line line) (cons 'character 0)))
+                                      (cons 'end (list (cons 'line line) (cons 'character existing-ws)))))
+                              (cons 'newText (make-string indent-col #\space))))))))))))
 
     (define (classify-semantic-token tok prev-kind)
       (let ((k (cst-token-kind tok))
@@ -181,39 +224,42 @@
              (else 3)))
           (else #f))))
 
-    ;;; LSP `textDocument/semanticTokens/full`
+    ;;; LSP `textDocument/semanticTokens/full` (UTF-16 positions & lengths)
     (define (lsp-semantic-tokens-full text)
       (call-with-values (lambda () (cst-tokenize text))
         (lambda (tokens err)
           (if err
               (list (cons 'data #()))
-              (let loop ((rest tokens)
-                         (prev-kind #f)
-                         (prev-line 0)
-                         (prev-col 0)
-                         (acc '()))
-                (if (null? rest)
-                    (list (cons 'data (list->vector (reverse acc))))
-                    (let* ((tok (car rest))
-                           (k (cst-token-kind tok))
-                           (sp (cst-token-span tok))
-                           (sl (cst-span-start-line sp))
-                           (el (cst-span-end-line sp))
-                           (sc (cst-span-start-col sp))
-                           (ec (cst-span-end-col sp))
-                           (tt (and (= sl el) (classify-semantic-token tok prev-kind))))
-                      (if (not tt)
-                          (loop (cdr rest)
-                                (if (eq? k 'newline) prev-kind k)
-                                prev-line prev-col acc)
-                          (let* ((dl (- sl prev-line))
-                                 (dc (if (= dl 0) (- sc prev-col) sc))
-                                 (len (- ec sc)))
+              (let ((lines-vec (lsp-split-text-lines text)))
+                (let loop ((rest tokens)
+                           (prev-kind #f)
+                           (prev-line 0)
+                           (prev-u16 0)
+                           (acc '()))
+                  (if (null? rest)
+                      (list (cons 'data (list->vector (reverse acc))))
+                      (let* ((tok (car rest))
+                             (k (cst-token-kind tok))
+                             (sp (cst-token-span tok))
+                             (sl (cst-span-start-line sp))
+                             (el (cst-span-end-line sp))
+                             (sc (cst-span-start-col sp))
+                             (ec (cst-span-end-col sp))
+                             (tt (and (= sl el) (classify-semantic-token tok prev-kind))))
+                        (if (not tt)
                             (loop (cdr rest)
-                                  k
-                                  sl
-                                  sc
-                                  (cons 0 (cons tt (cons len (cons dc (cons dl acc)))))))))))))))
+                                  (if (eq? k 'newline) prev-kind k)
+                                  prev-line prev-u16 acc)
+                            (let* ((su16 (line-col->utf16 lines-vec sl sc))
+                                   (eu16 (line-col->utf16 lines-vec sl ec))
+                                   (dl (- sl prev-line))
+                                   (dc (if (= dl 0) (- su16 prev-u16) su16))
+                                   (len (- eu16 su16)))
+                              (loop (cdr rest)
+                                    k
+                                    sl
+                                    su16
+                                    (cons 0 (cons tt (cons len (cons dc (cons dl acc))))))))))))))))
 
     (define (lint-severity->lsp sev)
       (cond
@@ -221,32 +267,51 @@
         ((eq? sev 'warning) 2)
         (else 3)))
 
-    (define (lint-diag->lsp d)
-      (let ((ln (max 0 (- (lint-diagnostic-line d) 1)))
-            (col (max 0 (- (lint-diagnostic-col d) 1)))
-            (rid (lint-diagnostic-rule-id d)))
+    (define (lint-diag->lsp lines-vec d)
+      (let* ((ln (max 0 (- (lint-diagnostic-line d) 1)))
+             (col (max 0 (- (lint-diagnostic-col d) 1)))
+             (u16-start (line-col->utf16 lines-vec ln col))
+             (u16-end (line-col->utf16 lines-vec ln (+ col 1)))
+             (rid (lint-diagnostic-rule-id d)))
         (list
           (cons 'range
                 (list
-                  (cons 'start (list (cons 'line ln) (cons 'character col)))
-                  (cons 'end (list (cons 'line ln) (cons 'character (+ col 1))))))
+                  (cons 'start (list (cons 'line ln) (cons 'character u16-start)))
+                  (cons 'end (list (cons 'line ln) (cons 'character (max (+ u16-start 1) u16-end))))))
           (cons 'severity (lint-severity->lsp (lint-diagnostic-severity d)))
           (cons 'source "npl-lint")
           (cons 'code (if (symbol? rid) (symbol->string rid) rid))
           (cons 'message (lint-diagnostic-message d)))))
 
     ;;; Run `(npl lint)` on in-memory buffer when brackets are balanced.
+    ;;; Also surfaces invalid `.nplfmt.scm` config diagnostics if present.
     ;;; Returns a list of LSP Diagnostic alists.
     (define (lsp-lint-diagnostics path workspace-root text)
       (guard (exn (else '()))
-        (let ((disp (if (and (string? path) (> (string-length path) 0))
-                        (path-basename path)
-                        "buffer.scm")))
+        (let* ((lines-vec (lsp-split-text-lines text))
+               (fmt-diags
+                 (call-with-values (lambda () (load-workspace-fmt-config workspace-root))
+                   (lambda (cfg cfg-err)
+                     (if cfg-err
+                         (list
+                           (list
+                             (cons 'range
+                                   (list (cons 'start (list (cons 'line 0) (cons 'character 0)))
+                                         (cons 'end (list (cons 'line 0) (cons 'character 1)))))
+                             (cons 'severity 1)
+                             (cons 'source "npl-fmt")
+                             (cons 'code "invalid-config")
+                             (cons 'message cfg-err)))
+                         '()))))
+               (disp (if (and (string? path) (> (string-length path) 0))
+                         (path-basename path)
+                         "buffer.scm")))
           (if (not (rainbow-text-balanced? disp text))
-              '()
+              fmt-diags
               (let* ((cfg (load-workspace-lint-config workspace-root))
                      (diags (lint-content disp path text cfg *default-lint-rules*)))
-                (map lint-diag->lsp diags))))))
+                (append fmt-diags
+                        (map (lambda (d) (lint-diag->lsp lines-vec d)) diags)))))))
 
     ;;; Merge existing analyzer diagnostic vector with lint diagnostic list.
     (define (lsp-merge-diagnostics analyzer-vec lint-list)
@@ -276,49 +341,64 @@
                 (walk doc)
                 (list->vector (reverse ranges)))))))
 
-    (define (span-contains? sp line col)
+    ;;; Exclusive end check prevents adjacent siblings `(a)(b)` at their shared boundary
+    ;;; from both matching and chaining a sibling as parent of another sibling.
+    (define (span-contains-exclusive? sp line col)
       (let ((sl (cst-span-start-line sp))
             (sc (cst-span-start-col sp))
             (el (cst-span-end-line sp))
             (ec (cst-span-end-col sp)))
         (and (or (> line sl) (and (= line sl) (>= col sc)))
-             (or (< line el) (and (= line el) (<= col ec))))))
+             (or (< line el) (and (= line el) (< col ec))))))
 
-    (define (span->lsp-range sp)
-      (list
-        (cons 'start (list (cons 'line (cst-span-start-line sp))
-                           (cons 'character (cst-span-start-col sp))))
-        (cons 'end (list (cons 'line (cst-span-end-line sp))
-                         (cons 'character (cst-span-end-col sp))))))
+    (define (span->lsp-range lines-vec sp)
+      (let ((sl (cst-span-start-line sp))
+            (sc (cst-span-start-col sp))
+            (el (cst-span-end-line sp))
+            (ec (cst-span-end-col sp)))
+        (list
+          (cons 'start (list (cons 'line sl)
+                             (cons 'character (line-col->utf16 lines-vec sl sc))))
+          (cons 'end (list (cons 'line el)
+                           (cons 'character (line-col->utf16 lines-vec el ec)))))))
 
-    ;;; LSP `textDocument/selectionRange`
+    ;;; Collect a single strictly nested ancestry path (outermost -> innermost) containing (line, col).
+    (define (collect-ancestry-spans node line col)
+      (let loop ((cur node) (acc '()))
+        (let ((next-acc (if (eq? (cst-node-kind cur) 'document)
+                            acc
+                            (cons (cst-node-span cur) acc))))
+          (let cloop ((cs (cst-node-children cur)))
+            (cond
+              ((null? cs) (reverse next-acc))
+              ((span-contains-exclusive? (cst-node-span (car cs)) line col)
+               (loop (car cs) next-acc))
+              (else (cloop (cdr cs))))))))
+
+    ;;; LSP `textDocument/selectionRange` (UTF-16 incoming & outgoing)
     (define (lsp-selection-ranges text positions)
       (call-with-values (lambda () (cst-parse text))
         (lambda (doc err)
           (if err
               #()
-              (list->vector
-                (map (lambda (pos)
-                       (let ((line (cdr (assq 'line pos)))
-                             (col (cdr (assq 'character pos)))
-                             (chain '()))
-                         (define (walk node)
-                           (when (and (not (eq? (cst-node-kind node) 'document))
-                                      (span-contains? (cst-node-span node) line col))
-                             (set! chain (cons (cst-node-span node) chain)))
-                           (for-each walk (cst-node-children node)))
-                         (walk doc)
-                         (let loop ((rest (reverse chain)) (parent #f))
-                           (if (null? rest)
-                               (or parent
-                                   (list (cons 'range
-                                               (list (cons 'start pos) (cons 'end pos)))))
-                               (let ((cur (if parent
-                                              (list (cons 'range (span->lsp-range (car rest)))
-                                                    (cons 'parent parent))
-                                              (list (cons 'range (span->lsp-range (car rest)))))))
-                                 (loop (cdr rest) cur))))))
-                     positions))))))
+              (let ((lines-vec (lsp-split-text-lines text)))
+                (list->vector
+                  (map (lambda (pos)
+                         (let* ((line (cdr (assq 'line pos)))
+                                (u16-col (cdr (assq 'character pos)))
+                                (col (line-utf16->col lines-vec line u16-col))
+                                (spans (collect-ancestry-spans doc line col)))
+                           (let loop ((rest spans) (parent #f))
+                             (if (null? rest)
+                                 (or parent
+                                     (list (cons 'range
+                                                 (list (cons 'start pos) (cons 'end pos)))))
+                                 (let ((cur (if parent
+                                                (list (cons 'range (span->lsp-range lines-vec (car rest)))
+                                                      (cons 'parent parent))
+                                                (list (cons 'range (span->lsp-range lines-vec (car rest)))))))
+                                   (loop (cdr rest) cur))))))
+                       positions)))))))
 
     ;;; Balanced-paren snippet completions (insertTextFormat: 2 = Snippet)
     (define (lsp-snippet-completions prefix)
@@ -365,22 +445,33 @@
                     (loop (- i 1))
                     (substring ln i end)))))))
 
-    ;;; Merge existing completion vector with balanced-paren snippet completions (deduplicated by label).
+    ;;; Merge existing completion vector with balanced-paren snippet completions.
+    ;;; Matching base keyword items are upgraded with snippet fields rather than discarding snippets.
     (define (lsp-merge-completions base-vec text line col)
       (let* ((base-list (vector->list base-vec))
              (prefix (extract-word-prefix text line col))
              (snips (lsp-snippet-completions prefix))
-             (existing-labels
+             (snip-map (map (lambda (s) (cons (cdr (assq 'label s)) s)) snips))
+             (used '())
+             (merged-base
                (map (lambda (item)
-                      (let ((p (assq 'label item)))
-                        (if p (cdr p) "")))
-                    base-list)))
-        (let loop ((rest snips) (extra '()))
-          (if (null? rest)
-              (list->vector (append base-list (reverse extra)))
-              (let* ((item (car rest))
-                     (lbl (cdr (assq 'label item))))
-                (if (member lbl existing-labels)
-                    (loop (cdr rest) extra)
-                    (loop (cdr rest) (cons item extra))))))))
+                      (let* ((p (assq 'label item))
+                             (lbl (if p (cdr p) ""))
+                             (hit (assoc lbl snip-map)))
+                        (if hit
+                            (begin
+                              (set! used (cons lbl used))
+                              (cdr hit))
+                            item)))
+                    base-list))
+             (extra
+               (let loop ((rest snips) (acc '()))
+                 (if (null? rest)
+                     (reverse acc)
+                     (let* ((s (car rest))
+                            (lbl (cdr (assq 'label s))))
+                       (if (member lbl used)
+                           (loop (cdr rest) acc)
+                           (loop (cdr rest) (cons s acc))))))))
+        (list->vector (append merged-base extra))))
     ))

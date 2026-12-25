@@ -30,13 +30,13 @@ if has('nvim')
     })
   end
 EOF
-" Classic Vim with prabirshrestha/vim-lsp
-elseif exists(':LspRegisterServer') || exists('g:lsp_loaded')
+" Classic Vim with prabirshrestha/vim-lsp (register regardless of plugin load order)
+else
   augroup npl_vim_lsp
     autocmd!
     autocmd User lsp_setup call lsp#register_server({
           \ 'name': 'npl-lsp',
-          \ 'cmd': {server_info -> [s:npl_bin, 'lsp']},
+          \ 'cmd': {server_info -> [get(g:, 'npl_executable', s:npl_bin), 'lsp']},
           \ 'allowlist': ['npl', 'scheme'],
           \ })
   augroup END

@@ -4,6 +4,7 @@
   "scopeName": "source.npl",
   "patterns": [
     { "include": "#comments" },
+    { "include": "#barred-identifiers" },
     { "include": "#strings" },
     { "include": "#constants" },
     { "include": "#keywords" },
@@ -17,14 +18,29 @@
           "name": "comment.line.semicolon.npl",
           "match": ";.*$"
         },
-        {
-          "name": "comment.block.npl",
-          "begin": "#\\|",
-          "end": "\\|#"
-        },
+        { "include": "#block-comment" },
         {
           "name": "comment.datum.npl",
           "match": "#;"
+        }
+      ]
+    },
+    "block-comment": {
+      "name": "comment.block.npl",
+      "begin": "#\\|",
+      "end": "\\|#",
+      "patterns": [
+        { "include": "#block-comment" }
+      ]
+    },
+    "barred-identifiers": {
+      "name": "variable.other.quoted.npl",
+      "begin": "\\|",
+      "end": "\\|",
+      "patterns": [
+        {
+          "name": "constant.character.escape.npl",
+          "match": "\\\\."
         }
       ]
     },

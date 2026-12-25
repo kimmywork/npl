@@ -14,10 +14,8 @@ syn keyword nplKeyword if cond case when unless and or do guard set!
 syn keyword nplKeyword parameterize else
 
 syn region nplBlockComment start="#|" end="|#" contains=nplBlockComment
-syn match nplDatumComment "#;"
 
 hi def link nplKeyword Keyword
 hi def link nplBlockComment Comment
-hi def link nplDatumComment Comment
 
 let b:current_syntax = 'npl'

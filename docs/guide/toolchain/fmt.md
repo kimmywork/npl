@@ -16,11 +16,11 @@ Exit codes:
 
 - `0`: all files formatted or already clean under `--check`
 - `1`: formatting differences found under `--check`
-- `2`: parse, configuration, or I/O error (original files remain byte-for-byte untouched)
+- `2`: parse, configuration, or I/O error (all original files remain byte-for-byte untouched)
 
 ## Canonical Style
 
-- **Whitespace & line endings**: UTF-8, `LF` (`\n`), spaces only (no tabs), no trailing whitespace on code or comment lines, and a single trailing newline at EOF.
+- **Whitespace & line endings**: UTF-8, `LF` (`\n`), spaces only (no tabs), no trailing whitespace on code or comment lines, and a single trailing newline at EOF. Multiline string literals and barred identifiers preserve their interior characters verbatim.
 - **Brackets**: no whitespace immediately inside `(...)` or `[...]`; closing delimiters attach to the preceding expression rather than standing on their own line (unless preceded by a line comment).
 - **Blank lines**: top-level forms are separated by 1 blank line; 2+ blank lines inside bodies collapse to 1.
 - **Line width**: soft target of `80` columns (override via `--width <N>` or `.nplfmt.scm`); multiline string literals and block comments are preserved verbatim.
@@ -29,11 +29,11 @@ Exit codes:
 
 ## Configure with `.nplfmt.scm`
 
-Place `.nplfmt.scm` at the project root (or pass `--config FILE`; pass `--no-config` to ignore it). Like `.npl-lint.scm`, it is read as pure data and never evaluated. Unknown keys or invalid types fail fast with exit code `2`.
+Place `.nplfmt.scm` at the project root (or pass `--config FILE`; pass `--no-config` to ignore it). When invoked from a subdirectory, `npl fmt` walks up parent directories until it finds `.nplfmt.scm` or reaches the project root (`npl.toml` / `.git`). Like `.npl-lint.scm`, it is read as pure data and never evaluated. Unknown keys or invalid types fail fast with exit code `2`.
 
 ```scheme
 (line-width 80)
-(if-style modern)            ; 'modern (2/2, default) or 'standard (4/4)
+(if-style modern)            ; 'modern ("2/2", default) or 'standard ("4/4")
 (define-indent-spec with-tx 1)
 (define-indent-spec define-handler defun)
 (define-indent-spec match (body 1))
@@ -41,4 +41,4 @@ Place `.nplfmt.scm` at the project root (or pass `--config FILE`; pass `--no-con
 
 ## Editor and LSP Integration
 
-[`npl lsp`](./lsp.md) exposes `npl fmt` directly through `textDocument/formatting` and shares the same indentation engine for `textDocument/onTypeFormatting`, keeping editor formatting byte-for-byte identical to `npl fmt --stdin`.
+[`npl lsp`](./lsp.md) exposes `npl fmt` directly through `textDocument/formatting`, keeping full-document editor formatting byte-for-byte identical to `npl fmt --stdin`. For `textDocument/onTypeFormatting`, it reuses the shared indentation engine to adjust the current line's leading indentation (without altering lines inside multiline strings or barred identifiers).

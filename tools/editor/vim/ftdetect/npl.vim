@@ -1,2 +1,2 @@
 " tools/editor/vim/ftdetect/npl.vim
-au BufRead,BufNewFile *.npl,*.scm,*.sld setfiletype npl
+au BufRead,BufNewFile *.npl,*.scm,*.sld set filetype=npl

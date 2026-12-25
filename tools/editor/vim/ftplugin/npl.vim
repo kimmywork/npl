@@ -11,7 +11,7 @@ setlocal softtabstop=2
 setlocal tabstop=2
 setlocal commentstring=;\ %s
 setlocal comments=:;;;;,:;;;,:;;,:;
-setlocal formatprg=npl\ fmt\ --stdin
+let &l:formatprg = shellescape(get(g:, 'npl_executable', 'npl')) . ' fmt --stdin'
 setlocal showmatch
 setlocal matchpairs=(:),[:]
 
@@ -27,7 +27,7 @@ command! -buffer NplFmt call s:NplFmtBuffer()
 
 function! s:NplFmtBuffer() abort
   let l:view = winsaveview()
-  let l:cmd = get(g:, 'npl_executable', 'npl') . ' fmt --stdin'
+  let l:cmd = shellescape(get(g:, 'npl_executable', 'npl')) . ' fmt --stdin'
   let l:out = systemlist(l:cmd, getline(1, '$'))
   if v:shell_error == 0
     silent %delete _
