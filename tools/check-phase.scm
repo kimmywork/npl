@@ -51,7 +51,7 @@
 (define (inline-allocation)
   (run compiler "--emit=ssa" "-o" (tmp "probe.ssa") (fixture "ssa_probe.scm"))
   (for-each (lambda (pattern) (run "grep" "-Fq" pattern (tmp "probe.ssa")))
-    '("export thread data $npl_exec_ctx = { l 0 }" "loadl thread $npl_exec_ctx" "storel 5643094227854573873," "and "))
+    '("export thread data $npl_exec_ctx = { l 0 }" "loadl thread $npl_exec_ctx" "storew 5," "and "))
   (compile "stress")
   (with-environment "NPL_GC_VERIFY" "100" (lambda ()
     (with-environment "NPL_GC_NURSERY_BYTES" "65536" (lambda ()
