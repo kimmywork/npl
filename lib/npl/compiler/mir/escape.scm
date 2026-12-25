@@ -56,6 +56,11 @@
     ((string=? op "equal?") #t)
     ((string=? op "boolean?") #t)
     ((string=? op "not") #t)
+    ((string=? op "%fx<") #t)
+    ((string=? op "%fx<=") #t)
+    ((string=? op "%fx=") #t)
+    ((string=? op "%fx>") #t)
+    ((string=? op "%fx>=") #t)
     (else #f)))
 
 ; `var` in any operand after the first one: `(cdr args)` of a primitive whose
@@ -90,6 +95,10 @@
     ((string=? op "vector-length") (= shape MIR-STACK-SHAPE-VECTOR))
     ((string=? op "%unsafe-vector-length") (= shape MIR-STACK-SHAPE-VECTOR))
     ((string=? op "vector-ref")
+     (if (= shape MIR-STACK-SHAPE-VECTOR)
+         (not (mir-escape-var-in-rest-atoms? var (cdr args)))
+         #f))
+    ((string=? op "%unsafe-vector-ref")
      (if (= shape MIR-STACK-SHAPE-VECTOR)
          (not (mir-escape-var-in-rest-atoms? var (cdr args)))
          #f))

@@ -378,6 +378,42 @@
       (cons (cons (car (car bs)) (mir-cp0-term (cdr (car bs)) env))
             (mir-cp0-bindings (cdr bs) env))))
 
+; Simple structural equality for MIR atoms/terms (for identical-branch folding).
+(define (mir-atom-equal? a b)
+  (cond
+    ((and (number? a) (number? b))
+     (and (eq? (npl_inexact_p a) (npl_inexact_p b)) (= a b)))
+    ((and (null? a) (null? b)) #t)
+    ((and (sym-atom? a) (sym-atom? b)) (string=? (cdr a) (cdr b)))
+    ((and (pair? a) (pair? b) (number? (car a)) (number? (car b))
+          (= (car a) (car b)))
+     (cond
+       ((or (= (car a) 108) (= (car a) 109) (= (car a) 110)) #t)
+       ((and (= (car a) 101) (string? (cdr a)) (string? (cdr b)))
+        (string=? (cdr a) (cdr b)))
+       (else #f)))
+    (else #f)))
+
+(define (mir-term-equal? a b)
+  (cond
+    ((and (mir-tagged? a MIR-RET-TAG) (mir-tagged? b MIR-RET-TAG))
+     (mir-atom-equal? (mir-return-atom a) (mir-return-atom b)))
+    ((and (mir-tagged? a MIR-JUMP-TAG) (mir-tagged? b MIR-JUMP-TAG))
+     (and (string=? (mir-jump-id a) (mir-jump-id b))
+          (mir-atom-equal? (mir-jump-arg a) (mir-jump-arg b))))
+    (else #f)))
+
+; Pure or non-raising allocation simple expression eligible for sinking into a
+; single branch of a subsequent mir-if.
+(define (mir-simple-sinkable? s)
+  (cond
+    ((mir-simple-pure? s) #t)
+    ((mir-tagged? s MIR-PRIM-TAG)
+     (let ((op (mir-prim-op s)))
+       (or (string=? op "cons") (string=? op "npl_cons")
+           (string=? op "vector") (string=? op "list"))))
+    (else #f)))
+
 (define (mir-cp0-term term env)
   (cond
     ((mir-tagged? term MIR-RET-TAG)
@@ -393,11 +429,40 @@
                    (cons (cons var rhs) env)
                    (cons (cons var #f) env))))
          (let ((body (mir-cp0-term raw-body propagated)))
-           (if (if (mir-simple-pure? rhs)
-                   (not (mir-var-used-in-term? var body))
-                   #f)
-               body
-               (mir-let var rhs body))))))
+           (cond
+             ((and (mir-simple-pure? rhs)
+                   (not (mir-var-used-in-term? var body)))
+              body)
+             ; Branch fusion: (let ((t (not x))) (if t A B)) -> (if x B A)
+             ((and (mir-tagged? rhs MIR-PRIM-TAG)
+                   (string=? (mir-prim-op rhs) "not")
+                   (pair? (mir-prim-args rhs))
+                   (null? (cdr (mir-prim-args rhs)))
+                   (mir-tagged? body MIR-IF-TAG)
+                   (mir-var-in-atom? var (mir-if-test body))
+                   (not (mir-var-used-in-term? var (mir-if-then body)))
+                   (not (mir-var-used-in-term? var (mir-if-else body))))
+              (mir-if (car (mir-prim-args rhs))
+                      (mir-if-else body)
+                      (mir-if-then body)))
+             ; Single-branch code sinking: sink pure/allocating let into the only branch using var.
+             ((and (mir-tagged? body MIR-IF-TAG)
+                   (not (mir-var-in-atom? var (mir-if-test body)))
+                   (not (mir-var-set-in-term? var body))
+                   (mir-simple-sinkable? rhs))
+              (let ((in-then (mir-var-used-in-term? var (mir-if-then body)))
+                    (in-else (mir-var-used-in-term? var (mir-if-else body))))
+                (cond
+                  ((and in-then (not in-else))
+                   (mir-if (mir-if-test body)
+                           (mir-let var rhs (mir-if-then body))
+                           (mir-if-else body)))
+                  ((and in-else (not in-then))
+                   (mir-if (mir-if-test body)
+                           (mir-if-then body)
+                           (mir-let var rhs (mir-if-else body))))
+                  (else (mir-let var rhs body)))))
+             (else (mir-let var rhs body)))))))
     ((mir-tagged? term MIR-JOIN-TAG)
      (let ((jid (mir-join-id term))
            (param (mir-join-param term))
@@ -418,9 +483,11 @@
          ((mir-const-false? test) (mir-cp0-term (mir-if-else term) env))
          ((mir-const-truthy? test) (mir-cp0-term (mir-if-then term) env))
          (else
-          (mir-if test
-            (mir-cp0-term (mir-if-then term) env)
-            (mir-cp0-term (mir-if-else term) env))))))
+          (let ((t-branch (mir-cp0-term (mir-if-then term) env))
+                (e-branch (mir-cp0-term (mir-if-else term) env)))
+            (if (mir-term-equal? t-branch e-branch)
+                t-branch
+                (mir-if test t-branch e-branch)))))))
     ((mir-tagged? term MIR-CALL-TAG)
      (let ((fn (mir-cp0-callee-atom (mir-call-fn term) env)))
        (mir-call fn (mir-cp0-call-args fn (mir-call-args term) env))))
