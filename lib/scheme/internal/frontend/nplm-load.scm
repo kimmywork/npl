@@ -32,6 +32,7 @@
 (define NPLM-IPO-RET-TYPES (cell ()))
 (define NPLM-IPO-CONSTS (cell ()))
 (define NPLM-IPO-INLINES (cell ()))
+(define NPLM-LOADED-HASHES (cell ()))
 
 (define (nplm-reset!)
   (cell-set! NPLM-LOADED-DEPS ())
@@ -41,8 +42,10 @@
   (cell-set! NPLM-IPO-EFFECTS ())
   (cell-set! NPLM-IPO-RET-TYPES ())
   (cell-set! NPLM-IPO-CONSTS ())
-  (cell-set! NPLM-IPO-INLINES ()))
+  (cell-set! NPLM-IPO-INLINES ())
+  (cell-set! NPLM-LOADED-HASHES ()))
 
+(define (nplm-loaded-hashes) (cell-get NPLM-LOADED-HASHES))
 (define (nplm-ipo-effects-list) (cell-get NPLM-IPO-EFFECTS))
 (define (nplm-ipo-consts-list) (cell-get NPLM-IPO-CONSTS))
 
@@ -364,6 +367,7 @@
            (version (pkg-find-clause "format" sections))
            (identity (pkg-find-clause "id" sections))
            (prefix-sec (pkg-find-clause "prefix" sections))
+           (hash-sec (pkg-find-clause "iface-hash" sections))
            (native-sec (pkg-find-clause "native-packages" sections))
            (exports-sec (pkg-find-clause "exports" sections))
            (hidden-sec (pkg-find-clause "hidden-exports" sections))
@@ -379,6 +383,12 @@
           (nplm-register-native-pkgs (car native-sec))
           0)
       (nplm-record-dep! key)
+      (if (and hash-sec (datum-string? (car hash-sec))
+               (not (assoc key (cell-get NPLM-LOADED-HASHES) string=?)))
+          (cell-set! NPLM-LOADED-HASHES
+            (cons (cons key (datum-string-text (car hash-sec)))
+                  (cell-get NPLM-LOADED-HASHES)))
+          0)
       (cell-set! LIBRARY-PREFIX-KEYS
         (cons (cons prefix key) (cell-get LIBRARY-PREFIX-KEYS)))
       (if hidden-sec (nplm-parse-hidden-exports hidden-sec) 0)

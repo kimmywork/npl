@@ -286,7 +286,7 @@
                         (cons (mir-term-to-core-env body ()) ()))))
               (mir-term-to-core-env body
                 (cons (cons var (car res)) (cdr res)))))
-        (if (mir-atom? raw-rhs)
+        (if (and (mir-atom? raw-rhs) (not (mir-temp-var? var)))
             (let ((batch (mir-collect-user-lets term () ())))
               (let ((pres (mir-pop-let-pairs-rev (rev (car batch)) env ())))
                 (mir-flush-env (cdr pres)

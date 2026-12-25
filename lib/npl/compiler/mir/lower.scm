@@ -8,6 +8,9 @@
 (define MIR-NEXT-TMP (cell 0))
 (define MIR-NEXT-JOIN (cell 0))
 (define MIR-SHADOWED-PRIMS (cell ()))
+; When #f (mutable evaluator interaction-environment), only library-mangled
+; primitives are lowered as mir-prim so user redefinitions stay observable.
+(define MIR-ALLOW-BARE-PRIMS (cell #t))
 ; Active local escape call/cc join map: ((k-name . jid) ...).
 (define MIR-ESCAPE-JOINS (cell ()))
 
@@ -29,6 +32,7 @@
 ; Names assigned anywhere in the unit can change during operand evaluation.
 (define MIR-DEFINED (cell #f))
 (define MIR-ASSIGNED (cell #f))
+(define MIR-USED-NAMES (cell #f))
 
 (define (mir-assigned? name)
   (npl_hash_table_ref (cell-get MIR-ASSIGNED) name #f))
@@ -42,7 +46,9 @@
 (define (mir-fresh-var prefix)
   (cell-set! MIR-NEXT-TMP (+ 1 (cell-get MIR-NEXT-TMP)))
   (let ((name (string-append prefix (number->string (cell-get MIR-NEXT-TMP)))))
-    (if (npl_hash_table_ref (cell-get MIR-DEFINED) name #f)
+    (if (or (npl_hash_table_ref (cell-get MIR-DEFINED) name #f)
+            (and (cell-get MIR-USED-NAMES)
+                 (npl_hash_table_ref (cell-get MIR-USED-NAMES) name #f)))
         (mir-fresh-var prefix)
         name)))
 
@@ -60,13 +66,16 @@
 (define (mir-prim-head? head)
   (if (sym-atom? head)
       (let ((name (cdr head)))
-        (if (if (string=? name "apply")
-                #t
+        (if (or (string=? name "apply")
                 (npl_hash_table_ref (cell-get MIR-DEFINED) name #f))
             #f
-            (if (primitive-row name)
-                #t
-                (> (string-length (numeric-alias-primitive-name name)) 0))))
+            (if (or (cell-get MIR-ALLOW-BARE-PRIMS)
+                    (mangle-library-symbol? name)
+                    (mangle-has-prefix? name "_npl_l_"))
+                (if (primitive-row name)
+                    #t
+                    (> (string-length (numeric-alias-primitive-name name)) 0))
+                #f)))
       #f))
 
 ; Bind a simple expression to a fresh temp and pass its var atom to cont,
@@ -265,11 +274,11 @@
       #f))
 
 (define (mir-cwv-name? name)
-  (or (string=? name "call-with-values")
+  (or (and (cell-get MIR-ALLOW-BARE-PRIMS) (string=? name "call-with-values"))
       (string=? name "npl__M6_scheme4_base__call_2dwith_2dvalues")))
 
 (define (mir-values-name? name)
-  (or (string=? name "values")
+  (or (and (cell-get MIR-ALLOW-BARE-PRIMS) (string=? name "values"))
       (string=? name "npl__M6_scheme4_base__values")))
 
 (define (mir-proper-sym-params? ps)
@@ -480,13 +489,15 @@
 
 (define (mir-lower-program module-id forms)
   (mir-reset-counters!)
-  (let ((defined (mir-collect-defined-names forms ())))
+  (let ((defined (mir-collect-defined-names forms ()))
+        (all-names (core-names-list forms #t ())))
     (cell-set! MIR-SHADOWED-PRIMS defined)
     (cell-set! MIR-STACK-OPS-ACTIVE
-      (not (mir-stack-op-name-used?
-             (append defined (core-names-list forms #t ())))))
+      (not (mir-stack-op-name-used? (append defined all-names))))
     (cell-set! MIR-DEFINED (npl_make_hash_table 3 #f #f 0))
     (mir-record-names! (cell-get MIR-DEFINED) (cell-get MIR-SHADOWED-PRIMS))
+    (cell-set! MIR-USED-NAMES (npl_make_hash_table 3 #f #f 0))
+    (mir-record-names! (cell-get MIR-USED-NAMES) all-names)
     (cell-set! MIR-ASSIGNED (npl_make_hash_table 3 #f #f 0))
     (mir-record-names! (cell-get MIR-ASSIGNED) (core-names-list forms #f ())))
   (let ((parts (mir-lower-forms forms () () ())))

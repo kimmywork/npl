@@ -8,6 +8,7 @@
     mir-lower-program
     mir-verify-module!
     mir-optimize-module
+    mir-optimize-expr
     mir-collect-ipo-summary
     mir-print-module
     mir-module-to-core)

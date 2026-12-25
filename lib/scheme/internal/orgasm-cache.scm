@@ -9,17 +9,43 @@
 ; automatically, creates $NPL_HOME/cache/orgasm on demand, and writes atomically
 ; via temp file + rename with guaranteed port cleanup.
 
-(define ORGASM-CACHE-ABI-TAG "orgasm-v3:")
+(define ORGASM-CACHE-ABI-TAG "orgasm-v4-mir:")
 (define *orgasm-cache-tmp-seq* 0)
+
+(define (orgasm-first-iface-dir)
+  (let ((env (get-environment-variable "NPL_IFACE_PATH")))
+    (if (and env (> (string-length env) 0))
+        (let ((n (string-length env)))
+          (let loop ((i 0))
+            (if (= i n)
+                env
+                (let ((c (string-ref env i)))
+                  (if (or (char=? c #\:) (char=? c #\;))
+                      (if (> i 0) (substring env 0 i) #f)
+                      (loop (+ i 1)))))))
+        #f)))
 
 (define (orgasm-cache-dir)
   (let ((disable (get-environment-variable "NPL_NO_ORGASM_CACHE"))
+        (override (get-environment-variable "NPL_ORGASM_CACHE_DIR"))
         (home (get-environment-variable "NPL_HOME")))
     (cond
       ((and disable (> (string-length disable) 0)) #f)
+      ((and override (> (string-length override) 0)) override)
       ((and home (> (string-length home) 0))
        (string-append home "/cache/orgasm"))
-      (else #f))))
+      (else
+       (let ((iface-dir (orgasm-first-iface-dir)))
+         (if iface-dir
+             (string-append iface-dir "/.orgasm-cache")
+             #f))))))
+
+; Build a deterministic cache key incorporating all loaded .nplm iface-hashes
+; so any module interface change automatically invalidates dependent chunks.
+(define (orgasm-cache-make-key kind name formals opt)
+  (let ((p (open-output-string)))
+    (write (list kind name formals (nplm-loaded-hashes) opt) p)
+    (get-output-string p)))
 
 ; 53-bit-safe polynomial rolling hash formatted as hex string.
 (define (orgasm-cache-hash-string s)

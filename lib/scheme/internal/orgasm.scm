@@ -989,39 +989,53 @@
 (define (orgasm-compile-lambda-with-mode formals body scope environment name allow-mut?)
   (let* ((raw-body (core-body-expression body))
          (mutated (orgasm-collect-set-names raw-body '()))
-         (opt-body (orgasm-opt-expr raw-body mutated (not (eval-environment-mutable? environment))))
-         (body-expr (eval-tail-mark opt-body #t))
-         (fixed (eval-fixed-formals formals))
-         (rest (eval-rest-formal formals))
-         (params (if rest (append fixed (list rest)) fixed))
-         (param-count (length params))
-         (b (orgasm-make-builder allow-mut? mutated))
-         (capture-params? (and (pair? params) (orgasm-has-lambda? body-expr))))
-    (let ((reg-env
-            (if capture-params?
-                (begin
-                  (let touch ((i 0))
-                    (when (< i param-count)
-                      (orgasm-touch-reg! b i)
-                      (touch (+ i 1))))
-                  (orgasm-touch-reg! b param-count)
-                  (orgasm-emit-abc! b ORGASM-OP-NEW-ENV param-count param-count 0)
-                  '())
-                (let loop ((ps params) (i 0) (acc '()))
-                  (if (null? ps)
-                      acc
+         (opt-body (if (null? scope)
+                       (mir-optimize-expr raw-body (not (eval-environment-mutable? environment)))
+                       raw-body))
+         (cache-key (and allow-mut?
+                         (null? scope)
+                         (orgasm-cache-dir)
+                         (not (eval-environment-mutable? environment))
+                         (orgasm-cache-make-key 'lambda name formals opt-body)))
+         (cached (and cache-key (orgasm-cache-read cache-key))))
+    (if cached
+        cached
+        (let* ((body-expr (eval-tail-mark opt-body #t))
+               (fixed (eval-fixed-formals formals))
+               (rest (eval-rest-formal formals))
+               (params (if rest (append fixed (list rest)) fixed))
+               (param-count (length params))
+               (b (orgasm-make-builder allow-mut? mutated))
+               (capture-params? (and (pair? params) (orgasm-has-lambda? body-expr))))
+          (let ((reg-env
+                  (if capture-params?
                       (begin
-                        (orgasm-touch-reg! b i)
-                        (loop (cdr ps) (+ i 1) (cons (cons (car ps) i) acc)))))))
-          (body-scope (if capture-params? (cons params scope) scope)))
-      (let ((ret-reg (if capture-params? (+ param-count 1) param-count)))
-        (orgasm-compile-expr! b body-expr ret-reg (+ ret-reg 1)
-                              reg-env body-scope environment #t '())
-        (orgasm-emit-abc! b ORGASM-OP-RET ret-reg 0 0)
-        (orgasm-finalize-chunk
-          b name (length fixed) (and rest #t)
-          (lambda ()
-            (orgasm-compile-lambda-with-mode formals body scope environment name #f)))))))
+                        (let touch ((i 0))
+                          (when (< i param-count)
+                            (orgasm-touch-reg! b i)
+                            (touch (+ i 1))))
+                        (orgasm-touch-reg! b param-count)
+                        (orgasm-emit-abc! b ORGASM-OP-NEW-ENV param-count param-count 0)
+                        '())
+                      (let loop ((ps params) (i 0) (acc '()))
+                        (if (null? ps)
+                            acc
+                            (begin
+                              (orgasm-touch-reg! b i)
+                              (loop (cdr ps) (+ i 1) (cons (cons (car ps) i) acc)))))))
+                (body-scope (if capture-params? (cons params scope) scope)))
+            (let ((ret-reg (if capture-params? (+ param-count 1) param-count)))
+              (orgasm-compile-expr! b body-expr ret-reg (+ ret-reg 1)
+                                    reg-env body-scope environment #t '())
+              (orgasm-emit-abc! b ORGASM-OP-RET ret-reg 0 0)
+              (let ((chunk
+                      (orgasm-finalize-chunk
+                        b name (length fixed) (and rest #t)
+                        (lambda ()
+                          (orgasm-compile-lambda-with-mode formals body scope environment name #f)))))
+                (when (and chunk cache-key)
+                  (orgasm-cache-write! cache-key chunk))
+                chunk)))))))
 
 (define (orgasm-compile-lambda formals body scope environment name)
   (let ((chunk (orgasm-compile-lambda-with-mode formals body scope environment name #t)))
@@ -1031,13 +1045,11 @@
 
 (define (orgasm-compile-thunk expr environment name)
   (let* ((mutated (orgasm-collect-set-names expr '()))
-         (opt (orgasm-opt-expr expr mutated (not (eval-environment-mutable? environment))))
+         (opt (mir-optimize-expr expr (not (eval-environment-mutable? environment))))
          (marked (eval-tail-mark opt #t))
          (cache-key (and (orgasm-cache-dir)
                          (not (eval-environment-mutable? environment))
-                         (let ((p (open-output-string)))
-                           (write (list name opt) p)
-                           (get-output-string p))))
+                         (orgasm-cache-make-key 'thunk name #f opt)))
          (cached (and cache-key (orgasm-cache-read cache-key))))
     (if cached
         cached

@@ -643,3 +643,35 @@
                     (mir-contify-module
                       (mir-cp0-module
                         (mir-ipo-inline-module mod)))))))))))))
+
+; Single-expression MIR optimization entry point for ORGASM / evaluator:
+; shares CP0, branch fusion/sinking, dominator type propagation, GVN/CSE,
+; beta-reduction, call-with-values fusion, and pure SROA without emitting
+; QBE-only %stack-*/%unsafe-* intrinsics or lifting extra top-level functions.
+(define (mir-optimize-expr expr allow-global?)
+  (let ((saved-stack (cell-get MIR-STACK-OPS-ACTIVE))
+        (saved-bare (cell-get MIR-ALLOW-BARE-PRIMS))
+        (saved-ipo (cell-get MIR-IPO-INLINE)))
+    (dynamic-wind
+      (lambda ()
+        (cell-set! MIR-ALLOW-BARE-PRIMS (if allow-global? #t #f))
+        (cell-set! MIR-IPO-INLINE #f))
+      (lambda ()
+        (let ((lowered (mir-lower-program "orgasm" (cons expr ()))))
+          (cell-set! MIR-STACK-OPS-ACTIVE #f)
+          (mir-set-external-effects! (nplm-ipo-effects-list))
+          (let* ((opt (mir-cp0-module
+                        (mir-escape-module
+                          (mir-opt-escape-module
+                            (mir-gvn-module
+                              (mir-types-module
+                                (mir-cp0-module lowered)))))))
+                 (core-forms (mir-module-to-core opt)))
+            (cond
+              ((null? core-forms) expr)
+              ((null? (cdr core-forms)) (car core-forms))
+              (else (cons 216 core-forms))))))
+      (lambda ()
+        (cell-set! MIR-STACK-OPS-ACTIVE saved-stack)
+        (cell-set! MIR-ALLOW-BARE-PRIMS saved-bare)
+        (cell-set! MIR-IPO-INLINE saved-ipo)))))

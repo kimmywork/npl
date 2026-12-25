@@ -678,7 +678,9 @@
        (let ((sroa (mir-try-sroa var rhs body)))
          (if sroa
              sroa
-             (let ((cand (mir-stack-alloc-candidate rhs)))
+             (let ((cand (if (cell-get MIR-STACK-OPS-ACTIVE)
+                             (mir-stack-alloc-candidate rhs)
+                             #f)))
                (if (if cand
                        (if (mir-escape-used-in-term? var body)
                            (not (mir-escape-term-escapes? (car (cdr cand)) var body))
@@ -731,13 +733,9 @@
               (mir-escape-inits (cdr inits))))))
 
 (define (mir-escape-module mod)
-  (if (not (cell-get MIR-STACK-OPS-ACTIVE))
-      ; A source binding owns one of the intrinsic names (mir/lower.scm), so
-      ; no generated operation may claim it: every allocation stays on the heap.
-      mod
-      (make-mir-module
-        (mir-module-id mod)
-        (mir-module-kind mod)
-        (mir-module-globals mod)
-        (mir-escape-fns (mir-module-functions mod))
-        (mir-escape-inits (mir-module-inits mod)))))
+  (make-mir-module
+    (mir-module-id mod)
+    (mir-module-kind mod)
+    (mir-module-globals mod)
+    (mir-escape-fns (mir-module-functions mod))
+    (mir-escape-inits (mir-module-inits mod))))

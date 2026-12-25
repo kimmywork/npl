@@ -1072,6 +1072,7 @@
     nplm-register-native-pkgs
     nplm-load-interface
     nplm-try-load-library
+    nplm-loaded-hashes
     nplm-ipo-effects-list
     nplm-ipo-consts-list
     nplm-ipo-ret-type
