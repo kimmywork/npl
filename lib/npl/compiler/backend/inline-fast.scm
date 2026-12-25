@@ -391,9 +391,16 @@
   (if (and (pair? e) (sym-atom? (car e)) (pair? (cdr e))
            (pair? (cdr (cdr e))) (null? (cdr (cdr (cdr e)))))
       (let ((nm (cdr (car e))))
-        (if (> (string-length (env-read env nm)) 0)
-            #f
-            (if (flonum-arith-qbe-op nm) #t #f)))
+        (cond
+          ((> (string-length (env-read env nm)) 0) #f)
+          ((and (not (mangle-library-symbol? nm))
+                (string-member? nm (cell-get MIR-SHADOWED-PRIMS))
+                (> (string-length (lookup-func nm)) 0))
+           #f)
+          ((and (not (primitive-row nm))
+                (= (string-length (numeric-alias-primitive-name nm)) 0))
+           #f)
+          (else (if (flonum-arith-qbe-op nm) #t #f))))
       #f))
 
 ; Returns #t when e is a side-effect-free flonum tree (literals, vars, nested binary ops).

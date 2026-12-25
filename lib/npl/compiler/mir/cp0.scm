@@ -405,13 +405,27 @@
 
 ; Pure or non-raising allocation simple expression eligible for sinking into a
 ; single branch of a subsequent mir-if.
-(define (mir-simple-sinkable? s)
+(define (mir-atom-safe-to-sink? a env)
+  (if (sym-atom? a)
+      (if (string-assoc (cdr a) env) #t #f)
+      #t))
+
+(define (mir-atoms-safe-to-sink? atoms env)
+  (if (null? atoms)
+      #t
+      (and (mir-atom-safe-to-sink? (car atoms) env)
+           (mir-atoms-safe-to-sink? (cdr atoms) env))))
+
+(define (mir-simple-sinkable? s env)
   (cond
-    ((mir-simple-pure? s) #t)
+    ((mir-atom? s) (mir-atom-safe-to-sink? s env))
+    ((mir-tagged? s MIR-LAMBDA-TAG) #t)
     ((mir-tagged? s MIR-PRIM-TAG)
-     (let ((op (mir-prim-op s)))
-       (or (string=? op "cons") (string=? op "npl_cons")
-           (string=? op "vector") (string=? op "list"))))
+     (and (mir-atoms-safe-to-sink? (mir-prim-args s) env)
+          (or (mir-simple-pure? s)
+              (let ((op (mir-prim-op s)))
+                (or (string=? op "cons") (string=? op "npl_cons")
+                    (string=? op "vector") (string=? op "list"))))))
     (else #f)))
 
 (define (mir-cp0-term term env)
@@ -449,7 +463,7 @@
              ((and (mir-tagged? body MIR-IF-TAG)
                    (not (mir-var-in-atom? var (mir-if-test body)))
                    (not (mir-var-set-in-term? var body))
-                   (mir-simple-sinkable? rhs))
+                   (mir-simple-sinkable? rhs env))
               (let ((in-then (mir-var-used-in-term? var (mir-if-then body)))
                     (in-else (mir-var-used-in-term? var (mir-if-else body))))
                 (cond
