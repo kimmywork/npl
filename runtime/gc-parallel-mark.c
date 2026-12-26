@@ -18,6 +18,7 @@
 #endif
 
 #include "bibop.h"
+#include "bibop-boxed.h"
 #include "diag.h"
 #include "heap.h"
 #include <errno.h>
@@ -33,7 +34,9 @@
 #endif
 
 #define MARK_CHUNK_CAP 512u
+#define MARK_ITEM_TAG_MASK ((uintptr_t)3u)
 #define MARK_ITEM_PAIR_TAG ((uintptr_t)1u)
+#define MARK_ITEM_BOXED_SC_TAG ((uintptr_t)2u)
 #define DEFAULT_PARALLEL_THRESHOLD 8192u
 
 typedef void (*NplChildVisitorCtx)(NplVal value, void *ctx);
@@ -195,7 +198,14 @@ static inline void mark_value_parallel(NplVal value, int pin, WorkerState *ws)
             push_local_item(ws, (uintptr_t)pair | MARK_ITEM_PAIR_TAG);
         return;
     }
-    NplAllocMeta *meta = npl_heap_find_managed_meta(npl_header(value));
+    NplHeader *hdr = npl_header(value);
+    int bclaim = npl_boxed_claim_atomic(hdr, ws->minor);
+    if (bclaim >= 0) {
+        if (bclaim > 0)
+            push_local_item(ws, (uintptr_t)hdr | MARK_ITEM_BOXED_SC_TAG);
+        return;
+    }
+    NplAllocMeta *meta = npl_heap_find_managed_meta(hdr);
     if (!meta) return;
     if (ws->minor &&
         (((NplHeader *)npl_meta_object(meta))->flags & NPL_FLAG_OLD))
@@ -230,14 +240,16 @@ static void scan_captured_words_parallel(uintptr_t begin, uintptr_t end,
 
 static inline void trace_item_parallel(uintptr_t item, WorkerState *ws)
 {
-    if (item & MARK_ITEM_PAIR_TAG) {
-        NplPair *p = (NplPair *)(item & ~MARK_ITEM_PAIR_TAG);
+    uintptr_t tag = item & MARK_ITEM_TAG_MASK;
+    if (tag == MARK_ITEM_PAIR_TAG) {
+        NplPair *p = (NplPair *)(item & ~MARK_ITEM_TAG_MASK);
         mark_value_parallel(p->car, 0, ws);
         mark_value_parallel(p->cdr, 0, ws);
         return;
     }
-    NplAllocMeta *meta = (NplAllocMeta *)item;
-    NplHeader *object = (NplHeader *)npl_meta_object(meta);
+    NplHeader *object = (tag == MARK_ITEM_BOXED_SC_TAG)
+        ? (NplHeader *)(item & ~MARK_ITEM_TAG_MASK)
+        : (NplHeader *)npl_meta_object((NplAllocMeta *)item);
     npl_parameter_extents_prune(object);
     npl_gc_visit_children_ctx_internal(object, visit_child_parallel, ws);
     if (object->tag == BOX_CAPTURED_STACK) {

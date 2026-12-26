@@ -289,9 +289,11 @@ static inline int orgasm_has_active_marks(NplThreadContext *ctx)
 {
     if (__builtin_expect(!npl_is_nil(ctx->marks), 0)) return 1;
     NplVal seg = ctx->current_segment;
-    if (orgasm_is_segment(seg) &&
-        !npl_is_nil(((NplContinuationSegment *)npl_header(seg))->marks))
-        return 1;
+    if (orgasm_is_segment(seg)) {
+        NplContinuationSegment *s = (NplContinuationSegment *)npl_header(seg);
+        if (s->mark_count != 0 || !npl_is_nil(s->marks))
+            return 1;
+    }
     return 0;
 }
 

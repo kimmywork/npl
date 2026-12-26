@@ -25,12 +25,12 @@ relay_from_previous() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
-    NPL_SEED_PUBLICATION_WAIT=0 cmake -DGENERATION=previous -DOUTPUT="$PWD/build/bootstrap/previous.ssa" -P cmake/BootstrapSeed.cmake
-    tools/check_current_fixed_point.sh --seed "$PWD/build/bootstrap/previous.ssa" --relay-codegen --work-dir "$dir" &
+    NPL_SEED_PUBLICATION_WAIT=0 cmake -DGENERATION=previous -DOUTPUT="$PWD/build/bootstrap/previous.nplb" -P cmake/BootstrapSeed.cmake
+    tools/check_current_fixed_point.sh --seed "$PWD/build/bootstrap/previous.nplb" --relay-codegen --work-dir "$dir" &
     relay_pid=$!
     wait "$relay_pid"
     relay_pid=''
-    cmake -DINPUT="$dir/canonical.ssa" -DOUTPUT="$PWD/build/bootstrap/current.ssa" -P cmake/BootstrapSeed.cmake
+    cmake -DINPUT="$dir/canonical.nplb" -DOUTPUT="$PWD/build/bootstrap/current.nplb" -P cmake/BootstrapSeed.cmake
 }
 
 if [[ $base == "$current" ]]; then
@@ -41,7 +41,7 @@ if [[ $base == "$current" ]]; then
     fi
     fetch_log=$(mktemp)
     status=0
-    cmake -DOUTPUT="$PWD/build/bootstrap/current.ssa" -P cmake/BootstrapSeed.cmake >"$fetch_log" 2>&1 || status=$?
+    cmake -DOUTPUT="$PWD/build/bootstrap/current.nplb" -P cmake/BootstrapSeed.cmake >"$fetch_log" 2>&1 || status=$?
     cat "$fetch_log"
     if [[ $status -ne 0 ]]; then
         if grep -q 'HTTP 404' "$fetch_log" && [[ $previous != "$current" ]]; then

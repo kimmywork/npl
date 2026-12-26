@@ -20,7 +20,7 @@ The publisher uploads the verified canonical `current.ssa` bytes in `current.npl
 ## Use a local seed
 
 ```sh
-cmake -DINPUT=/path/to/current.ssa -DOUTPUT="$PWD/build/bootstrap/current.ssa" \
+cmake -DINPUT=/path/to/current.ssa -DOUTPUT="$PWD/build/bootstrap/current.nplb" \
   -P cmake/BootstrapSeed.cmake
 ```
 

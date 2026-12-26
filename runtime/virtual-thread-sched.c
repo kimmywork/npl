@@ -463,14 +463,25 @@ NplVirtualThread *npl_vthread_sched_park_for_work(int index)
 void npl_vthread_sched_join_blocking(NplVirtualThread *vt, NplVal *result,
                                      NplVal *exception)
 {
+    /* Keep vt strongly rooted across the wait and npl_gc_block_end():
+     * termination removes vt from the scheduler's strong-root registry, and
+     * npl_gc_block_end() can collect before we read completion fields. */
+    NplVal vt_root = (NplVal)(uintptr_t)vt | TAG_BOXED;
+    npl_gc_root(&vt_root);
     npl_gc_block_begin();
     npl_vthread_sched_lock();
     while (npl_vthread_state(vt) != NPL_VTHREAD_TERMINATED)
         pthread_cond_wait(&g_join_cond, &g_lock);
+    npl_vthread_sched_unlock();
+    npl_gc_block_end();
+    /* Read GC-managed fields only after leaving the GC-blocked region;
+     * otherwise a concurrent minor GC can evacuate a young pair in
+     * vt->end_result after scanning this thread's parked stack. */
+    npl_vthread_sched_lock();
     *result = vt->end_result;
     *exception = vt->end_exception;
     npl_vthread_sched_unlock();
-    npl_gc_block_end();
+    npl_gc_unroot(&vt_root);
 }
 
 void npl_vthread_sched_join_broadcast_locked(void)

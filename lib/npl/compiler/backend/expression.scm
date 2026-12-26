@@ -311,8 +311,16 @@
 (define (emit-compare opn args env)
   (let ((count (length args)))
     (check-arity args 2 count)
-    ; Evaluate every operand once before testing any adjacent pair.
-    (emit-compare-chain opn (eval-args-fixed args env count ()) #t)))
+    (let ((unboxed (if (= count 2)
+                       (try-emit-unboxed-flonum-compare
+                         opn (car args) (car (cdr args)) env
+                         (lambda ()
+                           (emit-compare-chain opn (eval-args-fixed args env 2 ()) #t)))
+                       #f)))
+      (if unboxed
+          unboxed
+          ; Evaluate every operand once before testing any adjacent pair.
+          (emit-compare-chain opn (eval-args-fixed args env count ()) #t)))))
 
 ; checked as in emit-fixnum-arith (numeric.scm).
 (define (emit-compare-chain opn ops checked)
@@ -434,6 +442,21 @@
     ((stack-intrinsic-active? nm "%unsafe-cdr") (inline-unsafe-cdr args env))
     ((stack-intrinsic-active? nm "%unsafe-vector-length") (inline-unsafe-vector-length args env))
     ((stack-intrinsic-active? nm "%unsafe-bytevector-length") (inline-unsafe-bytevector-length args env))
+    ((stack-intrinsic-active? nm "%unsafe-vector-ref") (inline-unsafe-vector-ref args env))
+    ((stack-intrinsic-active? nm "%unsafe-vector-set!") (inline-unsafe-vector-set args env))
+    ((stack-intrinsic-active? nm "%unsafe-bytevector-u8-ref") (inline-unsafe-bytevector-u8-ref args env))
+    ((stack-intrinsic-active? nm "%unsafe-bytevector-u8-set!") (inline-unsafe-bytevector-u8-set args env))
+    ((stack-intrinsic-active? nm "%fx<") (inline-fx-compare "<" args env))
+    ((stack-intrinsic-active? nm "%fx<=") (inline-fx-compare "<=" args env))
+    ((stack-intrinsic-active? nm "%fx=") (inline-fx-compare "=" args env))
+    ((stack-intrinsic-active? nm "%fx>") (inline-fx-compare ">" args env))
+    ((stack-intrinsic-active? nm "%fx>=") (inline-fx-compare ">=" args env))
+    ((stack-intrinsic-active? nm "%unsafe-vector-set-nobarrier!")
+     (inline-unsafe-vector-set-nobarrier args env))
+    ((stack-intrinsic-active? nm "%unsafe-set-car-nobarrier!")
+     (inline-unsafe-pair-set-nobarrier 0 args env))
+    ((stack-intrinsic-active? nm "%unsafe-set-cdr-nobarrier!")
+     (inline-unsafe-pair-set-nobarrier 8 args env))
     (else
   (if (if (if (not (mangle-library-symbol? nm))
               (string-member? nm (cell-get MIR-SHADOWED-PRIMS))
@@ -449,9 +472,12 @@
            (if (> (string-length (lookup-func nm)) 0)
                (if (> (string-length (numeric-alias-primitive-name nm)) 0)
                    (emit-numeric-alias-call nm args env)
-                   (if (direct-target nm (length args))
-                       (direct-call nm args env)
-                       (user-call nm args env)))
+                   (let ((lib-fast (try-inline-library-func nm args env)))
+                     (if lib-fast
+                         lib-fast
+                         (if (direct-target nm (length args))
+                             (direct-call nm args env)
+                             (user-call nm args env)))))
                (unknown-call nm)))
       ((string=? (primitive-row-kind row) "fixed")
        (let ((inlined (try-inline-fixed-primitive nm args env)))

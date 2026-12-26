@@ -17,6 +17,7 @@
           bytevector-s32-ref bytevector-s32-set!
           bytevector-u32-ref/le bytevector-u32-set!/le
           bytevector-s32-ref/le bytevector-s32-set!/le
+          bytevector-f32-ref/le bytevector-f32-set!/le
           bytevector-u64-ref bytevector-u64-set!
           bytevector-s64-ref bytevector-s64-set!
           integer->bytevector bytevector->integer
@@ -373,6 +374,64 @@
       (unless (and (exact-integer? val) (>= val -2147483648) (<= val 2147483647))
         (error "bytevector-s32-set!/le: value out of range" val))
       (bytevector-u32-set!/le bv off (if (< val 0) (+ val 4294967296) val)))
+
+    (define (bytevector-f32-ref/le bv off)
+      (let* ((u (bytevector-u32-ref/le bv off))
+             (neg (>= u 2147483648))
+             (sign (if neg -1.0 1.0))
+             (exp (remainder (quotient u 8388608) 256))
+             (frac (remainder u 8388608)))
+        (cond
+          ((= exp 255)
+           (if (= frac 0) (* sign +inf.0) +nan.0))
+          ((= exp 0)
+           (if (= frac 0)
+               (* sign 0.0)
+               (* sign (inexact frac) (expt 2.0 -149))))
+          (else
+           (* sign (+ 1.0 (/ (inexact frac) 8388608.0)) (expt 2.0 (- exp 127)))))))
+
+    (define (bytevector-f32-set!/le bv off val)
+      (unless (real? val)
+        (error "bytevector-f32-set!/le: expected real" val))
+      (let ((x (inexact val)))
+        (cond
+          ((not (= x x))
+           (bytevector-u32-set!/le bv off 2143289344))
+          ((= x +inf.0)
+           (bytevector-u32-set!/le bv off 2139095040))
+          ((= x -inf.0)
+           (bytevector-u32-set!/le bv off 4286578688))
+          ((= x 0.0)
+           (bytevector-u32-set!/le bv off (if (< (/ 1.0 x) 0.0) 2147483648 0)))
+          (else
+           (let* ((neg (< x 0.0))
+                  (ax (if neg (- x) x))
+                  (sign-bit (if neg 2147483648 0))
+                  (e (let loop ((v ax) (k 0))
+                       (cond
+                         ((>= v 2.0) (loop (/ v 2.0) (+ k 1)))
+                         ((< v 1.0) (loop (* v 2.0) (- k 1)))
+                         (else k)))))
+             (cond
+               ((> e 127)
+                (bytevector-u32-set!/le bv off (+ sign-bit 2139095040)))
+               ((< e -126)
+                (let* ((scaled (* ax (expt 2.0 149)))
+                       (mant (exact (round scaled))))
+                  (if (>= mant 8388608)
+                      (bytevector-u32-set!/le bv off (+ sign-bit 8388608))
+                      (bytevector-u32-set!/le bv off (+ sign-bit mant)))))
+               (else
+                (let* ((norm (/ ax (expt 2.0 e)))
+                       (mant (exact (round (* (- norm 1.0) 8388608.0)))))
+                  (if (>= mant 8388608)
+                      (let ((e2 (+ e 1)))
+                        (if (> e2 127)
+                            (bytevector-u32-set!/le bv off (+ sign-bit 2139095040))
+                            (bytevector-u32-set!/le bv off (+ sign-bit (* (+ e2 127) 8388608)))))
+                      (bytevector-u32-set!/le bv off
+                        (+ sign-bit (* (+ e 127) 8388608) mant)))))))))))
 
     (define bytevector-u64-ref
       (case-lambda

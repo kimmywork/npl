@@ -65,9 +65,10 @@
                  (cons "--module"
                    (cons "--nplm-out" (cons nplm with-ifaces))))
                with-ifaces)))
-    (let ((args (cons (if (cell-get PRUNE-FUNCTIONS) "--prune" "--no-prune") with-mod)))
-      (let ((args (if (cell-get PROFILE-MODE) (cons "--profile" args) args)))
-        (if (cell-get OMIT-DESCRIPTORS) (cons "--strip-debug" args) args)))))
+    (let* ((args (cons (if (cell-get PRUNE-FUNCTIONS) "--prune" "--no-prune") with-mod))
+           (args (if (cell-get PROFILE-MODE) (cons "--profile" args) args))
+           (args (if (cell-get MIR-IPO-INLINE) (cons "--ipo" args) args)))
+      (if (cell-get OMIT-DESCRIPTORS) (cons "--strip-debug" args) args))))
 
 (define (driver-extra-link-args config)
   (append
@@ -112,20 +113,31 @@
          (pkg-args (package-meta-all-link-args
                      (rev (cell-get DRIVER-PACKAGE-METAS))
                      (driver-native-mode config)))
-         (extra (driver-link-extra))
-         (status
-           (run-process
-             (cons (driver-cc config)
-               (cons "-o" (cons output
-                 (append objs
-                   (append pkg-args
-                     (append (rev-into (vector-ref config DRIVER-LINK) ())
-                       (append runtime extra)))))))
-             #f)))
-    (if (= status 0)
-        (begin
-          (if (and (driver-windows?) (string=? (driver-native-mode config) "shared"))
-              (driver-stage-one-dll (driver-windows-runtime-dll config) (path-dir output)))
-          (driver-stage-runtime-files! config output)
-          0)
-        (driver-stage-failure "link" status))))
+         (tmp-dir (if (driver-needs-elf-dynlist? config)
+                      (make-temporary-directory)
+                      #f))
+         (dynlist (if tmp-dir
+                      (string-append tmp-dir "/npl-dynsym.list")
+                      #f)))
+    (if dynlist (driver-write-dynsym-list! dynlist))
+    (let* ((extra (driver-link-extra config dynlist))
+           (status
+             (run-process
+               (cons (driver-cc config)
+                 (cons "-o" (cons output
+                   (append objs
+                     (append pkg-args
+                       (append (rev-into (vector-ref config DRIVER-LINK) ())
+                         (append runtime extra)))))))
+               #f)))
+      (if tmp-dir
+          (begin
+            (driver-delete-if-present dynlist)
+            (delete-directory tmp-dir)))
+      (if (= status 0)
+          (begin
+            (if (and (driver-windows?) (string=? (driver-native-mode config) "shared"))
+                (driver-stage-one-dll (driver-windows-runtime-dll config) (path-dir output)))
+            (driver-stage-runtime-files! config output)
+            0)
+          (driver-stage-failure "link" status)))))

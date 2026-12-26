@@ -12,6 +12,7 @@
           (only (scheme process-context) get-environment-variable)
           (only (npl internal primitive)
                 npl_freeze_literal npl_closure_set_name string->keyword read-file
+                npl_platform_feature
                 npl_keyword_parse npl_keyword_missing
                 npl_mark_scope_begin npl_mark_scope_begin_frame
                 npl_mark_scope_end npl_mark_scope_save npl_mark_scope_push
@@ -47,7 +48,9 @@
                 primitive-row
                 display-name-of
                 string-assoc-value
-                nplm-init-search-paths!)
+                nplm-init-search-paths!
+                nplm-loaded-hashes)
+          (only (npl compiler mir) mir-optimize-expr)
           (npl internal script-path))
   (begin
     (define-c-primitive (%count-start (interpreted any)) any "npl_profile_start")
@@ -83,4 +86,4 @@
       "npl_hash_table_delete")
     (define-c-primitive (%orgasm-ht-contains? (ht any) (key any)) any
       "npl_hash_table_contains_p"))
-  (include "../ordered-chain.scm" "evaluator-compile.scm" "orgasm-opt.scm" "orgasm-cache.scm" "orgasm.scm" "evaluator-session.scm"))
+  (include "../ordered-chain.scm" "evaluator-compile.scm" "orgasm-cache.scm" "orgasm.scm" "evaluator-session.scm"))

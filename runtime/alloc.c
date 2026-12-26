@@ -33,6 +33,7 @@
 
 #include "diag.h"
 #include "bibop.h"
+#include "bibop-boxed.h"
 #include "heap.h"
 #include "thread.h"
 #include <pthread.h>
@@ -270,6 +271,18 @@ int npl_heap_address_in_chunk(uintptr_t address)
             return 1;
     }
     return 0;
+}
+
+int npl_heap_is_managed_object(const void *object)
+{
+    return npl_boxed_find_live(object, NULL) != NULL ||
+           npl_heap_find_managed_meta(object) != NULL;
+}
+
+int npl_heap_address_in_managed(uintptr_t address)
+{
+    return npl_boxed_address_in_page(address) ||
+           npl_heap_address_in_chunk(address);
 }
 
 /* ---- free bins ---- */
@@ -529,6 +542,7 @@ static NplAllocMeta *tlab_take(NplThreadContext *context, size_t size,
 void npl_heap_retire_locked(NplThreadContext *context)
 {
     npl_bibop_retire_thread_page(context);
+    npl_boxed_retire_thread_pages(context);
     if (context->tlab_cursor) {
         unsigned char *cursor = context->tlab_cursor;
         size_t unused = (size_t)(context->tlab_limit - cursor);
@@ -747,6 +761,8 @@ void *npl_alloc_object_uninit(size_t size)
     }
     npl_safepoint_poll_inline();
     size = align_up(size, NPL_ALIGN);
+    if (size <= NPL_BOXED_MAX_BYTES)
+        return npl_boxed_alloc(size, 0);
     NplThreadContext *context = npl_ctx();
     if (tlab_usable(context) && context->tlab_cursor &&
         (size_t)(context->tlab_limit - context->tlab_cursor) >=
@@ -775,6 +791,8 @@ void *npl_alloc_object(size_t size)
      * poll needs. The inline filter keeps the common case to two loads. */
     npl_safepoint_poll_inline();
     size = align_up(size, NPL_ALIGN);
+    if (size <= NPL_BOXED_MAX_BYTES)
+        return npl_boxed_alloc(size, 1);
     NplThreadContext *context = npl_ctx();
     if (tlab_usable(context) && context->tlab_cursor &&
         (size_t)(context->tlab_limit - context->tlab_cursor) >=

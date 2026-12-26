@@ -419,6 +419,61 @@
             0)
         (nplm-write-hidden-exports (cdr refs) forms port))))
 
+(define NPLM-PENDING-IPO (cell #f))
+
+(define (nplm-write-ipo-fns fns port)
+  (if (null? fns)
+      0
+      (let* ((e (car fns))
+             (canon (car e))
+             (eff (car (cdr e)))
+             (rty (car (cdr (cdr e)))))
+        (display "    (fn " port)
+        (nplm-write-escaped-string canon port)
+        (display " " port)
+        (display eff port)
+        (display " " port)
+        (if rty (nplm-write-escaped-string rty port) (display "#f" port))
+        (display ")" port)
+        (newline port)
+        (nplm-write-ipo-fns (cdr fns) port))))
+
+(define (nplm-write-ipo-consts consts port)
+  (if (null? consts)
+      0
+      (let* ((e (car consts))
+             (canon (car e))
+             (val (cdr e)))
+        (display "    (const " port)
+        (nplm-write-escaped-string canon port)
+        (display " " port)
+        (cond
+          ((number? val) (display val port))
+          ((null? val) (display "()" port))
+          ((if (pair? val) (= (car val) 108) #f) (display "#t" port))
+          ((if (pair? val) (= (car val) 109) #f) (display "#f" port))
+          (else (display "()" port)))
+        (display ")" port)
+        (newline port)
+        (nplm-write-ipo-consts (cdr consts) port))))
+
+(define (nplm-write-ipo-inlines inls port)
+  (if (null? inls)
+      0
+      (let* ((e (car inls))
+             (canon (car e))
+             (params (car (cdr e)))
+             (body (car (cdr (cdr e)))))
+        (display "    (inline " port)
+        (nplm-write-escaped-string canon port)
+        (display " " port)
+        (nplm-write-datum params port)
+        (display " " port)
+        (nplm-write-datum body port)
+        (display ")" port)
+        (newline port)
+        (nplm-write-ipo-inlines (cdr inls) port))))
+
 (define (nplm-write-summary key prefix deps native-pkgs exports forms port)
     (display "  (id " port) (nplm-write-escaped-string key port)
     (display ")" port) (newline port)
@@ -434,20 +489,37 @@
     (display "  )" port) (newline port)
     (display "  (hidden-exports" port) (newline port)
     (nplm-write-hidden-exports (rev (cell-get NPLM-MACRO-REFS)) forms port)
-    (display "  ))" port) (newline port))
+    (display "  )" port) (newline port)
+    (let ((ipo (cell-get NPLM-PENDING-IPO)))
+      (if (and ipo (or (pair? (car ipo)) (pair? (car (cdr ipo)))))
+          (begin
+            (display "  (ipo" port) (newline port)
+            (nplm-write-ipo-fns (car ipo) port)
+            (nplm-write-ipo-consts (car (cdr ipo)) port)
+            (display "  )" port) (newline port))
+          0)))
 
 ; Hash exactly the serialized ABI, including hidden helpers discovered while
-; writing syntax-rules. Private implementation bodies never enter the port.
+; writing syntax-rules and IPO effect/const summaries. Private implementation
+; bodies and optional inline templates stay outside the ABI hash.
 (define (nplm-write-interface key prefix deps native-pkgs exports forms port)
   (let ((buffer (open-output-string)))
     (nplm-write-summary key prefix deps native-pkgs exports forms buffer)
-    (let ((summary (get-output-string buffer)))
+    (let ((summary (get-output-string buffer))
+          (ipo (cell-get NPLM-PENDING-IPO)))
       (close-port buffer)
       (display "(npl-module-interface" port) (newline port)
       (display "  (format 3)" port) (newline port)
       (display "  (iface-hash \"" port)
       (display (library-hash-text summary 0 17) port)
       (display "\")" port) (newline port)
-      (display summary port))))
+      (display summary port)
+      (if (and ipo (pair? (car (cdr (cdr ipo)))))
+          (begin
+            (display "  (ipo-inline" port) (newline port)
+            (nplm-write-ipo-inlines (car (cdr (cdr ipo))) port)
+            (display "  )" port) (newline port))
+          0)
+      (display ")" port) (newline port))))
 
 ; ---------------- interface reader ----------------

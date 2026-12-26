@@ -163,6 +163,60 @@ static NplVal marks_with(NplVal marks, NplVal key, NplVal value)
     return npl_cons(npl_cons(key, value), marks);
 }
 
+static NplVal make_segment_single_mark(NplVal closure, NplVal parent,
+                                       NplVal prompt, NplVal key, NplVal value)
+{
+    NplVal seg_val = make_segment(closure, parent, prompt, npl_nil());
+    NplContinuationSegment *seg = (NplContinuationSegment *)npl_header(seg_val);
+    seg->mark_count = 1u;
+    seg->mark_keys[0] = key;
+    seg->mark_vals[0] = value;
+    return seg_val;
+}
+
+static NplVal segment_copy_with_mark(NplContinuationSegment *segment,
+                                     NplVal key, NplVal value)
+{
+    uint32_t mc = segment->mark_count;
+    if (mc > NPL_SEGMENT_INLINE_MARKS) mc = NPL_SEGMENT_INLINE_MARKS;
+    int found = -1;
+    for (uint32_t i = 0; i < mc; i++) {
+        if (mark_key_equal(segment->mark_keys[i], key)) {
+            found = (int)i;
+            break;
+        }
+    }
+    NplVal new_overflow = segment->marks;
+    int add_overflow = (found < 0 && mc == NPL_SEGMENT_INLINE_MARKS);
+    if (add_overflow) {
+        npl_gc_root(&key);
+        npl_gc_root(&value);
+        new_overflow = marks_with(segment->marks, key, value);
+        npl_gc_unroot(&value);
+        npl_gc_unroot(&key);
+    }
+    npl_gc_root(&new_overflow);
+    NplVal copy_value = make_segment(segment->closure, segment->parent,
+                                     segment->origin_prompt, new_overflow);
+    npl_gc_unroot(&new_overflow);
+    NplContinuationSegment *copy =
+        (NplContinuationSegment *)npl_header(copy_value);
+    copy->id = segment->id;
+    copy->mark_count = mc;
+    for (uint32_t i = 0; i < mc; i++) {
+        copy->mark_keys[i] = segment->mark_keys[i];
+        copy->mark_vals[i] = segment->mark_vals[i];
+    }
+    if (found >= 0) {
+        copy->mark_vals[found] = value;
+    } else if (!add_overflow) {
+        copy->mark_keys[mc] = key;
+        copy->mark_vals[mc] = value;
+        copy->mark_count = mc + 1u;
+    }
+    return copy_value;
+}
+
 static NplVal segment_copy_marks(NplContinuationSegment *segment, NplVal marks)
 {
     NplVal copy_value = make_segment(segment->closure, segment->parent,
@@ -170,6 +224,13 @@ static NplVal segment_copy_marks(NplContinuationSegment *segment, NplVal marks)
     NplContinuationSegment *copy =
         (NplContinuationSegment *)npl_header(copy_value);
     copy->id = segment->id;
+    uint32_t mc = segment->mark_count;
+    if (mc > NPL_SEGMENT_INLINE_MARKS) mc = NPL_SEGMENT_INLINE_MARKS;
+    copy->mark_count = mc;
+    for (uint32_t i = 0; i < mc; i++) {
+        copy->mark_keys[i] = segment->mark_keys[i];
+        copy->mark_vals[i] = segment->mark_vals[i];
+    }
     return copy_value;
 }
 
@@ -179,12 +240,10 @@ NplVal npl_segment_mark(NplVal continuation, NplVal key, NplVal value)
     if (segment_tagged(continuation)) {
         NplContinuationSegment *segment =
             (NplContinuationSegment *)npl_header(continuation);
-        marked = segment_copy_marks(
-            segment, marks_with(segment->marks, key, value));
+        marked = segment_copy_with_mark(segment, key, value);
     } else {
-        marked = make_segment(continuation, CTX->current_segment,
-                              CTX->current_prompts,
-                              npl_cons(npl_cons(key, value), npl_nil()));
+        marked = make_segment_single_mark(continuation, CTX->current_segment,
+                                          CTX->current_prompts, key, value);
     }
     CTX->current_segment = marked;
     return marked;
@@ -208,7 +267,23 @@ int npl_segment_marks_status(NplVal value, NplVal *out)
     NplContinuationSegment *seg = NULL;
     if (require_segment_status(value, "segment-marks", &seg, out) != 0)
         return 1;
-    *out = seg->marks;
+    uint32_t mc = seg->mark_count;
+    if (mc > NPL_SEGMENT_INLINE_MARKS) mc = NPL_SEGMENT_INLINE_MARKS;
+    if (mc == 0) {
+        *out = seg->marks;
+        return 0;
+    }
+    NplVal list = seg->marks;
+    npl_gc_root(&value);
+    npl_gc_root(&list);
+    for (uint32_t i = 0; i < mc; i++) {
+        seg = (NplContinuationSegment *)npl_header(value);
+        NplVal pair = npl_cons(seg->mark_keys[i], seg->mark_vals[i]);
+        list = npl_cons(pair, list);
+    }
+    npl_gc_unroot(&list);
+    npl_gc_unroot(&value);
+    *out = list;
     return 0;
 }
 
@@ -277,12 +352,11 @@ NplVal npl_mark_scope_begin(NplVal key, NplVal value)
             CTX->current_prompts) {
         NplContinuationSegment *segment =
             (NplContinuationSegment *)npl_header(base);
-        marked = segment_copy_marks(
-            segment, marks_with(segment->marks, key, value));
+        marked = segment_copy_with_mark(segment, key, value);
     } else {
         NplVal closure = npl_make_closure(scope_identity, npl_nil(), 1);
-        marked = make_segment(closure, base, CTX->current_prompts,
-                              npl_cons(npl_cons(key, value), npl_nil()));
+        marked = make_segment_single_mark(closure, base, CTX->current_prompts,
+                                          key, value);
     }
     NplVal token = mark_scope_token(saved, saved_marks);
     CTX->current_segment = marked;
@@ -296,8 +370,8 @@ NplVal npl_mark_scope_begin_frame(NplVal key, NplVal value)
     NplVal saved_marks = CTX->marks;
     NplVal base = mark_scope_base();
     NplVal closure = npl_make_closure(scope_identity, npl_nil(), 1);
-    NplVal marked = make_segment(closure, base, CTX->current_prompts,
-                                 npl_cons(npl_cons(key, value), npl_nil()));
+    NplVal marked = make_segment_single_mark(closure, base, CTX->current_prompts,
+                                             key, value);
     NplVal token = mark_scope_token(saved, saved_marks);
     CTX->current_segment = marked;
     CTX->marks = marked;

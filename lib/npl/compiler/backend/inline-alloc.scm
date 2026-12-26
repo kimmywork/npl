@@ -13,12 +13,21 @@
         (if (>= m n) m (loop (+ m 16))))))
 
 ; Emit a QBE block that jumps to `slow` unless `$npl_exec_ctx` is non-null.
+; Reuses the entry-cached `CURRENT-EXEC-CTX` temp when available so hot loops
+; perform only one TLS lookup per function entry.
 (define (emit-load-exec-ctx slow)
-  (let ((ctx (new-tmp)) (has-ctx (new-label)))
-    (func-line (string-append ctx " =l loadl thread $npl_exec_ctx"))
-    (func-line (string-append "jnz " ctx ", " has-ctx ", " slow))
-    (func-line has-ctx)
-    ctx))
+  (let ((cached (cell-get CURRENT-EXEC-CTX))
+        (has-ctx (new-label)))
+    (if cached
+        (begin
+          (func-line (string-append "jnz " cached ", " has-ctx ", " slow))
+          (func-line has-ctx)
+          cached)
+        (let ((ctx (new-tmp)))
+          (func-line (string-append ctx " =l loadl thread $npl_exec_ctx"))
+          (func-line (string-append "jnz " ctx ", " has-ctx ", " slow))
+          (func-line has-ctx)
+          ctx))))
 
 ; Inline BIBOP young-page pair allocation (NplPair, 16 bytes, TAG_PAIR = 1).
 ; NplThreadContext.bibop_page = +40; NplBibopPage.live_count = +10,
@@ -133,10 +142,90 @@
       (func-line (string-append obj " =l add " cursor ", 48"))
       obj)))
 
+; Inline BIBOP boxed size-class bump allocation (<= 128B, zero 48B NplAllocMeta):
+; Size classes: 0=16B, 1=32B, 2=48B, 3=64B, 4=96B, 5=128B.
+; Offsets (verified by NPL_BOXED_SA in runtime/bibop-boxed.c):
+;   NplThreadContext.boxed_pages[sc] = +56 + sc * 8
+;   NplBoxedPage.live_count = +18, bump_idx = +20,
+;   alloc_bits = +56, young_bits = +1080.
+(define (boxed-sc-index size)
+  (cond ((<= size 16) 0)
+        ((<= size 32) 1)
+        ((<= size 48) 2)
+        ((<= size 64) 3)
+        ((<= size 96) 4)
+        (else 5)))
+
+(define (boxed-sc-slot-bytes sc)
+  (cond ((= sc 0) 16)
+        ((= sc 1) 32)
+        ((= sc 2) 48)
+        ((= sc 3) 64)
+        ((= sc 4) 96)
+        (else 128)))
+
+(define (emit-inline-boxed-sc-alloc size slow)
+  (let* ((sc (boxed-sc-index size))
+         (sb (boxed-sc-slot-bytes sc))
+         (max-slots (npl_number_quotient 65536 sb))
+         (ctx (emit-load-exec-ctx slow))
+         (page-addr (new-tmp)) (page (new-tmp))
+         (has-page (new-label)) (fast (new-label))
+         (bump-addr (new-tmp)) (bump (new-tmp)) (ok (new-tmp)))
+    (func-line (string-append page-addr " =l add " ctx ", "
+                              (number->string (+ 56 (* sc 8)))))
+    (func-line (string-append page " =l loadl " page-addr))
+    (func-line (string-append "jnz " page ", " has-page ", " slow))
+    (func-line has-page)
+    (func-line (string-append bump-addr " =l add " page ", 20"))
+    (func-line (string-append bump " =l loaduh " bump-addr))
+    (func-line (string-append ok " =w cultl " bump ", "
+                              (number->string max-slots)))
+    (func-line (string-append "jnz " ok ", " fast ", " slow))
+    (func-line fast)
+    (let ((next-bump (new-tmp))
+          (live-addr (new-tmp)) (live (new-tmp)) (next-live (new-tmp))
+          (word-idx (new-tmp)) (word-off (new-tmp))
+          (bit-idx (new-tmp)) (bit-mask (new-tmp))
+          (abits-base (new-tmp)) (aptr (new-tmp))
+          (old-a (new-tmp)) (new-a (new-tmp))
+          (ybits-base (new-tmp)) (yptr (new-tmp))
+          (old-y (new-tmp)) (new-y (new-tmp))
+          (slot-off (new-tmp)) (obj (new-tmp)))
+      (func-line (string-append next-bump " =w add " bump ", 1"))
+      (func-line (string-append "storeh " next-bump ", " bump-addr))
+      (func-line (string-append live-addr " =l add " page ", 18"))
+      (func-line (string-append live " =w loaduh " live-addr))
+      (func-line (string-append next-live " =w add " live ", 1"))
+      (func-line (string-append "storeh " next-live ", " live-addr))
+      (func-line (string-append word-idx " =l shr " bump ", 6"))
+      (func-line (string-append word-off " =l shl " word-idx ", 3"))
+      (func-line (string-append bit-idx " =l and " bump ", 63"))
+      (func-line (string-append bit-mask " =l shl 1, " bit-idx))
+      (func-line (string-append abits-base " =l add " page ", 56"))
+      (func-line (string-append aptr " =l add " abits-base ", " word-off))
+      (func-line (string-append old-a " =l loadl " aptr))
+      (func-line (string-append new-a " =l or " old-a ", " bit-mask))
+      (func-line (string-append "storel " new-a ", " aptr))
+      (func-line (string-append ybits-base " =l add " page ", 1080"))
+      (func-line (string-append yptr " =l add " ybits-base ", " word-off))
+      (func-line (string-append old-y " =l loadl " yptr))
+      (func-line (string-append new-y " =l or " old-y ", " bit-mask))
+      (func-line (string-append "storel " new-y ", " yptr))
+      (func-line (string-append slot-off " =l mul " bump ", "
+                                (number->string sb)))
+      (func-line (string-append obj " =l add " page ", " slot-off))
+      obj)))
+
+(define (emit-inline-small-or-tlab-alloc size slow)
+  (if (<= size 128)
+      (emit-inline-boxed-sc-alloc size slow)
+      (emit-inline-tlab-alloc size slow)))
+
 ; Inline BOX_FLOAT (5) allocation for unboxed double `dval`.
 (define (emit-inline-float dval)
   (let ((result (new-tmp)) (slow (new-label)) (done (new-label)))
-    (let ((obj (emit-inline-tlab-alloc 16 slow))
+    (let ((obj (emit-inline-small-or-tlab-alloc 16 slow))
           (flags-addr (new-tmp)) (val-addr (new-tmp)))
       (func-line (string-append "storew 5, " obj))
       (func-line (string-append flags-addr " =l add " obj ", 4"))
@@ -172,7 +261,7 @@
           closure)
         (let ((size (align-up-16 (+ 48 (* (+ count 1) 8))))
               (result (new-tmp)) (slow (new-label)) (done (new-label)))
-          (let ((obj (emit-inline-tlab-alloc size slow))
+          (let ((obj (emit-inline-small-or-tlab-alloc size slow))
                 (flags-addr (new-tmp)) (fn-addr (new-tmp))
                 (env-addr (new-tmp)) (arity-addr (new-tmp))
                 (cnt-addr (new-tmp)) (dir-addr (new-tmp))

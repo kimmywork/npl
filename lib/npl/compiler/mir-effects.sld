@@ -39,6 +39,7 @@
     MIR-EFF-CALL-UNKNOWN
     MIR-EFF-CALL-CPS
     MIR-EFF-CALL-FFI
+    mir-set-external-effects!
     mir-tagged?
     mir-atom?
     mir-const-false?

@@ -13,7 +13,7 @@
 set(NPL_BIN_DIR ${CMAKE_BINARY_DIR}/bin)
 set(NPLC_BIN ${NPL_BIN_DIR}/nplc${CMAKE_EXECUTABLE_SUFFIX})
 set(NPLI_BIN ${NPL_BIN_DIR}/npli${CMAKE_EXECUTABLE_SUFFIX})
-set(NPL_SEED ${CMAKE_BINARY_DIR}/bootstrap/current.ssa)
+set(NPL_SEED ${CMAKE_BINARY_DIR}/bootstrap/current.nplb)
 add_custom_target(npl_bootstrap_seed
   COMMAND ${CMAKE_COMMAND} -DOUTPUT=${NPL_SEED} -P ${CMAKE_SOURCE_DIR}/cmake/BootstrapSeed.cmake
   BYPRODUCTS ${NPL_SEED}
@@ -36,7 +36,7 @@ add_custom_command(
   COMMAND ${NPL_PYTHON} ${CMAKE_SOURCE_DIR}/tools/build_nplc_from_seed.py
           ${QBE_BIN} ${CMAKE_C_COMPILER} ${NPL_SEED} ${NPLC_BIN}
           $<TARGET_OBJECTS:npl_qbe_embed> ${NPL_QBE_ARCHIVE}
-          ${NPL_RUNTIME_ARCHIVE} ${NPLC_LINK_LIBS}
+          ${NPL_RUNTIME_ARCHIVE} ${NPLC_LINK_LIBS} ${NPL_EXTRA_LINK_FLAGS}
   COMMENT "nplc: canonical seed -> executable"
   VERBATIM)
 add_custom_target(nplc ALL DEPENDS ${NPLC_BIN})
@@ -295,7 +295,7 @@ add_custom_command(
   COMMAND ${CMAKE_C_COMPILER} -o ${NPLI_BIN} ${CMAKE_BINARY_DIR}/repl.o
           -L${CMAKE_BINARY_DIR}/lib/npl -lnpl_runtime -L${CMAKE_BINARY_DIR}/lib/npl/native
           ${npli_core_libs} -Wl,-rpath,${npli_loader_path}/../lib/npl
-          -Wl,-rpath,${npli_loader_path}/../lib/npl/native -lm
+          -Wl,-rpath,${npli_loader_path}/../lib/npl/native -lm ${NPL_EXTRA_LINK_FLAGS}
   COMMENT "npli: nplc src/repl/main.scm"
   VERBATIM)
 add_custom_target(npli ALL DEPENDS ${NPLI_BIN})

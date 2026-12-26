@@ -427,20 +427,77 @@
                              (number->string offset))))
         (direct-root-slice-lines base (cdr slots) (+ offset 8)))))
 
-(define (direct-root-register-lines slots ops acc)
+(define (direct-store-slots-lines slots ops acc)
   (if (null? slots)
       acc
-      (direct-root-register-lines (cdr slots) (cdr ops)
-        (cons (string-append "call $npl_gc_root(l " (car slots) ")")
-              (cons (string-append "storel " (car ops) ", " (car slots))
-                    acc)))))
+      (direct-store-slots-lines (cdr slots) (cdr ops)
+        (cons (string-append "storel " (car ops) ", " (car slots)) acc))))
+
+(define (direct-root-call-lines slots acc)
+  (if (null? slots)
+      acc
+      (direct-root-call-lines (cdr slots)
+        (cons (string-append "call $npl_gc_root(l " (car slots) ")") acc))))
+
+(define (direct-root-fast-stores slots dst0 offset acc)
+  (if (null? slots)
+      acc
+      (if (= offset 0)
+          (direct-root-fast-stores (cdr slots) dst0 8
+            (cons (string-append "storel " (car slots) ", " dst0) acc))
+          (let ((dst (new-tmp)))
+            (direct-root-fast-stores (cdr slots) dst0 (+ offset 8)
+              (cons (string-append "storel " (car slots) ", " dst)
+                    (cons (string-append dst " =l add " dst0 ", "
+                                         (number->string offset))
+                          acc)))))))
 
 (define (direct-root-init-lines slots ops saved frame-base frame-end guard)
-  (cons (string-append "call $npl_gc_exempt_range_internal(l "
-                       frame-base ", l " frame-end ", w " saved ")")
-        (direct-root-register-lines slots ops
-          (cons (string-append saved " =w call $npl_gc_root_count_internal()")
-                guard))))
+  (let ((ctx (cell-get CURRENT-EXEC-CTX)))
+    (if ctx
+        (let* ((n (length slots))
+               (has-ctx (new-label)) (fast (new-label))
+               (slow (new-label)) (done (new-label))
+               (cnt-addr (new-tmp)) (cap-addr (new-tmp))
+               (cnt (new-tmp)) (cap (new-tmp))
+               (need (new-tmp)) (fits (new-tmp))
+               (roots-addr (new-tmp)) (roots (new-tmp))
+               (cnt-l (new-tmp)) (off0 (new-tmp)) (dst0 (new-tmp))
+               (slow-saved (new-tmp))
+               (acc (direct-store-slots-lines slots ops guard))
+               (acc (cons (string-append "jnz " ctx ", " has-ctx ", " slow) acc))
+               (acc (cons has-ctx acc))
+               (acc (cons (string-append cnt-addr " =l add " ctx ", 112") acc))
+               (acc (cons (string-append cap-addr " =l add " ctx ", 116") acc))
+               (acc (cons (string-append cnt " =w loadw " cnt-addr) acc))
+               (acc (cons (string-append cap " =w loadw " cap-addr) acc))
+               (acc (cons (string-append need " =w add " cnt ", " (number->string n)) acc))
+               (acc (cons (string-append fits " =w cslew " need ", " cap) acc))
+               (acc (cons (string-append "jnz " fits ", " fast ", " slow) acc))
+               (acc (cons fast acc))
+               (acc (cons (string-append roots-addr " =l add " ctx ", 104") acc))
+               (acc (cons (string-append roots " =l loadl " roots-addr) acc))
+               (acc (cons (string-append cnt-l " =l extsw " cnt) acc))
+               (acc (cons (string-append off0 " =l shl " cnt-l ", 3") acc))
+               (acc (cons (string-append dst0 " =l add " roots ", " off0) acc))
+               (acc (direct-root-fast-stores slots dst0 0 acc))
+               (acc (cons (string-append "storew " need ", " cnt-addr) acc))
+               (acc (cons (string-append "jmp " done) acc))
+               (acc (cons slow acc))
+               (acc (cons (string-append slow-saved " =w call $npl_gc_root_count_internal()") acc))
+               (acc (direct-root-call-lines slots acc))
+               (acc (cons (string-append "jmp " done) acc))
+               (acc (cons done acc))
+               (acc (cons (string-append saved " =w phi " fast " " cnt ", " slow " " slow-saved) acc)))
+          (cons (string-append "call $npl_gc_exempt_range_internal(l "
+                               frame-base ", l " frame-end ", w " saved ")")
+                acc))
+        (cons (string-append "call $npl_gc_exempt_range_internal(l "
+                             frame-base ", l " frame-end ", w " saved ")")
+              (direct-root-call-lines slots
+                (direct-store-slots-lines slots ops
+                  (cons (string-append saved " =w call $npl_gc_root_count_internal()")
+                        guard)))))))
 
 (define (bind-direct-root-slots params slots env)
   (if (null? params)
@@ -474,6 +531,7 @@
           (frame-end (if rooted (new-tmp) #f))
           (temps (direct-param-temps ops))
           (saved-roots (if rooted (new-tmp) #f))
+          (entry-ctx (new-tmp))
           (bounded (direct-bounded-dag-name? name)))
       (if rooted
           (begin
@@ -486,12 +544,14 @@
             (direct-root-slice-lines frame-base temps 0))
           (func-line
             (string-append slot " =l alloc8 " (number->string (* 8 nops)))))
+      (func-line (string-append entry-ctx " =l loadl thread $npl_exec_ctx"))
       (let ((prologue (append (cell-get FUNC-BUF) before)))
         (cell-set! FUNC-BUF ())
         (if bounded (emit-safepoint-poll) (emit-direct-guard name ops slot rest))
         (let ((guard (cell-get FUNC-BUF)))
           (cell-set! FUNC-BUF prologue)
           (cell-set! DIRECT-ENTRY #t)
+          (cell-set! CURRENT-EXEC-CTX entry-ctx)
           (if rooted
               (begin
                 (cell-set! DIRECT-SAVED-ROOTS saved-roots)
@@ -502,6 +562,7 @@
               (emit-direct-body name (if rest signature params) params body temps
                 (lambda (jumps)
                   (append (direct-param-lines temps ops jumps) guard))))
+          (cell-set! CURRENT-EXEC-CTX #f)
           (cell-set! DIRECT-ENTRY #f)
           (func-line "}")))))))
 
@@ -756,6 +817,7 @@
         (saved-cells (cell-get LOCAL-LOOP-CELLS))
         (saved-direct (cell-get DIRECT-ENTRY))
         (saved-roots (cell-get DIRECT-SAVED-ROOTS))
+        (saved-ctx (cell-get CURRENT-EXEC-CTX))
         (saved-captured (cell-get CAPTURED-NAMES))
         (ops (direct-param-ops params 0)) (slot (new-tmp)))
     (cell-set! LOCAL-BUF ())
@@ -763,6 +825,7 @@
     (cell-set! CAPTURED-NAMES (collect-captured-list body ()))
     (cell-set! CURBUF "X")
     (cell-set! SELF-FUNCTION #f)
+    (cell-set! CURRENT-EXEC-CTX #f)
     (func-line
       (string-append "function l $" name "_d(l %npl_env"
                      (if (null? ops) "" (string-append ", " (args-join ops)))
@@ -825,6 +888,7 @@
     (cell-set! SELF-FUNCTION saved-self)
     (cell-set! DIRECT-ENTRY saved-direct)
     (cell-set! DIRECT-SAVED-ROOTS saved-roots)
+    (cell-set! CURRENT-EXEC-CTX saved-ctx)
     (cell-set! CAPTURED-NAMES saved-captured)
     (cell-set! CURBUF saved-mode)))
 

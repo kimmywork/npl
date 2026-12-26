@@ -149,7 +149,8 @@ jobs:
             thread_object_test thread_lifecycle_test shared_lock_test blocking_io_test \
             virtual_thread_test parameter_test parameter_integrity_test atomic_test \
             io_poller_test diag_test hardening_test pbt_runtime_test handle_pin_test \
-            qbe_precise_gc_roots_test status_primitives_test
+            qbe_precise_gc_roots_test status_primitives_test \
+            gc_old_compaction_test gc_parallel_mark_test gc_bibop_boxed_test
 
       - name: Compile library checker and regression tests
         if: steps.classify.outputs.libraries == 'true' || steps.classify.outputs.coverage == 'true'
@@ -414,7 +415,11 @@ jobs:
           stage: runtime
 
       - name: Run C runtime thread, GC, and numeric oracle suites
-        run: ./build/tools/run-tests --suite runtime
+        run: |
+          ./build/tools/run-tests --suite runtime
+          ./build/runtime/gc_old_compaction_test
+          ./build/runtime/gc_parallel_mark_test
+          ./build/runtime/gc_bibop_boxed_test
 
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''
@@ -737,17 +742,17 @@ jobs:
       - name: Extract build tree
         run: tar -xzf build-linux.tar.gz && rm -f build-linux.tar.gz
 
-      - name: Verify current.ssa fixed point
+      - name: Verify current.nplb fixed point
         run: |
           ./tools/check_current_fixed_point.sh --work-dir "$RUNNER_TEMP/relay"
-          cmp build/bootstrap/current.ssa "$RUNNER_TEMP/relay/canonical.ssa"
-          cp "$RUNNER_TEMP/relay/canonical.ssa" "$RUNNER_TEMP/current.ssa"
+          cmp build/bootstrap/current.nplb "$RUNNER_TEMP/relay/canonical.nplb"
+          cp "$RUNNER_TEMP/relay/canonical.nplb" "$RUNNER_TEMP/current.nplb"
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
           name: verified-bootstrap
-          path: ${{ runner.temp }}/current.ssa
+          path: ${{ runner.temp }}/current.nplb
           if-no-files-found: error
           retention-days: 1
 
@@ -759,17 +764,17 @@ jobs:
       - name: Profile the compiler while reproducing the canonical SSA
         if: needs.build-toolchain.outputs.coverage == 'true'
         run: |
-          ./build/bin/nplc --prune --emit=bundle --stdlib-root "$PWD/lib" src/compiler/main.scm -o "$RUNNER_TEMP/profiled-producer.ssa"
+          ./build/bin/nplc --prune --emit=bundle --stdlib-root "$PWD/lib" src/compiler/main.scm -o "$RUNNER_TEMP/profiled-producer.nplb"
           # Instrumenting the producer can change the evaluation order of
           # independent expressions and thus the numbering of SSA locals.
           # Build that actual output and require its next generation to
           # reproduce the exact ordinary fixed point.
           python3 tools/build_nplc_from_seed.py build/qbe/qbe cc \
-            "$RUNNER_TEMP/profiled-producer.ssa" "$RUNNER_TEMP/from-profiled-producer" \
+            "$RUNNER_TEMP/profiled-producer.nplb" "$RUNNER_TEMP/from-profiled-producer" \
             build/runtime/libnpl_runtime.a -lm
           "$RUNNER_TEMP/from-profiled-producer" --prune --emit=bundle --stdlib-root "$PWD/lib" \
-            src/compiler/main.scm -o "$RUNNER_TEMP/profiled-relay.ssa"
-          cmp "$RUNNER_TEMP/current.ssa" "$RUNNER_TEMP/profiled-relay.ssa"
+            src/compiler/main.scm -o "$RUNNER_TEMP/profiled-relay.nplb"
+          cmp "$RUNNER_TEMP/current.nplb" "$RUNNER_TEMP/profiled-relay.nplb"
 
       - uses: ./.github/actions/coverage-publish
         if: always() && env.NPL_COVERAGE_DIRECTORY != ''
@@ -805,9 +810,6 @@ jobs:
 
       - name: Verify generated tag/flag headers are in sync
         run: python3 tools/gen_tags.py --check
-
-      - name: Verify the shared frontend export list is in sync
-        run: python3 tools/gen_frontend_exports.py --check
 
   sanitizers:
     name: Runtime sanitizers (ASan & TSan)
@@ -1030,7 +1032,7 @@ jobs:
           GH_TOKEN: ${{ secrets.SSA_RELEASE_TOKEN }}
           SOURCE_TOKEN: ${{ github.token }}
           RELEASE_REPO: npl-lang/npl-ssa-releases
-        run: ./build/bin/npli tools/release-bootstrap.scm "$RUNNER_TEMP/verified-bootstrap/current.ssa"
+        run: ./build/bin/npli tools/release-bootstrap.scm "$RUNNER_TEMP/verified-bootstrap/current.nplb"
 
   bootstrap-publication-gate:
     name: Master bootstrap publication gate

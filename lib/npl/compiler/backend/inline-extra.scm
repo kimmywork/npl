@@ -190,12 +190,17 @@
 
 (define (inline-number-div args env)
   (check-arity args 2 2)
-  (let ((ops (eval-args-fixed args env 2 ())))
-    (let ((va (car ops)) (vb (car (cdr ops))) (result (new-tmp))
-          (merge (new-label)))
-      (emit-float-arith-or-call result "npl_number_div" "div" va vb merge)
-      (func-line merge)
-      result)))
+  (let ((unboxed (try-emit-unboxed-flonum-arith
+                   "div" (car args) (car (cdr args)) env
+                   (lambda () (inline-number-div args env)))))
+    (if unboxed
+        unboxed
+        (let ((ops (eval-args-fixed args env 2 ())))
+          (let ((va (car ops)) (vb (car (cdr ops))) (result (new-tmp))
+                (merge (new-label)))
+            (emit-float-arith-or-call result "npl_number_div" "div" va vb merge)
+            (func-line merge)
+            result)))))
 
 (define (float-compare-instruction opn)
   (cond ((string=? opn "<") "cltd")

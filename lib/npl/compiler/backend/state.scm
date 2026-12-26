@@ -69,6 +69,9 @@
 ; When emitting a direct function with exact GC root slots, holds the QBE
 ; temp storing the entry npl_gc_root_count_internal() value; #f otherwise.
 (define DIRECT-SAVED-ROOTS (cell #f))
+; Cached entry-loaded `thread $npl_exec_ctx` QBE temp for the current C
+; function, avoiding repeated TLS lookups inside inline allocations & roots.
+(define CURRENT-EXEC-CTX (cell #f))
 
 ; The buffer of the C function being emitted: a lambda's ("X") or a
 ; top-level function's.

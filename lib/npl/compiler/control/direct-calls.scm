@@ -654,17 +654,22 @@
                   (control-add-continuation-formal params k-sym))
             (cons body ())))))
 
+; Single Direct SSA for all fixed-arity direct-safe functions: the CPS entry
+; is always a thin ABI adapter forwarding to the single direct entry, and
+; deep recursion switches to a pooled runtime fiber stack segment instead of
+; emitting a duplicate CPS function body.
 (define (control-direct-definitions form name)
-  (if (direct-bounded-dag-name? name)
-      (begin
-        (cell-set! CONTROL-DIRECT-CALLS #t)
-        (cons (control-direct-thunk form name)
-              (cons (control-direct-function form) ())))
-      (begin
-        (cell-set! CONTROL-DIRECT-CALLS #f)
-        (let ((cps (control-transform-function form name ())))
+  (let ((entry (direct-find name)))
+    (if (if entry (not (direct-rest? entry)) #f)
+        (begin
           (cell-set! CONTROL-DIRECT-CALLS #t)
-          (cons cps (cons (control-direct-function form) ()))))))
+          (cons (control-direct-thunk form name)
+                (cons (control-direct-function form) ())))
+        (begin
+          (cell-set! CONTROL-DIRECT-CALLS #f)
+          (let ((cps (control-transform-function form name ())))
+            (cell-set! CONTROL-DIRECT-CALLS #t)
+            (cons cps (cons (control-direct-function form) ())))))))
 
 (define (nplm-direct-entries entries)
   (if (null? entries)

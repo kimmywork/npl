@@ -25,6 +25,7 @@
 #endif
 
 #include "npl.h"
+#include "fiber.h"
 #include "thread.h"
 #include <stdlib.h>
 #ifdef _WIN32
@@ -137,15 +138,7 @@ void npl_stack_init_internal(uintptr_t base)
 NplVal npl_direct_fallback(NplGenericFunction function, NplVal environment,
                            int64_t argc, NplVal *argv)
 {
-    uintptr_t marker = 0;
-    uintptr_t here = (uintptr_t)(void *)&marker;
-    uintptr_t saved = NPL_STACK_LIMIT_GET();
-    uintptr_t window = here > CTX->window_bytes
-                           ? here - CTX->window_bytes : 0;
-    NPL_STACK_LIMIT_SET(window > CTX->stack_floor ? window : CTX->stack_floor);
-    NplVal result = npl_call_sync(function, environment, argc, argv);
-    NPL_STACK_LIMIT_SET(saved);
-    return result;
+    return npl_fiber_run_direct_fallback(function, environment, argc, argv);
 }
 
 static int is_pair(NplVal value)

@@ -8,6 +8,11 @@
 (define MIR-NEXT-TMP (cell 0))
 (define MIR-NEXT-JOIN (cell 0))
 (define MIR-SHADOWED-PRIMS (cell ()))
+; When #f (mutable evaluator interaction-environment), only library-mangled
+; primitives are lowered as mir-prim so user redefinitions stay observable.
+(define MIR-ALLOW-BARE-PRIMS (cell #t))
+; Active local escape call/cc join map: ((k-name . jid) ...).
+(define MIR-ESCAPE-JOINS (cell ()))
 
 (define (mir-collect-defined-names forms acc)
   (if (null? forms)
@@ -27,6 +32,7 @@
 ; Names assigned anywhere in the unit can change during operand evaluation.
 (define MIR-DEFINED (cell #f))
 (define MIR-ASSIGNED (cell #f))
+(define MIR-USED-NAMES (cell #f))
 
 (define (mir-assigned? name)
   (npl_hash_table_ref (cell-get MIR-ASSIGNED) name #f))
@@ -40,7 +46,9 @@
 (define (mir-fresh-var prefix)
   (cell-set! MIR-NEXT-TMP (+ 1 (cell-get MIR-NEXT-TMP)))
   (let ((name (string-append prefix (number->string (cell-get MIR-NEXT-TMP)))))
-    (if (npl_hash_table_ref (cell-get MIR-DEFINED) name #f)
+    (if (or (npl_hash_table_ref (cell-get MIR-DEFINED) name #f)
+            (and (cell-get MIR-USED-NAMES)
+                 (npl_hash_table_ref (cell-get MIR-USED-NAMES) name #f)))
         (mir-fresh-var prefix)
         name)))
 
@@ -50,20 +58,24 @@
 
 (define (mir-reset-counters!)
   (cell-set! MIR-NEXT-TMP 0)
-  (cell-set! MIR-NEXT-JOIN 0))
+  (cell-set! MIR-NEXT-JOIN 0)
+  (cell-set! MIR-ESCAPE-JOINS ()))
 
 ; Conservative check for whether a call head is a registered synchronous
 ; primitive (reusing frontend/control.scm's primitive-row check).
 (define (mir-prim-head? head)
   (if (sym-atom? head)
       (let ((name (cdr head)))
-        (if (if (string=? name "apply")
-                #t
+        (if (or (string=? name "apply")
                 (npl_hash_table_ref (cell-get MIR-DEFINED) name #f))
             #f
-            (if (primitive-row name)
-                #t
-                (> (string-length (numeric-alias-primitive-name name)) 0))))
+            (if (or (cell-get MIR-ALLOW-BARE-PRIMS)
+                    (mangle-library-symbol? name)
+                    (mangle-has-prefix? name "_npl_l_"))
+                (if (primitive-row name)
+                    #t
+                    (> (string-length (numeric-alias-primitive-name name)) 0))
+                #f)))
       #f))
 
 ; Bind a simple expression to a fresh temp and pass its var atom to cont,
@@ -203,21 +215,201 @@
                 (mir-with-mark katom vatom
                   (mir-lower-expr body #f)))))))))
 
+; Reject direct-join lowering if `k` is referenced inside a `letrec` body
+; (letrec loops stay on control-escape-cc-candidate in control-capture.scm).
+(define (mir-escape-no-letrec-list? k exprs)
+  (if (null? exprs)
+      #t
+      (if (mir-escape-no-letrec-expr? k (car exprs))
+          (mir-escape-no-letrec-list? k (cdr exprs))
+          #f)))
+
+(define (mir-escape-no-letrec-bindings? k bs)
+  (if (null? bs)
+      #t
+      (if (mir-escape-no-letrec-expr? k (cdr (car bs)))
+          (mir-escape-no-letrec-bindings? k (cdr bs))
+          #f)))
+
+(define (mir-escape-no-letrec-expr? k expr)
+  (if (not (pair? expr))
+      #t
+      (if (number? (car expr))
+          (let ((tag (car expr)))
+            (cond
+              ((or (= tag 221) (= tag 222))
+               (if (control-escape-bindings-shadow? k (car (cdr expr)))
+                   #t
+                   (and (control-escape-no-ref-bindings k (car (cdr expr)))
+                        (control-escape-check-no-ref k (car (cdr (cdr expr)))))))
+              ((= tag 212) #t)
+              ((= tag 213) (mir-escape-no-letrec-list? k (cdr expr)))
+              ((= tag 216) (mir-escape-no-letrec-list? k (cdr expr)))
+              ((= tag 217) (mir-escape-no-letrec-expr? k (car (cdr (cdr expr)))))
+              ((= tag 214)
+               (and (mir-escape-no-letrec-bindings? k (car (cdr expr)))
+                    (if (control-escape-bindings-shadow? k (car (cdr expr)))
+                        #t
+                        (mir-escape-no-letrec-list? k (car (cdr (cdr expr)))))))
+              ((= tag 220)
+               (let loop ((bs (car (cdr expr))))
+                 (cond
+                   ((null? bs) (mir-escape-no-letrec-list? k (car (cdr (cdr expr)))))
+                   ((not (mir-escape-no-letrec-expr? k (cdr (car bs)))) #f)
+                   ((string=? k (cdr (car (car bs)))) #t)
+                   (else (loop (cdr bs))))))
+              (else #t)))
+          (mir-escape-no-letrec-list? k expr))))
+
+(define (mir-escape-cc-direct-candidate head args)
+  (if (and (sym-atom? head)
+           (control-call-cc-name? head)
+           (or (mangle-library-symbol? (cdr head))
+               (cell-get MIR-ALLOW-BARE-PRIMS))
+           (not (npl_hash_table_ref (cell-get MIR-DEFINED) (cdr head) #f))
+           (pair? args)
+           (null? (cdr args)))
+      (let ((esc (control-escape-cc-candidate (car args))))
+        (if (and esc (mir-escape-no-letrec-list? (car esc) (cdr esc)))
+            esc
+            #f))
+      #f))
+
+(define (mir-cwv-name? name)
+  (or (and (cell-get MIR-ALLOW-BARE-PRIMS) (string=? name "call-with-values"))
+      (string=? name "npl__M6_scheme4_base__call_2dwith_2dvalues")))
+
+(define (mir-values-name? name)
+  (or (and (cell-get MIR-ALLOW-BARE-PRIMS) (string=? name "values"))
+      (string=? name "npl__M6_scheme4_base__values")))
+
+(define (mir-proper-sym-params? ps)
+  (cond
+    ((null? ps) #t)
+    ((pair? ps) (and (sym-atom? (car ps)) (mir-proper-sym-params? (cdr ps))))
+    (else #f)))
+
+; Recognize a tail `(values e1 ... en)` (possibly wrapped in begin/let/let*)
+; with exact arity `n` for unboxed multi-value producer-consumer fusion.
+(define (mir-cwv-values-tail? expr n)
+  (cond
+    ((not (pair? expr)) #f)
+    ((number? (car expr))
+     (let ((tag (car expr)))
+       (cond
+         ((= tag 216) (mir-cwv-values-seq? (cdr expr) n))
+         ((or (= tag 214) (= tag 220))
+          (and (null? (core-leading-bindings (car (cdr (cdr expr)))))
+               (mir-cwv-values-seq? (car (cdr (cdr expr))) n)))
+         (else #f))))
+    ((and (sym-atom? (car expr))
+          (mir-values-name? (cdr (car expr)))
+          (not (npl_hash_table_ref (cell-get MIR-DEFINED) (cdr (car expr)) #f))
+          (= (length (cdr expr)) n))
+     #t)
+    (else #f)))
+
+(define (mir-cwv-values-seq? exprs n)
+  (cond
+    ((null? exprs) #f)
+    ((null? (cdr exprs)) (mir-cwv-values-tail? (car exprs) n))
+    (else (mir-cwv-values-seq? (cdr exprs) n))))
+
+(define (mir-lower-cwv-producer expr finish)
+  (cond
+    ((and (pair? expr) (number? (car expr)))
+     (let ((tag (car expr)))
+       (cond
+         ((= tag 216) (mir-lower-cwv-seq (cdr expr) finish))
+         ((= tag 214)
+          (mir-lower-let-eval (car (cdr expr)) ()
+            (lambda (pairs)
+              (mir-wrap-let-pairs pairs
+                (mir-lower-cwv-seq (car (cdr (cdr expr))) finish)))))
+         ((= tag 220)
+          (mir-lower-cwv-letstar (car (cdr expr)) (car (cdr (cdr expr))) finish))
+         (else (fatal "mir-lower-cwv-producer: unexpected tag")))))
+    (else (mir-lower-list (cdr expr) () finish))))
+
+(define (mir-lower-cwv-seq exprs finish)
+  (if (null? (cdr exprs))
+      (mir-lower-cwv-producer (car exprs) finish)
+      (mir-lower-expr (car exprs)
+        (lambda (ignored) (mir-lower-cwv-seq (cdr exprs) finish)))))
+
+(define (mir-lower-cwv-letstar bindings body finish)
+  (if (null? bindings)
+      (mir-lower-cwv-seq body finish)
+      (let ((b (car bindings)))
+        (mir-lower-expr (cdr b)
+          (lambda (atom)
+            (mir-let (cdr (car b)) atom
+              (mir-lower-cwv-letstar (cdr bindings) body finish)))))))
+
+(define (mir-zip-params-atoms params atoms)
+  (if (null? params)
+      ()
+      (cons (cons (cdr (car params)) (car atoms))
+            (mir-zip-params-atoms (cdr params) (cdr atoms)))))
+
+; Try fusing (call-with-values (lambda () ... (values e1..en)) (lambda (p1..pn) body))
+; into direct mir-let bindings with zero BOX_VALUES / closure allocation.
+(define (mir-try-lower-cwv head args cont)
+  (if (and (sym-atom? head)
+           (mir-cwv-name? (cdr head))
+           (not (npl_hash_table_ref (cell-get MIR-DEFINED) (cdr head) #f))
+           (pair? args) (pair? (cdr args)) (null? (cdr (cdr args))))
+      (let ((prod (car args)) (cons-lam (car (cdr args))))
+        (if (and (mir-tagged? prod 212) (null? (car (cdr prod)))
+                 (mir-tagged? cons-lam 212) (mir-proper-sym-params? (car (cdr cons-lam)))
+                 (null? (core-leading-bindings (car (cdr (cdr prod)))))
+                 (mir-cwv-values-seq? (car (cdr (cdr prod)))
+                                      (length (car (cdr cons-lam)))))
+            (let ((params (car (cdr cons-lam)))
+                  (cbody (car (cdr (cdr cons-lam)))))
+              (mir-lower-cwv-seq (car (cdr (cdr prod)))
+                (lambda (atoms)
+                  (mir-wrap-let-pairs (mir-zip-params-atoms params atoms)
+                    (mir-lower-body cbody cont)))))
+            #f))
+      #f))
+
 ; Lower application (head arg ...).
 (define (mir-lower-app expr cont)
   (let ((head (car expr))
         (args (cdr expr)))
-    (if (mir-prim-head? head)
-        (mir-lower-list args ()
-          (lambda (arg-atoms)
-            (mir-bind-simple (mir-prim (cdr head) arg-atoms) cont)))
-        (mir-lower-expr head
-          (lambda (fn-atom)
-            (mir-lower-list args ()
-              (lambda (arg-atoms)
-                (if cont
-                    (mir-bind-simple (mir-call-val fn-atom arg-atoms) cont)
-                    (mir-call fn-atom arg-atoms)))))))))
+    (let ((esc-jid (if (sym-atom? head)
+                       (string-assoc-value (cdr head) (cell-get MIR-ESCAPE-JOINS))
+                       #f)))
+      (if (and esc-jid (pair? args) (null? (cdr args)))
+          (mir-lower-expr (car args) (lambda (a) (mir-jump esc-jid a)))
+          (let ((cwv (mir-try-lower-cwv head args cont)))
+            (if cwv
+                cwv
+                (let ((esc-cand (mir-escape-cc-direct-candidate head args)))
+                  (if esc-cand
+                      (let* ((k-name (car esc-cand))
+                             (body (cdr esc-cand))
+                             (jid (mir-fresh-join))
+                             (param (mir-fresh-var "_mir_esc_"))
+                             (jbody (if cont (cont (cons 100 param))
+                                        (mir-return (cons 100 param))))
+                             (saved (cell-get MIR-ESCAPE-JOINS)))
+                        (cell-set! MIR-ESCAPE-JOINS (cons (cons k-name jid) saved))
+                        (let ((lowered (mir-lower-body body (lambda (a) (mir-jump jid a)))))
+                          (cell-set! MIR-ESCAPE-JOINS saved)
+                          (mir-let-join jid param jbody lowered)))
+                      (if (mir-prim-head? head)
+                          (mir-lower-list args ()
+                            (lambda (arg-atoms)
+                              (mir-bind-simple (mir-prim (cdr head) arg-atoms) cont)))
+                          (mir-lower-expr head
+                            (lambda (fn-atom)
+                              (mir-lower-list args ()
+                                (lambda (arg-atoms)
+                                  (if cont
+                                      (mir-bind-simple (mir-call-val fn-atom arg-atoms) cont)
+                                      (mir-call fn-atom arg-atoms)))))))))))))))
 
 ; Main expression lowering entry point.
 (define (mir-lower-expr expr cont)
@@ -299,13 +491,15 @@
 
 (define (mir-lower-program module-id forms)
   (mir-reset-counters!)
-  (let ((defined (mir-collect-defined-names forms ())))
+  (let ((defined (mir-collect-defined-names forms ()))
+        (all-names (core-names-list forms #t ())))
     (cell-set! MIR-SHADOWED-PRIMS defined)
     (cell-set! MIR-STACK-OPS-ACTIVE
-      (not (mir-stack-op-name-used?
-             (append defined (core-names-list forms #t ())))))
+      (not (mir-stack-op-name-used? (append defined all-names))))
     (cell-set! MIR-DEFINED (npl_make_hash_table 3 #f #f 0))
     (mir-record-names! (cell-get MIR-DEFINED) (cell-get MIR-SHADOWED-PRIMS))
+    (cell-set! MIR-USED-NAMES (npl_make_hash_table 3 #f #f 0))
+    (mir-record-names! (cell-get MIR-USED-NAMES) all-names)
     (cell-set! MIR-ASSIGNED (npl_make_hash_table 3 #f #f 0))
     (mir-record-names! (cell-get MIR-ASSIGNED) (core-names-list forms #f ())))
   (let ((parts (mir-lower-forms forms () () ())))

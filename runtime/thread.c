@@ -25,6 +25,11 @@
 #include <string.h>
 
 #define CTX npl_ctx()
+
+#define NPL_THREAD_SA(name, cond) typedef char npl_tsa_##name[(cond) ? 1 : -1]
+NPL_THREAD_SA(ctx_roots, offsetof(NplThreadContext, roots) == 104);
+NPL_THREAD_SA(ctx_root_count, offsetof(NplThreadContext, root_count) == 112);
+NPL_THREAD_SA(ctx_root_capacity, offsetof(NplThreadContext, root_capacity) == 116);
 /* Compiled programs register one root per global slot; start with room. */
 #define NPL_ROOTS_INITIAL 256
 

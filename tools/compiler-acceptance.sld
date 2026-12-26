@@ -171,9 +171,9 @@
             (with-environment "NPL_NATIVE_PATH" (string-append (current-directory) "/" native-dir)
               (lambda ()
                 (unless (get-environment-variable "NPL_CI_ACCEPTANCE_COMPILER")
-                  (run "cmake" "-DOUTPUT=build/bootstrap/current.ssa" "-P" "cmake/BootstrapSeed.cmake")
+                  (run "cmake" "-DOUTPUT=build/bootstrap/current.nplb" "-P" "cmake/BootstrapSeed.cmake")
                   (run "python3" "tools/build_nplc_from_seed.py" qbe "cc"
-                       "build/bootstrap/current.ssa" (tmp "compiler") runtime "-lm"))
+                       "build/bootstrap/current.nplb" (tmp "compiler") runtime "-lm"))
                 (cases)))
             #t)
           (lambda () (remove-tree (work))))))

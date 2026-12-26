@@ -4,7 +4,7 @@ direct-calls: safe len
 direct-calls: tail-cycle ev?
 direct-calls: calls-unsafe od?
 direct-calls: safe twice
-direct-calls: control uses-callcc
+direct-calls: safe uses-callcc
 direct-calls: local-call calls-closure
 direct-calls: safe makes-closure
 direct-calls: control uses-apply

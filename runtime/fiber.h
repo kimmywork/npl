@@ -27,7 +27,14 @@ typedef struct NplFiber {
     NplVal entry_proc;
     NplVal result;
     int restored_entry;
+    NplGenericFunction fallback_fn;
+    NplVal fallback_env;
+    int64_t fallback_argc;
+    NplVal *fallback_argv;
+    int fallback_status;
 } NplFiber;
+
+struct NplThreadContext;
 
 void npl_fiber_save_regs_asm(NplFiberRegs *regs);
 #if defined(__GNUC__) || defined(__clang__)
@@ -40,6 +47,9 @@ void npl_fiber_restore_stack_and_jump(void *dst_sp, const void *src,
 void npl_fiber_trampoline_entry(void);
 
 NplVal npl_fiber_run(NplVal proc);
+NplVal npl_fiber_run_direct_fallback(NplGenericFunction fn, NplVal env,
+                                     int64_t argc, NplVal *argv);
+void npl_gc_mark_suspended_fiber_parents_internal(struct NplThreadContext *ctx);
 NplVal npl_fiber_call_cc(NplVal proc);
 NplVal npl_fiber_active_p(void);
 

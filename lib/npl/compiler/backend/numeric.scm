@@ -82,14 +82,21 @@
 (define (emit-integer-arithmetic name args env)
   (let ((count (length args)))
     (if (string=? name "-") (check-arity args 1 count))
-    (let ((ops (eval-args-fixed args env count ())))
-      (cond
-        ((string=? name "+") (emit-fixnum-sum ops #t))
-        ((string=? name "*") (emit-fixnum-product ops #t))
-        ((null? (cdr ops))
-         (emit-fixnum-arith "npl_number_sub" "sub" "0" (car ops) #t))
-        (else
-         (emit-fixnum-fold "npl_number_sub" "sub" (car ops) (cdr ops) #t))))))
+    (let ((unboxed (if (= count 2)
+                       (try-emit-unboxed-flonum-arith
+                         (flonum-arith-qbe-op name) (car args) (car (cdr args)) env
+                         (lambda () (emit-integer-arithmetic name args env)))
+                       #f)))
+      (if unboxed
+          unboxed
+          (let ((ops (eval-args-fixed args env count ())))
+            (cond
+              ((string=? name "+") (emit-fixnum-sum ops #t))
+              ((string=? name "*") (emit-fixnum-product ops #t))
+              ((null? (cdr ops))
+               (emit-fixnum-arith "npl_number_sub" "sub" "0" (car ops) #t))
+              (else
+               (emit-fixnum-fold "npl_number_sub" "sub" (car ops) (cdr ops) #t))))))))
 
 ; ---------------- inline fixnum operations ----------------
 ;
@@ -311,10 +318,24 @@
 (define (emit-numeric-alias-call nm args env)
   (let ((primitive (numeric-alias-primitive-name nm)))
     (let ((count (length args)))
-      (let ((ops (eval-args-fixed args env count ())))
-        (if (< count (numeric-alias-min-count primitive))
-            (emit-value-call nm ops)
-            (emit-numeric-alias-ops nm primitive ops))))))
+      (let ((unboxed
+              (if (= count 2)
+                  (if (flonum-arith-qbe-op primitive)
+                      (try-emit-unboxed-flonum-arith
+                        (flonum-arith-qbe-op primitive) (car args) (car (cdr args)) env
+                        (lambda () (emit-numeric-alias-call nm args env)))
+                      (if (is-cmp? primitive)
+                          (try-emit-unboxed-flonum-compare
+                            primitive (car args) (car (cdr args)) env
+                            (lambda () (emit-numeric-alias-call nm args env)))
+                          #f))
+                  #f)))
+        (if unboxed
+            unboxed
+            (let ((ops (eval-args-fixed args env count ())))
+              (if (< count (numeric-alias-min-count primitive))
+                  (emit-value-call nm ops)
+                  (emit-numeric-alias-ops nm primitive ops))))))))
 
 ; Tail-call request of a registered function; emitted by emit-tail-request and
 ; by the numeric alias slow path.

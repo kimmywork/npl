@@ -20,6 +20,10 @@
 (define MIR-EFF-CALL-UNKNOWN MIR-EFF-ALL)
 (define MIR-EFF-CALL-CPS MIR-EFF-ALL)
 (define MIR-EFF-CALL-FFI MIR-EFF-ALL)
+; External cross-module .nplm IPO effect summaries: ((canon . mask) ...).
+(define MIR-EXTERNAL-EFFECTS '())
+(define (mir-set-external-effects! alist)
+  (set! MIR-EXTERNAL-EFFECTS alist))
 
 ; Effect query predicates.
 (define (mir-eff-pure? mask) (= mask MIR-EFF-PURE))
@@ -58,6 +62,11 @@
     ((string=? op "npl_char_p") #t)
     ((string=? op "npl_record_p") #t)
     ((string=? op "npl_hash_table_p") #t)
+    ((string=? op "%fx<") #t)
+    ((string=? op "%fx<=") #t)
+    ((string=? op "%fx=") #t)
+    ((string=? op "%fx>") #t)
+    ((string=? op "%fx>=") #t)
     (else #f)))
 
 (define (mir-prim-effects op)
@@ -108,8 +117,17 @@
            ((string=? op "%unsafe-cdr") #t)
            ((string=? op "%unsafe-vector-length") #t)
            ((string=? op "%unsafe-bytevector-length") #t)
+           ((string=? op "%unsafe-vector-ref") #t)
+           ((string=? op "%unsafe-bytevector-u8-ref") #t)
            (else #f))
      MIR-EFF-READ)
+    ((cond ((string=? op "%unsafe-vector-set!") #t)
+           ((string=? op "%unsafe-bytevector-u8-set!") #t)
+           ((string=? op "%unsafe-vector-set-nobarrier!") #t)
+           ((string=? op "%unsafe-set-car-nobarrier!") #t)
+           ((string=? op "%unsafe-set-cdr-nobarrier!") #t)
+           (else #f))
+     MIR-EFF-WRITE)
     ((cond ((string=? op "car") #t)
            ((string=? op "cdr") #t)
            ((string=? op "vector-ref") #t)
@@ -379,11 +397,19 @@
       (mir-fixpoint-fn-effects-table! fns known mutated)
       known))
 
+(define (mir-seed-external-effects! ext known)
+  (if (null? ext)
+      known
+      (begin
+        (compiler-name-table-set! known (car (car ext)) (cdr (car ext)))
+        (mir-seed-external-effects! (cdr ext) known))))
+
 (define (mir-compute-module-effects-table mod)
   (let ((fns (mir-module-functions mod))
         (inits (mir-module-inits mod))
         (known (make-compiler-name-table))
         (mutated (make-compiler-name-table)))
+    (mir-seed-external-effects! MIR-EXTERNAL-EFFECTS known)
     (mir-eff-record-sets-fns! fns mutated)
     (mir-eff-record-sets-inits! inits mutated)
     (mir-init-fn-effects-table! fns known mutated)

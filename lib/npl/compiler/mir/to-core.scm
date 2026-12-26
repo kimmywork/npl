@@ -200,12 +200,83 @@
           (else #f)))
       #f))
 
+(define (mir-count-var-atoms name atoms acc)
+  (if (or (null? atoms) (>= acc 2))
+      acc
+      (mir-count-var-atoms name (cdr atoms)
+        (if (mir-var-in-atom? name (car atoms)) (+ acc 1) acc))))
+
+(define (mir-count-var-simple name s acc)
+  (if (>= acc 2)
+      acc
+      (cond
+        ((mir-atom? s) (if (mir-var-in-atom? name s) (+ acc 1) acc))
+        ((mir-tagged? s MIR-PRIM-TAG) (mir-count-var-atoms name (mir-prim-args s) acc))
+        ((mir-tagged? s MIR-LAMBDA-TAG)
+         (if (mir-param-has? name (mir-lambda-params s))
+             acc
+             (mir-count-var-term name (mir-lambda-body s) acc)))
+        ((mir-tagged? s MIR-SET-TAG)
+         (let ((a1 (if (mir-var-in-atom? name (mir-set-sym s)) (+ acc 1) acc)))
+           (if (mir-var-in-atom? name (mir-set-val s)) (+ a1 1) a1)))
+        ((mir-tagged? s MIR-CALL-VAL-TAG)
+         (let ((a1 (if (mir-var-in-atom? name (mir-call-val-fn s)) (+ acc 1) acc)))
+           (mir-count-var-atoms name (mir-call-val-args s) a1)))
+        (else acc))))
+
+(define (mir-count-var-bindings name bs acc)
+  (if (or (null? bs) (>= acc 2))
+      acc
+      (mir-count-var-bindings name (cdr bs)
+        (mir-count-var-term name (cdr (car bs)) acc))))
+
+(define (mir-count-var-term name term acc)
+  (if (>= acc 2)
+      acc
+      (cond
+        ((mir-tagged? term MIR-RET-TAG)
+         (if (mir-var-in-atom? name (mir-return-atom term)) (+ acc 1) acc))
+        ((mir-tagged? term MIR-JUMP-TAG)
+         (if (mir-var-in-atom? name (mir-jump-arg term)) (+ acc 1) acc))
+        ((mir-tagged? term MIR-LET-TAG)
+         (let ((a1 (mir-count-var-simple name (mir-let-rhs term) acc)))
+           (if (string=? name (mir-let-var term))
+               a1
+               (mir-count-var-term name (mir-let-body term) a1))))
+        ((mir-tagged? term MIR-JOIN-TAG)
+         (let ((a1 (if (string=? name (mir-join-param term))
+                       acc
+                       (mir-count-var-term name (mir-join-jbody term) acc))))
+           (mir-count-var-term name (mir-join-body term) a1)))
+        ((mir-tagged? term MIR-IF-TAG)
+         (let* ((a1 (if (mir-var-in-atom? name (mir-if-test term)) (+ acc 1) acc))
+                (a2 (mir-count-var-term name (mir-if-then term) a1)))
+           (mir-count-var-term name (mir-if-else term) a2)))
+        ((mir-tagged? term MIR-CALL-TAG)
+         (let ((a1 (if (mir-var-in-atom? name (mir-call-fn term)) (+ acc 1) acc)))
+           (mir-count-var-atoms name (mir-call-args term) a1)))
+        ((mir-tagged? term MIR-LETREC-TAG)
+         (if (assoc-string? name (mir-letrec-bindings term))
+             acc
+             (let ((a1 (mir-count-var-bindings name (mir-letrec-bindings term) acc)))
+               (mir-count-var-term name (mir-letrec-body term) a1))))
+        ((mir-tagged? term MIR-MARK-TAG)
+         (let* ((a1 (if (mir-var-in-atom? name (mir-mark-key term)) (+ acc 1) acc))
+                (a2 (if (mir-var-in-atom? name (mir-mark-val term)) (+ a1 1) a1)))
+           (mir-count-var-term name (mir-mark-body term) a2)))
+        ((mir-tagged? term MIR-SEQ-TAG)
+         (let ((a1 (mir-count-var-simple name (mir-seq-simple term) acc)))
+           (mir-count-var-term name (mir-seq-next term) a1)))
+        (else acc))))
+
 (define (mir-let-to-core-env term env)
   (let ((var (mir-let-var term))
         (raw-rhs (mir-let-rhs term))
         (body (mir-let-body term)))
     (if (if (mir-temp-var? var)
-            (not (mir-stack-alloc-simple? raw-rhs))
+            (if (not (mir-stack-alloc-simple? raw-rhs))
+                (<= (mir-count-var-term var body 0) 1)
+                #f)
             #f)
         (let ((res (mir-pop-simple raw-rhs env)))
           (if (not (mir-var-used-in-term? var body))
@@ -215,7 +286,7 @@
                         (cons (mir-term-to-core-env body ()) ()))))
               (mir-term-to-core-env body
                 (cons (cons var (car res)) (cdr res)))))
-        (if (mir-atom? raw-rhs)
+        (if (and (mir-atom? raw-rhs) (not (mir-temp-var? var)))
             (let ((batch (mir-collect-user-lets term () ())))
               (let ((pres (mir-pop-let-pairs-rev (rev (car batch)) env ())))
                 (mir-flush-env (cdr pres)

@@ -126,7 +126,7 @@ int main(int argc, char **argv)
     NplVal keep = npl_nil();
     npl_gc_root(&keep);
     for (int i = 0; i < 20000; i++) keep = npl_cons(npl_fixnum(i), keep);
-    for (int i = 0; i < 2000; i++) (void)npl_float((double)i);
+    for (int i = 0; i < 5000; i++) (void)npl_float((double)i);
     for (int i = 0; i < 2; i++) {
         NplVal big = npl_make_string(npl_fixnum(1100000), npl_char('x'));
         (void)big;

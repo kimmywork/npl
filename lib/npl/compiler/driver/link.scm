@@ -75,44 +75,83 @@
               (driver-shared-runtime-args config))
             (driver-native-static-args config directory names entries))))))
 
-(define (driver-link-extra)
-  (cond
-    ((npl_platform_feature "darwin")
-     ;; The evaluator resolves runtime primitives through dlsym. Keep
-     ;; executable exports visible even when Mach-O dead stripping is on.
-     (if (cell-get PRUNE-FUNCTIONS)
-         '("-Wl,-dead_strip" "-Wl,-export_dynamic" "-lm")
-         '("-Wl,-export_dynamic" "-lm")))
-    ((driver-windows?)
-     (cons "-lm" (cons "-Wl,-Bstatic"
-       (cons "-lpthread"
-             (cons "-Wl,-Bdynamic"
-                   (cons "-lpsapi" (cons "-lws2_32" ())))))))
-    ;; Native programs that evaluate libraries with define-c-primitive need
-    ;; the runtime symbols in the executable's dynamic symbol table on ELF;
-    ;; -rdynamic is harmless for the other Unix linkers NPL supports.
-    (else (if (cell-get PRUNE-FUNCTIONS)
-              '("-Wl,--gc-sections" "-ldl" "-rdynamic" "-lm")
-              '("-ldl" "-rdynamic" "-lm")))))
+(define (driver-write-dynsym-list! path)
+  (let ((port (open-output-file path)))
+    (display "{\n  npl_[A-Za-z0-9]*;\n};\n" port)
+    (close-port port)))
+
+(define (driver-link-extra config dynlist-path)
+  (let ((shared? (string=? (driver-native-mode config) "shared")))
+    (cond
+      ((npl_platform_feature "darwin")
+       ;; In shared mode libnpl_runtime.dylib already exports runtime symbols;
+       ;; in static mode keep -Wl,-export_dynamic for evaluator dlsym lookups.
+       (if shared?
+           (if (cell-get PRUNE-FUNCTIONS)
+               '("-Wl,-dead_strip" "-lm")
+               '("-lm"))
+           (if (cell-get PRUNE-FUNCTIONS)
+               '("-Wl,-dead_strip" "-Wl,-export_dynamic" "-lm")
+               '("-Wl,-export_dynamic" "-lm"))))
+      ((driver-windows?)
+       (cons "-lm" (cons "-Wl,-Bstatic"
+         (cons "-lpthread"
+               (cons "-Wl,-Bdynamic"
+                     (cons "-lpsapi" (cons "-lws2_32"
+                       (if (cell-get PRUNE-FUNCTIONS)
+                           '("-Wl,--gc-sections")
+                           ()))))))))
+      ;; Avoid -rdynamic in shared builds (libnpl_runtime.so already exports
+      ;; runtime primitives) and in pruned static builds use --dynamic-list
+      ;; matching only C npl_<alnum>* primitives so -Wl,--gc-sections strips
+      ;; dead _npl_fn_* / _npl_dfn_* / npl__M* Scheme sections.
+      (shared?
+       (if (cell-get PRUNE-FUNCTIONS)
+           '("-Wl,--gc-sections" "-ldl" "-lm")
+           '("-ldl" "-lm")))
+      (else
+       (if (cell-get PRUNE-FUNCTIONS)
+           (if dynlist-path
+               (list "-Wl,--gc-sections"
+                     "-Xlinker" "--dynamic-list" "-Xlinker" dynlist-path
+                     "-ldl" "-lm")
+               '("-Wl,--gc-sections" "-ldl" "-rdynamic" "-lm"))
+           '("-ldl" "-rdynamic" "-lm"))))))
+
+(define (driver-needs-elf-dynlist? config)
+  (and (not (npl_platform_feature "darwin"))
+       (not (driver-windows?))
+       (not (string=? (driver-native-mode config) "shared"))
+       (cell-get PRUNE-FUNCTIONS)
+       (null? (cell-get DRIVER-EXTRA-OBJECTS))
+       (null? (cell-get DRIVER-PACKAGE-METAS))
+       (null? (vector-ref config DRIVER-LINK))))
 
 (define (driver-link-objects config directory assembly stubs executable)
-  (let ((runtime (if (string=? (driver-native-mode config) "static")
-                     (cons (driver-runtime config) ())
-                     ()))
-        (extra (driver-link-extra)))
-    (let ((status
-            (run-process
-              (cons (driver-cc config)
-                (cons "-o" (cons executable
-                  (cons assembly
-                    (append stubs
-                      (append (driver-extra-link-args config)
-                        (append
-                          (rev-into (vector-ref config DRIVER-LINK) ())
-                        (append
-                            (driver-native-link-args config directory)
-                            (append runtime extra)))))))))
-              #f)))
+  (let* ((runtime (if (string=? (driver-native-mode config) "static")
+                      (cons (driver-runtime config) ())
+                      ()))
+         (dynlist (if (driver-needs-elf-dynlist? config)
+                      (string-append directory "/npl-dynsym.list")
+                      #f)))
+    (if dynlist (driver-write-dynsym-list! dynlist))
+    (let ((extra (driver-link-extra config dynlist))
+          (status #f))
+      (set! status
+        (run-process
+          (cons (driver-cc config)
+            (cons "-o" (cons executable
+              (cons assembly
+                (append stubs
+                  (append (driver-extra-link-args config)
+                    (append
+                      (rev-into (vector-ref config DRIVER-LINK) ())
+                      (append
+                        (driver-native-link-args config directory)
+                        (append runtime extra)))))))))
+          #f))
+      (if (and dynlist (not (vector-ref config DRIVER-KEEP)))
+          (driver-delete-if-present dynlist))
       (if (= status 0)
           (begin
             (driver-stage-windows-dlls config directory executable)

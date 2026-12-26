@@ -111,6 +111,7 @@ void npl_bibop_mark_pair(NplVal value, int pin);
 int npl_bibop_drain_step(void);
 void npl_bibop_mark_remembered(void);
 void npl_bibop_minor_evacuate_and_sweep(size_t *out_survivor_bytes);
+int npl_bibop_has_pinned_young_internal(void);
 void npl_bibop_full_sweep(void);
 void npl_bibop_forward_slot(NplVal *slot);
 size_t npl_bibop_verify_barriers(int report);

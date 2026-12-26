@@ -317,14 +317,8 @@
           fresh))))
 
 (define (debug-display-cstring-section!)
-  (cond
-    ((npl_platform_feature "darwin")
-     (display "section \"__TEXT\" \"__cstring,cstring_literals\"")
-     (newline))
-    ((npl_platform_feature "windows") 0)
-    (else
-     (display "section \".rodata.str1.1\" \"aMS\"")
-     (newline))))
+  (display "section \".rodata.str1.1\" \"aMS\"")
+  (newline))
 
 (define (debug-intern-string! tag text)
   (let* ((pool (debug-ensure-string-pool!))

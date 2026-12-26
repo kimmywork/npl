@@ -19,7 +19,7 @@ BUILD="$ROOT/build"
 QBE="$BUILD/qbe/qbe"
 RUNTIME="$BUILD/runtime/libnpl_runtime.a"
 SOURCE="$ROOT/src/compiler/main.scm"
-CURRENT="$BUILD/bootstrap/current.ssa"
+CURRENT="$BUILD/bootstrap/current.nplb"
 
 WORK=""
 KEEP=0
@@ -144,29 +144,29 @@ emit_compiler() {
     [ -s "$output" ]
 }
 
-if [ "$CURRENT" = "$BUILD/bootstrap/current.ssa" ]; then
+if [ "$CURRENT" = "$BUILD/bootstrap/current.nplb" ]; then
     cmake -DOUTPUT="$CURRENT" -P "$ROOT/cmake/BootstrapSeed.cmake"
 fi
 build_compiler "$CURRENT" "$WORK/current-compiler"
-emit_compiler "$WORK/current-compiler" "$WORK/gen1.ssa" "$SEED_STATUS"
-build_compiler "$WORK/gen1.ssa" "$WORK/gen1-compiler"
-emit_compiler "$WORK/gen1-compiler" "$WORK/gen2.ssa" 0
-build_compiler "$WORK/gen2.ssa" "$WORK/gen2-compiler"
-emit_compiler "$WORK/gen2-compiler" "$WORK/gen3.ssa" 0
+emit_compiler "$WORK/current-compiler" "$WORK/gen1.nplb" "$SEED_STATUS"
+build_compiler "$WORK/gen1.nplb" "$WORK/gen1-compiler"
+emit_compiler "$WORK/gen1-compiler" "$WORK/gen2.nplb" 0
+build_compiler "$WORK/gen2.nplb" "$WORK/gen2-compiler"
+emit_compiler "$WORK/gen2-compiler" "$WORK/gen3.nplb" 0
 
-if cmp -s "$WORK/gen1.ssa" "$WORK/gen2.ssa"; then
-    cp "$WORK/gen1.ssa" "$WORK/canonical.ssa"
+if cmp -s "$WORK/gen1.nplb" "$WORK/gen2.nplb"; then
+    cp "$WORK/gen1.nplb" "$WORK/canonical.nplb"
 elif [ "$RELAY_CODEGEN" -eq 1 ]; then
-    cmp "$WORK/gen2.ssa" "$WORK/gen3.ssa"
-    cp "$WORK/gen2.ssa" "$WORK/canonical.ssa"
+    cmp "$WORK/gen2.nplb" "$WORK/gen3.nplb"
+    cp "$WORK/gen2.nplb" "$WORK/canonical.nplb"
     echo "current compiler codegen relay: gen1 differs; gen2 == gen3"
 else
-    cmp "$WORK/gen1.ssa" "$WORK/gen2.ssa"
+    cmp "$WORK/gen1.nplb" "$WORK/gen2.nplb"
     exit 1
 fi
-cmp "$WORK/gen2.ssa" "$WORK/gen3.ssa"
-sha256=$(sha256_file "$WORK/canonical.ssa")
-lines=$(wc -l < "$WORK/canonical.ssa" | tr -d ' ')
+cmp "$WORK/gen2.nplb" "$WORK/gen3.nplb"
+sha256=$(sha256_file "$WORK/canonical.nplb")
+lines=$(wc -l < "$WORK/canonical.nplb" | tr -d ' ')
 echo "current compiler fixed point: PASS"
 echo "SSA lines: $lines"
 echo "SHA-256: $sha256"

@@ -143,6 +143,10 @@ void npl_heap_add_free_block(NplAllocMeta *meta);
 NplAllocMeta *npl_heap_find_managed_meta(const void *object);
 /* 1 when `address` falls inside a mapped chunk's used extent. */
 int npl_heap_address_in_chunk(uintptr_t address);
+/* 1 when `object` is a live managed object in either BIBOP size-class pages or chunks. */
+int npl_heap_is_managed_object(const void *object);
+/* 1 when `address` falls inside any mapped BIBOP size-class page or chunk extent. */
+int npl_heap_address_in_managed(uintptr_t address);
 /* Seal one context's buffer and flush its pending counters. Heap lock held. */
 void npl_heap_retire_locked(NplThreadContext *context);
 /* Seal every registered context's buffer. Heap lock held, world stopped. */

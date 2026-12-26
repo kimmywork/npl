@@ -25,6 +25,7 @@ set(NPL_RUNTIME_SOURCES
   ${RUNTIME_SRC_DIR}/gc-sweep.c
   ${RUNTIME_SRC_DIR}/gc-parallel-mark.c
   ${RUNTIME_SRC_DIR}/bibop.c
+  ${RUNTIME_SRC_DIR}/bibop-boxed.c
   ${RUNTIME_SRC_DIR}/gc-handles.c
   ${RUNTIME_SRC_DIR}/hashtable.c
   ${RUNTIME_SRC_DIR}/inexact.c
@@ -219,6 +220,7 @@ endfunction()
 npl_add_runtime_test(gc_stress               gc_stress.c)
 npl_add_runtime_test(gc_old_compaction_test  gc_old_compaction_test.c)
 npl_add_runtime_test(gc_parallel_mark_test   gc_parallel_mark_test.c)
+npl_add_runtime_test(gc_bibop_boxed_test     gc_bibop_boxed_test.c)
 npl_add_runtime_test(numeric_stress          numeric_stress.c)
 npl_add_runtime_test(thread_test             thread_test.c)
 npl_add_runtime_test(parameter_test          parameter_test.c)

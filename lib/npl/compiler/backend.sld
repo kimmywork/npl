@@ -4,6 +4,7 @@
   (export
     OMIT-DESCRIPTORS
     PRUNE-FUNCTIONS
+    MIR-IPO-INLINE
     emit-mir
     emit-program
     emit-module-ssa
@@ -31,6 +32,7 @@
   (include "backend/expression.scm")
   (include "backend/inline.scm")
   (include "backend/inline-extra.scm")
+  (include "backend/inline-fast.scm")
   (include "backend/primitive-values.scm")
   (include "backend/tail.scm")
   (include "backend/bindings.scm")

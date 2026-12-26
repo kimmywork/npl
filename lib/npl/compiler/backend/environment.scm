@@ -293,6 +293,7 @@
                   (saved-cells (cell-get LOCAL-LOOP-CELLS))
                   (saved-direct (cell-get DIRECT-ENTRY))
                   (saved-roots (cell-get DIRECT-SAVED-ROOTS))
+                  (saved-ctx (cell-get CURRENT-EXEC-CTX))
                   (saved-captured (cell-get CAPTURED-NAMES)))
               (cell-set! LOCAL-BUF ())
               (cell-set! LOCAL-LOOP-CELLS ())
@@ -304,6 +305,7 @@
               (cell-set! SELF-FUNCTION #f)
               (cell-set! DIRECT-ENTRY #f)
               (cell-set! DIRECT-SAVED-ROOTS #f)
+              (cell-set! CURRENT-EXEC-CTX #f)
               (func-line
                 (string-append "function l $" name
                                "(l %npl_env, l %npl_argc, l %npl_argv) {"))
@@ -319,6 +321,7 @@
               (cell-set! SELF-FUNCTION saved-self)
               (cell-set! DIRECT-ENTRY saved-direct)
               (cell-set! DIRECT-SAVED-ROOTS saved-roots)
+              (cell-set! CURRENT-EXEC-CTX saved-ctx)
               (cell-set! CAPTURED-NAMES saved-captured)
               (cell-set! CURBUF saved-mode)
               (emit-flat-closure name params captures))))))))

@@ -7,6 +7,7 @@
  */
 
 #include "diag.h"
+#include "fiber.h"
 #include "npl.h"
 #include <time.h>
 #include "thread-sched.h"
@@ -215,6 +216,12 @@ void npl_gc_visit_slots_ctx_internal(NplHeader *header,
             visit_slot(&(segment->parent));
             visit_slot(&(segment->origin_prompt));
             visit_slot(&(segment->marks));
+            uint32_t mc = segment->mark_count;
+            if (mc > NPL_SEGMENT_INLINE_MARKS) mc = NPL_SEGMENT_INLINE_MARKS;
+            for (uint32_t i = 0; i < mc; i++) {
+                visit_slot(&(segment->mark_keys[i]));
+                visit_slot(&(segment->mark_vals[i]));
+            }
             break;
         }
         case BOX_CONTINUATION_GRAFT: {
@@ -575,6 +582,7 @@ static void collect(int minor)
 
     if (stack_bottom)
         mark_words((uintptr_t)(void *)&stack_marker, stack_bottom);
+    npl_gc_mark_suspended_fiber_parents_internal(npl_ctx());
     npl_gc_drain_internal();
     if (minor) npl_gc_sweep_minor_internal();
     else npl_gc_sweep_internal();
