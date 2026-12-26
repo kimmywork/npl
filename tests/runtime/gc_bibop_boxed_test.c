@@ -156,7 +156,15 @@ int main(void)
 
     /* 3. Exercise pinned_young_list quarantine and subsequent reclamation. */
     run_pinned_young_quarantine_phase(&roots[1]);
+    scrub_stack();
+    size_t minor_before = npl_gc_minor_collections();
+    while (!npl_gc_minor_due_internal() &&
+           npl_gc_minor_collections() == minor_before) {
+        (void)npl_cons(npl_fixnum(0), npl_nil());
+    }
     npl_gc_collect_minor_internal();
+    check(npl_gc_minor_collections() > minor_before,
+          "second minor GC ran after unpin");
     check(npl_gc_verify_barriers(1) == 0, "barriers clean after unpin minor GC");
     NplVal kept_pair = npl_vector_ref(roots[1], npl_fixnum(0));
     check(npl_car(kept_pair) == npl_fixnum(777) &&

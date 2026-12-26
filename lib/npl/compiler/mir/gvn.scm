@@ -34,11 +34,15 @@
     ((number? atom)
      (string-append (if (npl_inexact_p atom) "F:" "I:") (number->string atom)))
     ((null? atom) "N")
-    ((sym-atom? atom) (string-append "V:" (cdr atom)))
+    ((sym-atom? atom)
+     (let ((s (cdr atom)))
+       (string-append "V:" (number->string (string-length s)) ":" s)))
     ((mir-tagged? atom 108) "T")
     ((mir-tagged? atom 109) "F")
     ((mir-tagged? atom 110) "U")
-    ((mir-tagged? atom 101) (string-append "S:" (cdr atom)))
+    ((mir-tagged? atom 101)
+     (let ((s (cdr atom)))
+       (string-append "S:" (number->string (string-length s)) ":" s)))
     (else #f)))
 
 (define (mir-gvn-atoms-keys atoms acc)
@@ -108,7 +112,7 @@
 
 ; Drop any entry whose result var or operand var is shadowed.
 (define (mir-gvn-key-mentions? key name)
-  (let ((pat (string-append "V:" name)))
+  (let ((pat (string-append "V:" (number->string (string-length name)) ":" name)))
     (let ((plen (string-length pat)) (klen (string-length key)))
       (let loop ((i 0))
         (if (> (+ i plen) klen)
